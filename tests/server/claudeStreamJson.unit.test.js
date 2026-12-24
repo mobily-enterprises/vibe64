@@ -50,6 +50,9 @@ import { steerReplyLine, withSteerReplyRequest } from "../../packages/vibe64-ter
 
 // The server configures the Studio project context before any feature reads it.
 configureStudioProjectContext({ env: process.env });
+// What the host and the real child processes these tests start get as their environment: PATH, to find node, and what a
+// test names. The shell's own ANTHROPIC_*, CLAUDE_* and VIBE64_* variables never reach them.
+const fixtureEnv = extra => ({ PATH: process.env.PATH, ...extra });
 
 const { claudeCodeArguments } = claudeCodeProcessTestables;
 // What Claude reads ahead of the person's message when it arrives while Claude works.
@@ -132,7 +135,7 @@ function createClaudeSessionAgentProvider(options) {
   let provider;
   const conversations = options.conversationRuntime || createConversationRuntime({
     authorize: ({ context, conversationId }) => context.sessionId === conversationId,
-    host: { env: process.env, nativeTools: true, conversation: ({ id, context, input, options, operation }) => operation === "runDetachedConversation"
+    host: { env: fixtureEnv(), nativeTools: true, conversation: ({ id, context, input, options, operation }) => operation === "runDetachedConversation"
       ? prepareSessionDetachedConversationRun(provider, id, context, input, options) : operation === "releaseRenewalPredecessorProcessExitProof"
       ? prepareSessionConversationRenewalProof(provider, id, context, input, operation) : operation === "interruptDetachedConversation" || operation === "deleteDetachedConversation"
       ? prepareSessionDetachedConversationCleanup(provider, id, context, input,
@@ -149,7 +152,7 @@ function createClaudeSessionAgentProvider(options) {
       ...context, prepareInput: (input, current) => current.prepareInput ? current.prepareInput(input) : input
     }) }
   });
-  provider = createNativeClaudeSessionAgentProvider({ env: process.env, logger: silentLogger, trackShutdownWork: work => work, ...nativeOptions, conversationRuntime: conversations,
+  provider = createNativeClaudeSessionAgentProvider({ env: fixtureEnv(), logger: silentLogger, trackShutdownWork: work => work, ...nativeOptions, conversationRuntime: conversations,
     runNativeDetachedConversation: request => conversations.runNativeDetachedConversation(request),
     publishConversation: options.publishConversation || (event => conversations.publishNative(event)) });
   const manager = createSessionAgentManager({ ...sessionAgentManagerDefaults, conversationRuntime: conversations, defaultProviderId: "claude",
@@ -1134,7 +1137,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 });
 `, { mode: 0o700 });
   const observed = Promise.withResolvers();
-  const native = await createClaudeCodeProcess({ env: process.env, logger: silentLogger, command, workdir: root, credentialHome: { home: root },
+  const native = await createClaudeCodeProcess({ env: fixtureEnv(), logger: silentLogger, command, workdir: root, credentialHome: { home: root },
     onEvent: (event) => observed.resolve(event) });
   t.after(() => native.stop());
   assert.equal(native.initialization.models[0].value, "fixture");
@@ -2468,7 +2471,7 @@ async function boundMainFixture(t, { configureProcess, runtimeFactory, actions, 
   let provider;
   const conversations = createConversationRuntime({ ...(actions ? { actions, toolPolicy } : {}),
     authorize: ({ context, conversationId }) => context.sessionId === conversationId,
-    host: { env: process.env, nativeTools: true, conversation: ({ id, context, input, options, operation }) => operation === "interruptDetachedConversation" || operation === "deleteDetachedConversation"
+    host: { env: fixtureEnv(), nativeTools: true, conversation: ({ id, context, input, options, operation }) => operation === "interruptDetachedConversation" || operation === "deleteDetachedConversation"
       ? prepareSessionDetachedConversationCleanup(provider, id, context, input,
         operation === "interruptDetachedConversation" ? "interruptDetachedChatTurn" : "deleteDetachedChatThread") : operation === "inspectTemporaryActivity"
       ? prepareSessionConversationActivity(provider, id, context) : operation === "generateRenewalHandover" || operation === "seedRenewalHandover"
@@ -2501,7 +2504,7 @@ async function boundMainFixture(t, { configureProcess, runtimeFactory, actions, 
     open: (representation = "canonical", context = f.context) => conversations.open({ id: f.context.sessionId, context, representation }) };
 }
 
-test("main Claude binds the actual provider once and adopts its original receipt, stream and steering", { timeout: 15000 }, async t => {
+test("main Claude binds the actual provider once and adopts its original receipt, stream and steering", async t => {
   const f = await boundMainFixture(t);
   const canonical = await f.open();
   assert.equal((await f.store.readSession("test")).metadata.claude_conversation_id, undefined, "open is inert");
@@ -2572,7 +2575,7 @@ test("main Claude binds the actual provider once and adopts its original receipt
   assert.match(f.processes[1].options.instructionArguments[1], /Updated host guidance for the next idle turn/);
 });
 
-test("main Claude renders its Genesis guidance again only when the session's source changed since the last render", { timeout: 15000 }, async t => {
+test("main Claude renders its Genesis guidance again only when the session's source changed since the last render", async t => {
   const f = await boundMainFixture(t);
   const canonical = await f.open();
   const workdir = f.context.session.metadata.source_path;
@@ -2610,7 +2613,7 @@ test("main Claude renders its Genesis guidance again only when the session's sou
   assert.match(f.processes[2].options.instructionArguments[1], /Project opening state: new\./u);
 });
 
-test("main Claude preserves a native-only duplicate without inventing a canonical authored receipt", { timeout: 15000 }, async t => {
+test("main Claude preserves a native-only duplicate without inventing a canonical authored receipt", async t => {
   const f = await boundMainFixture(t);
   const ready = await f.provider.ensureSession(f.context);
   await writeHistory(f, ready.thread.id, [{ type: "user", uuid: nativeMessageId("native-only"), message: { content: "Accepted" } }]);
@@ -2641,7 +2644,7 @@ test("main Claude preserves a native-only duplicate without inventing a canonica
   assert.equal((await canonical.read()).status, "ready");
 });
 
-test("main Claude raw goals retain original commands and stale identities", { timeout: 15000 }, async t => {
+test("main Claude raw goals retain original commands and stale identities", async t => {
   const f = await boundMainFixture(t);
   const canonical = await f.open();
   assert.equal(f.processes.length, 0);
@@ -2697,7 +2700,7 @@ test("main Claude accepts a goal while its canonical conversation is working", a
   assert.equal((await canonical.readGoal()).status, "active");
 });
 
-test("main Claude canonical goals adopt original receipts and keep literal commands outside chat changeover", { timeout: 15000 }, async t => {
+test("main Claude canonical goals adopt original receipts and keep literal commands outside chat changeover", async t => {
   const f = await boundMainFixture(t);
   const canonical = await f.open();
   const events = [];
@@ -2774,7 +2777,7 @@ test("main Claude canonical goals adopt original receipts and keep literal comma
   assert.doesNotMatch(JSON.stringify(events), /"(?:nativeResult|session)"\s*:/u);
 });
 
-test("main Claude common close retains unconfirmed ownership and replacement uses the same broad cleanup", { timeout: 15000 }, async t => {
+test("main Claude common close retains unconfirmed ownership and replacement uses the same broad cleanup", async t => {
   const f = await boundMainFixture(t);
   const native = await f.open("native");
   const sent = await f.provider.sendMessage(f.context, { message: "Work", messageId: "before-replace" });
@@ -2808,7 +2811,7 @@ test("main Claude common close retains unconfirmed ownership and replacement use
     .filter(message => message.role === "user").map(message => message.messageId), ["before-replace", "after-replace"]);
 });
 
-for (const zap of [true, false]) test(`after ${zap ? "a zap" : "an ordinary replacement"} Claude's first message carries the handover ${zap ? "and none" : "and the recent messages"} of the earlier chat`, { timeout: 15000 }, async t => {
+for (const zap of [true, false]) test(`after ${zap ? "a zap" : "an ordinary replacement"} Claude's first message carries the handover ${zap ? "and none" : "and the recent messages"} of the earlier chat`, async t => {
   const f = await boundMainFixture(t);
   await f.store.writeConversationUserMessage("test", { messageId: "earlier-user", text: "Earlier question" });
   await f.store.writeConversationAssistantMessage("test", { messageId: "earlier-answer", text: "Earlier answer" });
@@ -2828,7 +2831,7 @@ for (const zap of [true, false]) test(`after ${zap ? "a zap" : "an ordinary repl
   for (const text of ["Earlier question", "Earlier answer"]) assert.equal(prompt.includes(text), !zap);
 });
 
-test("main Claude Stop remains available while the original goal acknowledgement is pending", { timeout: 15000 }, async t => {
+test("main Claude Stop remains available while the original goal acknowledgement is pending", async t => {
   const sent = Promise.withResolvers();
   const inputs = [];
   const f = await boundMainFixture(t, { configureProcess(native) {
@@ -2889,7 +2892,7 @@ test("main Claude Stop remains available while the original goal acknowledgement
   assert.deepEqual(await f.store.readConversationLog("test"), [], "a late acknowledgement cannot recreate the stopped admission");
 });
 
-test("main Claude canonical goal acknowledgement leaves Stop available and cannot commit a failed goal", { timeout: 15000 }, async t => {
+test("main Claude canonical goal acknowledgement leaves Stop available and cannot commit a failed goal", async t => {
   const sent = Promise.withResolvers();
   const inputs = [];
   const f = await boundMainFixture(t, { configureProcess(native) {
@@ -2941,7 +2944,10 @@ test("main Claude canonical goal acknowledgement leaves Stop available and canno
 });
 
 
-for (const busyGoal of [false, true]) test(`main Claude terminal service uses actual owners for an ${busyGoal ? "active" : "idle"} goal`, { timeout: 60000 }, async t => {
+// Measured 10.2 s (idle) and 3.2 s (active) on a 2-CPU test machine on 24 Dec 2026, and 29.3 s and 6.7 s when other checks
+// shared that machine: a real terminals service, a stand-in Claude and several daemon restarts, so the idle case is over
+// JSKIT's 10 s.
+for (const busyGoal of [false, true]) test(`main Claude terminal service uses actual owners for an ${busyGoal ? "active" : "idle"} goal`, { timeout: 60_000 }, async t => {
   let removeFixture;
   const f = await fixture({ after(callback) { removeFixture = callback; } });
   // The service's Claude credential home is the process's HOME (serviceAssistant.js, appCredentialContext), where its
@@ -3756,12 +3762,14 @@ createInterface({ input: process.stdin }).on('line', async line => {
       // The process to drain is the one that received the turn's last message (the Pause or Block, or the goal that
       // blocks), not the newest one: Vibe64 starts other Claude processes beside it (an account read starts one that
       // only initializes and exits). The stand-down takes as long as its interrupt and clear take, so the test's own
-      // time limit bounds the wait.
+      // time limit bounds the wait, and a process that stays fails by name after 5 s.
       const drainsAfterStandingDown = async message => {
         const { pid } = (await trace()).findLast(row => row.frame?.type === "user");
+        const drainDeadline = Date.now() + 5000;
         for (;;) {
           try { process.kill(pid, 0); }
           catch (error) { if (error.code === "ESRCH") break; throw error; }
+          assert.ok(Date.now() < drainDeadline, `${message}: Claude process ${pid} was still running 5 s after its goal checker stood down`);
           await new Promise(resolve => setTimeout(resolve, 10));
         }
         assert.equal((await trace()).filter(row => row.frame?.type === "user").at(-1).frame.message.content, "/goal clear", message);
@@ -4181,7 +4189,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     await starting?.catch(() => {});
     await rm(root, { recursive: true, force: true });
   });
-  starting = createClaudeCodeProcess({ env: process.env, logger: silentLogger, command, workdir: root, credentialHome: { home: root },
+  starting = createClaudeCodeProcess({ env: fixtureEnv(), logger: silentLogger, command, workdir: root, credentialHome: { home: root },
     async stopExecution(id, options) {
       stops.push(id);
       return stopVibe64Execution(id, options);
@@ -4375,7 +4383,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
       await rm(root, { recursive: true, force: true });
     });
     native = await createClaudeCodeProcess({ command, workdir: root, credentialHome: { home: root }, accountQuery: "catalogue",
-      env: { ...process.env, ANTHROPIC_API_KEY: "private-credential" },
+      env: fixtureEnv({ ANTHROPIC_API_KEY: "private-credential" }),
       async commandRunner(input) {
         const result = await runVibe64Command(input);
         clock += 2_000;
@@ -4432,7 +4440,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   });
   starting = createClaudeCodeProcess({ command, workdir: root, credentialHome: { home: root },
     logger: { info: fields => diagnostics.push(fields), warn: fields => diagnostics.push(fields) },
-    env: { ...process.env, ANTHROPIC_API_KEY: "bare-fixture-credential" },
+    env: fixtureEnv({ ANTHROPIC_API_KEY: "bare-fixture-credential" }),
     commandRunner(input) { logPath = input.logPath; return runVibe64Command(input); },
     async stopExecution(id, options) {
       stops.push(id);

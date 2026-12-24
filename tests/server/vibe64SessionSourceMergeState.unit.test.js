@@ -13,8 +13,10 @@ import { assertSourceInspectionHealthy } from "../../packages/vibe64-runtime/src
 const execFileAsync = promisify(execFile);
 const REAL_GIT = (await execFileAsync("sh", ["-c", "command -v git"])).stdout.trim();
 
+// A failing Git command fails the test at the step that ran it; the machine's own Git configuration takes no part.
+const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 async function git(cwd, args = []) {
-  return (await execFileAsync(REAL_GIT, args, { cwd, encoding: "utf8" }).catch((error) => error)).stdout?.trim();
+  return (await execFileAsync(REAL_GIT, args, { cwd, encoding: "utf8", env: GIT_ENV })).stdout.trim();
 }
 
 // A session source whose main and `other` branches change the same line.
@@ -67,7 +69,8 @@ test("a session's conflicts are listed again only after its Git index changes", 
   assert.deepEqual(await inspectSessionSourceMergeState(source), { conflictedFiles: [], hasConflicts: false });
   assert.equal(await checks(), 1, "an unchanged index is not inspected again");
 
-  await git(source, ["merge", "other"]);
+  // The merge conflicts: Git exits non-zero and leaves the conflict in the index.
+  await assert.rejects(git(source, ["merge", "other"]), (error) => /CONFLICT/u.test(error.stdout));
   const conflicted = await inspectSessionSourceMergeState(source);
   assert.deepEqual(conflicted, { conflictedFiles: ["app.txt"], hasConflicts: true });
   assert.equal(await checks(), 2, "the merge rewrote the index");

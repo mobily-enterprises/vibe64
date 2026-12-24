@@ -453,6 +453,7 @@ function createCodexScopedConversationPreparation({
 }
 
 export {
+  codexDetachedChatTurnError,
   createCodexScopedConversationPreparation,
   codexAppServerConversationResponse,
   codexAppServerExpiredEphemeralConversation

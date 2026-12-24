@@ -18,6 +18,7 @@ import {
   WORKSPACE,
   WORKSPACE_HOST
 } from "../fixtures/browserExtensionFakes.js";
+import { LOCAL_EDITOR_MATCHES } from "../fixtures/browserExtensionLocalMatches.js";
 
 const { cdpRefusal, MAX_FRAME_BYTES, MESSAGE_TYPES, PROTOCOL_VERSION, READY_TIMEOUT_MS } = protocol;
 const SHOP = "https://shop.example";
@@ -44,7 +45,7 @@ test("pairing from the workspace's own page says hello and lends a new tab in a 
 });
 
 test("the committed manifest lets only the editor on this machine message the extension", () => {
-  assert.deepEqual(MANIFEST.externally_connectable, { matches: ["http://localhost/*", "http://127.0.0.1/*"] });
+  assert.deepEqual(MANIFEST.externally_connectable, { matches: [...LOCAL_EDITOR_MATCHES] });
 });
 
 test("a pair from a Preview or a Staging app, on another host or a label below a workspace's editor, is refused, and opens nothing", async () => {
@@ -307,6 +308,25 @@ test("a tab that leaves the group while the debugger attaches is let go and refu
   assert.deepEqual([refused.ok, refused.error.reason], [false, "not-in-group"]);
   assert.deepEqual(context.calls.detach, [{ tabId: context.firstTab }]);
   assert.equal(context.calls.sendCommand.some(([, method]) => method === "Page.captureScreenshot"), false);
+});
+
+test("a command named outside the allowed operations is refused as unknown-op, and runs nothing", async () => {
+  const { extension, calls, firstTab } = await lentOnShop();
+  const before = calls.sendCommand.length;
+  for (const op of ["click", "constructor", "__proto__", "toString", undefined]) {
+    const refused = await extension.runCommand({ id: 1, op, params: { tabId: firstTab } });
+    assert.deepEqual([refused.ok, refused.error.reason], [false, "unknown-op"], String(op));
+  }
+  assert.equal(calls.sendCommand.length, before);
+});
+
+test("a message of a type the extension does not know is refused from the popup and from the editor's page", async () => {
+  const { extension } = setup();
+  for (const type of ["nope", "constructor", undefined]) {
+    assert.deepEqual(await extension.onMessage({ type }, {}), { ok: false, error: "unknown-message" }, String(type));
+    assert.deepEqual(await extension.onMessageExternal({ type }, { origin: WORKSPACE }), { ok: false, error: "unknown-message" }, String(type));
+  }
+  assert.equal(FakeWebSocket.sockets.length, 0);
 });
 
 test("a tab outside the group is refused, and a tab dragged out is detached and refused", async () => {

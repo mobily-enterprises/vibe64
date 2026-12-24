@@ -300,7 +300,7 @@ test("feature errors retain their JSON body while response hooks are asynchronou
   });
 });
 
-test("a Vibe64 route that answers nothing gets an empty 200, never a request held open", { timeout: 30_000 }, async (t) => {
+test("a Vibe64 route that answers nothing gets an empty 200, never a request held open", async (t) => {
   const app = testRouteApp();
   const routes = createActionRouteScope(vibe64RouteHttp(app.http), {
     relativePath: "vibe64/quiet",

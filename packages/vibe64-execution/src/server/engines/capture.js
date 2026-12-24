@@ -51,6 +51,7 @@ async function runCaptureCommand(command = "", args = [], options = {}) {
     cwd = "",
     env = {},
     execution = null,
+    forceKillDelayMs = undefined,
     input = undefined,
     maxBuffer = undefined,
     onOutput = null,
@@ -74,6 +75,7 @@ async function runCaptureCommand(command = "", args = [], options = {}) {
     const subprocess = startCaptureProcess(command, args, {
       cwd,
       env,
+      forceKillDelayMs,
       input,
       maxBuffer,
       onOutput,

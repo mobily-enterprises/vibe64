@@ -74,6 +74,8 @@ describe("hidden tab animation pause", () => {
     expect(() => pauseAnimationsWhileHidden(null)()).not.toThrow();
   });
 
+  // A source guard: the rule's effect (animations stop) is computed by a browser, which no unit environment here has, and
+  // the marker the rule reads is proven above.
   it("is started by the app, whose global rule pauses every animation while marked", () => {
     const app = readFileSync(new URL("../../src/App.vue", import.meta.url), "utf8");
     expect(app).toMatch(/useVibe64HiddenTabAnimationPause\(\);/u);

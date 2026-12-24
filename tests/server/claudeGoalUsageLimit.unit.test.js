@@ -3,6 +3,10 @@ import { test } from "node:test";
 import { LIMIT_RESET_MARGIN_MS } from "../../packages/vibe64-terminals/src/server/serviceGoalLimitReset.js";
 import { goalHarness } from "./claudeGoalTestHelpers.js";
 
+// Each test starts the real terminals service and synthetic Claude processes. Measured on a 2-CPU test machine on 24 Dec 2026:
+// 0.9 to 4.7 s each, and up to 9.1 s when other checks shared the machine, so a test that hangs fails at 20 s, not 60 or 90.
+const GOAL_TEST_MS = 20_000;
+
 // A Main chat Claude goal whose turn ended at its AI account's usage limit
 // continues by itself, once, once the limit has reset, in the same server and
 // across restarts, unless the person paused it; out of credit it waits for them.
@@ -44,7 +48,7 @@ function holdLimitResetWork(h) {
   return { began: began.promise, release: () => released.resolve(), result: result.promise };
 }
 
-test("a Claude goal whose turn ended at its AI account's usage limit continues by itself, once, once the limit has reset", { timeout: 60_000 }, async t => {
+test("a Claude goal whose turn ended at its AI account's usage limit continues by itself, once, once the limit has reset", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     const continuation = holdLimitResetWork(h);
@@ -74,7 +78,7 @@ test("a Claude goal whose turn ended at its AI account's usage limit continues b
   });
 });
 
-test("a goal waiting at its usage limit that the person pauses stays paused when the limit resets", { timeout: 60_000 }, async t => {
+test("a goal waiting at its usage limit that the person pauses stays paused when the limit resets", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     // The person pauses the goal before its limit resets, as during a real limit's hours.
@@ -102,7 +106,7 @@ test("a goal waiting at its usage limit that the person pauses stays paused when
 
 // The owner, 1 Dec 2026: "if I STOP a pass, it should only be started if I PRESS a button." Stop pauses a goal that
 // waits at its usage limit as Pause goal does: neither the reset nor the person's next message continues it.
-test("a goal waiting at its usage limit that the person stops is paused, held for their Continue, and the reset leaves it alone", { timeout: 60_000 }, async t => {
+test("a goal waiting at its usage limit that the person stops is paused, held for their Continue, and the reset leaves it alone", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     const continuation = holdLimitResetWork(h);
@@ -123,7 +127,7 @@ test("a goal waiting at its usage limit that the person stops is paused, held fo
   });
 });
 
-test("a goal waiting at its usage limit across restarts continues once the limit has reset, and out of credit waits for the person", { timeout: 60_000 }, async t => {
+test("a goal waiting at its usage limit across restarts continues once the limit has reset, and out of credit waits for the person", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     const limited = await h.startRunningGoal("Until the usage limit: every check succeeds", { limit: usageLimit(60 * 60_000) });

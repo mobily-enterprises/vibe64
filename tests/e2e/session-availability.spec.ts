@@ -3,7 +3,7 @@ import { openMenu } from "./support/settled-ui";
 import {
   BASE_URL, DEVELOPMENT_PATH, directChatSessionId, directChatSessionPayload, viewports
 } from "./support/base-shell-data";
-import { mockDirectChatSession } from "./support/base-shell/codex-mocks";
+import { mockDirectChatSession } from "./support/base-shell-mocks";
 import { showProjectPaneIfNeeded } from "./support/base-shell-assertions";
 import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
 

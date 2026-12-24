@@ -42,7 +42,11 @@ test("two Download tools requests at once download the Android build tools once"
   assert.deepEqual(downloads, ["java"], "one download, not one per request");
 
   finishJava();
-  while ((await manager.status()).install.status === "running") await new Promise((resolve) => setImmediate(resolve));
+  const deadline = Date.now() + 8000;
+  while ((await manager.status()).install.status === "running") {
+    assert.ok(Date.now() < deadline, "the Android build tools install never left running");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
   assert.equal((await manager.status()).install.status, "done");
   assert.deepEqual(downloads, ["java", "android-sdk"]);
 });

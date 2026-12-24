@@ -11,7 +11,9 @@ import { test } from "node:test";
 import { __testables } from "../../packages/vibe64-source-editor/src/server/filePolicy.js";
 import { createService } from "../../packages/vibe64-source-editor/src/server/service.js";
 import { indexedSymbolSelection } from "../../packages/vibe64-source-editor/src/server/explanations.js";
-import { sourceEditorExplanationPromptCode } from "../../packages/vibe64-source-editor/src/server/explanationText.js";
+import { createSourceEditorExplanationCache } from "../../packages/vibe64-source-editor/src/server/explanationCache.js";
+import { shouldCleanupSourceEditorExplanationRecord } from "../../packages/vibe64-source-editor/src/server/explanationRecords.js";
+import { sourceEditorExplanationFollowupMessage, sourceEditorExplanationPromptCode } from "../../packages/vibe64-source-editor/src/server/explanationText.js";
 import { sourceEditorLanguageForPath } from "../../packages/vibe64-source-editor/src/server/sourceEditorLanguage.js";
 import { readSourceInterpretations } from "../../packages/vibe64-source-editor/src/server/sourceInterpretations.js";
 import {
@@ -29,6 +31,13 @@ const { pathMatchesPolicyPattern } = __testables;
 const RIPGREP_AVAILABLE = spawnSync("rg", ["--version"], {
   encoding: "utf8"
 }).status === 0;
+// Skipped only where the capability is absent: a test machine's public server run (`npm run verify:public`, whose
+// `test:full` runs this file) has ripgrep, so a skip printed there means that machine lacks it. To run these tests anywhere
+// else, install ripgrep (`rg`) and run this file with `npm test -- tests/server/vibe64SourceEditorService.unit.test.js`.
+const RIPGREP_SKIP_REASON = "ripgrep (rg) is not installed here; a test machine's public server run covers this test";
+// A root process reads any folder whatever its permissions, so a locked folder cannot be made here; the test
+// machines' public server run is not root and covers it.
+const ROOT_SKIP_REASON = "this run is root, which reads a locked folder; a test machine's non-root public server run covers this test";
 
 function resolvedSourceExplanationProfile() {
   return {
@@ -106,6 +115,13 @@ function sourceMetadata(sourceRoot) {
     source_path: sourceRoot,
     source_path_authority: SESSION_SOURCE_PATH_AUTHORITY_MANAGED
   };
+}
+
+// Closes the service first (it owns the filename and content indexes, whose refresh may still be writing), then
+// removes the root; closing twice is safe.
+async function removeSourceEditorFixture({ root, service }) {
+  await service.close();
+  await rm(root, { recursive: true, force: true });
 }
 
 async function createSourceEditorFixture({
@@ -313,7 +329,7 @@ test("interface explanations separate Description and Steps caches and reject ch
       return { ok: true, executionProfile: resolvedSourceExplanationProfile(), text: structuredExplanation(`Explanation ${prompts.length}.`), threadId: `interface-thread-${prompts.length}`, turnId: `interface-turn-${prompts.length}` };
     }
   } });
-  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  t.after(() => removeSourceEditorFixture(fixture));
   const expectedHash = crypto.createHash("sha256").update("console.log('one');\n").digest("hex");
   async function run(presentation, id, hash = expectedHash) {
     const events = [];
@@ -360,7 +376,7 @@ test("symbol explanations use the server-indexed declaration, ignore forged brow
       return { body: "Returns the first value.", executionProfile: resolvedSourceExplanationProfile() };
     }
   });
-  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  t.after(() => removeSourceEditorFixture(fixture));
   const symbols = declarations.map((declaration, index) => ({ id: `symbol:${index}`, fileId: "file:src/app.js", path: "src/app.js", name: index ? "second" : "first", visibility: "public", parameters: index ? [] : undefined, rangeAvailable: true, start: { line: index + 1, column: 1 }, end: { line: index + 1, column: declaration.length + 1 } }));
   const architecture = {
     schema: "genesis.architecture.v1", snapshotId: "source-test",
@@ -406,7 +422,7 @@ test("symbol explanations read an unchanged analysis once, however many are aske
   const fixture = await createSourceEditorFixture({
     explanationGenerator: () => ({ body: "Returns one.", executionProfile: resolvedSourceExplanationProfile() })
   });
-  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  t.after(() => removeSourceEditorFixture(fixture));
   await writeCallableAnalysis(fixture);
   const artifact = path.join(fixture.sourceRoot, ".genesis/machine-city.json");
   const analysis = await readFile(artifact, "utf8");
@@ -437,7 +453,7 @@ test("a symbol analysis is kept once per session's analysis file, and released o
     const fixture = await createSourceEditorFixture({
       explanationGenerator: () => ({ body: "Returns one.", executionProfile: resolvedSourceExplanationProfile() })
     });
-    t.after(() => rm(fixture.root, { recursive: true, force: true }));
+    t.after(() => removeSourceEditorFixture(fixture));
     await writeCallableAnalysis(fixture);
     fixtures.push(fixture);
   }
@@ -474,7 +490,7 @@ test("a symbol analysis is kept once per session's analysis file, and released o
 
 test("symbol explanations keep the four analyses read last and read an older one again", async t => {
   const fixtures = [];
-  t.after(() => Promise.all(fixtures.map(({ root }) => rm(root, { recursive: true, force: true }))));
+  t.after(() => Promise.all(fixtures.map(removeSourceEditorFixture)));
   for (let project = 0; project < 5; project += 1) {
     const fixture = await createSourceEditorFixture({
       explanationGenerator: () => ({ body: "Returns one.", executionProfile: resolvedSourceExplanationProfile() })
@@ -506,7 +522,7 @@ test("symbol explanations keep the four analyses read last and read an older one
 test("symbol explanations reject missing, malformed, impossible, symlinked and oversized analysis without running the generator", async t => {
   let generated = 0;
   const fixture = await createSourceEditorFixture({ explanationGenerator() { generated++; throw new Error("Rejected input must not generate."); } });
-  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  t.after(() => removeSourceEditorFixture(fixture));
   const input = { sessionId: "session-1", path: "src/app.js", symbolId: "symbol:app", startLine: 1, endLine: 1 };
   const artifact = path.join(fixture.sourceRoot, ".genesis/machine-city.json");
   assert.equal((await explainSource(fixture.service, input)).statusCode, 409);
@@ -545,11 +561,129 @@ async function writeCallableAnalysis(fixture, text = 'export function app() { re
   await writeFile(artifact, JSON.stringify({ architecture }));
 }
 
+test("explanation requests refuse a bad presentation, symbol id or selection, and ask nothing of the generator", async t => {
+  let generated = 0;
+  const lines = Array.from({ length: 300 }, (_, index) => `const value${index} = ${index};`);
+  const wide = `${"a".repeat(40_000)}\n${"b".repeat(40_000)}\n`;
+  const fixture = await createSourceEditorFixture({
+    explanationGenerator() { generated++; return { body: "Explained.", executionProfile: resolvedSourceExplanationProfile() }; },
+    extraFiles: [
+      { path: "src/long.js", text: `${lines.join("\n")}\n` },
+      { path: "src/wide.js", text: wide },
+      { path: "src/blank.js", text: "const a = 1;\n\n\nconst b = 2;\n" }
+    ]
+  });
+  t.after(() => removeSourceEditorFixture(fixture));
+  const refused = async (input, statusCode, code, details = {}) => {
+    const before = generated;
+    const result = await explainSource(fixture.service, { sessionId: "session-1", ...input });
+    assert.deepEqual([result.ok, result.statusCode, result.errors[0].code], [false, statusCode, code], JSON.stringify(result));
+    assert.deepEqual(Object.fromEntries(Object.keys(details).map((key) => [key, result.details[key]])), details);
+    assert.equal(generated, before, `${code} reached the generator`);
+  };
+  await refused({ path: "src/app.js", startLine: 1, endLine: 1, presentation: "detailed" }, 400, "vibe64_source_explanation_presentation_invalid");
+  for (const symbolId of ["   ", 7, "s".repeat(4097)]) {
+    await refused({ path: "src/app.js", startLine: 1, endLine: 1, symbolId }, 400, "vibe64_source_explanation_symbol_invalid");
+  }
+  await refused({ path: "src/blank.js", startLine: 2, endLine: 3 }, 400, "vibe64_source_explanation_empty_selection");
+  // 240 lines is the most one selection may hold.
+  assert.equal((await explainSource(fixture.service, { sessionId: "session-1", path: "src/long.js", startLine: 1, endLine: 240 })).ok, true);
+  await refused({ path: "src/long.js", startLine: 1, endLine: 241 }, 413, "vibe64_source_explanation_selection_too_large", { maxLines: 240, selectedLineCount: 241 });
+  await refused({ path: "src/wide.js", startLine: 1, endLine: 2 }, 413, "vibe64_source_explanation_selection_too_large", { maxChars: 60_000 });
+});
+
+test("a function explanation of a declaration with no parameters list, and an analysis that is missing or too large, are refused with their own codes", async t => {
+  let generated = 0;
+  const fixture = await createSourceEditorFixture({ explanationGenerator() { generated++; throw new Error("Rejected input must not generate."); } });
+  t.after(() => removeSourceEditorFixture(fixture));
+  const input = { sessionId: "session-1", path: "src/app.js", scope: "selection", presentation: "steps", symbolId: "symbol:app", startLine: 1, endLine: 1 };
+  const expectRefused = async (statusCode, code) => {
+    const result = await explainSource(fixture.service, input);
+    assert.deepEqual([result.ok, result.statusCode, result.errors[0].code], [false, statusCode, code], JSON.stringify(result));
+  };
+  await expectRefused(409, "vibe64_source_explanation_index_unavailable");
+  await writeCallableAnalysis(fixture);
+  const artifact = path.join(fixture.sourceRoot, ".genesis/machine-city.json");
+  const analysis = JSON.parse(await readFile(artifact, "utf8"));
+  delete analysis.architecture.symbols[0].parameters;
+  await writeFile(artifact, JSON.stringify(analysis));
+  await expectRefused(400, "vibe64_source_explanation_not_callable");
+  await rm(artifact);
+  const handle = await open(artifact, "w");
+  try { await handle.truncate(128 * 1024 * 1024 + 1); } finally { await handle.close(); }
+  await expectRefused(413, "vibe64_source_explanation_index_too_large");
+  assert.equal(generated, 0);
+});
+
+test("a follow-up question is trimmed, and an empty or over-long one is refused", () => {
+  assert.equal(sourceEditorExplanationFollowupMessage("  Why?  "), "Why?");
+  assert.equal(sourceEditorExplanationFollowupMessage(`${"q".repeat(2000)}  `), "q".repeat(2000));
+  assert.throws(() => sourceEditorExplanationFollowupMessage(" \n\t "), { code: "vibe64_source_explanation_followup_empty", statusCode: 400 });
+  assert.throws(() => sourceEditorExplanationFollowupMessage(""), { code: "vibe64_source_explanation_followup_empty" });
+  assert.throws(() => sourceEditorExplanationFollowupMessage("q".repeat(2001)), (error) => {
+    assert.equal(error.code, "vibe64_source_explanation_followup_too_large");
+    assert.equal(error.statusCode, 413);
+    assert.equal(error.details.maxLength, 2000);
+    return true;
+  });
+});
+
+test("the explanation cache keeps an answer for five minutes, holds at most 64 and refuses work once closed", async () => {
+  let nowMs = 1_000_000;
+  const cache = createSourceEditorExplanationCache({ now: () => nowMs });
+  let generated = 0;
+  const ask = (key) => cache.run(key, {
+    completedCache: true,
+    generate: async () => { generated += 1; return { id: "exp_cached", body: `Answer ${generated}.`, executionProfile: resolvedSourceExplanationProfile() }; },
+    reuse: (template, flags) => ({ ...flags, body: template.body }),
+    validateCompleted: async () => true
+  });
+  assert.equal((await ask("one")).body, "Answer 1.");
+  nowMs += 5 * 60 * 1000 - 1;
+  assert.deepEqual(await ask("one"), { cacheHit: true, coalesced: false, body: "Answer 1." });
+  assert.equal(generated, 1, "an answer is kept until its five minutes are over");
+  nowMs += 1;
+  assert.equal((await ask("one")).body, "Answer 2.", "an answer five minutes old is asked for again");
+
+  generated = 0;
+  for (let index = 0; index < 65; index += 1) await ask(`key-${index}`);
+  assert.equal(generated, 65);
+  assert.equal((await ask("key-64")).cacheHit, true);
+  assert.equal((await ask("key-1")).cacheHit, true);
+  assert.equal(generated, 65, "the 64 newest answers are kept");
+  assert.equal((await ask("key-0")).body, "Answer 66.", "the oldest answer was dropped to hold 64");
+  assert.equal((await ask("key-1")).cacheHit, true, "an answer read just now is not the next to go");
+  assert.equal((await ask("key-2")).body, "Answer 67.", "the answer unused the longest goes first");
+
+  cache.close();
+  await assert.rejects(ask("key-64"), (error) => {
+    assert.equal(error.code, "vibe64_source_explanation_cache_closed");
+    assert.equal(error.statusCode, 503);
+    return true;
+  });
+});
+
+test("an explanation record is cleaned up when its owner asks, or after 30 minutes unless it is active", () => {
+  const nowMs = Date.parse("2026-03-01T12:00:00.000Z");
+  const minutesAgo = (minutes) => new Date(nowMs - minutes * 60_000).toISOString();
+  const cleanup = (record, options = {}) => shouldCleanupSourceEditorExplanationRecord(record, { nowMs, ...options });
+  assert.equal(cleanup({ id: "a", updatedAt: minutesAgo(30) }), true, "30 minutes old");
+  assert.equal(cleanup({ id: "a", updatedAt: new Date(nowMs - 30 * 60_000 + 1).toISOString() }), false, "just under 30 minutes");
+  assert.equal(cleanup({ id: "a", createdAt: minutesAgo(90), updatedAt: minutesAgo(1) }), false, "the last update counts, not the creation");
+  assert.equal(cleanup({ id: "a", createdAt: minutesAgo(31) }), true, "creation counts when never updated");
+  assert.equal(cleanup({ id: "a" }), true, "no time at all reads as old");
+  assert.equal(cleanup({ id: "a", updatedAt: "yesterday" }), true, "an unreadable time reads as old");
+  assert.equal(cleanup({ id: "a", updatedAt: minutesAgo(600) }, { activeIds: new Set(["a"]) }), false, "an active explanation is kept however old");
+  assert.equal(cleanup({ id: "a", originId: "tab-1", updatedAt: minutesAgo(1) }, { originId: "tab-1" }), true, "its own tab asks for it");
+  assert.equal(cleanup({ id: "a", originId: "tab-1", updatedAt: minutesAgo(1) }, { originId: "tab-2" }), false, "another tab's is left alone while it is fresh");
+  assert.equal(cleanup({ id: "a", originId: "tab-1", updatedAt: minutesAgo(1) }, { originId: "tab-1", activeIds: new Set(["a"]) }), false, "active wins over the tab asking");
+});
+
 test('function pseudocode survive restart, expose staleness and isolate people and projects', async t => {
   let generated = 0;
   const fixture = await createSourceEditorFixture({ explanationGenerator() { generated++; return { body: `Describes revision ${generated}.`, executionProfile: resolvedSourceExplanationProfile() }; } });
   const other = await createSourceEditorFixture();
-  t.after(() => Promise.all([fixture, other].map(({ root }) => rm(root, { recursive: true, force: true }))));
+  t.after(() => Promise.all([fixture, other].map(removeSourceEditorFixture)));
   await writeCallableAnalysis(fixture);
   const input = { sessionId: 'session-1', path: 'src/app.js', scope: 'selection', presentation: 'steps', symbolId: 'symbol:app', startLine: 1, endLine: 1, vibe64User: { uid: 1001, username: 'ada' } };
   assert.equal((await explainSource(fixture.service, input)).ok, true);
@@ -581,7 +715,7 @@ test('file overviews use the whole saved file without an index, survive restart 
     return { body: `File overview revision ${generated}.`, executionProfile: resolvedSourceExplanationProfile() };
   } });
   const other = await createSourceEditorFixture();
-  t.after(() => Promise.all([fixture, other].map(({ root }) => rm(root, { recursive: true, force: true }))));
+  t.after(() => Promise.all([fixture, other].map(removeSourceEditorFixture)));
   const expectedHash = crypto.createHash('sha256').update(text).digest('hex');
   // No .genesis index exists. Client range must not truncate a whole-file overview.
   const input = { sessionId: 'session-1', path: 'src/app.js', scope: 'file', presentation: 'description', startLine: 2, endLine: 2, startColumn: 2, endColumn: 4, expectedHash, vibe64User: { uid: 1001, username: 'ada' } };
@@ -618,7 +752,7 @@ test('file overviews describe manifests without function input/output contracts'
       return { ok: true, text: structuredExplanation('Declares the package entry point.'), executionProfile: resolvedSourceExplanationProfile(), threadId: 'thread-manifest', turnId: 'turn-manifest' };
     }
   } });
-  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  t.after(() => removeSourceEditorFixture(fixture));
   assert.equal((await explainSource(fixture.service, { sessionId: 'session-1', path: 'package.json', scope: 'file', presentation: 'description' })).ok, true);
   assert.match(prompts[0], /Explain its scope, responsibilities, main parts, behavior/u);
   assert.match(prompts[0], /Do not add Inputs or Outputs and use sections/u);
@@ -635,7 +769,7 @@ test('document explanations include every line within the byte budget and admit 
     },
     async deleteEphemeralAgentConversation() { return { ok: true }; }
   } });
-  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  t.after(() => removeSourceEditorFixture(fixture));
   const input = { sessionId: 'session-1', path: 'src/app.js', scope: 'file', presentation: 'description' };
   assert.equal((await explainSource(fixture.service, input)).ok, true);
   assert.ok(prompts[0].includes(text), 'file explanation receives the complete saved file, including its middle');
@@ -673,7 +807,7 @@ test('forced interpretation refresh cannot be overwritten by an older completed 
     if (generated === 1) { announce(); await new Promise(resolve => { release = resolve; }); return { body: 'Old interpretation.', executionProfile: resolvedSourceExplanationProfile() }; }
     return { body: 'New interpretation.', executionProfile: resolvedSourceExplanationProfile() };
   } });
-  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  t.after(() => removeSourceEditorFixture(fixture));
   await writeCallableAnalysis(fixture);
   const input = { sessionId: 'session-1', path: 'src/app.js', scope: 'selection', presentation: 'steps', symbolId: 'symbol:app', startLine: 1, endLine: 1 };
   const older = explainSource(fixture.service, input);
@@ -689,7 +823,7 @@ test('forced interpretation refresh cannot be overwritten by an older completed 
 test("starred files are durable, personal, project-scoped and shared across sessions", async (t) => {
   const fixture = await createSourceEditorFixture();
   const other = await createSourceEditorFixture();
-  t.after(() => Promise.all([fixture, other].map(({ root }) => rm(root, { recursive: true, force: true }))));
+  t.after(() => Promise.all([fixture, other].map(removeSourceEditorFixture)));
   const input = { sessionId: "session-1", vibe64User: { uid: 1001, username: "ada" } };
   const secondSource = path.join(path.dirname(path.dirname(fixture.sourceRoot)), "session-2/source/src");
   await mkdir(secondSource, { recursive: true });
@@ -712,7 +846,7 @@ test("starred files are durable, personal, project-scoped and shared across sess
 
 test("concurrent stars do not lose updates and reject excluded paths and symlinks", async (t) => {
   const { root, sourceRoot, service } = await createSourceEditorFixture();
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeSourceEditorFixture({ root, service }));
   const input = { sessionId: "session-1", vibe64User: { username: "ada" }, starred: true };
   const results = await Promise.all(["src/app.js", "src/pages-index.jsx"].map((filePath) => service.setStarredFile({ ...input, path: filePath })));
   assert.ok(results.every((result) => result.ok));
@@ -727,7 +861,7 @@ test("concurrent stars do not lose updates and reject excluded paths and symlink
 
 test("starred files keep the order they were starred in", async (t) => {
   const { root, service } = await createSourceEditorFixture();
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeSourceEditorFixture({ root, service }));
   const input = { sessionId: "session-1", vibe64User: { username: "ada" }, starred: true };
   for (const filePath of ["src/pages-index.jsx", "src/app.js", "src/pages/dashboard.jsx", "src/pages-index.jsx"]) {
     assert.equal((await service.setStarredFile({ ...input, path: filePath })).ok, true, filePath);
@@ -738,7 +872,7 @@ test("starred files keep the order they were starred in", async (t) => {
 
 test("a starred file the policy excludes stays listed as unavailable until unstarred", async (t) => {
   const { root, service } = await createSourceEditorFixture({ extraFiles: [{ path: ".git/config", text: "[core]\n" }] });
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeSourceEditorFixture({ root, service }));
   const input = { sessionId: "session-1", vibe64User: { username: "ada" } };
   // A star saved before the policy excluded its path.
   const stars = path.join(root, "state/source-editor/stars");
@@ -755,7 +889,7 @@ test("a starred file the policy excludes stays listed as unavailable until unsta
 
 test("a star beyond the per-project limit is a coded refusal that keeps the saved stars", async (t) => {
   const { root, service } = await createSourceEditorFixture();
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeSourceEditorFixture({ root, service }));
   const stars = path.join(root, "state/source-editor/stars");
   const record = path.join(stars, `${crypto.createHash("sha256").update("ada").digest("hex")}.json`);
   const paths = Array.from({ length: 100 }, (_, index) => `src/starred-${index}.js`);
@@ -773,7 +907,7 @@ test("a star beyond the per-project limit is a coded refusal that keeps the save
 
 test("downloads preserve binary bytes and allow files larger than the text editor limit", async (t) => {
   const { root, sourceRoot, service } = await createSourceEditorFixture();
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeSourceEditorFixture({ root, service }));
   const bytes = Buffer.alloc(2 * 1024 * 1024, 0x82);
   bytes[0] = 0;
   await writeFile(path.join(sourceRoot, "résumé.bin"), bytes);
@@ -822,10 +956,7 @@ test("source editor tree uses a neutral policy and excludes VCS internals", asyn
     assert.equal(childNames.includes(".git"), false);
     assert.deepEqual(Object.keys(response.policy).sort(), ["exclude", "maxFileBytes", "maxTreeDepth", "maxTreeEntries"]);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -912,11 +1043,7 @@ test("source editor observes only an explicitly opened, policy-approved file", a
       }), /excluded from source editing/u);
     }
   } finally {
-    await fixture.service.close();
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -989,11 +1116,7 @@ test("source editor reports a failed file watch to the editor and ends its strea
     });
     assert.equal(emitted.length, 2);
   } finally {
-    await fixture.service.close();
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -1009,10 +1132,7 @@ test("source editor publishes no preload directories and loads subdirectories la
     assert.equal(srcNode?.loaded, false);
     assert.deepEqual(srcNode?.children, []);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -1069,11 +1189,7 @@ test("source editor root pages preserve neutral metadata for query-style inputs"
     assert.equal(acceptedPath.tree.path, "src");
     assert.deepEqual(acceptedPath.tree.children.map((child) => child.path), ["src/index", "src/pages"]);
   } finally {
-    await fixture.service.close();
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -1111,16 +1227,13 @@ test("source editor tree reads one directory page at a time", async () => {
     assert.equal(secondPage.tree.nextOffset, 25);
     assert.equal(secondPage.tree.children[0].path, "many/file-20.txt");
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
 test("a source tree page leaves out a file removed while the page is read, and the next page skips no file", async (t) => {
   const fixture = await createSourceEditorFixture();
-  t.after(() => rm(fixture.root, { force: true, recursive: true }));
+  t.after(() => removeSourceEditorFixture(fixture));
   const busy = path.join(fixture.sourceRoot, "busy");
   await mkdir(busy);
   for (const name of ["a.txt", "b.txt", "c.txt", "d.txt"]) await writeFile(path.join(busy, name), name);
@@ -1161,8 +1274,8 @@ test("a source tree page leaves out a file removed while the page is read, and t
 });
 
 test("the file finder keeps every readable file when ripgrep cannot read part of the source", async (t) => {
-  if (!RIPGREP_AVAILABLE) return t.skip("ripgrep is not installed in this test environment");
-  if (process.getuid?.() === 0) return t.skip("root reads a folder whatever its permissions");
+  if (!RIPGREP_AVAILABLE) return t.skip(RIPGREP_SKIP_REASON);
+  if (process.getuid?.() === 0) return t.skip(ROOT_SKIP_REASON);
   const fixture = await createSourceEditorFixture({ extraFiles: [{ path: "tests/ENOENT.test.js", text: "named like an error\n" }] });
   const locked = path.join(fixture.sourceRoot, "volume");
   await mkdir(locked);
@@ -1170,7 +1283,7 @@ test("the file finder keeps every readable file when ripgrep cannot read part of
   await chmod(locked, 0o000);
   t.after(async () => {
     await chmod(locked, 0o755);
-    await rm(fixture.root, { force: true, recursive: true });
+    await removeSourceEditorFixture(fixture);
   });
   const found = await fixture.service.listFiles({ query: "", sessionId: "session-1" });
   assert.equal(found.ok, true, JSON.stringify(found).slice(0, 400));
@@ -1234,10 +1347,7 @@ test("source editor reads and saves files with hash conflict protection", async 
     assert.equal(conflictResponse.statusCode, 409);
     assert.equal(conflictResponse.errors[0].code, "vibe64_source_editor_conflict");
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -1272,10 +1382,7 @@ test("source editor creates and saves a file whole, so a reader never sees it em
   } finally {
     watcher.close();
     await earlierReader.close();
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -1309,10 +1416,7 @@ test("a temporary file a killed editor write leaves is never committed, and the 
     await assert.rejects(lstat(stale), { code: "ENOENT" });
     for (const file of [live, nested, unrelated]) assert.ok(await lstat(file));
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -1377,10 +1481,7 @@ test("source editor creates new files without overwriting existing or excluded p
     assert.equal(oversized.statusCode, 413);
     assert.equal(oversized.errors[0].code, "vibe64_source_editor_file_too_large");
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -1446,10 +1547,7 @@ test("source editor serializes writes with session renewal and keeps quiesced so
       { operationName: "agent-write-mode", sessionId: "session-1" }
     ]);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -1481,10 +1579,7 @@ test("source editor rejects assistant-backed explanations before inspecting a qu
     assert.equal(blocked.errors[0].code, "vibe64_session_renewal_quiesced");
     assert.equal(providerInspections, 0);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -1528,10 +1623,7 @@ test("source editor rejects explanation admission before provider inspection or 
       { code: "ENOENT" }
     );
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -1622,10 +1714,7 @@ test("source editor keeps provider failure cleanup ownership inside its conversa
     assert.equal(lockReleased, true);
     assert.deepEqual(providerStages, ["describe", "profile", "turn", "cleanup"]);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -1655,8 +1744,7 @@ test("explanations overlap source work and exclude only a second turn in the sam
   });
   t.after(async () => {
     finish.resolve();
-    await fixture.service.close();
-    await rm(fixture.root, { force: true, recursive: true });
+    await removeSourceEditorFixture(fixture);
   });
   store = createVibe64SessionStore({
     projectContextRoot: fixture.sourceRoot,
@@ -1729,10 +1817,7 @@ test("source editor resolves relative import targets inside the session source",
     assert.equal(indexResponse.resolved, true);
     assert.equal(indexResponse.path, "src/lib/index.js");
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -1753,10 +1838,7 @@ test("source editor does not resolve import targets into VCS internals", async (
     assert.equal(response.ok, true);
     assert.equal(response.resolved, false);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -1887,10 +1969,7 @@ test("source editor runs temporary explanation chats, follow-ups, stale state, a
     assert.ok(ledgerIds.includes(partialResponse.explanation.id), "an explanation still open stays in the ledger");
     assert.equal(ledgerIds.includes(createResponse.explanation.id), false, "a deleted explanation leaves no ledger record");
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -2044,10 +2123,7 @@ test("source editor streams explanation chat events through the agent service", 
     assert.equal(followupFinished.explanation.agentSettings, null);
     assert.deepEqual(followupFinished.explanation.executionProfile, resolvedSourceExplanationProfile());
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -2145,10 +2221,7 @@ test("source editor persists the resolved profile while running and through an i
     assert.deepEqual(finished.explanation.executionProfile, resolvedSourceExplanationProfile());
     assert.equal(cleanupAttempts, 0);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -2262,10 +2335,7 @@ test("source editor deletes announced streaming threads when the resulting expla
           { code: "ENOENT" }
         );
       } finally {
-        await rm(fixture.root, {
-          force: true,
-          recursive: true
-        });
+        await removeSourceEditorFixture(fixture);
       }
     });
   }
@@ -2335,10 +2405,7 @@ test("source editor retains streaming ownership unless cleanup explicitly succee
     assert.equal(retry.deleted, true);
     assert.equal(cleanupAttempts, 2);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -2394,10 +2461,7 @@ test("source editor immediately cleans a result missing its final audit profile"
       { code: "ENOENT" }
     );
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -2471,10 +2535,7 @@ test("source editor isolates helper execution while retaining the selected conne
       assert.deepEqual(options.vibe64User, vibe64User);
     }
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -2533,10 +2594,7 @@ test("source editor cleans a rejected agent result after its thread is announced
       { code: "ENOENT" }
     );
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -2604,10 +2662,7 @@ test("source editor retains cleanup ownership when an agent throws after announc
     assert.equal(retry.deleted, true);
     assert.equal(cleanupAttempts, 2);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -2680,10 +2735,7 @@ test("source editor does not accept a missing cleanup acknowledgement for an inv
     assert.equal(cleanupAttempts, 2);
     await assert.rejects(readFile(ledgerPath, "utf8"), { code: "ENOENT" });
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -2836,10 +2888,7 @@ test("source editor cache invalidates on source or provider changes and force by
     await streamEvents(explanationRequest("exp_cache_provider_changed"));
     assert.equal(initialCalls, 7);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -2899,10 +2948,7 @@ test("source editor cache identity follows the resolved helper profile revision 
     assert.equal(cachedReplacement.explanation.executionProfile.model, "gpt-5.4-nano");
     assert.equal(cachedReplacement.explanation.executionProfile.revision, "codex-helper-v3");
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3012,10 +3058,7 @@ test("source explanation access denial precedes provider inspection, cache reuse
     assert.equal(generationCalls, 1);
     assert.equal(followupCalls, 0);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3086,10 +3129,7 @@ test("source editor never coalesces an in-flight explanation across resolved pro
     assert.equal(cachedSecond.explanation.executionProfile.revision, "codex-helper-v2");
   } finally {
     releaseFirst();
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3164,10 +3204,7 @@ test("source editor does not cache output across an account switch during genera
       "codex-account-b"
     ]);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3236,10 +3273,7 @@ test("source editor rechecks the account before serving a completed cache entry"
     assert.equal(switchedBeforeReuse.explanation.engine, "agent-chat");
     assert.equal(generationCalls, 2);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3281,10 +3315,7 @@ test("source editor explanation cache expires entries using its bounded TTL", as
     assert.equal(expired.explanation.engine, "agent-chat");
     assert.equal(agentCalls, 2);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3323,10 +3354,7 @@ test("source editor never reuses a completed explanation without an authoritativ
     assert.equal(second.explanation.engine, "agent-chat");
     assert.equal(agentCalls, 2);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3425,10 +3453,7 @@ test("source editor coalesces concurrent identical explanation requests", async 
     assert.equal(secondFinished.coalesced, true);
     assert.equal(secondFinished.explanation.agentThreadId, "");
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3489,10 +3514,7 @@ test("source editor explanation cache evicts its least-recently-used entry at th
     assert.equal(await engineOf(1), "agent-chat", "the least recently used entry was evicted");
     assert.equal(agentCalls, cacheFileCount + 1);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3561,10 +3583,7 @@ test("source editor preserves failed explanation details for recovery", async ()
     assert.equal(failed.explanation.messages.at(-1).text, "Invalid value: 'max'. Use 'medium'.");
     assert.equal(terminalError.error, "Invalid value: 'max'. Use 'medium'.");
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3605,10 +3624,7 @@ test("source editor fails closed when the helper profile observation is missing"
     assert.match(failure.error, /low-cost assistant required/u);
     assert.equal(events.some((event) => event.type === "source-explanation.finished"), false);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3640,10 +3656,7 @@ test("source editor fails closed before generation when helper profile resolutio
     assert.match(response.error, /did not provide a verified execution profile/u);
     assert.equal(agentCalls, 0);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3680,10 +3693,7 @@ test("source editor blocks required explanations when the selected assistant acc
     assert.match(response.error, /Codex authentication is required/u);
     assert.equal(agentCalls, 0);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3735,10 +3745,7 @@ test("source editor surfaces helper availability blockers without an interactive
         assert.equal(response.error, outcome.error);
         assert.equal(agentCalls, 1);
       } finally {
-        await rm(fixture.root, {
-          force: true,
-          recursive: true
-        });
+        await removeSourceEditorFixture(fixture);
       }
     });
   }
@@ -3787,10 +3794,7 @@ test("source editor never reuses an unverified explanation thread for follow-ups
     assert.equal(failure.code, "vibe64_source_explanation_agent_thread_failed");
     assert.match(failure.error, /Regenerate this explanation/u);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3855,10 +3859,7 @@ test("source editor asks for regeneration when a helper follow-up thread is unav
     assert.match(failure.error, /Regenerate this explanation/u);
     assert.equal(failure.code, "vibe64_agent_execution_profile_policy_unenforceable");
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -3931,10 +3932,7 @@ test("source editor retires a helper thread after an invalid follow-up", async (
     assert.match(blockedFollowup.error, /will not reuse that conversation/u);
     assert.equal(agentCalls, 2);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -4011,10 +4009,7 @@ test("source editor preserves retryable ownership when a failed follow-up cannot
     assert.equal(cleanup.deleted, true);
     assert.equal(cleanupAttempts, 2);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -4136,10 +4131,7 @@ test("source editor cleans abandoned explanation chats from its disk cleanup led
       { code: "ENOENT" }
     );
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -4234,10 +4226,7 @@ test("source editor stop is not overwritten by late streaming output", async () 
     assert.equal(finished.explanation.messages.at(-1).status, "stopped");
     assert.notEqual(finished.explanation.body, "Late answer should not revive the stopped explanation.");
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -4417,7 +4406,7 @@ for (const stopBoundary of [
       secondFinished.resolve();
       interruptFinished.resolve();
       await Promise.allSettled(operations);
-      await rm(fixture.root, { force: true, recursive: true });
+      await removeSourceEditorFixture(fixture);
     }
   });
 }
@@ -4466,10 +4455,7 @@ test("source editor allows whole-file explanations for files larger than selecte
     assert.equal(finished.explanation.sourceRange.scope, "file");
     assert.equal(finished.explanation.body, "Whole file explained.");
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -4541,10 +4527,7 @@ test("source editor keeps temporary explanation chat retryable when agent cleanu
     assert.equal(retryDeleteResponse.deleted, true);
     assert.equal(cleanupAttempts, 2);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -4600,16 +4583,13 @@ test("source editor keeps temporary explanation chat retryable when cleanup is n
     assert.equal(retryDeleteResponse.deleted, true);
     assert.equal(cleanupAttempts, 2);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
 test("source editor file matcher uses ripgrep with the neutral policy", async (t) => {
   if (!RIPGREP_AVAILABLE) {
-    t.skip("ripgrep is not installed in this test environment");
+    t.skip(RIPGREP_SKIP_REASON);
     return;
   }
 
@@ -4625,21 +4605,17 @@ test("source editor file matcher uses ripgrep with the neutral policy", async (t
       "src/search-target-with-a-long-file-name.js"
     ]);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
 test("source editor filename index discovers editor creates and explicit tree refreshes", async (t) => {
-  if (!RIPGREP_AVAILABLE) return t.skip("ripgrep is not installed in this test environment");
+  if (!RIPGREP_AVAILABLE) return t.skip(RIPGREP_SKIP_REASON);
   const fixture = await createSourceEditorFixture({
     extraFiles: [{ path: ".gitignore", text: "dist/\n" }]
   });
   t.after(async () => {
-    await fixture.service.close();
-    await rm(fixture.root, { force: true, recursive: true });
+    await removeSourceEditorFixture(fixture);
   });
   const search = () => fixture.service.listFiles({ query: "indexed-check", sessionId: "session-1" });
   assert.deepEqual((await search()).files, []);
@@ -4655,7 +4631,7 @@ test("source editor filename index discovers editor creates and explicit tree re
 
 test("source editor file matcher ranks ordered path tokens first", async (t) => {
   if (!RIPGREP_AVAILABLE) {
-    t.skip("ripgrep is not installed in this test environment");
+    t.skip(RIPGREP_SKIP_REASON);
     return;
   }
 
@@ -4672,16 +4648,13 @@ test("source editor file matcher ranks ordered path tokens first", async (t) => 
       "src/pages/admin/index.jsx"
     ]);
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
 test("source editor file matcher finds basename plus unordered path tokens", async (t) => {
   if (!RIPGREP_AVAILABLE) {
-    t.skip("ripgrep is not installed in this test environment");
+    t.skip(RIPGREP_SKIP_REASON);
     return;
   }
 
@@ -4708,10 +4681,7 @@ test("source editor file matcher finds basename plus unordered path tokens", asy
     assert.equal(allowResponse.files[0]?.path, "packages/allowed-login-email-policy/src/server/service.js");
     assert.equal(loginResponse.files[0]?.path, "packages/allowed-login-email-policy/src/server/service.js");
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -4752,10 +4722,7 @@ test("source editor content index includes ignored files and excludes VCS intern
     assert.match(sourceResult?.preview || "", /visible needle/u);
   } finally {
     await (reopened || fixture.service).close();
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -4774,11 +4741,7 @@ test("source editor reports unavailable when its source root is missing or not a
     assert.equal(notDirectory.statusCode, 409);
     assert.equal(notDirectory.errors[0].code, "vibe64_source_editor_source_unavailable");
   } finally {
-    await fixture.service.close();
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -4811,11 +4774,7 @@ test("source editor rejects a symbolic link as the session source root", async (
       assert.equal(result.results, undefined);
     });
   } finally {
-    await fixture.service.close();
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -4907,11 +4866,7 @@ test("source editor rejects symbolic links in ancestor directories", async (t) =
       });
     }
   } finally {
-    await fixture.service.close();
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -4925,10 +4880,7 @@ test("source editor rejects path traversal outside the session source", async ()
     assert.equal(response.ok, false);
     assert.equal(response.errors[0].code, "vibe64_invalid_source_editor_path");
   } finally {
-    await rm(fixture.root, {
-      force: true,
-      recursive: true
-    });
+    await removeSourceEditorFixture(fixture);
   }
 });
 
@@ -4971,7 +4923,7 @@ test("source explanations use a member's shared Helper without the personal work
       }
     }
   });
-  t.after(async () => { await fixture.service.close(); await rm(fixture.root, { recursive: true, force: true }); });
+  t.after(async () => { await removeSourceEditorFixture(fixture); });
   const input = { sessionId: "session-1", explanationId: "exp_member_shared", path: "src/app.js", scope: "file", vibe64User: member };
   const initial = await explainSource(fixture.service, input);
   assert.equal(initial.ok, true, JSON.stringify(initial));
@@ -5016,7 +4968,7 @@ for (const changed of ["connection", "model", "actor"]) {
         return { ok: true };
       }
     } });
-    t.after(async () => { await fixture.service.close(); await rm(fixture.root, { recursive: true, force: true }); });
+    t.after(async () => { await removeSourceEditorFixture(fixture); });
     const input = { sessionId: "session-1", explanationId: `exp_changed_${changed}`, path: "src/app.js", scope: "file" };
     assert.equal((await explainSource(fixture.service, { ...input, vibe64User: actor })).ok, true);
     const firstScope = fixture.helperScopes[0].id;
@@ -5040,6 +4992,8 @@ for (const action of ["Close", "session close"]) {
     const starting = Promise.withResolvers();
     const release = Promise.withResolvers();
     let deletedScope;
+    let released = false;
+    let releasedWhenDeleted;
     const fixture = await createSourceEditorFixture({ terminals: {
       async runEphemeralAgentChatTurn(_scope, _input, options) {
         starting.resolve();
@@ -5050,24 +5004,26 @@ for (const action of ["Close", "session close"]) {
       },
       async deleteEphemeralAgentConversation(scope, input) {
         deletedScope = scope;
+        releasedWhenDeleted = released;
         assert.equal(input.conversationId, "late-native-thread");
         return { ok: true };
       }
     } });
-    t.after(async () => { release.resolve(); await fixture.service.close(); await rm(fixture.root, { recursive: true, force: true }); });
+    t.after(async () => { release.resolve(); await removeSourceEditorFixture(fixture); });
     const input = { sessionId: "session-1", explanationId: "exp_late_start", path: "src/app.js", scope: "file" };
     const generating = fixture.service.streamExplanation(input, unreadStream);
     await starting.promise;
     let closed = false;
     const closing = (action === "Close" ? fixture.service.deleteExplanation(input)
       : fixture.service.closeExplanationsForSession(input.sessionId)).then((result) => { closed = true; return result; });
-    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(closed, false);
+    released = true;
     release.resolve();
     const result = await closing;
     assert.equal(result.ok, true, JSON.stringify(result));
     await generating;
     assert.ok(deletedScope);
+    assert.equal(releasedWhenDeleted, true, "the owned scope is removed only after the late native startup is released");
     await assert.rejects(lstat(path.dirname(deletedScope.runtimeRoot)), { code: "ENOENT" });
     await assert.rejects(readFile(path.join(fixture.sourceEditorTempRoot, "source-editor-explanation-cleanup.json")), { code: "ENOENT" });
   });
@@ -5095,7 +5051,7 @@ test("source cleanup survives a restart and uses the captured destination withou
     }
   } });
   let restarted;
-  t.after(async () => { await fixture.service.close(); await restarted?.close(); await rm(fixture.root, { recursive: true, force: true }); });
+  t.after(async () => { await fixture.service.close(); await restarted?.close(); await removeSourceEditorFixture(fixture); });
   const input = { sessionId: "session-1", explanationId: "exp_restart", path: "src/app.js", scope: "file" };
   assert.equal((await explainSource(fixture.service, input)).ok, true);
   assert.equal((await fixture.service.deleteExplanation(input)).code, "native_cleanup_failed");
@@ -5133,7 +5089,7 @@ test("session close names every source explanation helper that cannot close and 
       }
     }
   });
-  t.after(async () => { await fixture.service.close(); await rm(fixture.root, { recursive: true, force: true }); });
+  t.after(async () => { await removeSourceEditorFixture(fixture); });
   for (const [explanationId, filePath] of [["exp_close_one", "src/app.js"], ["exp_close_two", "src/pages-index.jsx"]]) {
     assert.equal((await explainSource(fixture.service, { sessionId: "session-1", explanationId, path: filePath, scope: "file" })).ok, true);
   }
@@ -5177,7 +5133,7 @@ test("source Stop reports a rejected provider acknowledgement and preserves clea
     },
     async deleteEphemeralAgentConversation() { return { ok: false, error: "Still running." }; }
   } });
-  t.after(async () => { release.resolve(); await fixture.service.close(); await rm(fixture.root, { recursive: true, force: true }); });
+  t.after(async () => { release.resolve(); await removeSourceEditorFixture(fixture); });
   const input = { sessionId: "session-1", explanationId: "exp_unconfirmed_stop", path: "src/app.js", scope: "file" };
   const events = [];
   const generating = fixture.service.streamExplanation(input, { emit: (event) => events.push(event), isClosed: () => false });
@@ -5209,11 +5165,13 @@ test("source Stop can cancel before profile resolution without starting or leaki
       return { ok: true };
     }
   } });
-  t.after(async () => { release.resolve(); await fixture.service.close(); await rm(fixture.root, { recursive: true, force: true }); });
+  t.after(async () => { release.resolve(); await removeSourceEditorFixture(fixture); });
   const input = { sessionId: "session-1", explanationId: "exp_cancel_prepare", path: "src/app.js", scope: "file" };
   const generating = fixture.service.streamExplanation(input, unreadStream);
   await preparing.promise;
   const stopping = fixture.service.stopExplanation(input);
+  // One turn lets the Stop begin before the held profile resolution is released: an ordering step, not a claim that
+  // Stop blocks (the explanation's own turn cleans up after the release either way).
   await new Promise((resolve) => setImmediate(resolve));
   release.resolve();
   const stopped = await stopping;
@@ -5233,7 +5191,7 @@ test("source cleanup retires old thread-only references without resolving a new 
       return { ok: true };
     }
   } });
-  t.after(async () => { await fixture.service.close(); await rm(fixture.root, { recursive: true, force: true }); });
+  t.after(async () => { await removeSourceEditorFixture(fixture); });
   await mkdir(fixture.sourceEditorTempRoot, { recursive: true });
   const cleanupPath = path.join(fixture.sourceEditorTempRoot, "source-editor-explanation-cleanup.json");
   await writeFile(cleanupPath, JSON.stringify({ records: [{ id: "exp_legacy", sessionId: "session-1",

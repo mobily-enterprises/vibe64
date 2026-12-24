@@ -55,7 +55,7 @@ async function canaryProject(t) {
 }
 
 test("an APK is built without credentials, signed with the sideload key, verified, and rebuilt identically", {
-  skip: process.env.VIBE64_TEST_ANDROID === "1" ? false : "set VIBE64_TEST_ANDROID=1 to run the Android build",
+  skip: process.env.VIBE64_TEST_ANDROID === "1" ? false : "set VIBE64_TEST_ANDROID=1 to run the Android build; no automatic run covers it, an operator runs it by hand (docs/testing.md, Tests an operator opts into)",
   timeout: 1_800_000
 }, async (t) => {
   const tempRoot = await temporaryFolder(t, "vibe64-android-temp-");

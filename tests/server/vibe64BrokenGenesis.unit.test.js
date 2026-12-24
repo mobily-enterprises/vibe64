@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
@@ -29,11 +30,23 @@ const PROMPT_CONTEXT = Object.freeze({
   session: { managedDatabaseRefresh: true, managedEnvironment: true, managedGit: true, managedPreview: true }
 });
 
-async function initializedProject(root) {
-  const projectRoot = path.join(root, "project");
-  await execFileAsync("git", ["init", "--initial-branch=main", projectRoot]);
-  await initializeGenesisProject({ projectRoot });
-  return projectRoot;
+// Every test only reads the project (what is broken is Genesis, not the project), so the file initializes one, on
+// first use, and removes it when the file is done.
+let sharedProject = null;
+after(async () => {
+  const made = await sharedProject?.catch(() => null);
+  if (made) await rm(made.root, { force: true, recursive: true });
+});
+
+function initializedProject() {
+  sharedProject ??= (async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-broken-genesis-project-"));
+    const projectRoot = path.join(root, "project");
+    await execFileAsync("git", ["init", "--initial-branch=main", projectRoot]);
+    await initializeGenesisProject({ projectRoot });
+    return { projectRoot, root };
+  })();
+  return sharedProject.then(({ projectRoot }) => projectRoot);
 }
 
 // A Genesis whose prompt and session-guidance operations fail as BROKEN_GENESIS says, for every
@@ -81,7 +94,7 @@ for (const mode of ["throw", "hang", "garbage"]) {
     skip: process.platform === "win32"
   }, async () => {
     await withTemporaryRoot(async (root) => {
-      const projectRoot = await initializedProject(root);
+      const projectRoot = await initializedProject();
       const loader = await brokenGenesisLoader(root);
       const { stdout } = await execFileAsync(process.execPath, ["--import", loader, "--input-type=module", "-e", `
         import assert from "node:assert/strict";
@@ -119,7 +132,7 @@ test("a Genesis that cut Vibe64's guidance to fit gives the conversation its gui
   skip: process.platform === "win32"
 }, async () => {
   await withTemporaryRoot(async (root) => {
-    const projectRoot = await initializedProject(root);
+    const projectRoot = await initializedProject();
     const loader = await brokenGenesisLoader(root);
     const { stdout } = await execFileAsync(process.execPath, ["--import", loader, "--input-type=module", "-e", `
       import { vibe64ConversationInstructions } from ${JSON.stringify(boundary)};
@@ -164,7 +177,7 @@ test("a registered conversation's session hook answers without Genesis", {
   skip: process.platform === "win32"
 }, async () => {
   await withTemporaryRoot(async (root) => {
-    const projectRoot = await initializedProject(root);
+    const projectRoot = await initializedProject();
     const registry = await createVibe64HostContextRegistry();
     try {
       await registry.register("provider-session", PROMPT_CONTEXT, projectRoot);
@@ -184,7 +197,7 @@ test("a Genesis hook that cannot load Genesis exits cleanly so the conversation 
   skip: process.platform === "win32"
 }, async () => {
   await withTemporaryRoot(async (root) => {
-    const projectRoot = await initializedProject(root);
+    const projectRoot = await initializedProject();
     const result = await execFileAsync(process.execPath, [
       "--import", await noCompilerLoader(root), path.join(genesisCommandShimDirectory(), "genesis"),
       "hook", "turn", "--project-root", projectRoot
@@ -202,7 +215,7 @@ test("a Genesis hook whose conversation check fails exits cleanly so the convers
   skip: process.platform === "win32"
 }, async () => {
   await withTemporaryRoot(async (root) => {
-    const projectRoot = await initializedProject(root);
+    const projectRoot = await initializedProject();
     const registry = await createVibe64HostContextRegistry();
     try {
       await registry.register("removed-worktree", PROMPT_CONTEXT, path.join(root, "removed"));

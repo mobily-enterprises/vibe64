@@ -92,17 +92,18 @@ test("manual rename wins while a nonblocking Helper is working and close waits f
   assert.equal(f.naming.start(f.context, "first"), undefined);
   await ready;
   await f.store.writeSessionLabel("original-id", "My chosen name");
-  // Close's cleanup begins by reading the task's Helper record; while the Helper is held nothing else reads it.
-  const cleanupReads = [];
-  const store = { ...f.store, readBackgroundTask: (...args) => { cleanupReads.push(args[1]); return f.store.readBackgroundTask(...args); } };
-  let closed = false;
-  const close = f.naming.closeSession({ ...f.context, runtime: { ...f.context.runtime, store } }).then(() => { closed = true; });
-  await new Promise(setImmediate);
-  assert.equal(closed, false);
-  assert.deepEqual(cleanupReads, [], "close begins the Helper's cleanup only once the Helper has answered");
+  // Close's cleanup begins by reading the task's Helper record; while the Helper is held nothing else reads it. The
+  // order of what happens is recorded, so the read is proved to come after the Helper's release whatever the timing.
+  const order = [];
+  const store = { ...f.store, readBackgroundTask: (...args) => { order.push(`read ${args[1]}`); return f.store.readBackgroundTask(...args); } };
+  const close = f.naming.closeSession({ ...f.context, runtime: { ...f.context.runtime, store } }).then(() => { order.push("closed"); });
+  // Real file round trips, the kind of work a close that did not wait would be doing meanwhile, give it its chance.
+  for (let round = 0; round < 20; round += 1) await f.store.readMetadataValue("original-id", "label");
+  assert.deepEqual(order, [], "close neither finishes nor begins the Helper's cleanup until the Helper has answered");
+  order.push("released");
   release();
   await close;
-  assert.deepEqual(cleanupReads, ["session-name"]);
+  assert.deepEqual(order, ["released", "read session-name", "closed"]);
   assert.equal(await f.store.readMetadataValue("original-id", "label"), "My chosen name");
   assert.equal(f.calls.at(-1), "delete");
 });

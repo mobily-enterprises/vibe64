@@ -23,7 +23,9 @@ async function medianStartBlock(rssMB) {
 // start costs the editor the same fraction of a millisecond whatever its size.
 test("starting a command holds the editor's main thread briefly, at a large heap as at a small one", {
   skip: process.platform === "win32",
-  timeout: 300_000
+  // 8.5 s on a 2-CPU test machine (23 Dec 2026): two probe processes, one grown to 1.5 GB. Under the file's own 30 s
+  // bound (public/test-time-bounds.json has no entry for it), so a probe that hangs fails here, naming this test.
+  timeout: 20_000
 }, async () => {
   const small = await medianStartBlock(SMALL_HEAP_MB);
   const large = await medianStartBlock(LARGE_HEAP_MB);

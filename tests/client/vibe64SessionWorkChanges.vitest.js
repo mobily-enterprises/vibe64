@@ -1,9 +1,5 @@
-import { readFileSync } from "node:fs";
 import path from "node:path";
-import { compile } from "@vue/compiler-dom";
-import { compileScript, parse } from "@vue/compiler-sfc";
 import { renderToString } from "@vue/server-renderer";
-import * as VueRuntime from "vue";
 import { createSSRApp, defineComponent, h, ref } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -25,21 +21,12 @@ vi.mock("@local/vibe64-ai-tasks/client", () => ({ VIBE64_AI_TASKS_KEY: "vibe64-a
 vi.mock("../../src/components/studio/vibe64-session/Vibe64SessionSaveTarget.vue", () => ({ default: { render: () => null } }));
 
 import Vibe64AutopilotDialogs from "../../src/components/studio/vibe64-session/Vibe64AutopilotDialogs.vue";
+import { compileClientRender } from "./helpers/compiledComponent.js";
 
 // Save's review, rendered as the server renders it, with each Vuetify part as a plain element around its content.
 const dialogsPath = path.resolve("src/components/studio/vibe64-session/Vibe64AutopilotDialogs.vue");
-const { descriptor } = parse(readFileSync(dialogsPath, "utf8"), { filename: dialogsPath });
-const dialogsScript = compileScript(descriptor, { id: "vibe64-autopilot-dialogs-test" });
 // Its server build renders Vuetify's own parts; this test renders the template with the plain ones below.
-const SaveDialogs = {
-  ...Vibe64AutopilotDialogs,
-  ssrRender: undefined,
-  render: new Function("Vue", compile(descriptor.template.content, {
-    bindingMetadata: dialogsScript.bindings,
-    mode: "function",
-    prefixIdentifiers: true
-  }).code)(VueRuntime)
-};
+const SaveDialogs = compileClientRender({ ...Vibe64AutopilotDialogs }, dialogsPath, "vibe64-autopilot-dialogs-test", { serverRender: false });
 
 function passthrough(tag) {
   return defineComponent({

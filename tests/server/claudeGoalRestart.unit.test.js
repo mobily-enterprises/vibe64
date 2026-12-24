@@ -4,6 +4,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { goalHarness } from "./claudeGoalTestHelpers.js";
 
+// Each test starts the real terminals service and synthetic Claude processes. Measured on a 2-CPU test machine on 24 Dec 2026:
+// 0.9 to 4.7 s each, and up to 9.1 s when other checks shared the machine, so a test that hangs fails at 20 s, not 60 or 90.
+const GOAL_TEST_MS = 20_000;
+
 // A Main chat Claude goal continues by itself, once, after a server restart:
 // working, between turns, after Claude compacted its context, and after a
 // server that died without closing. A planned restart is told in one
@@ -13,7 +17,7 @@ import { goalHarness } from "./claudeGoalTestHelpers.js";
 // covers a failed continuation and the person's controls, and
 // claudeGoalUsageLimit.unit.test.js a goal at its AI account's usage limit.
 
-test("a Claude goal that was working when the server stopped continues by itself, once, after restart", { timeout: 60_000 }, async t => {
+test("a Claude goal that was working when the server stopped continues by itself, once, after restart", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.startRunningGoal("All checks pass");
@@ -35,7 +39,7 @@ test("a Claude goal that was working when the server stopped continues by itself
 
 for (const [name, objective] of [["between turns", "Between turns: all checks pass"],
   ["between turns after Claude compacted its context", "Between turns, compacted: all checks pass"]])
-test(`a Claude goal ${name} when the server stopped continues by itself, once, after restart`, { timeout: 60_000 }, async t => {
+test(`a Claude goal ${name} when the server stopped continues by itself, once, after restart`, { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.startRunningGoal(objective, { finishes: true });
@@ -51,7 +55,7 @@ test(`a Claude goal ${name} when the server stopped continues by itself, once, a
   });
 });
 
-test("a Claude goal survives a server that died without closing and continues once on the next server", { timeout: 60_000 }, async t => {
+test("a Claude goal survives a server that died without closing and continues once on the next server", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.startRunningGoal("All checks pass");
@@ -69,7 +73,7 @@ test("a Claude goal survives a server that died without closing and continues on
   });
 });
 
-test("a goal carries on through every planned restart, however close together, each told in one informational line", { timeout: 90_000 }, async t => {
+test("a goal carries on through every planned restart, however close together, each told in one informational line", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   const notices = async () => (await h.store.readConversationLog("test"))
     .filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:goal:"));
@@ -100,7 +104,7 @@ test("a goal carries on through every planned restart, however close together, e
   });
 });
 
-test("a goal whose server ends unexpectedly is continued twice in a row, and the third time stops, paused, in red, for Continue", { timeout: 90_000 }, async t => {
+test("a goal whose server ends unexpectedly is continued twice in a row, and the third time stops, paused, in red, for Continue", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   const notices = async () => (await h.store.readConversationLog("test"))
     .filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:goal:"));
@@ -142,7 +146,7 @@ test("a goal whose server ends unexpectedly is continued twice in a row, and the
 
 // An archive that stopped after removing a session's files leaves the page reading its goal: it reads as
 // unavailable, saying why, never an unhandled ENOENT from the engine looking for the files.
-test("a session whose files are gone reads its goal as unavailable, saying why", { timeout: 60_000 }, async t => {
+test("a session whose files are gone reads its goal as unavailable, saying why", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     const source = path.join(h.root, "sessions", "active", "test", "source");

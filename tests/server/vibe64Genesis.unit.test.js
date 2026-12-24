@@ -214,7 +214,14 @@ test("the Genesis hook shim trusts only the registered provider session worktree
     const run = (target = projectRoot, options = {}) => execFileAsync(process.execPath, [
       shim, "hook", "turn", "--project-root", target
     ], { cwd: projectRoot, env, ...options });
-    const trusted = async (result) => assert.doesNotMatch((await result).stderr, /GIT_REPOSITORY_UNTRUSTED|The Genesis hook failed/u);
+    // A trusted worktree is served: the hook ends cleanly and silently (its turn hook has no guidance to add to a fresh
+    // project), where an untrusted one has the refusal on stderr below.
+    const trusted = async (result) => {
+      const { stderr, stdout } = await result;
+      assert.doesNotMatch(stderr, /GIT_REPOSITORY_UNTRUSTED|The Genesis hook failed/u);
+      assert.equal(stderr, "", "the hook ran to its end with nothing to report");
+      assert.equal(stdout, "", "a turn of a trusted worktree that has nothing to add prints no guidance");
+    };
     await trusted(run());
     const nativeEnv = { ...env };
     delete nativeEnv.GENESIS_HOST_CONTEXT_INPUT;
@@ -1165,8 +1172,10 @@ test("a genesis-compiler the project declares, even a copy missing a skill, neve
     await rm(path.join(copy, "skills/genesis-ui-pass"), { recursive: true, force: true });
     await writeFile(path.join(projectRoot, "package.json"), JSON.stringify({ devDependencies: { "genesis-compiler": "0.0.0" } }));
     const request = "Hello";
-    const { prompt } = await renderGenesisPrompt({ environment: process.env, input: { conversationRequest: request }, projectRoot });
-    assert.ok(prompt.includes(request), "the message goes, composed or as written");
+    const { context, prompt } = await renderGenesisPrompt({ environment: process.env, input: { conversationRequest: request }, projectRoot });
+    assert.ok(prompt.includes(request), "the message goes");
+    assert.equal(context?.genesis, true, "Vibe64's Genesis composed it, whatever copy the project declares");
+    assert.equal(context.task, "start");
   });
 });
 
@@ -1194,7 +1203,9 @@ test("Codex thread commands run Vibe64's Genesis without a project dependency", 
 
     assert.equal(codexRuntime.ok, true);
     assert.equal(Object.hasOwn(codexRuntime.terminalEnv, "PATH"), false);
-    const discovery = await execFileAsync("bash", ["-lc", "command -v genesis"], {
+    // A plain shell with the command's own PATH: a login shell would read the machine's profile, which may put another
+    // `genesis` first.
+    const discovery = await execFileAsync("bash", ["-c", "command -v genesis"], {
       cwd: projectRoot,
       env: codexRuntime.terminalProcessEnv
     });

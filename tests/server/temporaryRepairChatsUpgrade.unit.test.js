@@ -57,7 +57,9 @@ async function exists(filePath) {
   });
 }
 
-async function fixture(t, { preparedCodex = false } = {}) {
+// `archives: false` leaves out the renewal's prepared archive and the ordinary archive (two tar.gz packs, a renewal move),
+// for a case that only changes a live session and expects the upgrade to stop there.
+async function fixture(t, { archives = true, preparedCodex = false } = {}) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "vibe64-temporary-conversations-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const systemRoot = path.join(root, "state"), configRoot = path.join(root, "claude"), workdir = path.join(root, "source");
@@ -123,7 +125,7 @@ async function fixture(t, { preparedCodex = false } = {}) {
   await rename(store.paths("closing").sessionRoot, closingRoot);
 
   // A renewal's prepared archive (whose repair chat may also hold a Codex thread) and an ordinary archive.
-  for (const sessionId of ["renewed", "archived"]) {
+  for (const sessionId of archives ? ["renewed", "archived"] : []) {
     await createSession(sessionId);
     await savedClaude(sessionId, ids[sessionId === "renewed" ? "prepared" : "archived"]);
     const codex = sessionId === "renewed" && preparedCodex
@@ -136,8 +138,10 @@ async function fixture(t, { preparedCodex = false } = {}) {
   }
   const archivedRoot = store.paths().archivedSessionsRoot;
   const preparedRoot = path.join(archivedRoot, ".renewals", "renewed");
-  await mkdir(preparedRoot, { recursive: true });
-  for (const suffix of [".tar.gz", ".json"]) await rename(path.join(archivedRoot, `renewed${suffix}`), path.join(preparedRoot, `renewed${suffix}`));
+  if (archives) {
+    await mkdir(preparedRoot, { recursive: true });
+    for (const suffix of [".tar.gz", ".json"]) await rename(path.join(archivedRoot, `renewed${suffix}`), path.join(preparedRoot, `renewed${suffix}`));
+  }
 
   // Engine-owned native storage the upgrade must never touch.
   const codexRollout = path.join(root, "codex/sessions/2026/11/04/rollout-2026-11-04T00-00-00-019a7c55-codex-thread.jsonl");
@@ -279,7 +283,9 @@ for (const stage of ["state file(s) to change", "Published state:"]) {
   });
 }
 
-for (const [label, change, expected] of [
+// The first case keeps every archive in its snapshot, so a stop that came after the archives were changed would show;
+// the others only change a live session, which the upgrade reads before it changes anything, and leave the archives out.
+for (const [index, [label, change, expected]] of [
   ["shares the main chat's Claude conversation", (f) => f.store.writeSessionConversation("live", "repair", claudeChat(ids.main)),
     /also the main chat's, an AI task's or a kept chat's/],
   ["shares an AI task's Claude conversation", (f) => f.store.writeSessionConversation("live", "repair", claudeChat(ids.task)),
@@ -298,9 +304,9 @@ for (const [label, change, expected] of [
     /native conversation Vibe64 does not know/],
   ["has an unreadable AI task", (f) => f.store.writeSessionConversation("live", "task", { task: "update" }),
     /AI task is unreadable/]
-]) {
+].entries()) {
   test(`a repair chat that ${label} stops the upgrade before any change`, async (t) => {
-    const f = await fixture(t);
+    const f = await fixture(t, { archives: index === 0 });
     await change(f);
     const tree = await snapshot(f.root);
     await assert.rejects(f.run(true), expected);

@@ -78,8 +78,9 @@ async function check(fake, options) {
 
 // Each of these has a limit of its own, well under the check's 60 s default start wait, so a check that waits that
 // long instead fails here by name.
+// Measured on a test machine: 3.0 s, 0.06 s and 0.01 s, so each runs under JSKIT's 10 s test limit.
 test("a server bundle that never listens fails with its output within its start wait, and its process is gone",
-  { timeout: 20_000 }, async (t) => {
+  async (t) => {
     const fake = await neverListening(t);
     const { ended, pid } = await check(fake, { startTimeoutMs: 3000 });
     const { error, tookMs } = await ended;
@@ -90,7 +91,7 @@ test("a server bundle that never listens fails with its output within its start 
     assert.equal(alive(pid), false, "the server's process was stopped before the check returned");
   });
 
-test("a check stopped while its server starts stops the server before it returns", { timeout: 20_000 }, async (t) => {
+test("a check stopped while its server starts stops the server before it returns", async (t) => {
   const fake = await neverListening(t);
   const stop = new AbortController();
   const { ended, pid } = await check(fake, { startTimeoutMs: 60_000, signal: stop.signal });
@@ -105,7 +106,7 @@ test("a check stopped while its server starts stops the server before it returns
 // temporary root behind (the catch-up review, 23 Dec 2026). The build stand-in removes the folder the server would run
 // in, so its spawn fails with ENOENT; the check's own temporary folders go to a folder this test owns.
 test("a server bundle whose process can't start fails the check by name, and its temporary root is removed",
-  { timeout: 20_000 }, async (t) => {
+  async (t) => {
     const fake = await neverListening(t);
     const temporary = await mkdtemp(path.join(os.tmpdir(), "vibe64-bundle-spawn-fails-"));
     const tmpdir = process.env.TMPDIR;

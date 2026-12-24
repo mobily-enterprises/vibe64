@@ -1,47 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  DEPLOYMENT_ENTRY_FORMS,
-  parseVibe64DeploymentLines,
-  vibe64DeploymentInspection
-} from "../../packages/vibe64-genesis/src/server/applicationDeployment.js";
+import { DEPLOYMENT_ENTRY_FORMS, parseVibe64DeploymentLines } from "../../packages/vibe64-genesis/src/server/applicationDeployment.js";
 import { needsOfStack } from "../../packages/vibe64-deploy/src/needsOfStack.js";
-import { preferredAlternative, resourceKindIsDatabase } from "../../packages/vibe64-project/src/server/resourceEnvironment.js";
 import { MEMOBOT_DEPLOYMENT_LINES, MEMOBOT_RESOURCES } from "../fixtures/deploymentServices.js";
+import { RESOURCE_RULES, STEPS, inspect, refusedAt } from "./deploymentLineHelpers.js";
 
 // A Deployment's `- Signed release `name`: `command` `argument`...` says that Production releases the project as one
 // signed prebuilt release of an app a provider's machine already runs: the command, run at the saved commit, leaves
 // output.tar and manifest.json, the key's holder signs the manifest where the key is, and the host hands the app the
 // release. The line is the whole Deployment's; the inspection carries its name and command, outside Staging's recipe;
 // the deploy engine's Plan refuses such a Production, which makes no App Services.
-const RESOURCE_RULES = Object.freeze({ preferredAlternative, resourceKindIsDatabase });
 const NAME = "Control plane release";
 const LINE = `- Signed release \`${NAME}\`: \`sh\` \`release/signed-release.sh\``;
 const SIGNED = Object.freeze({ name: NAME, argv: ["sh", "release/signed-release.sh"] });
-const STEPS = [
-  "- Runtimes: `nodejs`",
-  "- Prepare `Install`: `npm` `ci`",
-  "- Serve `Start`: `node` `server.js`",
-  "- Ready when: `GET` `/health` returns `200`"
-];
-
-function inspect(lines, resources = []) {
-  return vibe64DeploymentInspection({
-    environment: { stackHash: "sha256:stack", resources },
-    section: { status: "ready", stackHash: "sha256:stack", lines, components: [], source: "project" }
-  });
-}
-
-/** The refusal of these section lines: its code, the line it names in the section, and its message. */
-function refusedAt(lines, line, pattern) {
-  assert.throws(() => parseVibe64DeploymentLines(lines), (error) => {
-    assert.equal(error?.code, "VIBE64_DEPLOYMENT_INVALID", error?.message);
-    assert.equal(error.details?.line, line, error.message);
-    assert.match(error.message, pattern);
-    return true;
-  }, lines.join("\n"));
-}
 
 test("the Signed release line names the release and its command, alone or beside the steps, and leaves Staging's recipe as it was", () => {
   assert.ok(DEPLOYMENT_ENTRY_FORMS.includes("- Signed release `name`: `command` `argument`..."), "the form is listed");

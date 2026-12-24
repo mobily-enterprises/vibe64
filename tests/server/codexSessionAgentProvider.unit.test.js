@@ -337,34 +337,36 @@ test("Codex adapter forwards the authenticated Vibe64 user to every human turn",
   }
 });
 
-test("Codex adapter reports every active Temporary AI turn", async () => {
-  const runOwner = {
-    hasActiveTemporaryConversation(sessionId) {
-      assert.equal(sessionId, "session-1");
-      return true;
-    }
-  };
-  const adapter = createCodexSessionAgentProvider({ controller: {}, runOwner });
-  const conversationRuntime = createConversationRuntime({
-    authorize: ({ context, conversationId }) => context.sessionId === conversationId,
-    host: { conversation: ({ id, context }) => prepareSessionConversationActivity(adapter, id, context) }
-  });
-  // Keep the original provider-envelope assertion at its original boundary;
-  // the actual adapter projects activity read through the runtime and driver.
-  const provider = {
-    hasActiveTemporaryConversation: context => adapter.projectConversationResult(
-      "hasActiveTemporaryConversation",
-      () => conversationRuntime.inspectNativeTemporaryActivity({ id: context.sessionId, context })
-    )
-  };
+for (const active of [true, false]) {
+  test(`Codex adapter reports whether a Temporary AI turn is active (${active ? "active" : "idle"})`, async () => {
+    const runOwner = {
+      hasActiveTemporaryConversation(sessionId) {
+        assert.equal(sessionId, "session-1");
+        return active;
+      }
+    };
+    const adapter = createCodexSessionAgentProvider({ controller: {}, runOwner });
+    const conversationRuntime = createConversationRuntime({
+      authorize: ({ context, conversationId }) => context.sessionId === conversationId,
+      host: { conversation: ({ id, context }) => prepareSessionConversationActivity(adapter, id, context) }
+    });
+    // Keep the original provider-envelope assertion at its original boundary;
+    // the actual adapter projects activity read through the runtime and driver.
+    const provider = {
+      hasActiveTemporaryConversation: context => adapter.projectConversationResult(
+        "hasActiveTemporaryConversation",
+        () => conversationRuntime.inspectNativeTemporaryActivity({ id: context.sessionId, context })
+      )
+    };
 
-  assert.deepEqual(await provider.hasActiveTemporaryConversation({
-    sessionId: "session-1"
-  }), {
-    active: true,
-    ok: true
+    assert.deepEqual(await provider.hasActiveTemporaryConversation({
+      sessionId: "session-1"
+    }), {
+      active,
+      ok: true
+    });
   });
-});
+}
 
 test("Codex adapter never presents an unconfirmed delivery claim as active assistant work", async () => {
   const providerTurn = {
@@ -675,6 +677,17 @@ test("Codex scoped creation keeps discovered profile context and the original au
   assert.equal(Object.hasOwn(audit, "enforcement"), false);
 });
 
+/** A helper change made after a profile resolved leaves that profile's model alone and gives the next resolution the new one. */
+async function resolveHelperChangeAndRunTask(provider, runTask) {
+  const context = { sessionId: "session-a", assistantSelection: { modelId: "chosen-helper" } };
+  const first = await provider.resolveExecutionProfile(context, helperRequest());
+  assert.equal(first.model, "chosen-helper");
+  context.assistantSelection = { modelId: "gpt-5.6-luna" };
+  const next = await provider.resolveExecutionProfile(context, helperRequest());
+  assert.equal(next.model, "gpt-5.6-luna");
+  return runTask(context, first);
+}
+
 test("Codex helper changes affect the next task while an already resolved task keeps its model", async () => {
   const provider = creationRequestFixture({ controller: {
     executionProfileModelCatalog: async () => ({ data: [catalogModel(), catalogModel({ model: "chosen-helper" })] }),
@@ -683,15 +696,11 @@ test("Codex helper changes affect the next task while an already resolved task k
       return { ok: true, text: "Done" };
     }
   } });
-  const context = { sessionId: "session-a", assistantSelection: { modelId: "chosen-helper" } };
-  const first = await provider.resolveExecutionProfile(context, helperRequest());
-  assert.equal(first.model, "chosen-helper");
-  context.assistantSelection = { modelId: "gpt-5.6-luna" };
-  const next = await provider.resolveExecutionProfile(context, helperRequest());
-  assert.equal(next.model, "gpt-5.6-luna");
-  await provider.createConversation(context, { executionProfile: first, prompt: "Continue" });
-  const audit = vibe64AgentExecutionProfileAuditSnapshot(first);
-  assert.equal(audit.model, "chosen-helper");
+  await resolveHelperChangeAndRunTask(provider, async (context, first) => {
+    await provider.createConversation(context, { executionProfile: first, prompt: "Continue" });
+    const audit = vibe64AgentExecutionProfileAuditSnapshot(first);
+    assert.equal(audit.model, "chosen-helper");
+  });
 });
 
 test("Codex scoped creation forwards its captured profile and original context", async () => {
@@ -1325,12 +1334,14 @@ test("Codex adapter delegates stable account description to the controller", asy
         return {
           accountIdentitySignature: "sha256:account-a",
           providerId: "codex",
-          transportId: "codex_app_server"
+          transportId: "codex_app_server",
+          extraField: "kept"
         };
       }
     }
   });
 
+  // The adapter adds nothing and drops nothing, whatever the controller answers.
   assert.deepEqual(await provider.describeProvider({
     runtime,
     session,
@@ -1338,7 +1349,8 @@ test("Codex adapter delegates stable account description to the controller", asy
   }), {
     accountIdentitySignature: "sha256:account-a",
     providerId: "codex",
-    transportId: "codex_app_server"
+    transportId: "codex_app_server",
+    extraField: "kept"
   });
 });
 
@@ -1450,7 +1462,8 @@ function detachedCodexFixture({ controller }) {
   return scopedRequestFixture(provider, controller);
 }
 
-test("Restored detached: Codex adapter forwards the authenticated Vibe64 user to every human turn", async () => {
+// The temporary-turn and terminal forwarding is proved once, above, at its own boundary; this is the detached one.
+test("Restored detached: Codex adapter forwards the authenticated Vibe64 user to every detached turn", async () => {
   const actor = { userId: "user-1" };
   const calls = [];
   const controller = {
@@ -1458,17 +1471,9 @@ test("Restored detached: Codex adapter forwards the authenticated Vibe64 user to
       calls.push(["detached", input]);
       return { ok: true, text: "done" };
     },
-    async startConversationTurn(_sessionId, input) {
-      calls.push(["temporary", input]);
-      return { ok: true, runId: "turn-1" };
-    },
     async streamDetachedChatTurn(_sessionId, input) {
       calls.push(["stream", input]);
       return { ok: true, text: "done" };
-    },
-    async writeTerminal(_sessionId, _terminalSessionId, _data, input) {
-      calls.push(["terminal", input]);
-      return { ok: true };
     }
   };
   const provider = detachedCodexFixture({ controller });
@@ -1476,18 +1481,10 @@ test("Restored detached: Codex adapter forwards the authenticated Vibe64 user to
 
   await provider.runDetachedChatTurn(context, { prompt: "Detached" });
   await provider.streamDetachedChatTurn(context, { prompt: "Streamed" });
-  await provider.startConversationTurn(context, { message: "Temporary" });
-  await provider.writeTerminal(context, {
-    data: "Native input",
-    input: { trackGitActor: true },
-    terminalSessionId: "terminal-1"
-  });
 
   assert.deepEqual(calls.map(([kind]) => kind), [
     "detached",
-    "stream",
-    "temporary",
-    "terminal"
+    "stream"
   ]);
   for (const [, input] of calls) {
     assert.equal(input.vibe64User, actor);
@@ -1555,14 +1552,10 @@ test("Restored detached: Codex helper changes affect the next task while an alre
       return { ok: true, text: "Done" };
     }
   } });
-  const context = { sessionId: "session-a", assistantSelection: { modelId: "chosen-helper" } };
-  const first = await provider.resolveExecutionProfile(context, helperRequest());
-  assert.equal(first.model, "chosen-helper");
-  context.assistantSelection = { modelId: "gpt-5.6-luna" };
-  const next = await provider.resolveExecutionProfile(context, helperRequest());
-  assert.equal(next.model, "gpt-5.6-luna");
-  const result = await provider.runDetachedChatTurn(context, { executionProfile: first, prompt: "Continue" });
-  assert.equal(result.executionProfile.model, "chosen-helper");
+  await resolveHelperChangeAndRunTask(provider, async (context, first) => {
+    const result = await provider.runDetachedChatTurn(context, { executionProfile: first, prompt: "Continue" });
+    assert.equal(result.executionProfile.model, "chosen-helper");
+  });
 });
 
 test("Restored detached: Codex adapter publishes the resolved audit profile before a streamed detached turn", async () => {

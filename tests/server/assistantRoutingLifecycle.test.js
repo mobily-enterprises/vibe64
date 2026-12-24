@@ -819,10 +819,10 @@ test("an account change cannot bypass a goal's model pin or current account acce
     await assert.rejects(operation(), /pinned AI/);
     f.metadata.assistant_routing_goal = JSON.stringify(pinned);
     f.connections.set("codex:openai", { available: false, connectionIdentity: "replacement-account" });
-    await assert.rejects(operation());
+    await assert.rejects(operation(), { code: "vibe64_assistant_connection_unavailable" });
     f.connections.set("codex:openai", { connectionIdentity: "replacement-account" });
     f.context.vibe64User = { role: "member", username: "member" };
-    await assert.rejects(operation());
+    await assert.rejects(operation(), { code: "vibe64_main_chat_approval_required" });
     f.context.vibe64User = { role: "owner", username: "owner" };
   }
   assert.equal(f.sends.length, 0);

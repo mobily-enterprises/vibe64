@@ -14,21 +14,39 @@ import { createCodexAppServerAgentProvider } from "../fixtures/codexAppServerAge
 import { startCodexAppServerProcess } from "./codexAppServerTestHelpers.js";
 import { codexAppServerProjectHookTrustConfig } from "@jskit-ai/assistant-core/server/codex-configuration";
 const version = spawnSync("codex", ["--version"], { encoding: "utf8", timeout: 5000 });
+// A native test needs a Codex CLI that starts. Public's whole server run (the Stack's verify:public part,
+// `npm run test:full`) runs it on any host where `codex` starts under the run's host path guard. A Node-wrapped `codex`
+// (the test machines' own) cannot start its native binary under that guard, so on those machines, and wherever it is not
+// installed, this proof is covered by no run.
+const NO_CODEX = version.status === 0 ? false
+  : `Codex CLI ${version.error?.code === "ENOENT" ? "is not installed" : "does not start"} on this host: covered by no run here (see the note above)`;
 
 test("native Codex code-mode commands enter the session execution wrapper", {
-  skip: version.status !== 0 ? "Codex CLI is not installed" : false, timeout: 30_000
+  skip: NO_CODEX
 }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-shell-hook-"));
   const home = path.join(root, "home");
   const cwd = path.join(root, "work");
   const socket = path.join(root, "app-server.sock");
   const wrapper = path.join(root, "session-wrapper");
+  let child, client, stderr = "", fixtureError, sequence = 0;
+  let api = null;
+  const events = [];
+  // Registered before the first step that can fail, so a setup failure still stops what the test started and removes
+  // its folder.
+  t.after(async () => {
+    client?.close();
+    await stopProcessGroup(child);
+    if (api?.listening) {
+      api.closeAllConnections();
+      await new Promise((resolve) => api.close(resolve));
+    }
+    await rm(root, { recursive: true, force: true });
+  });
   await mkdir(home);
   await mkdir(cwd);
   await writeFile(wrapper, '#!/bin/sh\nexport VIBE64_EXECUTION_ID=owned-session-command\nexec /bin/sh -c "$1"\n', { mode: 0o700 });
-  let child, client, stderr = "", fixtureError, sequence = 0;
-  const events = [];
-  const api = createServer(async (request, response) => {
+  api = createServer(async (request, response) => {
     try {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -60,13 +78,6 @@ test("native Codex code-mode commands enter the session execution wrapper", {
     } catch (error) { fixtureError = error; response.writeHead(500).end(); }
   });
   await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
-  t.after(async () => {
-    client?.close();
-    await stopProcessGroup(child);
-    api.closeAllConnections();
-    await new Promise((resolve) => api.close(resolve));
-    await rm(root, { recursive: true, force: true });
-  });
   await writeFile(path.join(home, "config.toml"), [
     'model_provider="probe"', 'model="gpt-6-astra"', 'check_for_update_on_startup=false', 'web_search="disabled"',
     '[model_providers.probe]', 'name="probe"', `base_url="http://127.0.0.1:${api.address().port}/v1"`,

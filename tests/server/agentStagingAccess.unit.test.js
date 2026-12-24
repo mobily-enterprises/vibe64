@@ -191,7 +191,8 @@ test("the session's ssh wrapper runs ssh with the host's staging configuration o
   try {
     await access("/usr/bin/ssh");
   } catch {
-    t.skip("this host has no /usr/bin/ssh");
+    // Public's server tests (`npm run test:full`, part of `npm run verify`) run it on a host with OpenSSH; no other run does.
+    t.skip("this host has no /usr/bin/ssh: public's server tests (npm run test:full) cover this on a host with openssh-client");
     return;
   }
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-staging-ssh-"));
@@ -245,7 +246,8 @@ test("the ssh wrappers ask for staging only when the command's destination is th
     try {
       await access(`/usr/bin/${name}`);
     } catch {
-      t.skip(`this host has no /usr/bin/${name}`);
+      // Public's server tests (`npm run test:full`, part of `npm run verify`) run it on a host with OpenSSH; no other run does.
+      t.skip(`this host has no /usr/bin/${name}: public's server tests (npm run test:full) cover this on a host with openssh-client`);
       return;
     }
   }
@@ -278,8 +280,11 @@ test("the ssh wrappers ask for staging only when the command's destination is th
     ["sftp", [...nowhere, "-P", "2222", "staging:dir"], true],
     ["sftp", [...nowhere, "deploy@staging"], true]
   ];
-  for (const [name, args, staging] of cases) {
+  for (const [name, caseArgs, staging] of cases) {
     await rm(asked, { force: true });
+    // A command that runs the system's tool reads no ssh configuration of the account's or the machine's (-F /dev/null,
+    // which all three take): a Host entry, a Match exec or an Include there would change what it does on that host alone.
+    const args = staging ? caseArgs : ["-F", "/dev/null", ...caseArgs];
     const result = await runProcess(path.join(root, name), args, { ...process.env, PATH: `${root}:${process.env.PATH}` }, root);
     const line = `${name} ${args.join(" ")}`;
     if (staging) {

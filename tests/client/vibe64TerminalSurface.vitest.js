@@ -11,7 +11,7 @@ import {
   ref,
   ssrContextKey
 } from "vue";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("vuetify/components/VBtn", () => ({
   VBtn: passthroughComponent("button")
@@ -101,8 +101,25 @@ function testRenderer() {
   });
 }
 
+// Every app a test mounts is unmounted after it, passing or failing; a test's own unmount stays harmless.
+const mountedApps = [];
+function unmountAfterTest(app) {
+  const unmount = app.unmount.bind(app);
+  let unmounted = false;
+  app.unmount = () => {
+    if (unmounted) return;
+    unmounted = true;
+    unmount();
+  };
+  mountedApps.push(app);
+  return app;
+}
+afterEach(() => {
+  for (const app of mountedApps.splice(0)) app.unmount();
+});
+
 function mountSurface(component, container) {
-  const app = testRenderer().createApp(component);
+  const app = unmountAfterTest(testRenderer().createApp(component));
   app.component("VBtn", passthroughComponent("button"));
   app.component("VChip", passthroughComponent("span"));
   app.component("VSheet", passthroughComponent("section"));

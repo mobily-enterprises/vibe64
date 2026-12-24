@@ -1,5 +1,5 @@
 import { nextTick, ref } from "vue";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ loads: [] }));
 
@@ -44,16 +44,30 @@ function fakeXterm() {
   return { library: { FitAddon, Terminal }, terminals };
 }
 
+const displays = [];
+// Every display a test makes is disposed, and the shared module loads start empty, even when an assertion failed.
+function terminalDisplay(options) {
+  const display = useVibe64TerminalDisplay(options);
+  displays.push(display);
+  return display;
+}
+
+beforeEach(() => {
+  mocks.loads.length = 0;
+  vi.mocked(loadXtermModules).mockClear();
+});
 afterEach(() => {
+  while (displays.length) displays.pop().disposeTerminalDisplay();
   vi.unstubAllGlobals();
 });
 
 describe("useVibe64TerminalDisplay", () => {
   it("keeps one setup at a time when a setup from before a dispose settles late", async () => {
-    const display = useVibe64TerminalDisplay({
-      connection: { cancelTerminalResizeReport: vi.fn(), resetInitialTerminalResize: vi.fn(), resetReportedTerminalSize: vi.fn(),
-        scheduleTerminalResizeReport: vi.fn(), sendTerminalData: vi.fn() },
-      terminalHost: ref({ addEventListener: vi.fn(), replaceChildren: vi.fn() }),
+    vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn(), setTimeout });
+    const xterm = fakeXterm();
+    const display = terminalDisplay({
+      connection: terminalConnection(),
+      terminalHost: ref({ addEventListener: vi.fn(), removeEventListener: vi.fn(), replaceChildren: vi.fn() }),
       terminalError: ref(""),
       readOnly: () => false,
       fitOnResize: () => false,
@@ -66,19 +80,24 @@ describe("useVibe64TerminalDisplay", () => {
     await vi.waitFor(() => expect(mocks.loads).toHaveLength(2));
     mocks.loads[0].reject(new Error("The old module load failed."));
     expect(await beforeDispose).toBe(false);
-    // The newer setup is still under way: a third call joins it.
-    void display.setupTerminalUi();
+    // The newer setup is still under way: a third call joins it, so it starts no module load of its own and its answer
+    // is that setup's.
+    const joined = display.setupTerminalUi();
+    // Any further module load is let through (a setup starts its load a tick after it is called), so a setup that did not
+    // join fails the checks below instead of hanging.
     await nextTick();
-    await Promise.resolve();
+    for (const load of mocks.loads.slice(1)) load.resolve(xterm.library);
+    expect(await joined).toBe(true);
     expect(loadXtermModules).toHaveBeenCalledTimes(2);
+    expect(mocks.loads).toHaveLength(2);
+    expect(xterm.terminals).toHaveLength(1);
   });
 
   it("mounts nothing for a setup that a dispose overtook, so the display has one terminal", async () => {
-    mocks.loads.length = 0;
     const windowEvents = { addEventListener: vi.fn(), removeEventListener: vi.fn(), setTimeout };
     vi.stubGlobal("window", windowEvents);
     const xterm = fakeXterm();
-    const display = useVibe64TerminalDisplay({
+    const display = terminalDisplay({
       connection: terminalConnection(),
       terminalHost: ref({ addEventListener: vi.fn(), removeEventListener: vi.fn(), replaceChildren: vi.fn() }),
       terminalError: ref(""),

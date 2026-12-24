@@ -107,7 +107,7 @@ after(async () => {
   }
 });
 
-test("the installed Public Colleague shares its canonical HTTP and private realtime boundary before AI setup", { timeout: 30000 }, async t => {
+test("the installed Public Colleague shares its canonical HTTP and private realtime boundary before AI setup", async t => {
   async function request(url, options = {}) {
     const response = await httpFetch(`${origin}${url}`, {
       method: options.method || "GET", signal: options.signal || t.signal,

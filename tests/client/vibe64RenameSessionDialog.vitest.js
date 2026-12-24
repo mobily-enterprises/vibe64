@@ -58,7 +58,9 @@ it("stays open after a failure the command has reported", async () => {
   const { events, state } = mount();
   state.name = "New name";
   await state.submit();
+  // The dialog's own words for the failure it hands the command.
   expect(mocks.error).toHaveBeenCalledOnce();
+  expect(mocks.error).toHaveBeenCalledWith(expect.any(Error), "The session could not be renamed.");
   expect(events.renamed).not.toHaveBeenCalled();
   expect(events.close).not.toHaveBeenCalled();
   expect(state.pending).toBe(false);

@@ -118,16 +118,17 @@ test("server CLI accepts target paths as local editor mode", () => {
   });
 });
 
-test("server CLI rejects invalid slugs and unsupported startup flags", () => {
-  for (const args of [
-    ["alpha", "beta"],
-    ["--target", "/tmp/app"],
-    ["--target=/tmp/app"],
-    ["--projects-root=/tmp/vibe64"]
+test("server CLI rejects invalid slugs and unsupported startup flags, naming the argument it refused", () => {
+  // Each input is refused for its own argument: the second target is the one named, not the first.
+  for (const [args, refused] of [
+    [["alpha", "beta"], "beta"],
+    [["--target", "/tmp/app"], "--target"],
+    [["--target=/tmp/app"], "--target=/tmp/app"],
+    [["--projects-root=/tmp/vibe64"], "--projects-root=/tmp/vibe64"]
   ]) {
     assert.throws(
       () => parseStartupArgs(args),
-      /startup|Unsupported/u,
+      { code: "vibe64_invalid_startup_argument", message: `Unsupported Vibe64 startup argument: ${refused}` },
       `Expected startup args to be rejected: ${args.join(" ")}`
     );
   }

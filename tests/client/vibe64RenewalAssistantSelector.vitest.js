@@ -11,7 +11,7 @@ import {
   ref,
   ssrContextKey
 } from "vue";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const selectorHarness = vi.hoisted(() => ({
   calls: [],
@@ -241,6 +241,10 @@ function findField(root, label) {
   return findNode(root, (node) => node.type === "select" && node.props?.label === label);
 }
 
+// Each mounted selector is unmounted after its test, whether its assertions passed or not.
+const mountedApps = [];
+afterEach(() => { for (const app of mountedApps.splice(0)) app.unmount(); });
+
 function mountSelector(initialSelection) {
   const container = { children: [], parent: null, props: {}, type: "root" };
   const readiness = [];
@@ -257,6 +261,7 @@ function mountSelector(initialSelection) {
   app.component("VSkeletonLoader", passthroughComponent("div"));
   app.provide(ssrContextKey, { modules: new Set() });
   app.mount(container);
+  mountedApps.push(app);
   return { app, container, readiness, selections };
 }
 
@@ -319,7 +324,6 @@ describe("Vibe64RenewalAssistantSelector", () => {
       catalogRevision: CODEX_REVISION
     });
     expect(mounted.readiness.at(-1)).toBe(true);
-    mounted.app.unmount();
   });
 
   it("ignores an inactive OpenCode catalogue error when Codex is selected", async () => {
@@ -349,7 +353,6 @@ describe("Vibe64RenewalAssistantSelector", () => {
 
     expect(findField(mounted.container, "Model").props["model-value"]).toBe("gpt-5.6");
     expect(mounted.readiness.at(-1)).toBe(true);
-    mounted.app.unmount();
   });
 
   it("emits the exact engine, provider, model, and thinking chosen for the successor", async () => {
@@ -423,6 +426,5 @@ describe("Vibe64RenewalAssistantSelector", () => {
       variantId: "high"
     });
     expect(mounted.readiness.at(-1)).toBe(true);
-    mounted.app.unmount();
   });
 });

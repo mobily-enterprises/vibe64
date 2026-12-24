@@ -109,13 +109,14 @@ async function verifyRuntime(appRoot, { serverEntry = "server.bundle.mjs" } = {}
     cliProcess = spawn(process.execPath, [runner.SERVER_ENTRYPOINT, "--project", project, "--no-open"], {
       cwd: project,
       env: {
-        ...process.env, HOST: "127.0.0.1", PORT: new URL(address).port,
+        ...process.env, HOST: "127.0.0.1", PORT: "0",
         VIBE64_SYSTEM_ROOT: path.join(root, "cli-state"), VIBE64_SELF_TARGET_SYSTEM_ROOT: "1"
       },
       stdio: ["ignore", "pipe", "pipe"]
     });
     cliExit = new Promise(resolve => cliProcess.once("close", resolve));
-    await new Promise((resolve, reject) => {
+    // The CLI picks its own free port (PORT 0) and says where it listens, so no number is taken from a closed server.
+    const cliAddress = await new Promise((resolve, reject) => {
       let output = "";
       const timer = setTimeout(() => reject(new Error(`Packaged CLI did not start: ${output}`)), 30000);
       const fail = error => { clearTimeout(timer); reject(error); };
@@ -123,10 +124,11 @@ async function verifyRuntime(appRoot, { serverEntry = "server.bundle.mjs" } = {}
       cliProcess.once("exit", code => fail(new Error(`Packaged CLI exited ${code}: ${output}`)));
       for (const stream of [cliProcess.stdout, cliProcess.stderr]) stream.on("data", chunk => {
         output = (output + chunk).slice(-16000);
-        if (output.includes("Vibe64 is running at")) { clearTimeout(timer); resolve(); }
+        const running = /Vibe64 is running at (http:\/\/\S+)/u.exec(output)?.[1];
+        if (running) { clearTimeout(timer); resolve(new URL(running).origin); }
       });
     });
-    assert.equal((await fetch(`${address}/api/health`)).status, 200);
+    assert.equal((await fetch(`${cliAddress}/api/health`)).status, 200);
     console.log("Runtime proof passed: database drivers, server, release usage guides, frontend asset, realtime WebSocket handshake with long-polling refused, native PTY, Genesis catalog and index, packaged CLI startup.");
   } finally {
     if (cliProcess && cliProcess.exitCode === null) {

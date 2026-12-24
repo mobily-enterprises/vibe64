@@ -322,11 +322,15 @@ test("--file outside the session's folders, or missing, gets one sentence, and n
   // A file outside that the editor may not read: refused for where it is, never with the error opening it would meet.
   const unreadable = path.join(elsewhere, "unreadable.js");
   await writeFile(unreadable, "secret", { mode: 0o000 });
-  for (const file of [unreadable, "/nope", "/nope/deeper.js", "missing.js", path.join(tempFolder, "missing.js")]) {
+  // A file nobody can open, whoever runs this: the mode above does not stop root, a link to itself does. Opening it
+  // first, and refusing it by where it is afterwards, would report the open's error (ELOOP) instead.
+  const unopenable = path.join(elsewhere, "unopenable.js");
+  await symlink("unopenable.js", unopenable);
+  for (const file of [unreadable, unopenable, "/nope", "/nope/deeper.js", "missing.js", path.join(tempFolder, "missing.js")]) {
     const answer = await run(["eval", "5", "--file", file]);
     assert.equal(answer.exit, USAGE_EXIT, file);
     assert.ok(answer.stderr.startsWith(`${file} is not in this session's source or its TMPDIR: name a file there.\n`), answer.stderr);
-    assert.doesNotMatch(answer.stderr, /EACCES|ENOENT|permission denied|does not exist/iu, file);
+    assert.doesNotMatch(answer.stderr, /EACCES|ENOENT|ELOOP|permission denied|does not exist|symbolic links/iu, file);
   }
   assert.deepEqual(sent, []);
 });

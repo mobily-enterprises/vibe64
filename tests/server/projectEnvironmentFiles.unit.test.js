@@ -242,3 +242,57 @@ for (const [operation, inspectOrWrite] of [
     await assert.rejects(() => readFile(path.join(sourceRoot, ".env")), { code: "ENOENT" });
   });
 }
+
+const ENV_FILES = [{ format: "dotenv", path: ".env" }];
+
+for (const [operation, inspectOrWrite] of [
+  ["readiness inspection", projectEnvironmentFilesAreCurrent],
+  ["materialization", materializeProjectEnvironmentFiles]
+]) {
+  test(`environment ${operation} refuses a damaged managed exclude block and changes nothing`, async (t) => {
+    const excludeOf = (root) => path.join(root, ".git", "info", "exclude");
+    for (const [description, damaged] of [
+      ["a BEGIN with no END", "# Keep local rules.\n# BEGIN Vibe64 managed environment files\n/.env\n"],
+      ["an END with no BEGIN", "# Keep local rules.\n/.env\n# END Vibe64 managed environment files\n"],
+      ["an END before its BEGIN", "# END Vibe64 managed environment files\n# BEGIN Vibe64 managed environment files\n"]
+    ]) {
+      const sourceRoot = await temporarySource(t);
+      await writeFile(excludeOf(sourceRoot), damaged);
+      await assert.rejects(
+        () => inspectOrWrite({ environment: { DB_PASSWORD: "secret" }, files: ENV_FILES, sourceRoot }),
+        (error) => error.code === "vibe64_environment_git_exclude_invalid" && /managed environment exclude block is invalid/u.test(error.message),
+        description
+      );
+      assert.equal(await readFile(excludeOf(sourceRoot), "utf8"), damaged, `${description}: the exclude file is as it was`);
+      assert.equal(await lstat(path.join(sourceRoot, ".env")).catch(() => null), null, `${description}: no .env was written`);
+    }
+  });
+
+  test(`environment ${operation} needs an ordinary Git directory, never a .git file or none`, async (t) => {
+    const withGitFile = await temporarySource(t);
+    await rm(path.join(withGitFile, ".git"), { recursive: true });
+    await writeFile(path.join(withGitFile, ".git"), "gitdir: /elsewhere/.git\n");
+    const withoutGit = await temporarySource(t);
+    await rm(path.join(withoutGit, ".git"), { recursive: true });
+    for (const sourceRoot of [withGitFile, withoutGit]) {
+      await assert.rejects(
+        () => inspectOrWrite({ environment: { DB_PASSWORD: "secret" }, files: ENV_FILES, sourceRoot }),
+        { code: "vibe64_environment_git_directory_required", message: "Project environment files require an ordinary local Git directory." }
+      );
+      assert.equal(await lstat(path.join(sourceRoot, ".env")).catch(() => null), null, "no .env was written");
+    }
+  });
+
+  test(`environment ${operation} refuses a file format it does not know`, async (t) => {
+    const sourceRoot = await temporarySource(t);
+    for (const file of [{ format: "yaml", path: ".env" }, { path: ".env" }]) {
+      await assert.rejects(
+        () => inspectOrWrite({ environment: { DB_PASSWORD: "secret" }, files: [file], sourceRoot }),
+        (error) => error.code === "vibe64_environment_file_format_unsupported"
+          && error.message === `Unsupported project environment file format: ${file.format || "(empty)"}.`
+      );
+    }
+    assert.equal(await lstat(path.join(sourceRoot, ".env")).catch(() => null), null);
+    assert.equal(await readFile(path.join(sourceRoot, ".git", "info", "exclude"), "utf8"), "# Keep local rules.\n");
+  });
+}

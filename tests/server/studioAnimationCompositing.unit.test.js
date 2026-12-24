@@ -42,6 +42,13 @@ function assertCompositedKeyframes(css, name) {
     `${name} animates only transform or opacity`);
 }
 
+/** The stylesheet from its reduced-motion media block on; a missing block fails here, by name. */
+function reducedMotionPart(css) {
+  const at = css.indexOf("@media (prefers-reduced-motion: reduce)");
+  assert.ok(at >= 0, "a reduced-motion block exists");
+  return css.slice(at);
+}
+
 test("the session tab's thinking pulse fades its own layer, in a paint-contained dot", async () => {
   const css = styleOf(await readSource("src/components/studio/vibe64-session/Vibe64SessionToolbar.vue"));
   const thinking = ruleBody(css, ".studio-ai-sessions__tab--thinking .studio-ai-sessions__status-dot");
@@ -55,8 +62,7 @@ test("the session tab's thinking pulse fades its own layer, in a paint-contained
 
 test("under reduced motion the busy session dot stays a still ring in the primary colour, unlike an idle dot", async () => {
   const css = styleOf(await readSource("src/components/studio/vibe64-session/Vibe64SessionToolbar.vue"));
-  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-  assert.ok(reduced.length < css.length, "a reduced-motion block exists");
+  const reduced = reducedMotionPart(css);
   const still = ruleBody(reduced, ".studio-ai-sessions__tab--thinking .studio-ai-sessions__status-dot");
   assert.match(still, /animation:\s*none;/u);
   // The dot is paint-contained, so the ring is drawn inside it, in the theme's primary colour.
@@ -106,7 +112,7 @@ test("under reduced motion a starting launch status dot still differs from a fai
   assert.equal(new Set(colours).size, states.length, `each state has its own colour: ${colours.join(", ")}`);
   const named = [...new Set([...css.matchAll(/\.vibe64-launch-controls__status-dot--([a-z-]+)/gu)].map((match) => match[1]))];
   assert.deepEqual(named.sort(), states, "the dot's rules name exactly its states");
-  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+  const reduced = reducedMotionPart(css);
   assert.match(reduced, /\.vibe64-launch-controls__status-dot--starting\s*\{\s*animation:\s*none;/u);
 });
 

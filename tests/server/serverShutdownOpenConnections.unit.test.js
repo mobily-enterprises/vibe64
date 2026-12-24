@@ -6,7 +6,6 @@ import path from "node:path";
 import test from "node:test";
 import { createServer, createSignalShutdownHandler } from "../../server.js";
 import { __testables as browserLifecycleTestables } from "../../server/lib/browserLifecycle.js";
-import { STOP_DRAIN_MS } from "../../server/lib/stopGate.js";
 import { serverTemporaryRoot } from "../fixtures/serverTemporaryRoot.js";
 
 const { BROWSER_LIFECYCLE_WEBSOCKET_PATH } = browserLifecycleTestables;
@@ -61,7 +60,7 @@ async function openEventStream(address) {
 
 const closed = emitter => new Promise(resolve => emitter.once("close", resolve));
 
-test("a stop with an open WebSocket whose peer never answers, and an open event stream, ends within its drain", async () => {
+test("a stop with an open WebSocket whose peer never answers, and an open event stream, ends within its drain", async (t) => {
   const temporaryRoot = await serverTemporaryRoot("vibe64-stop-open-connections-");
   const previousRuntimeNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = `stop-open-connections-${process.pid}`;
@@ -117,8 +116,9 @@ test("a stop with an open WebSocket whose peer never answers, and an open event 
       .map(({ fields }) => fields.pendingOperations), []);
     assert.deepEqual(exits, [0]);
     await Promise.all([socketClosed, streamClosed]);
-    // The drain ends both connections; the stop is done well before its deadline.
-    assert.ok(elapsedMs < STOP_DRAIN_MS + 1500, `the stop took ${Math.round(elapsedMs)} ms`);
+    // The drain ends both connections before the deadline: the stop ended itself (exit 0, no timeout above), inside the
+    // race's wait. How long it took is reported, never asserted: a busy machine stretches it (serverStopBudget).
+    t.diagnostic(`the stop took ${Math.round(elapsedMs)} ms`);
   } finally {
     socket?.destroy();
     stream?.request.destroy();

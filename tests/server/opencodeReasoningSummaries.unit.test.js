@@ -249,10 +249,12 @@ test("a stalled cosmetic helper cannot keep a completed main turn busy or write 
     "Cosmetic summaries must not advertise separate active work");
   response.text = "Done.";
   response.pending = false;
+  // The 2 s window is cancelled once the race is settled, so no timer outlives the test's wait.
+  const window = new AbortController();
   const result = await Promise.race([
     harness.controller.waitForTurn("session-1").then(() => "completed"),
-    delay(2_000).then(() => "still busy")
-  ]);
+    delay(2_000, null, { signal: window.signal }).then(() => "still busy", () => "window cancelled")
+  ]).finally(() => window.abort());
   assert.equal(result, "completed");
   assert.equal((await harness.controller.sessionState("session-1")).turn.active, false);
   await until(() => harness.upstreamSessions.size === 1);
@@ -356,8 +358,7 @@ test("a retained summary whose cleanup paths were changed is neither closed nor 
   await keep(tampered);
   allowDeletion = true;
   const deletesBefore = deleteCalls;
-  const closed = await harness.controller.closeAllForSession("session-1").then(() => null, (error) => error);
-  if (closed) assert.match(closed.message, /invalid cleanup paths/u);
+  await assert.rejects(harness.controller.closeAllForSession("session-1"), /invalid cleanup paths/u);
   assert.equal(deleteCalls, deletesBefore, "the native helper is not closed through changed paths");
   assert.deepEqual(await readHelper(), tampered, "the record is kept for an operator to see");
   assert.equal((await stat(harness.session.metadata.source_path)).isDirectory(), true, "the session's source is left alone");

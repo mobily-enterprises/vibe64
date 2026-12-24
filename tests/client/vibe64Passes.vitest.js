@@ -1,5 +1,5 @@
-import path from "node:path";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import * as Vue from "vue";
 import { createRenderer, nextTick, ref, ssrContextKey } from "vue";
 import { compileScript, compileTemplate, parse } from "@vue/compiler-sfc";
@@ -426,7 +426,7 @@ it("a suggestion offers one Run, since the pass last completed or the full codeb
 // native tick, and the new value is emitted only when it differs from model-value (VSelectionControl's onInput,
 // proxiedModel's setter), so a model-value a click leaves unchanged leaves the native tick wrong.
 function renderedMenu(state) {
-  const filename = path.resolve("src/components/studio/vibe64-session/Vibe64PassesMenu.vue");
+  const filename = fileURLToPath(new URL("../../src/components/studio/vibe64-session/Vibe64PassesMenu.vue", import.meta.url));
   const descriptor = parse(readFileSync(filename, "utf8"), { filename }).descriptor;
   const script = compileScript(descriptor, { id: "passes-menu" });
   const compiled = compileTemplate({ source: descriptor.template.content, filename, id: "passes-menu",

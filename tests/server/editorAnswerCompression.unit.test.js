@@ -89,6 +89,11 @@ test("the editor compresses a large JSON answer for a client that accepts it, an
   assert.equal(encoded.rawPayload.toString(), "already encoded", "an encoded answer is not encoded again");
   const head = await app.inject({ method: "HEAD", url: "/api/compression-proof/list", headers: ACCEPTS });
   assert.equal(head.statusCode, 200);
+  assert.equal(head.rawPayload.length, 0, "a HEAD answer has no body");
+  // A HEAD answer goes out as it is (the hook leaves it unencoded), so what it says of its length is the plain body's.
+  assert.equal(head.headers["content-encoding"], undefined, "a HEAD answer is not encoded");
+  assert.ok(head.headers["content-length"] === undefined || Number(head.headers["content-length"]) === Buffer.byteLength(body),
+    `a HEAD answer's content-length is ${head.headers["content-length"]}, and the plain body is ${Buffer.byteLength(body)} bytes`);
 });
 
 // A page went out gzip encoded and then had JSKIT's environment tag written into the encoded bytes read as text, so

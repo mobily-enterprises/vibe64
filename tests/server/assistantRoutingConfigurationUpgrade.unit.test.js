@@ -328,7 +328,7 @@ test("known configuration formats validate without replaying historical defaults
     for (const corrupt of [ { ...configuration, schemaVersion: 5 }, { ...configuration, revision: -1 },
       { ...configuration, orchestrators: { opencode: { plan: pickle } } },
       { ...configuration, orchestrators: { opencode: { senior: astra } } } ]) {
-      assert.throws(() => upgradeAssistantRoutingConfiguration({ configuration: corrupt }));
+      assert.throws(() => upgradeAssistantRoutingConfiguration({ configuration: corrupt }), /unsupported shape/);
     }
   }
 });

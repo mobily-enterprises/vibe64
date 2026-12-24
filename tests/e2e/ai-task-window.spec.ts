@@ -600,11 +600,14 @@ test.describe("what the rest of the page does", () => {
     const { captured } = shared.server.temporary!;
     let recorded = () => {};
     captured.afterTurnStart = () => new Promise<void>((resolve) => { recorded = resolve; });
-    await aiTaskWorld(page, shared.server);
-    await openFix(page, shared.server);
-    await poll(() => captured.startedTurns).toBe(1);
-    await expectPhase(page, "working");
-    recorded();
+    try {
+      await aiTaskWorld(page, shared.server);
+      await openFix(page, shared.server);
+      await poll(() => captured.startedTurns).toBe(1);
+      await expectPhase(page, "working");
+    } finally {
+      recorded();
+    }
   });
 
   test("Review resolved conflicts runs the task's own check", async ({ page }) => {

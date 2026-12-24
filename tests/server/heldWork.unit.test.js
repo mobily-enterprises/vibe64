@@ -204,8 +204,10 @@ test("a failed work's timing names its error's code and first lines, and a finis
   }
 });
 
-test("closing held work aborts each running work's signal and waits for it to end", async () => {
+test("closing held work aborts each running work's signal and waits for it to end", async (t) => {
   const work = createHeldWork({ component: "test.close", answerMs: 20 });
+  // Closed on a failing assertion too (close is idempotent), so a held promise never outlives the test.
+  t.after(() => work.close());
   let aborted = false;
   const answer = await work.run("long", ({ signal }) => new Promise((resolve) => {
     signal.addEventListener("abort", () => {

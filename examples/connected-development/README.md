@@ -42,14 +42,16 @@ Run every proof whose toolchain is installed:
 examples/connected-development/run-all.sh          # or: run-all.sh gomod cargo
 ```
 
-Each `prove.sh` works in a temporary directory and removes it. All but two run
+Each `prove.sh` works in a temporary directory and removes it. All but one run
 offline and keep nothing: `maven/prove.sh` fills a persistent cache on its
 first run on a host, online (the published library 1.0.0 is installed there,
 and Maven fetches the library's build plugins, `exec-maven-plugin` and
 `maven-dependency-plugin` from Maven Central), and is offline from then on;
-`maven/prove.sh` and `gradle/prove.sh` keep their caches under
-`${TMPDIR:-/tmp}/vibe64-connected-proof-cache/` (or `PROOF_CACHE_DIR`), which
-they never remove. See each directory's README for what the adapter does,
+it keeps that cache under
+`${TMPDIR:-/tmp}/vibe64-connected-proof-cache-<uid>/` (the running user's own,
+or `PROOF_CACHE_DIR`), which it never removes. `gradle/prove.sh` is offline
+too and uses a cache folder of its own for each run, which it removes (it keeps
+one only when `PROOF_CACHE_DIR` names it). See each directory's README for what the adapter does,
 versions used and limitations.
 Only the `dependency` relationship is proven here; a `composition` is assembled
 by the project's own commands, and Save records its pin in

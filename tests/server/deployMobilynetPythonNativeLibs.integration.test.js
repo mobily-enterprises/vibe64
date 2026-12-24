@@ -55,8 +55,9 @@ const exists = (file) => access(file).then(() => true, () => false);
 
 async function skipReason() {
   if (!TEST_ROOT) {
-    return "VIBE64_LANGUAGE_RUNTIME_TEST_ROOT names no folder of pinned wheels (tests/fixtures/python-native-wheels.txt); "
-      + "a whole run on a host with mobilynet's packages and those wheels runs this test";
+    return "no declared run covers this test: VIBE64_LANGUAGE_RUNTIME_TEST_ROOT names no folder of pinned wheels "
+      + "(tests/fixtures/python-native-wheels.txt says how to make it). On a host with mobilynet's packages and those wheels, "
+      + "run it alone: VIBE64_LANGUAGE_RUNTIME_TEST_ROOT=<folder> npm test -- tests/server/deployMobilynetPythonNativeLibs.integration.test.js";
   }
   if (!(await exists(WHEELS))) return `${WHEELS} does not exist (tests/fixtures/python-native-wheels.txt says how to make it)`;
   const missing = [];

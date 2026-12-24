@@ -187,13 +187,17 @@ Cargo has a single native mechanism for local-source override. Both
 connection stays the project's own: Vibe64's adapter treats only
 `dependency` connections.
 
-## Passing transcript (a test machine, 2026-11-23, temp path shortened to `$WORK`)
+## Last recorded transcript (a test machine, 2026-11-23, temp path shortened to `$WORK`; not the current script)
 
-The run is from before `vibe64-adapter.mjs` ran Save's own step: its lines
-after each proof and Save, which say what Staging and Production use, and
-`locked`'s line are shown as the current adapter prints them. No test machine
-has Cargo 1.97 yet to record the run again (the toolchain proof run skips the
-proof there).
+This is not a passing run of the current `prove.sh`. The run is from before
+`vibe64-adapter.mjs` ran Save's own step, and the script has changed since:
+its lines after each proof and Save, which say what Staging and Production
+use, and `locked`'s line are composed by hand to match what the current
+adapter prints. No test machine has Cargo 1.97 yet, so the toolchain proof run skips this proof and no
+run covers it: until one records it again, the Save (`bump`) path and the
+negative checks are proved end to end by no run (only by the adapter's own
+tests). The 3.8 s and the
+tool versions below belong to that older run.
 
 ```
 == tools

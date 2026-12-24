@@ -14,9 +14,15 @@ import { createCodexProviderConnectionStore, codexProviderPaths } from "@local/v
 
 const leader = fileURLToPath(new URL("../../packages/vibe64-runtime/src/server/codexAppServerProcess.js", import.meta.url));
 const cli = spawnSync("codex", ["--version"], { timeout: 5000 });
+// A native test needs a Codex CLI that starts. Public's whole server run (the Stack's verify:public part,
+// `npm run test:full`) runs it on any host where `codex` starts under the run's host path guard. A Node-wrapped `codex`
+// (the test machines' own) cannot start its native binary under that guard, so on those machines, and wherever it is not
+// installed, this proof is covered by no run.
+const NO_CODEX = cli.status === 0 ? false
+  : `Codex CLI ${cli.error?.code === "ENOENT" ? "is not installed" : "does not start"} on this host: covered by no run here (see the note above)`;
 
 test("the managed native Codex runtime loads patch tools and context for real model switches before sending work", {
-  skip: cli.status !== 0 ? "Codex CLI is not installed" : false, timeout: 60_000
+  skip: NO_CODEX
 }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-catalog-"));
   const children = [];

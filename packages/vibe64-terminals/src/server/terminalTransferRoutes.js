@@ -53,11 +53,11 @@ function normalizeMultipartFilePart(part = {}) {
   });
 }
 
-function multipartIterator(request) {
+function multipartIterator(request, maxBytes) {
   return request.parts({
     throwFileSizeLimit: true,
     limits: {
-      fileSize: CODEX_ATTACHMENT_MAX_BYTES,
+      fileSize: maxBytes,
       files: 2,
       parts: 2
     }
@@ -116,8 +116,8 @@ async function drainMultipartParts(parts, firstPart = null) {
   }
 }
 
-async function withExactlyOneAttachment(request, consume) {
-  const parts = multipartIterator(request);
+async function withExactlyOneAttachment(request, consume, maxBytes) {
+  const parts = multipartIterator(request, maxBytes);
   const firstPart = await nextMultipartPart(parts);
   if (firstPart.done) {
     throw attachmentMultipartError("Attachment file is required.");
@@ -173,8 +173,11 @@ function normalizeAttachmentMultipartError(error) {
  * The file transfer routes: one output result download, and an assistant attachment's upload (exactly one multipart
  * file) and read.
  * @param {ActionRouteScope} routes
+ * @param {{ attachmentMaxBytes?: number }} [options] attachmentMaxBytes: the largest attachment file the upload
+ *   route reads (default CODEX_ATTACHMENT_MAX_BYTES); a test passes a small one to prove the limit without moving
+ *   hundreds of megabytes.
  */
-function registerTerminalTransferRoutes(routes) {
+function registerTerminalTransferRoutes(routes, { attachmentMaxBytes = CODEX_ATTACHMENT_MAX_BYTES } = {}) {
   routes.serviceRoute("GET", "/sessions/:sessionId/output-results/:resultId", {
     summary: "Download one immutable Vibe64 output result."
   }, async (request, reply) => {
@@ -221,7 +224,7 @@ function registerTerminalTransferRoutes(routes) {
           }
         });
         return result;
-      });
+      }, attachmentMaxBytes);
     } catch (error) {
       if (result?.attachmentId) {
         await request.executeAction({

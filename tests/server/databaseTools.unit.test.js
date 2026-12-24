@@ -571,8 +571,8 @@ test("a SELECT that writes its rows INTO somewhere, and a PRAGMA that sets a val
     // control character, so `--1` is minus minus one: the INTO after either is code there.
     "SELECT 1 #'\nINTO OUTFILE '/tmp/x'", "SELECT 1 --1 INTO OUTFILE '/tmp/x'",
     // PostgreSQL nests block comments, so the quote below is inside one and INTO newtab is code; it also ends a --
-    // comment at a carriage return, and a verb after a nested comment is the statement's.
-    "SELECT 1 /* /* */ ' */ INTO newtab -- '", "SELECT 1 --\rINTO newtab", "/* /* */ SELECT 1 */ DELETE FROM t",
+    // comment at a carriage return (a verb after a nested comment is the statement's: the ASKS_FIRST rows below).
+    "SELECT 1 /* /* */ ' */ INTO newtab -- '", "SELECT 1 --\rINTO newtab",
     // MariaDB runs what a /*M! ... */ comment holds, as MySQL runs /*! ... */.
     "SELECT 1 /*M! INTO OUTFILE '/tmp/x' */", "SELECT 1 /*M!100100 INTO @v */"]) {
     assert.equal(statementWrites(sql), true, sql);
@@ -1788,6 +1788,7 @@ test("database members can browse, run SQL and use a shared assistant through th
     }
   };
   const service = createDatabaseService({ logger: { info() {}, warn() {} }, publishLayoutChanged: async () => {}, sourceEditor: {}, project, terminals, withKnex });
+  t.after(() => service.close());
 
   const memberState = await service.readState({
     sessionId: "service-session",
@@ -2030,12 +2031,11 @@ test("database members can browse, run SQL and use a shared assistant through th
   });
   assert.equal(refreshed.ok, true);
   assert.equal(environments.at(-1), "reader");
-  await service.close();
 });
 
 // A write has committed once its statement ran, so a query history that cannot be saved afterwards never turns it
 // into a failure the person might run again.
-test("a statement that ran is reported and logged as run even when its query history cannot be saved", async () => {
+test("a statement that ran is reported and logged as run even when its query history cannot be saved", async (t) => {
   const artifacts = new Map([["database/schema.json", JSON.stringify(testSchema())]]);
   const logged = [];
   const store = {
@@ -2067,6 +2067,7 @@ test("a statement that ran is reported and logged as run even when its query his
   };
   const logger = { info: (fields) => logged.push(fields), warn: (fields) => logged.push(fields) };
   const service = createDatabaseService({ logger, publishLayoutChanged: async () => {}, sourceEditor: {}, project, terminals: {}, withKnex });
+  t.after(() => service.close());
   const result = await service.runQuery({ confirmationDatabase: "catalogue", confirmed: true, queryId: "committed-write",
     readOnly: false, sessionId: "history-session", sql: "UPDATE public.books SET title = 'Changed';",
     vibe64User: { role: "member", username: "member" }, writeUnlocked: true });
@@ -2076,7 +2077,6 @@ test("a statement that ran is reported and logged as run even when its query his
   const historyFailure = logged.find((fields) => fields.operation === "query.history");
   assert.equal(historyFailure?.status, "failed");
   assert.equal(historyFailure?.code, "ENOSPC");
-  await service.close();
 });
 
 for (const { name, scenario } of [
@@ -2419,6 +2419,7 @@ test("database copilot keeps failed cleanup for restart and closes a late cancel
   let resolutions = 0;
   let cleanupFailure = true;
   let waiting = null;
+  let started = null;
   let runningOptions;
   let helperScope;
   const terminals = {
@@ -2433,6 +2434,7 @@ test("database copilot keeps failed cleanup for restart and closes a late cancel
       starts += 1;
       helperScope = scope;
       runningOptions = options;
+      started?.resolve();
       assert.equal(options.session, undefined);
       assert.equal(options.assistantSelection.engineId, "opencode");
       assert.deepEqual(scope.environment, {});
@@ -2452,7 +2454,11 @@ test("database copilot keeps failed cleanup for restart and closes a late cancel
       return cleanupFailure ? { ok: false, error: "Native cleanup unavailable" } : { ok: true };
     }
   };
-  const makeService = () => createDatabaseService({ logger: { info() {}, warn() {} }, publishLayoutChanged: async () => {}, sourceEditor: {}, project, terminals });
+  const makeService = () => {
+    const made = createDatabaseService({ logger: { info() {}, warn() {} }, publishLayoutChanged: async () => {}, sourceEditor: {}, project, terminals });
+    t.after(() => made.close());
+    return made;
+  };
   let service = makeService();
   const request = { sessionId: "copilot-session", vibe64User: { username: "member", role: "member" },
     messages: [{ role: "user", content: "Private question" }] };
@@ -2478,9 +2484,13 @@ test("database copilot keeps failed cleanup for restart and closes a late cancel
   await assert.rejects(access(helperScope.runtimeRoot), { code: "ENOENT" });
 
   waiting = Promise.withResolvers();
+  started = Promise.withResolvers();
   runningOptions = null;
   const pending = service.askAssistant(request);
-  while (!runningOptions) await new Promise((resolve) => setTimeout(resolve, 1));
+  await Promise.race([
+    started.promise,
+    delay(5_000, undefined, { ref: false }).then(() => assert.fail("the database copilot's turn never started"))
+  ]);
   const closing = service.closeAssistantsForSession(request.sessionId);
   assert.equal(runningOptions.signal.aborted, true);
   waiting.resolve();
@@ -2520,6 +2530,7 @@ test("database copilot keeps a failed question's own error when its helper clean
     }
   };
   const service = createDatabaseService({ logger: { info() {}, warn() {} }, publishLayoutChanged: async () => {}, sourceEditor: {}, project, terminals });
+  t.after(() => service.close());
   const request = { sessionId: "copilot-session", vibe64User: { username: "member", role: "member" },
     messages: [{ role: "user", content: "Private question" }] };
   const failed = await service.askAssistant(request);
@@ -2612,6 +2623,7 @@ test("session close tries every database copilot receipt and names each one that
     createRuntime: async () => runtime,
     createRuntimeWithoutSource(options) { return this.createRuntime(options); }, localDatabaseServers: async () => ({ managed: true, databases: [] }),
     sessionDatabaseEnvironment: () => assert.fail("Cleanup must not connect to a database") } });
+  t.after(() => service.close());
   await assert.rejects(service.closeAssistantsForSession("copilot-session"), (error) => {
     assert.equal(error.code, "vibe64_database_assistant_cleanup_failed");
     assert.deepEqual(error.errors.map(({ code }) => code).sort(), ["vibe64_database_assistant_cleanup_failed", "vibe64_database_assistant_receipt_unreadable"]);
@@ -2624,7 +2636,46 @@ test("session close tries every database copilot receipt and names each one that
     "the closed receipt is removed; the unconfirmed and unreadable ones are kept");
 });
 
-test("database assistant denial happens before schema inspection or its read-query loop", async () => {
+test("session close refuses a copilot receipt whose helper paths are not the session's own, closes nothing for it and keeps it", async (t) => {
+  const runtime = await databaseHelperRuntime(t);
+  const tasks = path.join(runtime.stateRoot, "artifacts", "database/assistant-tasks");
+  await mkdir(tasks, { recursive: true });
+  const helpers = path.join(runtime.stateRoot, "assistant-helpers");
+  const outside = path.join(runtime.stateRoot, "outside-the-helpers");
+  await mkdir(path.join(outside, "keep"), { recursive: true });
+  const own = (id) => ({ id, environment: {}, workdir: path.join(helpers, id, "workdir"), runtimeRoot: path.join(helpers, id, "runtime") });
+  const receipts = {
+    traversal: { ...own("database_aaaa"), id: "../outside-the-helpers" },
+    notAHelperId: { ...own("database_aaaa"), id: "projects" },
+    workdirElsewhere: { ...own("database_bbbb"), workdir: path.join(outside, "keep") },
+    runtimeRootElsewhere: { ...own("database_cccc"), runtimeRoot: path.join(outside, "keep") },
+    noScope: null
+  };
+  const terminals = {
+    async deleteEphemeralAgentConversation() {
+      assert.fail("a receipt with invalid paths must not reach the native cleanup");
+    }
+  };
+  const service = createDatabaseService({ logger: { info() {}, warn() {} }, publishLayoutChanged: async () => {}, sourceEditor: {}, terminals, project: { createSessionStore: async () => runtime.store,
+    createRuntime: async () => runtime,
+    createRuntimeWithoutSource(options) { return this.createRuntime(options); }, localDatabaseServers: async () => ({ managed: true, databases: [] }),
+    sessionDatabaseEnvironment: () => assert.fail("Cleanup must not connect to a database") } });
+  t.after(() => service.close());
+  for (const [name, scope] of Object.entries(receipts)) {
+    const file = `${"d".repeat(20)}.json`;
+    const body = JSON.stringify({ scope: scope || undefined, selection: sharedDatabaseSelection, conversationId: "thread", runId: "", executionId: "" });
+    await writeFile(path.join(tasks, file), body);
+    await assert.rejects(service.closeAssistantsForSession("copilot-session"), {
+      code: "vibe64_database_assistant_receipt_invalid",
+      message: `The saved database copilot receipt database/assistant-tasks/${file} has invalid cleanup paths; it was left unchanged.`
+    }, name);
+    assert.equal(await readFile(path.join(tasks, file), "utf8"), body, `${name}: the receipt is kept`);
+    await access(path.join(outside, "keep"));
+    await rm(path.join(tasks, file));
+  }
+});
+
+test("database assistant denial happens before schema inspection or its read-query loop", async (t) => {
   let artifactReads = 0;
   let databaseConnections = 0;
   let providerCalls = 0;
@@ -2704,6 +2755,7 @@ test("database assistant denial happens before schema inspection or its read-que
       databaseConnections += 1;
     }
   });
+  t.after(() => service.close());
 
   const result = await service.askAssistant({
     messages: [{ content: "Describe the catalogue.", role: "user" }],
@@ -2718,7 +2770,7 @@ test("database assistant denial happens before schema inspection or its read-que
   assert.equal(providerCalls, 0);
 });
 
-test("database service replaces a schema snapshot owned by a different database", async () => {
+test("database service replaces a schema snapshot owned by a different database", async (t) => {
   const currentSchema = testSchema();
   const staleSchema = {
     ...currentSchema,
@@ -2779,6 +2831,7 @@ test("database service replaces a schema snapshot owned by a different database"
       return currentSchema;
     }
   });
+  t.after(() => service.close());
 
   const refreshed = await service.readState({
     sessionId: "service-session",
@@ -2796,7 +2849,6 @@ test("database service replaces a schema snapshot owned by a different database"
   assert.equal(cached.schema.database, "catalogue");
   assert.equal(refreshCount, 1);
   assert.equal(JSON.parse(artifacts.get("database/schema.json")).database, "catalogue");
-  await service.close();
 });
 
 test("database assistant application tools preserve host exceptions", async () => {

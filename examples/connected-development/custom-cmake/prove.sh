@@ -7,6 +7,11 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/connected-cmake-proof.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
+# Offline for real: the library comes from the local repository and the checkout only. Every proxy points at a closed
+# local port and Git reads no user configuration, so a configure that stops honouring FETCHCONTENT_SOURCE_DIR_*
+# and tries the checked-in https://github.com/... default fails here instead of reaching the network.
+export http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9
+export ALL_PROXY=http://127.0.0.1:9 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
 step() { printf '\n== %s\n' "$*"; }
 fail() { echo "PROOF FAILED: $*" >&2; exit 1; }
 git_q() { git -c user.name=proof -c user.email=proof@example.invalid -c init.defaultBranch=main -c advice.detachedHead=false "$@"; }
@@ -66,6 +71,7 @@ step "verify"; run_phase verify "$work/library"
 step "verify must reject a build tree that is not using the claimed checkout"
 if run_phase verify "$work/library-origin" 2>"$work/refusal.log"; then fail "verify accepted the wrong source root"; fi
 cat "$work/refusal.log"
+grep -q "build tree uses" "$work/refusal.log" || fail "verify was refused for another reason"
 echo "verify correctly refused the wrong source root"
 
 step "connected build prints the modified marker"

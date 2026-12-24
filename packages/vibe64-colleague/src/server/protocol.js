@@ -8,6 +8,9 @@ const COLLEAGUE_TOOL_LIMITS = Object.freeze({
 });
 // How many recent messages a fresh native conversation's seed quotes.
 const COLLEAGUE_NATIVE_SEED_MESSAGES = 24;
+// How long a native Codex turn waits for its final answer (and for a failure's detail) after the turn reports it is
+// over, before it settles without them.
+const COLLEAGUE_NATIVE_GRACE_MS = 500;
 
 const replyStyle = [
   "Keep replies short by default: usually one or two brief sentences. Give a detailed explanation only when the user asks for one; include essential outcomes, failures or a necessary clarification without padding.",
@@ -79,6 +82,7 @@ const nativeInstructions = nativeFor(instructions);
 const nativeLearnInstructions = nativeFor(learnInstructions);
 
 export {
+  COLLEAGUE_NATIVE_GRACE_MS,
   COLLEAGUE_NATIVE_SEED_MESSAGES,
   COLLEAGUE_TOOL_LIMITS,
   COLLEAGUE_TOOL_PAYLOAD_LIMIT,

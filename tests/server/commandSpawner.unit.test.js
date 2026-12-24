@@ -288,8 +288,9 @@ test("a capture's timeout ends its command through the spawner", posix, async ()
   assert.equal(result.error, "Command timed out after 200 milliseconds: sleep 30");
 });
 
-test("the editor's stop ends the whole process group of a command the spawner started", posix, async () => {
+test("the editor's stop ends the whole process group of a command the spawner started", posix, async (t) => {
   let groupId = 0;
+  t.after(() => killGroups(groupId ? [groupId] : []));
   const running = runCaptureCommand("sh", ["-c", "sleep 30 & echo $$; wait"], {
     env,
     onOutput: (text) => {
@@ -560,13 +561,16 @@ test("a command asked for once the spawner has exited goes to a new spawner, eve
   });
 });
 
-test("a message from the spawner that the editor does not know means a broken spawner: its commands fail naming it, and end", posix, async () => {
+test("a message from the spawner that the editor does not know means a broken spawner: its commands fail naming it, and end", posix, async (t) => {
   const outcomes = [];
+  const started = [];
+  t.after(() => killGroups(started));
   for (const message of [{ type: "unknown", id: 1 }, { type: "stdout", chunk: Buffer.from("no id") }]) {
     const running = spawnCommand("sleep", ["30"], { env });
     const failure = new Promise((resolve) => running.once("error", resolve));
     const closed = new Promise((resolve) => running.once("close", resolve));
     const pid = await running.spawned;
+    started.push(pid);
     const spawner = runningSpawner();
     spawner.emit("message", message);
     const error = await within(failure, 2_000);
@@ -577,7 +581,6 @@ test("a message from the spawner that the editor does not know means a broken sp
       commandEnded: await waitUntil(() => !processRuns(pid), 5_000),
       spawnerEnded: await waitUntil(() => !processRuns(spawner.pid), 5_000)
     });
-    killGroups([pid]);
   }
   const expected = {
     code: COMMAND_SPAWNER_FAILED,

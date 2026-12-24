@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after, before } from "node:test";
 import { chromium } from "@playwright/test";
 import Fastify from "fastify";
 import { registerSpaNotFoundHandler, registerWebBuildFiles } from "../../server/lib/spaFallback.js";
@@ -48,6 +48,11 @@ async function writeBuild(distRoot, name) {
   }
 }
 
+// One Chromium for the file: each test opens its own context in it.
+let browser;
+before(async () => { browser = await chromium.launch({ headless: true }); });
+after(async () => { await browser?.close(); });
+
 /** The editor's file serving on `distRoot`, in Chromium, with each answer it sent. */
 async function servedBuild(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-web-reload-"));
@@ -64,13 +69,13 @@ async function servedBuild(t) {
   await registerWebBuildFiles(app, distRoot);
   registerSpaNotFoundHandler(app, { distRoot, hasWebBuild: true });
   const base = await app.listen({ host: "127.0.0.1", port: 0 });
-  const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
   const context = await browser.newContext({ serviceWorkers: "block" });
+  t.after(() => context.close());
   return { base, context, distRoot, served };
 }
 
-const shows = (tab, name) => tab.waitForSelector(`main[data-build="${name}"]`, { state: "attached", timeout: 10_000 });
+// Below the runner's 10 s limit for a test, so a build that never shows fails here, naming the build it waited for.
+const shows = (tab, name) => tab.waitForSelector(`main[data-build="${name}"]`, { state: "attached", timeout: 4_000 });
 
 test("a plain reload after an update runs the new build, and a stale tab's missing page fails as JSKIT expects", async (t) => {
   const { base, context, distRoot, served } = await servedBuild(t);

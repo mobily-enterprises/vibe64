@@ -60,11 +60,13 @@ const FILE_AREA_BODY_LIMIT = 2 * 1024 * 1024;
  * @param {boolean} options.localhostCheckBypassed
  * @param {StudioProjectContext} options.projectContext
  * @param {SourceEditorService} options.sourceEditor
+ * @param {number} [options.uploadMaxBytes] the largest upload taken; the product's upload policy unless a test sets a small one
  */
 function registerRoutes(http, {
   localhostCheckBypassed,
   projectContext,
-  sourceEditor
+  sourceEditor,
+  uploadMaxBytes
 }) {
   const routes = createActionRouteScope(vibe64RouteHttp(http, { tags: ["studio", "vibe64-source-editor"] }), {
     routeBase: VIBE64_PROJECT_ROUTE_BASE,
@@ -201,7 +203,7 @@ function registerRoutes(http, {
     bodyLimit: FILE_AREA_BODY_LIMIT,
     summary: "Move or copy an item between authorized file areas without downloading it."
   });
-  registerFileTransferRoutes(routes);
+  registerFileTransferRoutes(routes, { uploadMaxBytes });
 
   routes.actionRoute("GET", "/sessions/:sessionId/integrations", {
     actionId: ACTION_READ_INTEGRATIONS,

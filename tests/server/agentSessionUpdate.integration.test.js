@@ -15,6 +15,7 @@ import { createServiceHostSlots } from "../../packages/vibe64-terminals/src/serv
 import { createServiceSessionAccess } from "../../packages/vibe64-terminals/src/server/serviceSessionAccess.js";
 import { createServiceState } from "../../packages/vibe64-terminals/src/server/serviceState.js";
 import { sessionCommandProject, sessionHelper } from "./agentSessionUpdateTestHelpers.js";
+import { PERSON, bounded as boundedWithin, short } from "./agentSessionSaveFixture.js";
 import {
   commitInCopy,
   copyPath,
@@ -27,26 +28,9 @@ import {
   sessionService
 } from "./connectedCopiesTestHelpers.js";
 
-const PERSON = { id: "person-1" };
 // Update runs Git on a few small repositories; far past that, it is waiting for something it must not wait for.
 const UPDATE_BOUND_MS = 30_000;
-
-/**
- * Settles with `work`, or fails naming `waitingFor` once the bound passes.
- * @param {Promise<unknown>} work
- * @param {string} waitingFor
- */
-async function bounded(work, waitingFor) {
-  let timer;
-  const bound = new Promise((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(`Still waiting after ${UPDATE_BOUND_MS} ms: ${waitingFor}`)), UPDATE_BOUND_MS);
-  });
-  try {
-    return await Promise.race([work, bound]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const bounded = (work, waitingFor) => boundedWithin(work, waitingFor, UPDATE_BOUND_MS);
 
 /**
  * A session over real Git (its own repository and a connected copy `library`) with its real session store
@@ -137,8 +121,6 @@ async function updatableSession(t) {
     turn
   };
 }
-
-const short = commit => commit.slice(0, 12);
 
 test("session update brings this session and its connected repository onto their saved versions, then finds them current", async (t) => {
   const s = await updatableSession(t);

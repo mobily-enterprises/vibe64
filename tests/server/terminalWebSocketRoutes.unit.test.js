@@ -65,12 +65,7 @@ function testSocket() {
 }
 
 async function waitForSocketMessages(socket, count) {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (socket.sent.length >= count) {
-      return;
-    }
-    await delay(5);
-  }
+  await eventually(() => socket.sent.length >= count, `${count} socket message(s)`);
 }
 
 test("terminal websocket routes register through JSKIT app ownership", async () => {

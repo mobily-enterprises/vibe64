@@ -82,7 +82,7 @@ function createMcpWatches({ watchReading, watchSources, events, personContext, d
     const first = !watch.cursor;
     watch.cursor = cursor;
     if (!watch.timer && polled(watch)) schedule(watch, pollMs);
-    const chat = CHAT_CONDITIONS[watch.mcpCondition];
+    const chat = Object.hasOwn(CHAT_CONDITIONS, watch.mcpCondition) ? CHAT_CONDITIONS[watch.mcpCondition] : null;
     // A chat reports nothing on its first reading: the watch asks about what happens next. A state source's
     // condition reports at once when it already holds, as Colleague's does.
     if (!reason || first && chat || chat && !chat.reports(observation)) return;
@@ -155,7 +155,7 @@ function createMcpWatches({ watchReading, watchSources, events, personContext, d
       if (!sessionId) throw refusal("A save watch names its session (sessionId).");
       request = { source: "session-save", input: { projectSlug, sessionId }, condition: "changed" };
     } else {
-      const chat = CHAT_CONDITIONS[condition];
+      const chat = Object.hasOwn(CHAT_CONDITIONS, condition) ? CHAT_CONDITIONS[condition] : null;
       if (!chat) throw refusal("A chat's watch reports reply, question, finished, failure or save.");
       if (!sessionId) throw refusal("A chat's watch names its session (sessionId).");
       request = { projectSlug, sessionId, conversationId: "", condition: chat.condition };

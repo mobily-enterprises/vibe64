@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { mercBlueMangaAvatar } from "../../packages/vibe64-voice/src/theme/palettes.js";
 
 const AVATAR_MOTION_URL = new URL(import.meta.resolve("@jskit-ai/assistant-voice/client").replace(/index\.js$/, "voiceAvatar.js"));
 const MERC_AVATAR_URL = new URL(
@@ -54,45 +53,21 @@ test("the Colleague avatar chooses between the Merc and Yu artworks", async () =
   const voiceExports = await readFile(new URL("../../packages/vibe64-voice/src/client/index.js", import.meta.url), "utf8");
   assert.match(colleague, /<Vibe64ColleagueAvatar/u);
   assert.match(voiceExports, /Vibe64ColleagueAvatar.*MercAvatar/u);
-  assert.match(canonicalAvatar, /import MercBlueMangaIllustratedAvatar from "\.\/MercBlueMangaIllustratedAvatar\.vue";/u);
-  assert.match(canonicalAvatar, /import MercIllustratedAvatar from "\.\/MercIllustratedAvatar\.vue";/u);
-  assert.match(canonicalAvatar, /<MercIllustratedAvatar\s+v-if="avatar === 'merc'"[\s\S]*?<MercBlueMangaIllustratedAvatar\s+v-else/u);
-  assert.match(canonicalAvatar, /:mouth-level="mouthLevel"[\s\S]*?:mouth-pose="mouthPose"[\s\S]*?:state="state"[\s\S]*?:mouth-level="mouthLevel"[\s\S]*?:mouth-pose="mouthPose"[\s\S]*?:state="state"/u);
   for (const artwork of [canonicalAvatar, blueMangaIllustration, originalAvatar]) assert.doesNotMatch(artwork, /appearance|girlVariant/u);
-  // What a screen reader announces for each artwork is rendered in tests/client/voiceAvatarIdleCycle.vitest.js.
-  assert.match(blueMangaIllustration, /class="merc-avatar merc-avatar--blond-girl"/u);
-  assert.match(blueMangaIllustration, /class="merc-avatar__hair merc-avatar__hair--crown-spikes"/u);
-  assert.match(blueMangaIllustration, /class="merc-avatar__eye-light merc-avatar__eye-star"/u);
-  assert.match(blueMangaIllustration, /class="merc-avatar__hood"/u);
+  // What each artwork draws, what a screen reader announces and which mouth each pose shows are rendered in
+  // tests/client/voiceAvatarIdleCycle.vitest.js and tests/client/voiceAvatarArtworkRendering.vitest.js.
   for (const artwork of [blueMangaIllustration, originalAvatar]) {
     assert.match(artwork, /<style scoped src="\.\/mercAvatarMotion\.css"><\/style>/u);
   }
   assert.match(sharedStyle, /prefers-reduced-motion: reduce/u);
-  assert.match(originalAvatar, /class="merc-avatar"/u);
-  assert.match(originalAvatar, /class="merc-avatar__hair merc-avatar__hair--back"/u);
-  assert.match(originalAvatar, /class="merc-avatar__hair merc-avatar__hair--fringe"/u);
-  assert.match(originalAvatar, /class="merc-avatar__hair-lock"/u);
-  assert.doesNotMatch(originalAvatar, /merc-avatar__hair--girl-(?:back|sides)|merc-avatar--blond-girl/u);
 });
 
-test("the fifth avatar rests in a slight smile with lighter skin, uniform blue hair, and smaller dark oval eyes", async () => {
+test("the fifth avatar rests in a soft smile and its idle gestures warm it", async () => {
   const avatar = await readBlueMangaAvatar();
 
   assert.match(avatar, /return IDLE_MOUTH_POSES\[idleGesture\.value\] \|\| "soft-smile";/u);
   assert.match(avatar, /"tiny-nod": "warm-smile"[\s\S]*?"curious-tilt": "warm-smile"/u);
   assert.match(avatar, /"smile-brighten": "smile"/u);
-  assert.match(avatar, /class="merc-avatar__eye-white"[\s\S]*?rx="19"\s+ry="23"/u);
-  assert.match(avatar, /class="merc-avatar__iris"[\s\S]*?rx="14\.5"\s+ry="19\.5"/u);
-  assert.match(avatar, /class="merc-avatar__pupil"[\s\S]*?rx="9\.5"\s+ry="14"/u);
-  assert.match(avatar, /\.merc-avatar__face \{\s*fill: v-bind\("mercBlueMangaAvatar\.face"\);/u);
-  assert.match(avatar, /\.merc-avatar__hair \{\s*fill: v-bind\("mercBlueMangaAvatar\.hair"\);/u);
-  assert.equal(mercBlueMangaAvatar.face, "#e2a06f");
-  assert.equal(mercBlueMangaAvatar.hair, "#237fbd");
-  assert.match(avatar, /class="merc-avatar__hair merc-avatar__hair--crown-spikes"/u);
-  assert.match(avatar, /class="merc-avatar__hair merc-avatar__hair--temples"/u);
-  assert.match(avatar, /class="merc-avatar__hair merc-avatar__hair--fringe"/u);
-  assert.doesNotMatch(avatar, /\.merc-avatar--blond-girl \.merc-avatar__hair--(?:crown-spikes|temples) \{/u);
-  assert.doesNotMatch(avatar, /\.merc-avatar__hair--fringe \{/u);
 });
 
 test("Merc cycles ten distinct idle gestures without competing with active voice states", async () => {
@@ -129,11 +104,8 @@ test("Merc keeps soft and warm idle smiles with a rare big smile while preservin
     "tiny-nod": "warm-smile"
   });
   assert.doesNotMatch(mouthPoseList[1], /round/u);
-  assert.match(avatar, /<path v-else-if="visibleMouthPose === 'warm-smile'" class="merc-avatar__lip" d="M140 190q20 7 40 0" \/>/u);
-  assert.match(avatar, /<path v-else-if="visibleMouthPose === 'soft-smile'" class="merc-avatar__lip" d="M141 191q19 3 38 0" \/>/u);
   assert.match(avatar, /return IDLE_MOUTH_POSES\[idleGesture\.value\] \|\| "soft-smile";/u);
   assert.match(avatar, /expression\.value === "thinking"[\s\S]*?THINKING_MOUTH_POSES\[activeExpression\.value\] \|\| "thoughtful"/u);
-  assert.match(avatar, /<path v-else-if="visibleMouthPose === 'thoughtful'"/u);
   assert.match(avatar, /const pose = String\(props\.mouthPose \|\| "closed"\);/u);
 });
 

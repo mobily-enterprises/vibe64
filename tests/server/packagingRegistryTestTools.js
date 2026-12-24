@@ -19,6 +19,9 @@ const TEST_TOOLS_ROOT = fileURLToPath(new URL("../../node_modules/.cache/vibe64-
 const VERDACCIO_VERSION = "6.1.6";
 const PYTHON_PACKAGES = ["pypiserver[passlib]==2.3.2", "twine==6.1.0", "build==1.2.2.post1", "setuptools==80.9.0", "wheel==0.45.1"];
 const exists = (file) => stat(file).then(() => true, () => false);
+// The developer's own Git settings (a signing key, template hooks, a hooks path) never reach a test's repositories.
+const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+const runGit = (args) => run("git", args, { env: GIT_ENV });
 
 async function temporaryFolder(t, prefix) {
   const folder = await mkdtemp(path.join(os.tmpdir(), prefix));
@@ -36,7 +39,7 @@ async function startServer(t, { command, args, cwd, env = process.env, url, labe
   t.after(stop);
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`${label} exited early:\n${output}`);
+    if (child.exitCode !== null) throw Object.assign(new Error(`${label} exited early:\n${output}`), { exitedEarly: true });
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
       if (response.status < 500) return { stop, output: () => output };
@@ -45,6 +48,22 @@ async function startServer(t, { command, args, cwd, env = process.env, url, labe
   }
   await stop();
   throw new Error(`${label} did not start:\n${output}`);
+}
+
+// A port picked free can be taken by another test file before the server binds it, and the server then exits at once:
+// start it again on a new port, a few times.
+async function startOnFreePort(start) {
+  let failure;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const port = await portBelowEphemeralRange();
+    try {
+      return await start(port);
+    } catch (error) {
+      if (!error.exitedEarly) throw error;
+      failure = error;
+    }
+  }
+  throw failure;
 }
 
 // Only one run at a time decides which install the pointer names: the lock is held for that alone, never for an install.
@@ -139,25 +158,28 @@ async function preparedTool(toolsRoot, name, { ready, install }) {
 
 const verdaccioIn = (folder) => path.join(folder, "node_modules", ".bin", "verdaccio");
 
+const VERDACCIO_TOOL = {
+  name: `verdaccio-${VERDACCIO_VERSION}`,
+  host: "https://registry.npmjs.org/",
+  ready: (candidate) => exists(verdaccioIn(candidate)),
+  async install(candidate) {
+    await writeFile(path.join(candidate, "package.json"), "{\"private\":true}\n");
+    // The npm running these tests: on a managed host the `npm` first on PATH
+    // is a guard that refuses commands which declared no runtime.
+    if (!process.env.npm_execpath) throw new Error("Run this test through npm test so its npm entry point is supplied.");
+    await run(process.execPath, [process.env.npm_execpath, "install", "--no-audit", "--no-fund", "--loglevel=error", `verdaccio@${VERDACCIO_VERSION}`], { cwd: candidate, timeout: 300_000 });
+  }
+};
+
 async function verdaccioBinary() {
-  const folder = await preparedTool(TEST_TOOLS_ROOT, `verdaccio-${VERDACCIO_VERSION}`, {
-    ready: (candidate) => exists(verdaccioIn(candidate)),
-    async install(candidate) {
-      await writeFile(path.join(candidate, "package.json"), "{\"private\":true}\n");
-      // The npm running these tests: on a managed host the `npm` first on PATH
-      // is a guard that refuses commands which declared no runtime.
-      if (!process.env.npm_execpath) throw new Error("Run this test through npm test so its npm entry point is supplied.");
-      await run(process.execPath, [process.env.npm_execpath, "install", "--no-audit", "--no-fund", "--loglevel=error", `verdaccio@${VERDACCIO_VERSION}`], { cwd: candidate, timeout: 300_000 });
-    }
-  });
-  return verdaccioIn(folder);
+  const { name, ready, install } = VERDACCIO_TOOL;
+  return verdaccioIn(await preparedTool(TEST_TOOLS_ROOT, name, { ready, install }));
 }
 
 // A Verdaccio registry with no uplinks; returns its URL and a signed-in user's token.
 async function startVerdaccio(t) {
   const binary = await verdaccioBinary();
   const root = await temporaryFolder(t, "vibe64-verdaccio-");
-  const port = await portBelowEphemeralRange();
   const config = path.join(root, "config.yaml");
   await writeFile(config, [
     `storage: ${path.join(root, "storage")}`,
@@ -173,13 +195,16 @@ async function startVerdaccio(t) {
     "log: { type: stdout, format: pretty, level: warn }",
     ""
   ].join("\n"));
-  const url = `http://127.0.0.1:${port}/`;
-  await startServer(t, {
-    command: binary,
-    args: ["--config", config, "--listen", `127.0.0.1:${port}`],
-    cwd: root,
-    url: `${url}-/ping`,
-    label: "Verdaccio"
+  const { url } = await startOnFreePort(async (port) => {
+    const url = `http://127.0.0.1:${port}/`;
+    await startServer(t, {
+      command: binary,
+      args: ["--config", config, "--listen", `127.0.0.1:${port}`],
+      cwd: root,
+      url: `${url}-/ping`,
+      label: "Verdaccio"
+    });
+    return { url };
   });
   const name = "canary";
   const response = await fetch(new URL(`-/user/org.couchdb.user:${name}`, url), {
@@ -192,18 +217,40 @@ async function startVerdaccio(t) {
   return { url, user: name, token: body.token };
 }
 
+const pythonIn = (folder) => path.join(folder, "bin", "python");
+const PYTHON_TOOL = {
+  name: "python-registry",
+  host: "https://pypi.org/simple/",
+  ready: (candidate) => run(pythonIn(candidate), ["-c", "import pypiserver, twine, build, passlib"], { timeout: 60_000 }).then(() => true, () => false),
+  // The standard library's venv and pip, so CI needs no extra Python tooling. The venv is made where it stays: a
+  // venv's scripts name its folder, so it is never moved.
+  async install(candidate) {
+    await run("python3", ["-m", "venv", candidate], { timeout: 120_000 });
+    await run(pythonIn(candidate), ["-m", "pip", "install", "-q", ...PYTHON_PACKAGES], { timeout: 300_000 });
+  }
+};
+
 async function pythonTools() {
-  const pythonIn = (folder) => path.join(folder, "bin", "python");
-  const root = await preparedTool(TEST_TOOLS_ROOT, "python-registry", {
-    ready: (candidate) => run(pythonIn(candidate), ["-c", "import pypiserver, twine, build, passlib"], { timeout: 60_000 }).then(() => true, () => false),
-    // The standard library's venv and pip, so CI needs no extra Python tooling. The venv is made where it stays: a
-    // venv's scripts name its folder, so it is never moved.
-    async install(candidate) {
-      await run("python3", ["-m", "venv", candidate], { timeout: 120_000 });
-      await run(pythonIn(candidate), ["-m", "pip", "install", "-q", ...PYTHON_PACKAGES], { timeout: 300_000 });
-    }
-  });
+  const { name, ready, install } = PYTHON_TOOL;
+  const root = await preparedTool(TEST_TOOLS_ROOT, name, { ready, install });
   return { python: pythonIn(root), bin: path.join(root, "bin") };
+}
+
+/**
+ * Why a registry integration test cannot run here, or false. Its registry's tools are installed once from the real npm
+ * or PyPI registry into the checkout's cache; a run that has them installed needs no network, and one that has not,
+ * and cannot reach that registry (outbound network refused), skips these tests instead of failing in an install.
+ * Vibe64 Verify's server tests (.github/workflows/jskit-verify.yml) run them, with network, on every push.
+ * @param {"verdaccio" | "python"} kind
+ */
+async function registryToolsSkip(kind) {
+  const tool = kind === "verdaccio" ? VERDACCIO_TOOL : PYTHON_TOOL;
+  const named = (await readFile(path.join(TEST_TOOLS_ROOT, `${tool.name}.current`), "utf8").catch(() => "")).trim();
+  if (/^[\w.-]+$/u.test(named) && await tool.ready(path.join(TEST_TOOLS_ROOT, named))) return false;
+  const reachable = await fetch(tool.host, { method: "HEAD", signal: AbortSignal.timeout(5000) }).then(() => true, () => false);
+  if (reachable) return false;
+  return `its registry tools are not installed in ${TEST_TOOLS_ROOT} and installing them needs ${tool.host}, which this run cannot reach; ` +
+    "Vibe64 Verify's server tests (public/.github/workflows/jskit-verify.yml) run it with network";
 }
 
 // A pypiserver index that accepts uploads from one user with a random password.
@@ -225,14 +272,17 @@ async function startPypiServer(t) {
     "h.save()"
   ].join("\n"), htpasswd, secretFile], { timeout: 30_000 });
   await rm(secretFile);
-  const port = await portBelowEphemeralRange();
-  const url = `http://127.0.0.1:${port}/`;
-  await startServer(t, {
-    command: tools.python,
-    args: ["-m", "pypiserver", "run", "-i", "127.0.0.1", "-p", String(port), "-a", "update", "-P", htpasswd, "--hash-algo", "sha256", packages],
-    cwd: root,
-    url: `${url}simple/`,
-    label: "pypiserver"
+  // --disable-fallback: a project the index does not hold is a 404, never a redirect to public PyPI.
+  const url = await startOnFreePort(async (port) => {
+    const url = `http://127.0.0.1:${port}/`;
+    await startServer(t, {
+      command: tools.python,
+      args: ["-m", "pypiserver", "run", "-i", "127.0.0.1", "-p", String(port), "-a", "update", "-P", htpasswd, "--hash-algo", "sha256", "--disable-fallback", packages],
+      cwd: root,
+      url: `${url}simple/`,
+      label: "pypiserver"
+    });
+    return url;
   });
   return { url, index: `${url}simple/`, user: "canary", password, tools };
 }
@@ -240,7 +290,7 @@ async function startPypiServer(t) {
 // A Git repository with the given files committed; returns its root and commit.
 async function gitProject(t, files) {
   const root = await temporaryFolder(t, "vibe64-publish-project-");
-  await run("git", ["init", "-q", "-b", "main", root]);
+  await runGit(["init", "-q", "-b", "main", root]);
   return { root, ...await commitFiles(root, files, "Initial project") };
 }
 
@@ -249,10 +299,10 @@ async function commitFiles(root, files, message) {
     await mkdir(path.dirname(path.join(root, name)), { recursive: true });
     await writeFile(path.join(root, name), content);
   }
-  await run("git", ["-C", root, "add", "-A"]);
-  await run("git", ["-C", root, "-c", "user.name=Canary", "-c", "user.email=canary@example.invalid", "commit", "-q", "-m", message]);
-  const { stdout } = await run("git", ["-C", root, "rev-parse", "HEAD"]);
+  await runGit(["-C", root, "add", "-A"]);
+  await runGit(["-C", root, "-c", "user.name=Canary", "-c", "user.email=canary@example.invalid", "commit", "-q", "-m", message]);
+  const { stdout } = await runGit(["-C", root, "rev-parse", "HEAD"]);
   return { commit: stdout.trim() };
 }
 
-export { commitFiles, gitProject, preparedTool, startPypiServer, startVerdaccio, temporaryFolder, TEST_TOOLS_ROOT };
+export { commitFiles, gitProject, preparedTool, registryToolsSkip, startPypiServer, startVerdaccio, temporaryFolder, TEST_TOOLS_ROOT };

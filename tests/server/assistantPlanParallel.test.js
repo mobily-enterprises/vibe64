@@ -4,24 +4,12 @@ import path from "node:path";
 import test from "node:test";
 import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { finish, writePlan } from "../fixtures/assistantPlanFlow.js";
 
 // A plan runs its independent items together, and an implementing turn keeps the plan's items current: Vibe64 tells
 // it which items to start, refuses its report while an item is open, and refuses it when the turn changed files and
 // moved no item.
 
-const end = (state) => ({ payload: { agentRun: { active: false, state: "completed", providerTurnId: state.turnId } } });
-async function finish(f, decision) {
-  await reportOutcome(f, decision, { involved: true });
-  const state = f.state();
-  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: state.followup?.messageId || state.messageId, text: "Execute the plan" },
-    assistant: { text: "Actual final explanation." }, messages: [{ role: "assistant", text: "Actual final explanation." }] }];
-  await f.service.afterTurn("session-1", end(state), f.context);
-}
-async function writePlan(f, change, role) {
-  const plan = await readWorkPlan(f.context);
-  return manageWorkPlan(f.context, { operation: "write", text: change(plan.text), expectedRevision: plan.revision,
-    expectedProgressRevision: plan.progressRevision || "" }, role);
-}
 async function implement(f, text) {
   await publishPlanFixture(f.context, text);
   const saved = await readWorkPlan(f.context);

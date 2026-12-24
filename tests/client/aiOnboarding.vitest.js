@@ -26,12 +26,11 @@ vi.mock("../../packages/vibe64-accounts/src/client/studio/NativeProviderConnecti
 import { VIBE64_COLLEAGUE_MODEL_KEY, createVibe64ColleagueModelBridge } from "../../src/lib/vibe64ColleagueModelBridge.js";
 import { VIBE64_LEARNING_KEY } from "../../src/lib/vibe64AssistantHost.js";
 import { AI_ONBOARDING_PROVIDERS } from "../../packages/vibe64-accounts/src/client/onboarding/aiOnboardingProviders.js";
-import { aiOnboardingAvailable, aiOnboardingBlocked, aiOnboardingNeeded, onVibe64AiOnboardingRequested, requestVibe64AiOnboarding }
+import { aiOnboardingBlocked, onVibe64AiOnboardingRequested, requestVibe64AiOnboarding }
   from "../../packages/vibe64-accounts/src/client/onboarding/aiOnboardingEvents.js";
 import { aiIsSetUp, aiOnboardingConnections, aiSetUpState, aiOnboardingMainAi, aiOnboardingSnoozed, aiTeamSetupSnoozed, connectedEngine,
   snoozeAiOnboarding, snoozeAiTeamSetup, teamSummary, useAiOnboarding } from "../../packages/vibe64-accounts/src/client/onboarding/useAiOnboarding.js";
 import AiOnboarding from "../../packages/vibe64-accounts/src/client/onboarding/AiOnboarding.vue";
-import AiOnboardingHost from "../../packages/vibe64-accounts/src/client/onboarding/AiOnboardingHost.vue";
 import AiSetup from "../../packages/vibe64-accounts/src/client/onboarding/AiSetup.vue";
 import AiOnboardingKeyConnect from "../../packages/vibe64-accounts/src/client/onboarding/AiOnboardingKeyConnect.vue";
 import { useStageTitleFocus } from "../../packages/vibe64-accounts/src/client/onboarding/useStageTitleFocus.js";
@@ -65,6 +64,29 @@ function inShell(run) {
   return host.runWithContext(() => effectScope().run(run));
 }
 const resource = (data) => ({ data: ref(data), reload: vi.fn().mockResolvedValue({}) });
+// A page load of its own: the host's and the events' modules load again, so the once-per-page-load state they keep
+// (a settled page, the needed and available flags, the busy block) starts fresh for the test, whatever ran before it.
+async function freshPage() {
+  // The modules load as the file's own imports did, before this test's page globals.
+  const page = { window: globalThis.window, document: globalThis.document };
+  vi.unstubAllGlobals();
+  vi.resetModules();
+  const [{ default: Host }, bridge, events] = await Promise.all([
+    import("../../packages/vibe64-accounts/src/client/onboarding/AiOnboardingHost.vue"),
+    import("../../src/lib/vibe64ColleagueModelBridge.js"),
+    import("../../packages/vibe64-accounts/src/client/onboarding/aiOnboardingEvents.js")
+  ]).finally(() => {
+    vi.stubGlobal("window", page.window);
+    vi.stubGlobal("document", page.document);
+  });
+  const models = bridge.createVibe64ColleagueModelBridge();
+  models.register(mocks.colleague);
+  return { events, mountHost: (props) => mount(Host, props, [[bridge.VIBE64_COLLEAGUE_MODEL_KEY, models]]) };
+}
+async function loadPage(props) {
+  const page = await freshPage();
+  return { ...page, state: page.mountHost(props) };
+}
 
 // The owner's Senior as the AI setup read shows it (Colleague follows it), whether
 // it is usable now, and the Senior a "Use as main AI" preview would bring.
@@ -136,8 +158,11 @@ describe("provider data", () => {
     expect(claude).toMatchObject({ crown: true, plan: { name: "Claude Pro", price: "$20/month",
       budget: "", more: "Coding a lot? Max · $100/month" } });
     expect(glm.plan.budget).toContain("$30/month");
-    expect(glm.note).toContain("There's no point in getting it when Claude Pro is $20/month.");
-    expect(deepseek.note).toContain("For $20 a month, Claude Pro gives a far better experience.");
+    // The comparisons point to Claude Pro at its $20 price; their exact wording is copy, not behavior.
+    expect(glm.note).toContain("Claude Pro");
+    expect(glm.note).toContain("$20/month");
+    expect(deepseek.note).toContain("Claude Pro");
+    expect(deepseek.note).toContain("$20");
     expect(AI_ONBOARDING_PROVIDERS.filter(({ crown }) => crown)).toHaveLength(1);
     // "Recommended" belongs to Claude's ribbon alone, and only Claude rates 5 on quota.
     expect(JSON.stringify(AI_ONBOARDING_PROVIDERS)).not.toMatch(/Recommended:/u);
@@ -155,9 +180,8 @@ describe("provider data", () => {
 describe("main AI", () => {
   const senior = (engineId, modelProviderId, modelId) => pick({ engineId, modelProviderId, modelId });
 
-  it("connects DeepSeek through Claude Code and keeps the crown a static mark of Claude's card", () => {
+  it("connects DeepSeek through Claude Code", () => {
     expect(deepseek.connect).toEqual({ engineId: "claude", modelProviderId: "deepseek", access: "workspace" });
-    expect(AI_ONBOARDING_PROVIDERS.filter(({ crown }) => crown).map(({ id }) => id)).toEqual(["claude"]);
   });
 
   it("names the owner's Senior by its card, with the tool when it is not the provider's own sign-in", () => {
@@ -262,9 +286,8 @@ describe("snooze and events", () => {
 });
 
 describe("host auto-open", () => {
-  // Auto-open is once per page load, so the closed cases run first.
-  // A working AI settles the page for good, so it is a page load of its own below.
-  it("stays closed on load errors, unchecked sign-ins, snooze, Learning routes and members", () => {
+  // Each case is a page load of its own (loadPage), so none depends on whether another settled or opened the page.
+  it("stays closed on load errors, unchecked sign-ins, snooze, Learning routes and members", async () => {
     const signedOut = mocks.accounts.status.value.accounts;
     const claudeRow = (status) => () => {
       mocks.accounts.status.value = { accounts: [signedOut[0], { id: "claude", connected: false, status }, signedOut[2]] };
@@ -279,39 +302,41 @@ describe("host auto-open", () => {
       () => { mocks.route = { path: "/app/learning/lesson-0", query: {} }; },
       () => { mocks.route = { path: "/app/projects", query: { mode: "learning" } }; }
     ];
+    // Nothing here opens or settles the page, so one page load serves every case.
+    const { events, mountHost } = await freshPage();
     for (const arrange of cases) {
       storage.clear();
       mocks.route = { path: "/app", query: {} };
       arrange();
-      const state = mount(AiOnboardingHost, { canConfigure: true });
+      const state = mountHost({ canConfigure: true });
       expect(state.open).toBe(false);
       app.unmount();
       mocks.curated.loadError.value = "";
       mocks.openCode.isInitialLoading.value = false;
       mocks.accounts.status.value = { accounts: signedOut };
     }
-    const member = mount(AiOnboardingHost, { canConfigure: false });
+    const member = mountHost({ canConfigure: false });
     expect(member.open).toBe(false);
-    expect(aiOnboardingNeeded.value).toBe(false);
+    expect(events.aiOnboardingNeeded.value).toBe(false);
   });
 
   it("opens once for an owner with nothing set up and flags the nudge", async () => {
-    const state = mount(AiOnboardingHost, { canConfigure: true });
+    const { events, mountHost, state } = await loadPage({ canConfigure: true });
     expect(state.open).toBe(true);
     expect(state.start).toBe("why");
-    expect(aiOnboardingNeeded.value).toBe(true);
+    expect(events.aiOnboardingNeeded.value).toBe(true);
     await state.close("dismiss");
     expect(state.open).toBe(false);
     app.unmount();
     app = null;
-    expect(mount(AiOnboardingHost, { canConfigure: true }).open).toBe(false);
+    expect(mountHost({ canConfigure: true }).open).toBe(false);
   });
 
   it("opens on request, snoozes Set up later and only for this viewer", async () => {
     mocks.accounts.status.value.accounts[2].connected = true;
-    const state = mount(AiOnboardingHost, { canConfigure: true, actorKey: "owner-1" });
+    const { events, state } = await loadPage({ canConfigure: true, actorKey: "owner-1" });
     expect(state.open).toBe(false);
-    requestVibe64AiOnboarding({ redo: true });
+    events.requestVibe64AiOnboarding({ redo: true });
     expect([state.open, state.start, state.redo]).toEqual([true, "choose", true]);
     await state.close("later");
     expect(aiOnboardingSnoozed("owner-1")).toBe(true);
@@ -320,27 +345,27 @@ describe("host auto-open", () => {
 
   it("returns focus to the stand-in a listener names when the opener has gone", async () => {
     mocks.accounts.status.value.accounts[2].connected = true;
-    const state = mount(AiOnboardingHost, { canConfigure: true });
-    expect(aiOnboardingAvailable.value).toBe(true);
+    const { events, state } = await loadPage({ canConfigure: true });
+    expect(events.aiOnboardingAvailable.value).toBe(true);
     const opener = { isConnected: false, focus: vi.fn() };
     const activator = { isConnected: true, focus: vi.fn() };
     document.activeElement = opener;
-    const stop = onVibe64AiOnboardingRequested((event) => { event.detail.returnFocus = activator; });
-    requestVibe64AiOnboarding();
+    const stop = events.onVibe64AiOnboardingRequested((event) => { event.detail.returnFocus = activator; });
+    events.requestVibe64AiOnboarding();
     stop();
     await state.close("dismiss");
     expect(activator.focus).toHaveBeenCalledOnce();
     expect(opener.focus).not.toHaveBeenCalled();
     app.unmount();
     app = null;
-    expect(aiOnboardingAvailable.value).toBe(false);
+    expect(events.aiOnboardingAvailable.value).toBe(false);
   });
 
   it("reads the AI setup only while the dialog is open", async () => {
     mocks.accounts.status.value.accounts[2].connected = true;
-    const state = mount(AiOnboardingHost, { canConfigure: true });
+    const { events, state } = await loadPage({ canConfigure: true });
     expect([state.open, mocks.routing.options.enabled.value]).toEqual([false, false]);
-    requestVibe64AiOnboarding();
+    events.requestVibe64AiOnboarding();
     expect(mocks.routing.options.enabled.value).toBe(true);
     await state.close("dismiss");
     expect(mocks.routing.options.enabled.value).toBe(false);
@@ -348,19 +373,19 @@ describe("host auto-open", () => {
 
   it("stops reading the AI setup once the dialog closes, also after finishing in it read the setup", async () => {
     mocks.accounts.status.value.accounts[2].connected = true;
-    const state = mount(AiOnboardingHost, { canConfigure: true });
-    requestVibe64AiOnboarding();
+    const { events, state } = await loadPage({ canConfigure: true });
+    events.requestVibe64AiOnboarding();
     await state.onboarding.verify(AI_ONBOARDING_PROVIDERS.find(({ id }) => id === "codex"));
     expect(mocks.routing.resource.reload).toHaveBeenCalled();
     await state.close("dismiss");
     expect(mocks.routing.options.enabled.value).toBe(false);
   });
 
-  it("does not open while a busy dialog blocks it", () => {
+  it("does not open while a busy dialog blocks it", async () => {
     mocks.accounts.status.value.accounts[2].connected = true;
-    const state = mount(AiOnboardingHost, { canConfigure: true });
-    aiOnboardingBlocked.value = true;
-    expect(requestVibe64AiOnboarding()).toBe(false);
+    const { events, state } = await loadPage({ canConfigure: true });
+    events.aiOnboardingBlocked.value = true;
+    expect(events.requestVibe64AiOnboarding()).toBe(false);
     expect(state.open).toBe(false);
   });
 });
@@ -1086,26 +1111,8 @@ describe("flow", () => {
   });
 });
 
+// The host decides once per page load: a page that settled never opens by itself again, however often its host remounts.
 describe("host first run on a new page load", () => {
-  // The host decides once per page load, so each case loads the page again; last in the
-  // file, so no other case sees the reloaded modules.
-  async function loadPage(props) {
-    // The modules load as the file's own imports did, before this test's page globals.
-    const page = { window: globalThis.window, document: globalThis.document };
-    vi.unstubAllGlobals();
-    vi.resetModules();
-    const [{ default: Host }, bridge, events] = await Promise.all([
-      import("../../packages/vibe64-accounts/src/client/onboarding/AiOnboardingHost.vue"),
-      import("../../src/lib/vibe64ColleagueModelBridge.js"),
-      import("../../packages/vibe64-accounts/src/client/onboarding/aiOnboardingEvents.js")
-    ]).finally(() => {
-      vi.stubGlobal("window", page.window);
-      vi.stubGlobal("document", page.document);
-    });
-    const models = bridge.createVibe64ColleagueModelBridge();
-    models.register(mocks.colleague);
-    return { state: mount(Host, props, [[bridge.VIBE64_COLLEAGUE_MODEL_KEY, models]]), events };
-  }
   const claudeIs = (status) => {
     const [github, , codex] = mocks.accounts.status.value.accounts;
     mocks.accounts.status.value = { accounts: [github, { id: "claude", connected: status === "connected", status }, codex] };

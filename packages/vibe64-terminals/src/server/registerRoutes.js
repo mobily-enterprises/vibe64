@@ -114,12 +114,13 @@ const GLOBAL_TERMINAL_ROUTES = Object.freeze({
 /**
  * @param {RuntimeHttp} http
  * @param {object} options
+ * @param {number} [options.attachmentMaxBytes] the largest attachment upload (default 500 MiB); tests pass a small one
  * @param {RuntimeFastify} options.fastify
  * @param {boolean} options.localhostCheckBypassed
  * @param {StudioProjectContext} options.projectContext
  * @param {TerminalsService} options.terminals
  */
-function registerRoutes(http, { fastify, localhostCheckBypassed, projectContext, terminals }) {
+function registerRoutes(http, { attachmentMaxBytes, fastify, localhostCheckBypassed, projectContext, terminals }) {
   const routes = createActionRouteScope(vibe64RouteHttp(http, { tags: ["studio", "vibe64-terminals"] }), {
     routeBase: VIBE64_PROJECT_ROUTE_BASE,
     relativePath: "vibe64",
@@ -286,7 +287,7 @@ function registerRoutes(http, { fastify, localhostCheckBypassed, projectContext,
     summary: "Delete one temporary assistant attachment."
   });
 
-  registerTerminalTransferRoutes(routes);
+  registerTerminalTransferRoutes(routes, { attachmentMaxBytes });
 
   routes.actionRoute("GET", "/sessions/:sessionId/temporary-conversations", {
     actionId: ACTION_LIST_TEMPORARY_CONVERSATIONS,

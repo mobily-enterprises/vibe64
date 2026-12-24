@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { appendFile, chmod, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import fs from "node:fs";
+import { execFileSync } from "node:child_process";
+import fsp, { chmod, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough, Readable } from "node:stream";
-import test from "node:test";
+import { syncBuiltinESMExports } from "node:module";
+import test, { mock } from "node:test";
 import Fastify from "fastify";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import multipart from "@fastify/multipart";
@@ -43,8 +45,17 @@ const AREA_METHODS = Object.freeze({
 // such as on another filesystem. `lockWarnings` collects the stores' warnings,
 // among them a session lock's contention when an operation waits for it.
 async function fixture(t, { sourcesBase } = {}) {
+  // Cleanup is registered before anything is made, and removes each folder made so far, whatever the setup below does.
+  let service;
+  const made = [];
+  t.after(async () => {
+    await service?.close();
+    for (const folder of made) await rm(folder, { recursive: true, force: true });
+  });
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-file-transfers-"));
+  made.push(root);
   const sourcesRoot = sourcesBase ? await mkdtemp(path.join(sourcesBase, "vibe64-file-transfers-")) : root;
+  made.push(sourcesRoot);
   const stores = new Map();
   const sources = new Map();
   const lockWarnings = [];
@@ -69,15 +80,10 @@ async function fixture(t, { sourcesBase } = {}) {
     stores.set(slug, store);
     sources.set(slug, sourceRoot);
   }
-  const service = createService({ logger: console, project: { async createRuntime() {
+  service = createService({ logger: console, project: { async createRuntime() {
     const store = stores.get(currentProjectRequestContext().slug);
     return { store, getSession: store.readSession, getSessionWithoutSource: store.readSession };
   }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } } });
-  t.after(async () => {
-    await service.close();
-    await rm(root, { recursive: true, force: true });
-    await rm(sourcesRoot, { recursive: true, force: true });
-  });
   // Session-scoped calls carry the route's session; project-scoped calls have none.
   const call = (operation, input = {}, { role = "member", slug = "one", options } = {}) => runWithProjectRequestContext({
     slug, targetRoot: path.join(root, slug), vibe64User: { username: role, role }
@@ -108,6 +114,10 @@ async function leftovers(directory) {
 }
 // A folder's items as Files shows them.
 const visible = async (directory) => (await readdir(directory)).filter((name) => name !== INCOMING);
+// A refusal as the caller reads it: the status and code, and that it changed nothing.
+const refusedWith = (result, statusCode, code, label = "") => assert.deepEqual(
+  { ok: result.ok, statusCode: result.statusCode, code: result.code }, { ok: false, statusCode, code }, `${label} ${JSON.stringify(result)}`
+);
 
 async function waitFor(condition) {
   for (let attempt = 0; attempt < 500; attempt += 1) {
@@ -479,12 +489,12 @@ test("transfers refuse links, traversal, protected Repo paths, other projects an
   const p = paths();
   await mkdir(path.join(p.dropZoneRoot, "linked"));
   await symlink(p.sessionRoot, path.join(p.dropZoneRoot, "linked", "escape"));
-  assert.equal((await call("transfer", { path: "linked", mode: "copy", targetArea: "project-drop-zone", targetPath: "" })).ok, false);
-  assert.equal((await call("transfer", { path: "linked/escape/private.txt", mode: "copy", targetArea: "project-drop-zone", targetPath: "" })).ok, false);
+  refusedWith(await call("transfer", { path: "linked", mode: "copy", targetArea: "project-drop-zone", targetPath: "" }), 422, "vibe64_files_unsupported_entry", "a link inside a folder");
+  refusedWith(await call("transfer", { path: "linked/escape/private.txt", mode: "copy", targetArea: "project-drop-zone", targetPath: "" }), 403, "vibe64_source_editor_symlink", "a path through a link");
   await symlink(p.sessionRoot, path.join(p.dropZoneRoot, "to-session"));
-  assert.equal((await call("transfer", { area: "repo", path: "src/app.js", mode: "copy", targetArea: "drop-zone", targetPath: "to-session" })).ok, false);
-  assert.equal((await call("transfer", { area: "repo", path: "src/app.js", mode: "copy", targetArea: "drop-zone", targetPath: "../" })).ok, false);
-  assert.equal((await call("transfer", { area: "repo", path: "../one-state/backups", mode: "copy", targetArea: "drop-zone", targetPath: "" })).ok, false);
+  refusedWith(await call("transfer", { area: "repo", path: "src/app.js", mode: "copy", targetArea: "drop-zone", targetPath: "to-session" }), 403, "vibe64_source_editor_symlink", "a destination that is a link");
+  refusedWith(await call("transfer", { area: "repo", path: "src/app.js", mode: "copy", targetArea: "drop-zone", targetPath: "../" }), 400, "vibe64_invalid_source_editor_path", "a destination above the area");
+  refusedWith(await call("transfer", { area: "repo", path: "../one-state/backups", mode: "copy", targetArea: "drop-zone", targetPath: "" }), 400, "vibe64_invalid_source_editor_path", "a source above the area");
   // Repo never receives the Git directory or the protected source contract.
   for (const [item, inside] of [["bundle", ".git"], [".vibe64", ""]]) {
     await mkdir(path.join(p.dropZoneRoot, item, inside), { recursive: true });
@@ -502,16 +512,15 @@ test("transfers refuse links, traversal, protected Repo paths, other projects an
   const send = (targetSessionId) => project("transfer", {
     area: "backups", path: "x", mode: "copy", targetArea: "drop-zone", targetSessionId, targetPath: ""
   }, two);
-  assert.equal((await send("session-2")).ok, false);
+  refusedWith(await send("session-2"), 404, "vibe64_session_not_found", "another project's session");
   assert.deepEqual(await readdir(stores.get("one").paths("session-2").dropZoneRoot).catch(() => []), []);
   assert.equal((await send("session-1")).ok, true);
   assert.equal(await readFile(path.join(paths("two").dropZoneRoot, "x"), "utf8"), "two x");
   assert.deepEqual((await visible(p.dropZoneRoot)).sort(), ["linked", "notes.txt", "to-session"]);
-  assert.equal((await call("transfer", { path: "notes.txt", mode: "copy", targetArea: "drop-zone", targetSessionId: "../two-state", targetPath: "" })).ok, false);
+  refusedWith(await call("transfer", { path: "notes.txt", mode: "copy", targetArea: "drop-zone", targetSessionId: "../two-state", targetPath: "" }), 400, "vibe64_files_invalid_destination", "a session id that is a path");
   // Project Backups maintenance holds its lock: the transfer reports busy and changes nothing.
   await withProjectBackupsLock(p.stateRoot, async () => {
-    const busy = await call("transfer", { path: "notes.txt", mode: "move", targetArea: "backups", targetPath: "" });
-    assert.equal(busy.ok, false);
+    refusedWith(await call("transfer", { path: "notes.txt", mode: "move", targetArea: "backups", targetPath: "" }), 409, "project_backups_busy", "a busy Backups lock");
   });
   assert.equal(await readFile(path.join(p.dropZoneRoot, "notes.txt"), "utf8"), "one notes");
   // A copy that fails midway removes everything it staged.
@@ -527,6 +536,85 @@ test("transfers refuse links, traversal, protected Repo paths, other projects an
     assert.deepEqual(await leftovers(projectZone), []);
     await chmod(path.join(p.dropZoneRoot, "partial", "b.txt"), 0o600);
   }
+});
+
+// The same proof as the permission-based one in the test above, which a root runner cannot make fail: the second
+// file's write stream fails to open, whoever runs the test.
+test("a copy that fails midway removes everything it staged and leaves the source whole", async (t) => {
+  const { call, paths } = await fixture(t);
+  const p = paths();
+  await mkdir(path.join(p.dropZoneRoot, "partial"));
+  await writeFile(path.join(p.dropZoneRoot, "partial", "a.txt"), "a");
+  await writeFile(path.join(p.dropZoneRoot, "partial", "b.txt"), "b");
+  const original = fs.createWriteStream;
+  let opened = 0;
+  const failing = mock.method(fs, "createWriteStream", (...args) => {
+    opened += 1;
+    if (opened === 2) throw Object.assign(new Error("No space left on device"), { code: "ENOSPC" });
+    return original(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    failing.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const failed = await call("transfer", { path: "partial", mode: "copy", targetArea: "project-drop-zone", targetPath: "" });
+  refusedWith(failed, 500, "vibe64_source_editor_failed", "a copy whose second file cannot be written");
+  assert.equal(opened, 2, "the failure came while copying, after one file was staged");
+  const projectZone = path.join(p.stateRoot, "drop-zone");
+  assert.deepEqual(await visible(projectZone), []);
+  assert.deepEqual(await leftovers(projectZone), []);
+  assert.deepEqual((await readdir(path.join(p.dropZoneRoot, "partial"))).sort(), ["a.txt", "b.txt"]);
+});
+
+test("a folder is never moved or copied into itself, and a move into its own folder is refused", async (t) => {
+  const { call, paths } = await fixture(t);
+  const p = paths();
+  await mkdir(path.join(p.dropZoneRoot, "box", "inner"), { recursive: true });
+  await writeFile(path.join(p.dropZoneRoot, "box", "inner", "a.txt"), "a");
+  await mkdir(path.join(p.dropZoneRoot, "boxy"));
+  for (const mode of ["move", "copy"]) {
+    for (const targetPath of ["box", "box/inner"]) {
+      refusedWith(await call("transfer", { path: "box", mode, targetArea: "drop-zone", targetPath }), 400, "vibe64_files_destination_inside_item", `${mode} into ${targetPath}`);
+    }
+  }
+  assert.deepEqual((await visible(path.join(p.dropZoneRoot, "box"))).sort(), ["inner"]);
+  assert.deepEqual(await leftovers(p.dropZoneRoot), []);
+  // Only the folder itself and what is inside it count: a neighbour that shares its name's start is another folder.
+  const beside = await call("transfer", { path: "box", mode: "copy", targetArea: "drop-zone", targetPath: "boxy" });
+  assert.equal(beside.ok, true, JSON.stringify(beside));
+  assert.equal(await readFile(path.join(p.dropZoneRoot, "boxy", "box", "inner", "a.txt"), "utf8"), "a");
+  // Moving an item to the folder it is in changes nothing and says so.
+  refusedWith(await call("transfer", { path: "notes.txt", mode: "move", targetArea: "drop-zone", targetPath: "" }), 400, "vibe64_files_destination_unchanged", "a move to its own folder");
+  refusedWith(await call("transfer", { path: "box/inner/a.txt", mode: "move", targetArea: "drop-zone", targetPath: "box/inner" }), 400, "vibe64_files_destination_unchanged", "a nested item to its own folder");
+  assert.equal(await readFile(path.join(p.dropZoneRoot, "notes.txt"), "utf8"), "one notes");
+});
+
+test("a folder with more than 10,000 items is refused whole, and keep-both stops after 999 copies of a name", async (t) => {
+  const { call, paths } = await fixture(t);
+  const p = paths();
+  const many = path.join(p.dropZoneRoot, "many");
+  await mkdir(many);
+  for (let start = 0; start < 10_000; start += 500) {
+    await Promise.all(Array.from({ length: 500 }, (_, index) => writeFile(path.join(many, `f${start + index}`), "")));
+  }
+  const refused = await call("transfer", { path: "many", mode: "copy", targetArea: "project-drop-zone", targetPath: "" });
+  refusedWith(refused, 413, "vibe64_files_transfer_too_many_items", "a folder over the cap");
+  assert.match(refused.error, /too many items to be moved or copied at once/u);
+  const projectZone = path.join(p.stateRoot, "drop-zone");
+  assert.deepEqual(await visible(projectZone), []);
+  assert.deepEqual(await leftovers(projectZone), []);
+  await rm(many, { recursive: true });
+
+  await mkdir(path.join(p.dropZoneRoot, "taken"));
+  await Promise.all(Array.from({ length: 999 }, (_, index) => writeFile(path.join(p.dropZoneRoot, "taken", `notes (${index + 1}).txt`), "x")));
+  await writeFile(path.join(p.dropZoneRoot, "taken", "notes.txt"), "x");
+  refusedWith(
+    await call("transfer", { path: "notes.txt", mode: "copy", targetArea: "drop-zone", targetPath: "taken", conflict: "keep-both" }),
+    409, "vibe64_files_names_exhausted", "no free name left"
+  );
+  assert.equal(await readFile(path.join(p.dropZoneRoot, "notes.txt"), "utf8"), "one notes");
+  assert.deepEqual(await leftovers(p.dropZoneRoot), []);
 });
 
 test("HTTP project routes, transfers and inline image previews keep trusted identity and content types", async (t) => {
@@ -602,51 +690,39 @@ test("HTTP project routes, transfers and inline image previews keep trusted iden
   assert.equal(spoofed.status, 403);
 });
 
-// Swaps <dir>/sub between a real folder and a link to <target> until killed,
-// as an agent racing a Files copy could.
-const SWAP_FOLDER_FOR_LINK = `
-import { renameSync, symlinkSync, unlinkSync } from "node:fs";
-import path from "node:path";
-
-const [dir, target] = process.argv.slice(1);
-const sub = path.join(dir, "sub");
-const real = path.join(dir, "sub.real");
-for (;;) {
-  try {
-    renameSync(sub, real);
-    symlinkSync(target, sub);
-    for (let spin = 0; spin < 200000; spin += 1);
-    unlinkSync(sub);
-    renameSync(real, sub);
-    for (let spin = 0; spin < 200000; spin += 1);
-  } catch { /* keep racing */ }
-}`;
-
-test("a folder swapped for a link mid-copy never pulls in files from outside the area", { timeout: 60_000 }, async (t) => {
+// A folder of the copied item replaced by a link to somewhere else in the same project, as an agent racing a Files copy
+// could, between the moment the copy is planned and the moment it opens one of the planned files. The swap happens at
+// that exact moment, in the open the copy makes, so the test proves the copy's own defence and not the luck of a race.
+test("a folder swapped for a link just before its file is opened never pulls in files from outside the area", async (t) => {
   const { call, paths } = await fixture(t);
   const p = paths();
   const bait = path.join(p.dropZoneRoot, "bait");
-  await mkdir(path.join(bait, "sub"), { recursive: true });
-  await writeFile(path.join(bait, "sub", "private.txt"), "decoy");
+  const sub = path.join(bait, "sub");
+  await mkdir(sub, { recursive: true });
+  await writeFile(path.join(sub, "private.txt"), "decoy");
   assert.equal((await call("file", { area: "session", path: "private.txt" })).statusCode, 403);
-  const racer = spawn(process.execPath, ["--input-type=module", "-e", SWAP_FOLDER_FOR_LINK, bait, p.sessionRoot], { stdio: "ignore" });
-  const exited = new Promise((resolve) => racer.once("exit", resolve));
-  const projectZone = path.join(p.stateRoot, "drop-zone");
-  const leaked = [];
-  try {
-    const deadline = Date.now() + 4000;
-    for (let attempt = 0; attempt < 3000 && Date.now() < deadline && !leaked.length; attempt += 1) {
-      const result = await call("transfer", { path: "bait", mode: "copy", targetArea: "project-drop-zone", targetPath: "", conflict: "keep-both" });
-      if (!result.ok) continue;
-      const copied = await readFile(path.join(projectZone, result.path, "sub", "private.txt"), "utf8").catch(() => "");
-      if (copied === "one private") leaked.push(result.path);
+  const original = fsp.open;
+  let swapped = 0;
+  const hook = mock.method(fsp, "open", async (file, ...rest) => {
+    if (swapped === 0 && String(file).endsWith(path.join("bait", "sub", "private.txt"))) {
+      swapped += 1;
+      fs.renameSync(sub, `${sub}.real`);
+      fs.symlinkSync(p.sessionRoot, sub);
     }
-  } finally {
-    racer.kill("SIGKILL");
-    await exited;
-  }
-  assert.deepEqual(leaked, []);
+    return original(file, ...rest);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    hook.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const result = await call("transfer", { path: "bait", mode: "copy", targetArea: "project-drop-zone", targetPath: "", conflict: "keep-both" });
+  assert.equal(swapped, 1, "the folder was swapped between the plan and the open");
+  refusedWith(result, 409, "vibe64_files_item_changed", "a copy whose folder became a link");
+  const projectZone = path.join(p.stateRoot, "drop-zone");
+  assert.deepEqual(await visible(projectZone), [], "nothing of the area's session folder was copied in");
   assert.deepEqual(await leftovers(projectZone), []);
+  assert.equal(await readFile(path.join(p.sessionRoot, "private.txt"), "utf8"), "one private");
 });
 
 test("Replace refuses to delete the item's own source or a folder holding it", async (t) => {
@@ -857,17 +933,36 @@ test("one move or copy carries at most 2 GiB; a move on one filesystem renames w
   assert.equal((await lstat(path.join(projectZone, "large.bin"))).size, 2 * 1024 ** 3 + 1);
 });
 
-test("a move across filesystems copies, then removes exactly what it copied", async (t) => {
-  const other = await lstat("/dev/shm").catch(() => null);
-  if (!other?.isDirectory() || other.dev === (await lstat(tmpdir())).dev) {
-    t.skip("No second filesystem at /dev/shm.");
-    return;
-  }
-  const { call, paths } = await fixture(t, { sourcesBase: "/dev/shm" });
+// A move renames when both areas share a filesystem, and otherwise copies and then removes what it copied. `rename`
+// answers EXDEV for a move across filesystems, so the tests below make the first rename of a move answer it, on whatever
+// filesystem they run, and the real second filesystem (/dev/shm) is used too where there is one. Only the rename of the
+// moved item into an incoming folder is refused: items are named through their open folders (/proc/self/fd/N/name).
+function crossFilesystemRename(t, name) {
+  const original = fsp.rename;
+  const calls = [];
+  const hook = mock.method(fsp, "rename", async (from, to) => {
+    calls.push([String(from), String(to)]);
+    if (!calls.refused && String(from).endsWith(`/${name}`) && /^\/proc\/self\/fd\/\d+\/[0-9a-f-]{36}$/u.test(String(to))) {
+      calls.refused = [String(from), String(to)];
+      throw Object.assign(new Error("EXDEV: cross-device link not permitted, rename"), { code: "EXDEV" });
+    }
+    return original(from, to);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    hook.mock.restore();
+    syncBuiltinESMExports();
+  });
+  return calls;
+}
+
+async function moveKitAcrossFilesystems(fixtureOptions, simulate, t) {
+  const { call, paths } = await fixture(t, fixtureOptions);
   const p = paths();
   await mkdir(path.join(p.dropZoneRoot, "kit", "deep"), { recursive: true });
   await writeFile(path.join(p.dropZoneRoot, "kit", "deep", "a.txt"), "a");
   await writeFile(path.join(p.dropZoneRoot, "kit", "b.txt"), "b");
+  const calls = simulate ? crossFilesystemRename(t, "kit") : [];
   const moved = await call("transfer", { path: "kit", mode: "move", targetArea: "repo", targetPath: "src" });
   assert.equal(moved.ok, true, JSON.stringify(moved));
   assert.equal(await readFile(path.join(p.repo, "src", "kit", "deep", "a.txt"), "utf8"), "a");
@@ -875,30 +970,52 @@ test("a move across filesystems copies, then removes exactly what it copied", as
   await assert.rejects(lstat(path.join(p.dropZoneRoot, "kit")), { code: "ENOENT" });
   assert.deepEqual(await leftovers(p.dropZoneRoot), []);
   assert.deepEqual(await leftovers(p.repoIncoming), []);
+  return calls;
+}
+
+test("a move across filesystems copies, then removes exactly what it copied", async (t) => {
+  const calls = await moveKitAcrossFilesystems({}, true, t);
+  assert.ok(calls.refused, "the move tried the rename of the item first, and it was refused as EXDEV");
+  assert.ok(calls.length >= 2, "the copy was published by a rename of its own, after it");
+});
+
+test("a move to a real second filesystem copies, then removes exactly what it copied", async (t) => {
+  const other = await lstat("/dev/shm").catch(() => null);
+  if (!other?.isDirectory() || other.dev === (await lstat(tmpdir())).dev) {
+    // The same move runs on any machine in the test above, with the filesystem boundary simulated.
+    t.skip("No second filesystem at /dev/shm; the simulated cross-filesystem move above covers the same copy path.");
+    return;
+  }
+  await moveKitAcrossFilesystems({ sourcesBase: "/dev/shm" }, false, t);
 });
 
 test("a cross-filesystem move never removes a file that changed while it was copied", async (t) => {
-  const other = await lstat("/dev/shm").catch(() => null);
-  if (!other?.isDirectory() || other.dev === (await lstat(tmpdir())).dev) {
-    t.skip("No second filesystem at /dev/shm.");
-    return;
-  }
-  const { call, paths } = await fixture(t, { sourcesBase: "/dev/shm" });
+  const { call, paths } = await fixture(t);
   const p = paths();
-  const size = 128 * 1024 ** 2;
   const source = path.join(p.dropZoneRoot, "big.bin");
-  const created = await open(source, "w");
-  await created.truncate(size);
-  await created.close();
-  const moving = call("transfer", { path: "big.bin", mode: "move", targetArea: "repo", targetPath: "src" });
-  await waitFor(async () => (await readdir(p.repoIncoming).catch(() => [])).length > 0);
-  await appendFile(source, "appended");
-  const result = await moving;
-  // Whether the change landed during or just after the copy, the original stays.
-  assert.equal((await lstat(source)).size, size + 8, JSON.stringify(result));
-  if (!result.ok) {
-    assert.equal(result.code, "vibe64_files_item_changed");
-    await assert.rejects(lstat(path.join(p.repo, "src", "big.bin")), { code: "ENOENT" });
-  }
+  await writeFile(source, "the original bytes");
+  const renames = crossFilesystemRename(t, "big.bin");
+  // The change lands inside the copy, at the moment its destination file is opened.
+  const original = fs.createWriteStream;
+  let appended = 0;
+  const hook = mock.method(fs, "createWriteStream", (...args) => {
+    // Only the copy's own destination, staged through an open incoming folder.
+    if (/^\/proc\/self\/fd\/\d+\//u.test(String(args[0]))) {
+      appended += 1;
+      fs.appendFileSync(source, " and more");
+    }
+    return original(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    hook.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const result = await call("transfer", { path: "big.bin", mode: "move", targetArea: "repo", targetPath: "src" });
+  assert.ok(renames.refused, "the move tried the rename of the item first, and it was refused as EXDEV");
+  assert.equal(appended, 1);
+  refusedWith(result, 409, "vibe64_files_item_changed", "a file that grew while it was copied");
+  assert.equal(await readFile(source, "utf8"), "the original bytes and more", "the original stays, with its change");
+  await assert.rejects(lstat(path.join(p.repo, "src", "big.bin")), { code: "ENOENT" });
   assert.deepEqual(await readdir(p.repoIncoming), []);
 });

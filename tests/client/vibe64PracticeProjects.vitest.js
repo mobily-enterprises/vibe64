@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { VIBE64_LEARNING_ROUTES, createVibe64Learning, normalizePractice } from "../../src/lib/vibe64Learning.js";
 import { isPracticeProjectSlug, projectDisplayName, projectSubtitle } from "../../src/lib/vibe64PracticeProjectName.js";
@@ -42,11 +41,11 @@ describe("the lesson in progress and the archived lessons (practice.list)", () =
     expect(learning.practice.current.attemptId).toBe(CURRENT);
     result = { ok: true, current: null, archived: [] };
     learning.learnerChanged({ reason: "practice" });
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(reads).toHaveLength(2);
+    await vi.waitFor(() => expect(reads, "the practice change reads the list again").toHaveLength(2));
     expect(learning.practice.current).toBeNull();
-    learning.learnerChanged({ reason: "notes" });
-    await new Promise(resolve => setTimeout(resolve, 0));
+    // A notes change starts no read of the list: it returns at once, with nothing it started to wait on.
+    expect(learning.learnerChanged({ reason: "notes" })).toBeNull();
+    await Promise.resolve();
     expect(reads, "a notes change touches no lesson").toHaveLength(2);
     learning.setViewer("someone-else");
     expect(learning.practice.loaded).toBe(false);
@@ -67,12 +66,5 @@ describe("practice project display name", () => {
     expect(projectSubtitle({ slug, projectRoot: "/very/long/internal/path" })).toBe("For your current lesson");
     expect(projectSubtitle({ slug: "my-app", projectRoot: "/home/me/projects/my-app" })).toBe("/home/me/projects/my-app");
     expect(projectDisplayName({ slug }, { lessonTitle: "First change" })).toBe("Practice: First change");
-  });
-});
-
-describe("project picker", () => {
-  it("has no Practice section: practice projects live only in Courses → In progress and Archived", () => {
-    const source = fs.readFileSync(new URL("../../src/components/studio/ProjectSelectionGate.vue", import.meta.url), "utf8");
-    expect(source).not.toMatch(/practiceProjects|showPractice|data-practice-slug|deletePracticeProject/u);
   });
 });

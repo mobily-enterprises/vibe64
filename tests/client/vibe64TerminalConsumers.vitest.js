@@ -1,6 +1,39 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { createRenderer, defineComponent, h, nextTick, reactive, ssrContextKey } from "vue";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/components/studio/Vibe64Terminal.vue", () => ({ default: defineComponent({ render: () => null }) }));
+
+import Vibe64InteractiveTerminal from "../../src/components/studio/Vibe64InteractiveTerminal.vue";
+
+// Its own behaviour is its setup (the exit watcher); what it draws is the mocked terminal.
+const InteractiveTerminal = { ...Vibe64InteractiveTerminal, render: () => null };
+const mountedApps = [];
+afterEach(() => {
+  for (const app of mountedApps.splice(0)) app.unmount();
+});
+
+/** The interactive terminal over a terminal that reports `terminal`, and the clean exits it announces. */
+function mountInteractiveTerminal(terminal, props = {}) {
+  const cleanExits = [];
+  const renderer = createRenderer({
+    createComment: () => ({}), createElement: () => ({}), createText: () => ({}), insert() {}, nextSibling: () => null,
+    parentNode: () => null, patchProp() {}, remove() {}, setElementText() {}, setText() {}
+  });
+  const app = renderer.createApp({
+    render: () => h(InteractiveTerminal, { ...props, terminal, onCleanExit: (event) => cleanExits.push(event) })
+  });
+  app.provide(ssrContextKey, { modules: new Set() });
+  app.mount({});
+  mountedApps.push(app);
+  return cleanExits;
+}
+
+async function moveTo(terminal, fields) {
+  Object.assign(terminal, fields);
+  await nextTick();
+}
 
 const codexTerminalConsumerPath = path.resolve("src/components/studio/Vibe64CodexSession.vue");
 const codexTerminalPresentationPath = path.resolve("src/composables/useCodexTerminalPresentation.js");
@@ -31,6 +64,34 @@ const providerTerminalConsumerPath = path.resolve(
   "packages/vibe64-accounts/src/client/studio/ProviderAccountsSetup.vue"
 );
 
+describe("Vibe64 interactive terminal lifecycle", () => {
+  it("announces a clean exit once, for the session that was running, so its consumer closes the terminal", async () => {
+    const terminal = reactive({ terminalSessionId: "terminal-1", terminalStatus: "running", terminalExitCode: null });
+    const cleanExits = mountInteractiveTerminal(terminal);
+    await moveTo(terminal, { terminalStatus: "exited", terminalExitCode: 0 });
+    expect(cleanExits).toEqual([{ terminalSessionId: "terminal-1" }]);
+  });
+
+  it.each([
+    ["a failed exit", { terminalStatus: "exited", terminalExitCode: 2 }, {}],
+    ["an exit its owner asked not to close on", { terminalStatus: "exited", terminalExitCode: 0 }, { closeOnCleanExit: false }]
+  ])("announces nothing for %s", async (_name, change, props) => {
+    const terminal = reactive({ terminalSessionId: "terminal-1", terminalStatus: "running", terminalExitCode: null });
+    const cleanExits = mountInteractiveTerminal(terminal, props);
+    await moveTo(terminal, change);
+    expect(cleanExits).toEqual([]);
+  });
+
+  it("announces nothing for a terminal that was never running when it exited", async () => {
+    const terminal = reactive({ terminalSessionId: "terminal-1", terminalStatus: "starting", terminalExitCode: null });
+    const cleanExits = mountInteractiveTerminal(terminal);
+    await moveTo(terminal, { terminalStatus: "exited", terminalExitCode: 0 });
+    expect(cleanExits).toEqual([]);
+  });
+});
+
+// What each consumer wires around that terminal is checked in its source here, until it is rendered: the Codex and
+// native-agent sessions mount in vibe64PtyConsumerBehavior.vitest.js with the same terminal mocks.
 describe("Vibe64 terminal consumers", () => {
   it("uses the three terminal lifecycles without changing a session's assistant", () => {
     const codex = readFileSync(codexTerminalConsumerPath, "utf8");

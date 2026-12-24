@@ -76,7 +76,7 @@ test("the queued-start turn compares every item with the code as it is now, with
 });
 
 // Rerunning a check that passed waits for any change to the session's code, not only to the code its tests cover: the
-// two sentences said different things.
+// guidance says that once, and no longer says the covered-code rule (planItemCheckStale.test.js asserts that sentence gone).
 test("every main-chat turn reruns a passed check once the session's code changed, never only when the code it covers did", () => {
   for (const options of [{}, { fullTestSuite: false }]) {
     const guidance = workPlanInstructions(options);

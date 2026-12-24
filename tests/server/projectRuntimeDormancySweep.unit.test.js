@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { configureIsolatedStudioProjectContext } from "./isolatedStudioContext.js";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
 import { HELD_ANSWER_MS } from "@local/vibe64-core/server/heldWork";
@@ -13,12 +14,13 @@ import { Vibe64TerminalsFeature } from "../../packages/vibe64-terminals/src/serv
 import { writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { createServiceProjectRuntime } from "../../packages/vibe64-terminals/src/server/serviceProjectRuntime.js";
 import { Vibe64SessionRuntime } from "../../packages/vibe64-runtime/src/server/runtime.js";
-import process from "node:process";
-import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { createSessionsService } from "./vibe64SessionsTestHelpers.js";
 
 // The server configures the Studio project context before any feature reads it.
-configureStudioProjectContext({ env: process.env });
+await configureIsolatedStudioProjectContext();
+
+// How long an open that waits for the Close would wait: the held-answer test's bound, well above HELD_ANSWER_MS.
+const WAITED_MS = 6_000;
 
 const claudeSelection = JSON.stringify({ engineId: "claude", agentId: "claude", modelId: "sonnet", modelProviderId: "anthropic",
   variantId: "high", catalogRevision: `sha256:${"a".repeat(64)}` });
@@ -53,7 +55,7 @@ async function startDormancyFixture(t, { onCreateRuntime = () => {}, onPublish =
       runtime ||= new Vibe64SessionRuntime({
         projectContextRoot: targetRoot,
         projectRuntimeRoot: runtimeRoot,
-        promptEnvironment: process.env,
+        promptEnvironment: {},
         inspectSourceByDefault: false
       });
       return runtime;
@@ -213,9 +215,10 @@ test("a page's open during idle cleanup answers within two seconds while it wait
     await entered.promise;
     // The editor's answer timer (HELD_ANSWER_MS), armed as the request arrives, expires before this one on the same
     // event loop, and the held answer follows it without a timer of its own; only an open that waits for the Close,
-    // which this test holds, reaches 2.9 s.
+    // which this test holds, reaches WAITED_MS. That is far above the answer window, so a busy host's late timer does not
+    // fail the test, and below the test's own 10 s.
     const timer = Promise.withResolvers();
-    const timeout = setTimeout(() => timer.resolve("waited"), 2_900);
+    const timeout = setTimeout(() => timer.resolve("waited"), WAITED_MS);
     const held = await Promise.race([outputs.terminals.openProjectRuntimeForPage({ reason: "project-open" }), timer.promise])
       .finally(() => clearTimeout(timeout));
     assert.deepEqual(held, { ok: true, opening: true, waitingFor: "project-close" }, "The open waited for the Close");
@@ -230,7 +233,7 @@ test("a page's open during idle cleanup answers within two seconds while it wait
     const answers = openLines("vibe64.project_runtime_open.held");
     assert.equal(answers.length, 1, `one open, which the repeat joined: ${JSON.stringify(answers)}`);
     assert.equal(answers[0].waitingFor, "project-close");
-    assert.ok(answers[0].elapsedMs >= HELD_ANSWER_MS && answers[0].elapsedMs < 2_900, JSON.stringify(answers[0]));
+    assert.ok(answers[0].elapsedMs >= HELD_ANSWER_MS && answers[0].elapsedMs < WAITED_MS, JSON.stringify(answers[0]));
     assert.equal(openLines("vibe64.project_runtime_open.timing").length, 1);
     assert.deepEqual(published.map((event) => event.realtime?.payload?.action).filter(Boolean), ["runtime-closed", "runtime-opened"]);
     assert.deepEqual((await idle).results.map((result) => [result.reason, result.dormant, result.ok]), [["idle-timeout", true, true]]);

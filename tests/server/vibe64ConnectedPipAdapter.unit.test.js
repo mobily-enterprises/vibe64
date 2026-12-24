@@ -345,8 +345,9 @@ test("pip: Save writes the moved pin only where requirements.txt is, never throu
     if (request.args?.[2] === "download") swap.arm();
     return result;
   };
-  await pipAdapter.bump(saveContext(f, arming)).catch(() => null);
+  const refused = await pipAdapter.bump(saveContext(f, arming)).catch(error => error);
   assert.equal(swap.swapped(), true);
+  assert.equal(refused?.code, "vibe64_path_outside_root", String(refused?.stack ?? refused));
   assert.equal(await readFile(outside, "utf8"), "OUTSIDE");
 });
 
@@ -358,6 +359,57 @@ test("pip: the published check removes nothing through a .venv that is a link ou
   await symlink(outside, path.join(f.source, ".venv"));
   await mkdir(path.join(outside, "vibe64-published-check"), { recursive: true });
   await writeFile(path.join(outside, "vibe64-published-check", "editor.key"), "SECRET");
-  await pipAdapter.bump(saveContext(f, toolchain({ published: ["1.0.0", "1.1.0"] }))).catch(() => null);
+  const refused = await pipAdapter.bump(saveContext(f, toolchain({ published: ["1.0.0", "1.1.0"] }))).catch(error => error);
+  assert.equal(refused?.code, "vibe64_path_outside_root", String(refused?.stack ?? refused));
   assert.equal(await readFile(path.join(outside, "vibe64-published-check", "editor.key"), "utf8").catch(error => error.code), "SECRET");
+});
+
+test("pip: apply refuses a checkout with no [project] name, and two checkouts of one distribution, before it writes or runs anything", async t => {
+  const f = await fixture(t);
+  const calls = [];
+  const nothingWritten = async () => {
+    assert.deepEqual(calls.filter(([command]) => command !== "git"), [], "no Python or pip ran");
+    assert.equal(await readFile(path.join(f.source, "requirements.connected.txt"), "utf8").catch(() => null), null);
+    assert.equal(await realpath(path.join(f.source, ".venv")).catch(() => null), null);
+  };
+
+  await writeFile(path.join(f.copy, "pyproject.toml"), "[tool.other]\nname = \"acme-library\"\n");
+  const missing = await step(f, "apply", toolchain({ calls }));
+  assert.equal(missing.ok, false);
+  assert.equal(missing.code, "vibe64_connected_pip_project_missing");
+  assert.match(missing.error, /Connected Library: .* has no pyproject\.toml with a \[project\] name, so pip cannot install it\./u);
+  await nothingWritten();
+
+  await writeFile(path.join(f.copy, "pyproject.toml"), "[project]\nname = \"acme-library\"\nversion = \"1.0.0\"\n");
+  const twinRoot = path.join(path.dirname(f.copy), "library-fork");
+  await mkdir(twinRoot, { recursive: true });
+  await writeFile(path.join(twinRoot, "pyproject.toml"), "[project]\nname = \"Acme_Library\"\nversion = \"1.1.0\"\n");
+  f.repositories.push({ name: "Fork", repository: "https://github.com/example/library-fork", relationship: "dependency", type: "pip", sourceRoot: twinRoot });
+  const twin = await step(f, "apply", toolchain({ calls }));
+  assert.equal(twin.ok, false);
+  assert.equal(twin.code, "vibe64_connected_pip_duplicate");
+  assert.match(twin.error, /Connected Fork and Library both hold the Python distribution Acme_Library; connect it once\./u);
+  await nothingWritten();
+});
+
+test("pip: a virtual environment or install that fails is refused with what Python and pip said, never reported as applied", async t => {
+  const f = await fixture(t);
+  const failing = (which, stderr) => {
+    const real = toolchain();
+    return async (request) => {
+      const text = [request.command, ...request.args].join(" ");
+      if (which === "venv" ? text === "python3 -m venv .venv" : text.includes("-m pip install")) return { ok: false, exitCode: 1, stdout: "", stderr };
+      return real(request);
+    };
+  };
+  const venv = await step(f, "apply", failing("venv", "ensurepip is not available"));
+  assert.equal(venv.ok, false);
+  assert.equal(venv.code, "vibe64_connected_pip_venv_failed");
+  assert.match(venv.error, /Connected Library: Python could not create the session's virtual environment \.venv \(exit status 1\): ensurepip is not available/u);
+
+  const install = await step(f, "apply", failing("install", "ERROR: No matching distribution found for acme-library>=1.0,<2"));
+  assert.equal(install.ok, false);
+  assert.equal(install.code, "vibe64_connected_pip_install_failed");
+  assert.match(install.error, /Connected Library: pip could not install the connected checkouts \(exit status 1\): /u);
+  assert.match(install.error, /No matching distribution found/u);
 });

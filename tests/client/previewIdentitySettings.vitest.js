@@ -3,6 +3,7 @@ import * as Vue from "vue";
 import { renderToString } from "vue/server-renderer";
 import { createVuetify } from "vuetify";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { allNodes, compileClientRender, createTreeRenderer } from "./helpers/compiledComponent.js";
 
 const mocks = vi.hoisted(() => ({ data: null, fetching: false, initialLoading: false, reload: null, resourceOptions: null, run: null, sessionId: null, slug: null }));
 // As JSKIT's resource answers: isLoading is the first read or any read again (isInitialLoading || isFetching).
@@ -53,9 +54,6 @@ describe("managed app identity settings", () => {
     ), "utf8");
 
     expect(component).toContain("Managed app identities");
-    expect(component).toContain("Add identity");
-    expect(component).toContain("Make default");
-    expect(component).toContain("Remove");
     expect(component).toContain("label=\"App identifier\"");
     expect(component).toContain("label=\"Application value\"");
     expect(component).toContain("PREVIEW_IDENTITIES_ENDPOINT");
@@ -290,6 +288,57 @@ describe("a saved identity list with invalid entries", () => {
     expect(state.savedListNotice).toBe(`${fileProblem} Preview runs without managed app identities until it is replaced: ` +
       "add the identities you need and choose Save.");
     expect(state.canSave).toBe(true);
+  });
+});
+
+describe("the identity list's controls, as rendered and pressed", () => {
+  // Vitest compiles components for server rendering; this one gets the client render function its template compiles to,
+  // and renders without Vuetify, so each Vuetify element stays a plain node carrying its props and listeners.
+  const Rendered = compileClientRender({ ...PreviewIdentitySettings },
+    new URL("../../src/components/studio/PreviewIdentitySettings.vue", import.meta.url).pathname, "PreviewIdentitySettings.vue");
+  const renderer = createTreeRenderer({ camelizeProps: true });
+  const textOf = (element) => allNodes(element).map((one) => one.text ?? "").join("").replace(/\s+/gu, " ").trim();
+  const buttons = (root, label) => allNodes(root).filter((one) => one.tag === "v-btn" && textOf(one) === label);
+
+  let app;
+  afterEach(() => { app?.unmount(); });
+  const names = (state) => state.identities.map((identity) => identity.name);
+
+  it("Add identity adds a blank row, Make default moves a later row first, and Remove drops its row", async () => {
+    mocks.data = Vue.ref({ identities: [
+      { name: "admin", type: "email", value: "admin@example.test" },
+      { name: "editor", type: "login", value: "editor" }
+    ] });
+    mocks.sessionId = Vue.ref("s1");
+    mocks.slug = Vue.ref("books");
+    const root = { children: [], parent: null, props: {}, tag: "root" };
+    app = renderer.createApp(Rendered);
+    // The only warning this render may raise is Vue's "Failed to resolve component" for the Vuetify elements it leaves plain.
+    app.config.warnHandler = (message) => {
+      if (!/Failed to resolve component: v-/u.test(message)) throw new Error(`Unexpected Vue warning: ${message}`);
+    };
+    app.provide(Vue.ssrContextKey, { modules: new Set() });
+    app.mount(root);
+    const state = app._instance.setupState;
+    await Vue.nextTick();
+
+    // The first identity is the default: it has the chip, and only the others offer Make default.
+    expect(buttons(root, "Make default")).toHaveLength(1);
+    expect(buttons(root, "Remove")).toHaveLength(2);
+
+    buttons(root, "Add identity")[0].props.onClick();
+    await Vue.nextTick();
+    expect(names(state)).toEqual(["admin", "editor", ""]);
+    expect(buttons(root, "Make default")).toHaveLength(2);
+
+    buttons(root, "Make default")[0].props.onClick();
+    await Vue.nextTick();
+    expect(names(state)).toEqual(["editor", "admin", ""]);
+
+    buttons(root, "Remove")[1].props.onClick();
+    await Vue.nextTick();
+    expect(names(state)).toEqual(["editor", ""]);
+    expect(buttons(root, "Remove")).toHaveLength(2);
   });
 });
 

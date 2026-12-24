@@ -25,7 +25,7 @@
 // Anything else there no unit sees.
 //
 // The host's helper settings may also name folders of the workspace's own folder that hold what the editor alone may
-// write (VIBE64_PRIVATE_WORKSPACE_FOLDERS: on Online, the execution controller's resource-state, whose records say which
+// write (VIBE64_PRIVATE_WORKSPACE_FOLDERS: on a host, the execution controller's resource-state, whose records say which
 // session ran which execution, and so whose journal a session's log reader may read). Every unit for the daemon or a
 // person has each hidden (InaccessiblePaths=), a mount point there that rename(2) refuses; the workspace's own folder
 // is below root's managed root, so nothing above it moves either.
@@ -165,13 +165,15 @@ function assertManagedServiceFolder(owner, name, allowed) {
  * @param {{ username?: string, uid: number }} owner the workspace daemon's account
  * @param {number} gid the shared group
  * @param {string[]} [sessionFolders]
+ * @param {{ managedRoot?: string, parentUid?: number }} [options] the folder the workspaces are below and the one
+ *   account that must own it, which only a test of another place names
  */
-function ensureManagedServicesFolder(owner, gid, sessionFolders = []) {
-  const root = path.join(MANAGED_ROOT, workspaceOf(owner));
-  ensureOwnedFolders(root, [SERVICES_FOLDER], { gid, modes: [0o700], uid: owner.uid });
+function ensureManagedServicesFolder(owner, gid, sessionFolders = [], { managedRoot = MANAGED_ROOT, parentUid = 0 } = {}) {
+  const root = path.join(managedRoot, workspaceOf(owner));
+  ensureOwnedFolders(root, [SERVICES_FOLDER], { gid, modes: [0o700], parentUid, uid: owner.uid });
   const servicesGid = lstatSync(path.join(root, SERVICES_FOLDER)).gid;
   for (const name of sessionFolders) {
-    ensureOwnedFolders(root, [SERVICES_FOLDER, serviceFolderName(name)], { gid: servicesGid, modes: [0o700, 0o700], uid: owner.uid });
+    ensureOwnedFolders(root, [SERVICES_FOLDER, serviceFolderName(name)], { gid: servicesGid, modes: [0o700, 0o700], parentUid, uid: owner.uid });
   }
 }
 

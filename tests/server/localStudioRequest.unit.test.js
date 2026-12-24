@@ -142,12 +142,17 @@ test("a server with the localhost check bypassed refuses to start on a public ho
   process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-bypass";
   delete process.env.HOST;
   delete process.env.PORT;
+  // A start that should have been refused and was not leaves a server up (on every interface, for the first): whatever
+  // started is closed, so the regression fails this test rather than hanging the file.
+  const started = [];
+  const keepIfStarted = (start) => start.then((app) => { started.push(app); return app; });
   try {
-    await assert.rejects(startServer({ host: "0.0.0.0", port: 0, strictPort: false }), { code: LOCALHOST_CHECK_BYPASS_REFUSED });
-    await assert.rejects(createServer({
+    await assert.rejects(keepIfStarted(startServer({ host: "0.0.0.0", port: 0, strictPort: false })), { code: LOCALHOST_CHECK_BYPASS_REFUSED });
+    await assert.rejects(keepIfStarted(createServer({
       runtimeProfile: Object.freeze({ local: false, mode: "composed", projectCatalogEnabled: true, singleTargetRoot: "" })
-    }), { code: LOCALHOST_CHECK_BYPASS_REFUSED });
+    })), { code: LOCALHOST_CHECK_BYPASS_REFUSED });
   } finally {
+    await Promise.all(started.map((app) => app.close()));
     for (const [key, value] of previous) {
       if (value == null) delete process.env[key];
       else process.env[key] = value;

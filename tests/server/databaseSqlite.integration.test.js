@@ -64,9 +64,17 @@ test("SQLite schema, results, edits, read isolation and cancellation use real da
         truncated: false
       });
       assert.doesNotThrow(() => JSON.stringify(lookup), "SQLite integer keys must reach HTTP as JSON");
-      for (const sql of ["DELETE FROM people", "PRAGMA query_only = OFF", "ATTACH DATABASE ':memory:' AS outside", "VACUUM INTO 'outside.sqlite'"]) {
-        await assert.rejects(executeDatabaseQuery({ connection, knex, schema, sql }));
+      // The worker's authorizer refuses a write, a pragma that changes a setting and an ATTACH; a VACUUM INTO, which writes
+      // a file, cannot start inside the read-only transaction every read runs in.
+      for (const [sql, refusal] of [["DELETE FROM people", /not authorized/u], ["PRAGMA query_only = OFF", /not authorized/u],
+        ["ATTACH DATABASE ':memory:' AS outside", /not authorized/u], ["VACUUM INTO 'outside.sqlite'", /cannot VACUUM from within a transaction/u]]) {
+        await assert.rejects(executeDatabaseQuery({ connection, knex, schema, sql }), { message: refusal }, sql);
       }
+      // None of them changed what the connection holds: only the database itself, with its one person.
+      const held = await executeDatabaseQuery({ connection, knex, schema, sql: "PRAGMA database_list" });
+      assert.deepEqual(held.rows.map((row) => row[1]), ["main"], "no database was attached");
+      const kept = await executeDatabaseQuery({ connection, knex, schema, sql: "SELECT count(*) FROM people" });
+      assert.deepEqual(kept.rows, [["1"]], "the refused DELETE removed nothing");
     });
     await withSessionKnex({ kind: "sqlite", database: filename, readOnly: false }, async ({ connection, knex }) => {
       await updateDatabaseCell({ knex, schema, edit: {
@@ -90,7 +98,10 @@ test("SQLite schema, results, edits, read isolation and cancellation use real da
         sql: "WITH named(name) AS (VALUES ('Readers')) INSERT INTO teams(name) SELECT name FROM named RETURNING id" });
       assert.equal(writingWith.command, "INSERT");
       await deleteDatabaseRow({ knex, schema, table: { schema: "main", name: "people" }, key: { columns: [{ column: "id", value: "2" }] }, confirmed: true });
-      await assert.rejects(executeDatabaseQuery({ connection, knex, readOnly: false, sql: "ATTACH DATABASE ':memory:' AS outside" }));
+      await assert.rejects(executeDatabaseQuery({ connection, knex, schema, readOnly: false, sql: "ATTACH DATABASE ':memory:' AS outside" }),
+        { message: /not authorized/u }, "a write connection refuses ATTACH too");
+      const writeHeld = await executeDatabaseQuery({ connection, knex, schema, readOnly: false, sql: "PRAGMA database_list" });
+      assert.deepEqual(writeHeld.rows.map((row) => row[1]), ["main"], "no database was attached to the write connection");
       // Past the editor's own count, the driver runs one statement: SQLite prepares the first and leaves the rest.
       const raw = await knex.client.acquireConnection();
       try {

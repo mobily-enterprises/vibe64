@@ -53,6 +53,11 @@ import {
 } from "../../src/composables/useVibe64MountedSessionData.js";
 
 describe("useVibe64MountedSessionData", () => {
+  // A test whose setup throws before its own try/finally still leaves real timers for the next one.
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(() => {
     realtimeMocks.events.length = 0;
     realtimeMocks.handlers.clear();

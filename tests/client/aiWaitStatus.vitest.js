@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createMaterialVuetifyOptions } from "@jskit-ai/material-web/client";
 import { theme as vibe64Theme } from "../../src/theme/index.js";
 
-const mocks = vi.hoisted(() => ({ sessions: null, auth: null }));
+const mocks = vi.hoisted(() => ({ sessions: null, auth: null, terminal: null }));
 vi.mock("../../packages/vibe64-accounts/src/client/composables/useAccountAuthSessions.js", async () => {
   const { computed, reactive: makeReactive, ref: makeRef } = await import("vue");
   // The last sign-in sessions handed out, so a test can answer and read its calls.
@@ -20,7 +20,8 @@ vi.mock("../../packages/vibe64-accounts/src/client/composables/useAccountAuthSes
 });
 vi.mock("/src/composables/useVibe64Terminal.js", async () => {
   const { ref: makeRef } = await import("vue");
-  return { useVibe64Terminal: () => ({ terminalStatus: makeRef(""), terminalStarting: makeRef(false), terminalOutput: makeRef(""),
+  // The last terminal handed out, so a test can answer and read what is sent to it.
+  return { useVibe64Terminal: () => (mocks.terminal = { terminalStatus: makeRef(""), terminalStarting: makeRef(false), terminalOutput: makeRef(""),
     terminalError: makeRef(""), attachTerminal: vi.fn(), applyTerminalSession: vi.fn(), hideTerminal: vi.fn(),
     disposeTerminalDisplay: vi.fn(), disposeTerminalUi: vi.fn(), sendTerminalData: vi.fn(async () => true) }) };
 });
@@ -140,6 +141,78 @@ it("clears a typed API key once its sign-in ends, also when the provider refuses
   await expect(setup.startAccountApiKeyAuth(codex)).rejects.toThrow("OpenAI refused the key.");
   expect([mocks.auth.startApiKeyAuth.mock.calls, setup.apiKeyInput(codex).value, setup.authStartBusy.value])
     .toEqual([[["codex", "fixture-key"]], "", false]);
+});
+
+// The code the person pastes back from Claude's sign-in page goes to the login terminal as keystrokes.
+const CLAUDE_SESSION = { id: "auth-claude", account: { id: "claude", label: "Claude Code" }, status: "authenticating",
+  authUrl: "https://claude.com/cai/oauth/authorize" };
+
+it("sends a pasted Claude code to the login terminal and marks it as being checked", async () => {
+  const setup = signInSetup();
+  const terminal = mocks.terminal;
+  setup.claudeCode.value = `  ${"a".repeat(4096)}  `;
+  await setup.submitClaudeCode(CLAUDE_SESSION);
+  expect(terminal.sendTerminalData.mock.calls).toEqual([[`${"a".repeat(4096)}\r`]]);
+  expect([setup.claudeCode.value, setup.sessionWaiting(CLAUDE_SESSION), mocks.auth.localError.value]).toEqual(["", true, ""]);
+});
+
+it("refuses a pasted Claude code with whitespace, control characters or over 4096 characters, sending nothing", async () => {
+  const setup = signInSetup();
+  const terminal = mocks.terminal;
+  for (const code of ["abc def", "abc\ndef", "abc\tdef", "abc\u0007def", "abc\u001b[31mdef", "a".repeat(4097)]) {
+    mocks.auth.localError.value = "";
+    setup.claudeCode.value = code;
+    await setup.submitClaudeCode(CLAUDE_SESSION);
+    expect(mocks.auth.localError.value, JSON.stringify(code)).toBe("Paste only the authorization code from Claude.");
+    expect(setup.claudeCode.value, "the person's paste stays to be corrected").toBe(code);
+  }
+  expect(terminal.sendTerminalData).not.toHaveBeenCalled();
+  expect(setup.sessionWaiting(CLAUDE_SESSION)).toBe(false);
+});
+
+it("says the connection was interrupted when a Claude code did not reach the login terminal, and the person can submit again", async () => {
+  const setup = signInSetup();
+  const terminal = mocks.terminal;
+  // Opening the login terminal for the session the first time clears the field, so the code is typed again after it.
+  setup.claudeCode.value = "fixture-code";
+  terminal.sendTerminalData.mockResolvedValueOnce(false);
+  await setup.submitClaudeCode(CLAUDE_SESSION);
+  expect(mocks.auth.localError.value).toBe("The sign-in connection was interrupted. Try submitting the code again.");
+  expect([setup.sessionWaiting(CLAUDE_SESSION), setup.claudeCodeChecking.value]).toEqual([false, false]);
+  // With the terminal already open, a code that was not sent stays in the field.
+  setup.claudeCode.value = "fixture-code";
+  terminal.sendTerminalData.mockRejectedValueOnce(new Error("The terminal closed."));
+  await setup.submitClaudeCode(CLAUDE_SESSION);
+  expect([mocks.auth.localError.value, setup.claudeCode.value, setup.sessionWaiting(CLAUDE_SESSION), setup.claudeCodeChecking.value])
+    .toEqual(["The terminal closed.", "fixture-code", false, false]);
+  terminal.sendTerminalData.mockResolvedValueOnce(false);
+  await setup.submitClaudeCode(CLAUDE_SESSION);
+  expect([setup.claudeCode.value, setup.sessionWaiting(CLAUDE_SESSION)]).toEqual(["fixture-code", false]);
+  await setup.submitClaudeCode(CLAUDE_SESSION);
+  expect([mocks.auth.localError.value, setup.claudeCode.value, setup.sessionWaiting(CLAUDE_SESSION)]).toEqual(["", "", true]);
+  expect(terminal.sendTerminalData.mock.calls.at(-1)).toEqual(["fixture-code\r"]);
+});
+
+it("ignores a Claude code for another account, a sign-in that is not waiting, an empty code and a second submit in flight", async () => {
+  const setup = signInSetup();
+  const terminal = mocks.terminal;
+  setup.claudeCode.value = "fixture-code";
+  await setup.submitClaudeCode({ ...CLAUDE_SESSION, account: { id: "codex" } });
+  await setup.submitClaudeCode({ ...CLAUDE_SESSION, status: "failed" });
+  await setup.submitClaudeCode(undefined);
+  setup.claudeCode.value = "   ";
+  await setup.submitClaudeCode(CLAUDE_SESSION);
+  expect(terminal.sendTerminalData).not.toHaveBeenCalled();
+  setup.claudeCode.value = "fixture-code";
+  let answer;
+  terminal.sendTerminalData.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  const first = setup.submitClaudeCode(CLAUDE_SESSION);
+  await vi.waitFor(() => expect(terminal.sendTerminalData).toHaveBeenCalledTimes(1));
+  await setup.submitClaudeCode(CLAUDE_SESSION);
+  expect(terminal.sendTerminalData).toHaveBeenCalledTimes(1);
+  answer(true);
+  await first;
+  expect(setup.sessionWaiting(CLAUDE_SESSION)).toBe(true);
 });
 
 // Public #64: while the AI waits on background work, its background tasks panel lists each item it waits on, with what it

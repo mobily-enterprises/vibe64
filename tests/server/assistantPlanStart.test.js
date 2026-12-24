@@ -5,6 +5,7 @@ import { readPlanState, readWorkPlan, writePlanState } from "../../packages/vibe
 import { workPlanStatusLine, workPlanStep } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { planRunState, planWaiting } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { requestView } from "@local/vibe64-runtime/shared/assistantRequestState";
+import { end } from "../fixtures/assistantPlanFlow.js";
 
 // A plan the person approves by asking in chat is Building as soon as the turn starts it, as Implement plan makes it.
 // 11 Dec 2026, a project on pass: the person said "go ahead with Plan B" in chat, the AI started four helpers on its first
@@ -28,7 +29,6 @@ const tick = async (plan, revisions) => {
 };
 // Where the plan's record leaves it: working, checking, waiting or paused (planRunState).
 const runState = async (f) => planRunState(await readPlanState(f.context));
-const end = (state, result = "completed") => ({ payload: { agentRun: { active: false, state: result, providerTurnId: state.turnId } } });
 
 test("a plan the person asks for in chat is Building from the moment the turn starts it, and its bar says so", async t => {
   const f = await fixture(t, { mode: "auto" });

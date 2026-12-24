@@ -7,6 +7,7 @@ import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { createTrainingService } from "@local/vibe64-training/server/preparation";
 import { __testables as learningSpaceTestables } from "@local/vibe64-training/server/learning-space";
 import { projectServiceCollaborators } from "./vibe64TestHelpers.js";
+import { isolatedEnv } from "./vibe64TrainingLearnerStateTestHelpers.js";
 
 const { NO_LEARNING_SPACE } = learningSpaceTestables;
 
@@ -351,7 +352,7 @@ test("local preparation admits the original exercise effects under its existing 
   const { currentProjectRequestContext } = await import("@local/vibe64-core/server/projectRequestContext");
   const working = path.join(f.root, "working");
   await mkdir(working);
-  const core = createStudioProjectContext({ env: process.env, explicitTargetRoot: working, explicitSystemRoot: path.join(f.root, "system"),
+  const core = createStudioProjectContext({ env: isolatedEnv(), explicitTargetRoot: working, explicitSystemRoot: path.join(f.root, "system"),
     explicitManagedSourceRoot: path.join(f.root, "managed-source"), home: f.root, runtimeProfile: { local: true } });
   let barrierHeld = false;
   let barrierAdmissions = 0;
@@ -415,9 +416,9 @@ test("practice preparation creates an ordinary initial session under exactly its
   ]);
   const working = path.join(f.root, "working");
   await mkdir(working);
-  const core = createStudioProjectContext({ env: process.env, explicitTargetRoot: working, explicitSystemRoot: path.join(f.root, "system"),
+  const core = createStudioProjectContext({ env: isolatedEnv(), explicitTargetRoot: working, explicitSystemRoot: path.join(f.root, "system"),
     explicitManagedSourceRoot: path.join(f.root, "managed-source"), home: f.root, runtimeProfile: { local: true } });
-  const actualProject = createProject({ ...projectServiceCollaborators(), projectContext: core });
+  const actualProject = createProject({ ...projectServiceCollaborators({ env: isolatedEnv() }), projectContext: core });
   const originalRuntime = f.owners.project.createRuntime;
   // Retain this ORIGINAL coordinator fixture's controlled session/setup seams.
   // Actual Runtime/Store/Git binding is proved in the original learner owner file.

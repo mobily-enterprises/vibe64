@@ -126,6 +126,14 @@ class FakeWebSocket {
   }
 }
 
+// Every terminal a test makes is disposed in afterEach, so a failed assertion leaves no reconnecting socket behind.
+const createdTerminals = [];
+function createTerminal(options) {
+  const terminal = useVibe64Terminal(options);
+  createdTerminals.push(terminal);
+  return terminal;
+}
+
 describe("useVibe64Terminal", () => {
   let originalWebSocket;
   let originalWindow;
@@ -150,6 +158,7 @@ describe("useVibe64Terminal", () => {
   });
 
   afterEach(() => {
+    while (createdTerminals.length) createdTerminals.pop().disposeTerminalUi();
     globalThis.WebSocket = originalWebSocket;
     globalThis.window = originalWindow;
   });
@@ -185,7 +194,7 @@ describe("useVibe64Terminal", () => {
   });
 
   it("uses the shared finite client scrollback", async () => {
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver()
     });
     terminal.terminalHost.value = fakeTerminalHost();
@@ -197,7 +206,7 @@ describe("useVibe64Terminal", () => {
   });
 
   it("starts collapsed and exposes the current meaningful output line", () => {
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver()
     });
 
@@ -208,7 +217,7 @@ describe("useVibe64Terminal", () => {
   });
 
   it("keeps one terminal display and socket while collapsing and expanding", async () => {
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver()
     });
     terminal.terminalHost.value = fakeTerminalHost();
@@ -251,7 +260,7 @@ describe("useVibe64Terminal", () => {
     xtermMock.loadXtermModules.mockReturnValueOnce(new Promise((resolve) => {
       resolveModules = resolve;
     }));
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver()
     });
     terminal.terminalHost.value = fakeTerminalHost();
@@ -271,7 +280,7 @@ describe("useVibe64Terminal", () => {
   });
 
   it("removes host listeners from the mounted terminal host when the ref changes", async () => {
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver()
     });
     const mountedHost = fakeTerminalHost();
@@ -289,7 +298,7 @@ describe("useVibe64Terminal", () => {
 
   it("can refresh terminal metadata without erasing the current byte transcript", () => {
     const onOutput = vi.fn();
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       onOutput,
       driver: testTerminalDriver()
     });
@@ -313,7 +322,7 @@ describe("useVibe64Terminal", () => {
 
   it("notifies byte-stream observers when websocket output arrives", async () => {
     const onOutput = vi.fn();
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       onOutput,
       driver: testTerminalDriver()
     });
@@ -345,7 +354,7 @@ describe("useVibe64Terminal", () => {
 
   it("bounds the rolling websocket transcript without truncating the live chunk", async () => {
     const onOutput = vi.fn();
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       onOutput,
       driver: testTerminalDriver()
     });
@@ -379,7 +388,7 @@ describe("useVibe64Terminal", () => {
   });
 
   it("reconnects an attached terminal and restores its authoritative snapshot", async () => {
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver(),
       reconnectDelayMs: 0,
       reconnectMaxDelayMs: 0
@@ -427,7 +436,7 @@ describe("useVibe64Terminal", () => {
   });
 
   it("does not retry a server protocol rejection as a transport outage", async () => {
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver(),
       reconnectDelayMs: 0,
       reconnectMaxDelayMs: 0
@@ -456,7 +465,7 @@ describe("useVibe64Terminal", () => {
   });
 
   it("ignores stale snapshots that arrive after newer websocket output", async () => {
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver()
     });
 
@@ -494,7 +503,7 @@ describe("useVibe64Terminal", () => {
   });
 
   it("ignores equal-version snapshots that do not extend the current output", () => {
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver()
     });
 
@@ -516,7 +525,7 @@ describe("useVibe64Terminal", () => {
 
   it("accepts an explicit transcript replacement from polling drivers", () => {
     const onOutput = vi.fn();
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver(),
       onOutput
     });
@@ -542,7 +551,7 @@ describe("useVibe64Terminal", () => {
 
   it("emits settlement exactly once for a terminal session", () => {
     const onEvent = vi.fn();
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver(),
       onEvent
     });
@@ -564,7 +573,7 @@ describe("useVibe64Terminal", () => {
   });
 
   it("supports named keys and rejects unknown key names", async () => {
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver()
     });
     terminal.applyTerminalSession({
@@ -585,7 +594,7 @@ describe("useVibe64Terminal", () => {
   });
 
   it("detaches shared sessions without losing their transcript", () => {
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver()
     });
     terminal.applyTerminalSession({
@@ -602,7 +611,7 @@ describe("useVibe64Terminal", () => {
 
   it("can emit a named policy event when output content appears", () => {
     const onEvent = vi.fn();
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver(),
       initiallyExpanded: false,
       initiallyVisible: false,
@@ -647,7 +656,7 @@ describe("useVibe64Terminal", () => {
     liveResize,
     reopenedMessages
   }) => {
-    const terminal = useVibe64Terminal({
+    const terminal = createTerminal({
       driver: testTerminalDriver(),
       liveResize
     });

@@ -9,6 +9,15 @@ import { planOf } from "../../packages/vibe64-deploy/src/plan.js";
 import { labelsFor, newRecord } from "../../packages/vibe64-deploy/src/record.js";
 import { MEMOBOT_DEPLOYMENT_LINES, MEMOBOT_RESOURCES } from "../fixtures/deploymentServices.js";
 import { world } from "./vibe64DeployStandInHelpers.js";
+import { refuseNetwork } from "./deployNoNetwork.js";
+
+// Every outbound connection of this process is refused and kept from here on: a client or adapter path that ignores the
+// stand-in it was given fails, and the file ends by proving it tried none.
+const network = refuseNetwork();
+test.after(() => {
+  network.restore();
+  assert.deepEqual(network.attempts, [], "nothing reached for the network");
+});
 
 // The Plan of a two-service app at mobilynet: the sizes each service may run on, each item's verb, drift and the
 // things left alone, the quote at list price, and the hash a Deploy is held to. The offer is the stand-in's, read

@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { describe } from "node:test";
 import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
 import {
   beginTerminalNamespaceOperation,
@@ -523,53 +523,151 @@ test("bulk shutdown stops terminals across namespaces concurrently and idempoten
   }
 });
 
-test("terminal close stops its process tree but stays pending until stop cleanup completes", async () => {
-  const namespace = `terminal-stop-cleanup-${crypto.randomUUID()}`;
-  let releaseStopHook = () => null;
-  const heldStopHook = new Promise((resolve) => {
-    releaseStopHook = resolve;
-  });
-  const session = startTerminalSession({
-    args: [
-      "-lc",
-      `"${process.execPath}" -e 'process.stdin.resume(); setInterval(() => {}, 1000);' & ` +
-        "child=$!; printf 'SHELL:%s CHILD:%s\\n' \"$$\" \"$child\"; wait \"$child\""
-    ],
-    command: "bash",
-    commandPreview: "bash with held stop hook",
-    namespace,
-    async onStop() {
-      await heldStopHook;
+// Each of these holds a close open past the former five-second deadline, a wait of real time that none of them can
+// shorten (see their fixed-wait notes): the suite starts the three together, so the file pays the window once.
+describe("a held close stays pending past the former five-second deadline", { concurrency: true }, () => {
+  test("terminal close stops its process tree but stays pending until stop cleanup completes", async () => {
+    const namespace = `terminal-stop-cleanup-${crypto.randomUUID()}`;
+    let releaseStopHook = () => null;
+    const heldStopHook = new Promise((resolve) => {
+      releaseStopHook = resolve;
+    });
+    const session = startTerminalSession({
+      args: [
+        "-lc",
+        `"${process.execPath}" -e 'process.stdin.resume(); setInterval(() => {}, 1000);' & ` +
+          "child=$!; printf 'SHELL:%s CHILD:%s\\n' \"$$\" \"$child\"; wait \"$child\""
+      ],
+      command: "bash",
+      commandPreview: "bash with held stop hook",
+      namespace,
+      async onStop() {
+        await heldStopHook;
+      }
+    });
+
+    try {
+      await waitFor(() => /SHELL:\d+ CHILD:\d+/u.test(
+        readTerminalSession(session.id, { namespace }).output
+      ), { describe: () => JSON.stringify(readTerminalSession(session.id, { namespace })) });
+      const processIds = /SHELL:(\d+) CHILD:(\d+)/u.exec(
+        readTerminalSession(session.id, { namespace }).output
+      ).slice(1).map(Number);
+      let settled = false;
+      const closing = closeTerminalSession(session.id, { namespace }).finally(() => { settled = true; });
+      const concurrentClose = closeTerminalSession(session.id, { namespace });
+      await waitFor(() => processIds.every((pid) => !processIsAlive(pid)));
+      // Exceed the former five-second deadline while required cleanup is held.
+      // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close must stay pending: the close's process-group drain (terminalSessionLifecycle.js beginTerminalScopeDrain, whose waitForProcessGroupEmpty in detached.js polls the real group every 25 ms) has no event or state saying it has ended and the close now waits only for its hook, and mock timers enabled before then would stall that drain; exposed (session.scopeDrainCompletion, read through readTerminalSession or an event), a test could move a mock clock past five seconds instead of waiting them
+      await new Promise((resolve) => setTimeout(resolve, 5200));
+      assert.equal(settled, false);
+      const pending = readTerminalSession(session.id, { namespace });
+      assert.equal(pending.status, "closing");
+      assert.equal(pending.closeError, "");
+      assert.equal(runningTerminalCount({ namespace }), 1);
+
+      releaseStopHook();
+      assert.deepEqual(await closing, { closed: true, ok: true });
+      assert.deepEqual(await concurrentClose, { closed: true, ok: true });
+    } finally {
+      releaseStopHook();
+      await closeTerminalSessionsForNamespacePrefix(namespace).catch(() => null);
     }
   });
 
-  try {
-    await waitFor(() => /SHELL:\d+ CHILD:\d+/u.test(
-      readTerminalSession(session.id, { namespace }).output
-    ), { describe: () => JSON.stringify(readTerminalSession(session.id, { namespace })) });
-    const processIds = /SHELL:(\d+) CHILD:(\d+)/u.exec(
-      readTerminalSession(session.id, { namespace }).output
-    ).slice(1).map(Number);
-    let settled = false;
-    const closing = closeTerminalSession(session.id, { namespace }).finally(() => { settled = true; });
-    const concurrentClose = closeTerminalSession(session.id, { namespace });
-    await waitFor(() => processIds.every((pid) => !processIsAlive(pid)));
-    // Exceed the former five-second deadline while required cleanup is held.
-    // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close must stay pending: the close's process-group drain (terminalSessionLifecycle.js beginTerminalScopeDrain, whose waitForProcessGroupEmpty in detached.js polls the real group every 25 ms) has no event or state saying it has ended and the close now waits only for its hook, and mock timers enabled before then would stall that drain; exposed (session.scopeDrainCompletion, read through readTerminalSession or an event), a test could move a mock clock past five seconds instead of waiting them
-    await new Promise((resolve) => setTimeout(resolve, 5200));
-    assert.equal(settled, false);
-    const pending = readTerminalSession(session.id, { namespace });
-    assert.equal(pending.status, "closing");
-    assert.equal(pending.closeError, "");
-    assert.equal(runningTerminalCount({ namespace }), 1);
+  test("terminal close stays pending until finalization completes, with no elapsed-time failure", async () => {
+    const namespace = `terminal-close-cleanup-${crypto.randomUUID()}`;
+    let releaseCloseHook = () => null;
+    const heldCloseHook = new Promise((resolve) => {
+      releaseCloseHook = resolve;
+    });
+    const session = startTerminalSession({
+      args: [
+        "-e",
+        "console.log(`PID:${process.pid}`); process.stdin.resume(); setInterval(() => {}, 1000);"
+      ],
+      command: process.execPath,
+      commandPreview: "node held close hook",
+      namespace,
+      async onClose() {
+        await heldCloseHook;
+      }
+    });
 
-    releaseStopHook();
-    assert.deepEqual(await closing, { closed: true, ok: true });
-    assert.deepEqual(await concurrentClose, { closed: true, ok: true });
-  } finally {
-    releaseStopHook();
-    await closeTerminalSessionsForNamespacePrefix(namespace).catch(() => null);
-  }
+    try {
+      await waitFor(() => /PID:\d+/u.test(readTerminalSession(session.id, { namespace }).output));
+      const pid = Number(/PID:(\d+)/u.exec(readTerminalSession(session.id, { namespace }).output)?.[1]);
+
+      let settled = false;
+      const closing = closeTerminalSession(session.id, { namespace }).finally(() => { settled = true; });
+      await waitFor(() => !processIsAlive(pid));
+      // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close must stay pending: the close's process-group drain (terminalSessionLifecycle.js beginTerminalScopeDrain, whose waitForProcessGroupEmpty in detached.js polls the real group every 25 ms) has no event or state saying it has ended and the close now waits only for its hook, and mock timers enabled before then would stall that drain; exposed (session.scopeDrainCompletion, read through readTerminalSession or an event), a test could move a mock clock past five seconds instead of waiting them
+      await new Promise((resolve) => setTimeout(resolve, 5200));
+      assert.equal(settled, false);
+      const pending = readTerminalSession(session.id, { namespace });
+      assert.equal(pending.status, "closing");
+      assert.equal(pending.closeError, "");
+      assert.equal(runningTerminalCount({ namespace }), 1);
+
+      releaseCloseHook();
+      assert.deepEqual(await closing, { closed: true, ok: true });
+    } finally {
+      releaseCloseHook();
+      await closeTerminalSessionsForNamespacePrefix(namespace).catch(() => null);
+    }
+  });
+
+  test("terminal sessions report exited after close hooks finish", async () => {
+    const namespace = `terminal-close-hook-test-${crypto.randomUUID()}`;
+    let finishCloseHook;
+    const closeHookFinished = new Promise((resolve) => {
+      finishCloseHook = resolve;
+    });
+    const messages = [];
+
+    const session = startTerminalSession({
+      args: [
+        "-e",
+        "setTimeout(() => process.exit(0), 50);"
+      ],
+      command: process.execPath,
+      commandPreview: "node delayed exit",
+      namespace,
+      onClose: async () => {
+        await closeHookFinished;
+      }
+    });
+
+    try {
+      const subscription = subscribeTerminalSession(session.id, (message) => {
+        messages.push(message);
+      }, {
+        namespace
+      });
+      assert.equal(subscription.ok, true);
+
+      await waitFor(() => messages.some((message) =>
+        message.type === "status" && message.status === "closing"
+      ));
+      assert.equal(readTerminalSession(session.id, { namespace }).status, "closing");
+      assert.equal(messages.some((message) => message.type === "status" && message.status === "exited"), false);
+
+      // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close hook must report no exit or error: the close's process-group drain (terminalSessionLifecycle.js beginTerminalScopeDrain, whose waitForProcessGroupEmpty in detached.js polls the real group every 25 ms) has no event or state saying it has ended and the close now waits only for its hook, and mock timers enabled before then would stall that drain; exposed (session.scopeDrainCompletion, read through readTerminalSession or an event), a test could move a mock clock past five seconds instead of waiting them
+      await new Promise((resolve) => setTimeout(resolve, 5200));
+      assert.equal(readTerminalSession(session.id, { namespace }).status, "closing");
+      assert.equal(messages.some((message) => message.type === "error" || message.status === "exited"), false);
+      finishCloseHook();
+
+      await waitFor(() => messages.some((message) =>
+        message.type === "status" && message.status === "exited"
+      ));
+      assert.equal(readTerminalSession(session.id, { namespace }).status, "exited");
+      subscription.unsubscribe();
+    } finally {
+      finishCloseHook();
+      await closeTerminalSessionsForNamespacePrefix(namespace);
+    }
+  });
 });
 
 test("terminal close escalates signals when the child ignores graceful termination", async () => {
@@ -607,48 +705,6 @@ test("a stop's drain SIGKILLs at once the terminals still running, and leaves an
     await waitFor(() => !processIsAlive(pid));
   } finally {
     await closeTerminalSessionsForNamespacePrefix(prefix);
-  }
-});
-
-test("terminal close stays pending until finalization completes, with no elapsed-time failure", async () => {
-  const namespace = `terminal-close-cleanup-${crypto.randomUUID()}`;
-  let releaseCloseHook = () => null;
-  const heldCloseHook = new Promise((resolve) => {
-    releaseCloseHook = resolve;
-  });
-  const session = startTerminalSession({
-    args: [
-      "-e",
-      "console.log(`PID:${process.pid}`); process.stdin.resume(); setInterval(() => {}, 1000);"
-    ],
-    command: process.execPath,
-    commandPreview: "node held close hook",
-    namespace,
-    async onClose() {
-      await heldCloseHook;
-    }
-  });
-
-  try {
-    await waitFor(() => /PID:\d+/u.test(readTerminalSession(session.id, { namespace }).output));
-    const pid = Number(/PID:(\d+)/u.exec(readTerminalSession(session.id, { namespace }).output)?.[1]);
-
-    let settled = false;
-    const closing = closeTerminalSession(session.id, { namespace }).finally(() => { settled = true; });
-    await waitFor(() => !processIsAlive(pid));
-    // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close must stay pending: the close's process-group drain (terminalSessionLifecycle.js beginTerminalScopeDrain, whose waitForProcessGroupEmpty in detached.js polls the real group every 25 ms) has no event or state saying it has ended and the close now waits only for its hook, and mock timers enabled before then would stall that drain; exposed (session.scopeDrainCompletion, read through readTerminalSession or an event), a test could move a mock clock past five seconds instead of waiting them
-    await new Promise((resolve) => setTimeout(resolve, 5200));
-    assert.equal(settled, false);
-    const pending = readTerminalSession(session.id, { namespace });
-    assert.equal(pending.status, "closing");
-    assert.equal(pending.closeError, "");
-    assert.equal(runningTerminalCount({ namespace }), 1);
-
-    releaseCloseHook();
-    assert.deepEqual(await closing, { closed: true, ok: true });
-  } finally {
-    releaseCloseHook();
-    await closeTerminalSessionsForNamespacePrefix(namespace).catch(() => null);
   }
 });
 
@@ -1119,58 +1175,6 @@ test("terminal sessions can update metadata from output hooks", async () => {
     assert.equal(readTerminalSession(session.id, { namespace }).metadata.ready, true);
     subscription.unsubscribe();
   } finally {
-    await closeTerminalSessionsForNamespacePrefix(namespace);
-  }
-});
-
-test("terminal sessions report exited after close hooks finish", async () => {
-  const namespace = `terminal-close-hook-test-${crypto.randomUUID()}`;
-  let finishCloseHook;
-  const closeHookFinished = new Promise((resolve) => {
-    finishCloseHook = resolve;
-  });
-  const messages = [];
-
-  const session = startTerminalSession({
-    args: [
-      "-e",
-      "setTimeout(() => process.exit(0), 50);"
-    ],
-    command: process.execPath,
-    commandPreview: "node delayed exit",
-    namespace,
-    onClose: async () => {
-      await closeHookFinished;
-    }
-  });
-
-  try {
-    const subscription = subscribeTerminalSession(session.id, (message) => {
-      messages.push(message);
-    }, {
-      namespace
-    });
-    assert.equal(subscription.ok, true);
-
-    await waitFor(() => messages.some((message) =>
-      message.type === "status" && message.status === "closing"
-    ));
-    assert.equal(readTerminalSession(session.id, { namespace }).status, "closing");
-    assert.equal(messages.some((message) => message.type === "status" && message.status === "exited"), false);
-
-    // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close hook must report no exit or error: the close's process-group drain (terminalSessionLifecycle.js beginTerminalScopeDrain, whose waitForProcessGroupEmpty in detached.js polls the real group every 25 ms) has no event or state saying it has ended and the close now waits only for its hook, and mock timers enabled before then would stall that drain; exposed (session.scopeDrainCompletion, read through readTerminalSession or an event), a test could move a mock clock past five seconds instead of waiting them
-    await new Promise((resolve) => setTimeout(resolve, 5200));
-    assert.equal(readTerminalSession(session.id, { namespace }).status, "closing");
-    assert.equal(messages.some((message) => message.type === "error" || message.status === "exited"), false);
-    finishCloseHook();
-
-    await waitFor(() => messages.some((message) =>
-      message.type === "status" && message.status === "exited"
-    ));
-    assert.equal(readTerminalSession(session.id, { namespace }).status, "exited");
-    subscription.unsubscribe();
-  } finally {
-    finishCloseHook();
     await closeTerminalSessionsForNamespacePrefix(namespace);
   }
 });

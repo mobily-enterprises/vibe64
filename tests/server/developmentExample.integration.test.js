@@ -70,7 +70,9 @@ test("Vibe64 declares native installation tools and its complete example preview
   assert.equal(output.targets[0].presentation.urlPath, "/app");
 });
 
-test("the development preview serves its own backend, frontend and project", { timeout: 180_000 }, async () => {
+// Measured 21 s on a test machine. The timeout stays below 130 s, where the file itself is stopped (twice its 65 s bound in
+// test-time-bounds.json), so a hang fails under this test's name.
+test("the development preview serves its own backend, frontend and project", { timeout: 120_000 }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), "v64-example-preview-"));
   // A Unix socket path holds at most 107 bytes and TMPDIR can be a long path (macOS
   // gives each user one), so the sockets get a folder under /tmp, as Vibe64's own fallback does.

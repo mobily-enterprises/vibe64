@@ -11,10 +11,13 @@ import {
   nextTick,
   reactive,
   ref,
-  ssrContextKey
+  ssrContextKey,
+  effectScope
 } from "vue";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SHELL_WEB_ERROR_RUNTIME_KEY } from "@jskit-ai/shell-web/client/error";
+import { VIBE64_SESSION_CHANGED_EVENT } from "../../src/lib/vibe64SessionRequestConfig.js";
+import { useVibe64OpenCodeProgress } from "../../src/composables/useVibe64OpenCodeProgress.js";
 import { readAutopilotViewSource } from "./helpers/autopilotViewSource.js";
 
 vi.mock("vuetify/lib/components/VBtn/index.mjs", () => ({
@@ -27,7 +30,13 @@ vi.mock("vuetify/lib/components/VIcon/index.mjs", () => ({
 
 // The main chat's own setup, for what a chosen hint and the working line do: the hints' owner records what the chat
 // gives it, and the person typing elsewhere is a label the test sets. The composer's other parts are stubbed.
-const chatMocks = vi.hoisted(() => ({ hints: null, typingLabel: null, visible: null }));
+const chatMocks = vi.hoisted(() => ({ hints: null, typingLabel: null, visible: null, preview: null, realtime: [],
+  hintCalls: { blur: vi.fn(), dismiss: vi.fn(), focus: vi.fn(), preview: vi.fn(), select: vi.fn() },
+  typingCalls: { blur: vi.fn(), noteInputActivity: vi.fn(), options: null, submit: vi.fn() } }));
+// The progress composable's realtime subscription is recorded, to be driven by the test.
+vi.mock("@jskit-ai/realtime/client/composables/useRealtimeEvent", () => ({
+  useRealtimeEvent(options) { chatMocks.realtime.push(options); }
+}));
 vi.mock("../../src/composables/useVibe64PromptHints.js", async (importOriginal) => {
   const { ref: vueRef } = await import("vue");
   return {
@@ -35,15 +44,22 @@ vi.mock("../../src/composables/useVibe64PromptHints.js", async (importOriginal) 
     useVibe64PromptHints(options) {
       chatMocks.hints = options;
       chatMocks.visible = vueRef(false);
-      return { blurComposer() {}, dismissPromptHints() {}, focusComposer() {}, loading: vueRef(false), preview: vueRef(""),
-        previewPromptHint() {}, selectPromptHint() {}, suggestions: vueRef([]), visible: chatMocks.visible };
+      chatMocks.preview = vueRef("");
+      return { blurComposer: chatMocks.hintCalls.blur, dismissPromptHints: chatMocks.hintCalls.dismiss,
+        focusComposer: chatMocks.hintCalls.focus, loading: vueRef(false), preview: chatMocks.preview,
+        previewPromptHint: chatMocks.hintCalls.preview, selectPromptHint: chatMocks.hintCalls.select,
+        suggestions: vueRef([]), visible: chatMocks.visible };
     }
   };
 });
 vi.mock("../../src/composables/useVibe64SessionTypingPresence.js", async () => {
   const { ref: vueRef } = await import("vue");
   chatMocks.typingLabel = vueRef("");
-  return { useVibe64SessionTypingPresence: () => ({ blur() {}, noteInputActivity() {}, submit() {}, typingLabel: chatMocks.typingLabel }) };
+  return { useVibe64SessionTypingPresence: (options) => {
+    chatMocks.typingCalls.options = options;
+    return { blur: chatMocks.typingCalls.blur, noteInputActivity: chatMocks.typingCalls.noteInputActivity,
+      submit: chatMocks.typingCalls.submit, typingLabel: chatMocks.typingLabel };
+  } };
 });
 vi.mock("../../src/composables/useVibe64Passes.js", async (importOriginal) => ({ ...await importOriginal(),
   useVibe64Passes: () => ({ recommendation: { value: null } }) }));
@@ -137,6 +153,10 @@ function nodeText(node) {
     .join("");
 }
 
+// Each mounted app is unmounted after its test, whether its assertions passed or not.
+const mountedApps = [];
+afterEach(() => { for (const app of mountedApps.splice(0)) app.unmount(); });
+
 function mountPromptHints(input = {}) {
   const state = reactive({
     activity: { label: "" },
@@ -168,12 +188,15 @@ function mountPromptHints(input = {}) {
   app.component("VIcon", passthroughComponent("span"));
   app.provide(ssrContextKey, { modules: new Set() });
   app.mount(container);
+  mountedApps.push(app);
   return { app, container, events, state };
 }
 
 // The main chat's setup with an idle, empty chat around it: nothing sent, no turn, the composer's draft and input the
 // test's own.
 async function mountChat() {
+  for (const call of [...Object.values(chatMocks.hintCalls), chatMocks.typingCalls.blur,
+    chatMocks.typingCalls.noteInputActivity, chatMocks.typingCalls.submit]) call.mockClear();
   const hintsAllowed = ref(false);
   const { default: Chat } = await import("../../src/components/studio/vibe64-session/Vibe64AutopilotChat.vue");
   const props = reactive({
@@ -195,6 +218,7 @@ async function mountChat() {
     chatTurns: ref([]),
     composerDraft: ref(""),
     composerInput: ref(null),
+    composerPlaceholder: ref("Message the AI"),
     numberedQuestions: ref([]),
     previewAttachmentState: ref({ captureBusy: false, diagnosticsBusy: false }),
     props,
@@ -218,7 +242,8 @@ async function mountChat() {
 
 
 describe("Vibe64 prompt hints UI", () => {
-  it("shows a stable pending label without creating a transcript message", () => {
+  // A layout rule: nothing renders the whole view here, so the order of its parts is read from the source.
+  it("lays the support row between the conversation log and the composer, with no thinking mark of its own", () => {
     const autopilot = readAutopilotViewSource();
 
     expect(autopilot).toContain("<AssistantComposerSupport");
@@ -322,58 +347,124 @@ describe("Vibe64 prompt hints UI", () => {
     }
   });
 
-  it("reuses the support row for authenticated typing presence", () => {
-    const autopilot = readAutopilotViewSource();
-    const promptTextarea = fs.readFileSync(promptTextareaPath, "utf8");
-
-    expect(autopilot).toContain("useVibe64SessionTypingPresence({");
-    expect(autopilot).toContain('event: VIBE64_SESSION_CHANGED_EVENT');
-    expect(autopilot).toContain('payload.assistantProgress');
-    expect(autopilot).toContain(
-      'const openCodeProviderLabel = computed(() => vibe64ProviderPresentation(props.session?.assistantSelection).label || "OpenCode");'
-    );
-    expect(autopilot).toContain('`${openCodeProviderLabel.value} is using a tool…`');
-    expect(autopilot).toContain('`${openCodeProviderLabel.value} is reasoning…`');
-    expect(autopilot).toContain('"opencode-server-message-delivered"');
-    expect(autopilot).toContain('"opencode-server-turn-active"');
-    expect(autopilot).toContain('"opencode-server-turn-idle"');
-    expect(autopilot).toContain(
-      "assistantProgressLabel: openCodeProgressLabel"
-    );
-    expect(autopilot).toMatch(
-      /watch\(agentActive,[\s\S]{0,120}!active[\s\S]{0,120}openCodeProgressLabel\.value = ""[\s\S]{0,80}immediate: true/u
-    );
-    // What the label says and when it pulses: 'puts the person typing, the AI's work, ... in the support row'.
-    expect(autopilot).toContain(':activity="{ label: composerAssistantLabel, animated: composerActivityAnimated }"');
-    expect(autopilot).toContain('@input-activity="noteTypingActivity"');
-    expect(autopilot).toContain("stopTypingOnSubmit();");
-    expect(autopilot).toContain("stopTypingOnBlur();");
-    expect(promptTextarea).toContain('"input-activity"');
-    expect(promptTextarea).toContain('@input-activity="emit(\'input-activity\')"');
+  it("tells the typing presence about input, blur and submit, and takes the person typing from it", async () => {
+    const chat = await mountChat();
+    try {
+      const state = chat.state();
+      const { typingCalls } = chatMocks;
+      // The presence follows the chat's own session and activity.
+      expect(typingCalls.options.sessionId).toBe(chat.parts.sessionId);
+      expect(typingCalls.options.sessionsApiPath.value).toBe("/api/vibe64/sessions");
+      expect(typingCalls.options.active.value).toBe(true);
+      chat.props.active = false;
+      expect(typingCalls.options.active.value).toBe(false);
+      chat.props.active = true;
+      state.noteTypingActivity();
+      expect(typingCalls.noteInputActivity).toHaveBeenCalledTimes(1);
+      // A blur inside the composer or its support row keeps the hints; any other blur closes them.
+      const inside = { closest: (selector) => selector.includes("data-assistant-composer-support") ? {} : null };
+      state.handleComposerBlur({ relatedTarget: inside });
+      expect(typingCalls.blur).toHaveBeenCalledTimes(1);
+      expect(chatMocks.hintCalls.blur).not.toHaveBeenCalled();
+      state.handleComposerBlur({ relatedTarget: { closest: () => null } });
+      expect(typingCalls.blur).toHaveBeenCalledTimes(2);
+      expect(chatMocks.hintCalls.blur).toHaveBeenCalledTimes(1);
+      // Sending says the person stopped typing.
+      chat.props.conversationRuntime.canSubmit.value = true;
+      chat.parts.composerInput.value = { attachmentsCanSubmit: () => true };
+      await state.sendComposerMessage();
+      expect(typingCalls.submit).toHaveBeenCalledTimes(1);
+    } finally {
+      chat.app.unmount();
+    }
   });
 
-  // What a chosen hint does is 'fills and refocuses the editable composer with a chosen hint rather than sending it'.
-  it("binds the composer's hint events, placeholder and focus handling in its template", () => {
-    const autopilot = readAutopilotViewSource();
+  it("closes the hints when focus leaves the composer region, and dismissing them refocuses the message box", async () => {
+    const chat = await mountChat();
+    try {
+      const state = chat.state();
+      const region = { contains: (node) => node === "inside" };
+      state.handleComposerRegionFocusOut({ currentTarget: region, relatedTarget: "inside" });
+      state.handleComposerRegionFocusOut({ currentTarget: region,
+        relatedTarget: { closest: (selector) => selector === "[data-assistant-composer-support]" ? {} : null } });
+      expect(chatMocks.hintCalls.blur).not.toHaveBeenCalled();
+      state.handleComposerRegionFocusOut({ currentTarget: region, relatedTarget: { closest: () => null } });
+      expect(chatMocks.hintCalls.blur).toHaveBeenCalledTimes(1);
+      const focus = vi.fn();
+      chat.parts.composerInput.value = { focus };
+      state.dismissPromptHintsAndFocus();
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+      expect(chatMocks.hintCalls.dismiss).toHaveBeenCalledTimes(1);
+    } finally {
+      chat.app.unmount();
+    }
+  });
+
+  it("shows the previewed hint as the placeholder only while the box is empty and the hints are shown", async () => {
+    const chat = await mountChat();
+    try {
+      const state = chat.state();
+      expect(state.composerPromptHintPlaceholder).toBe("Message the AI");
+      chatMocks.preview.value = "Explain the current project";
+      // A preview waits for the hints to be visible.
+      expect(state.composerPromptHintPlaceholder).toBe("Message the AI");
+      chatMocks.visible.value = true;
+      expect(state.composerPromptHintPlaceholder).toBe("Explain the current project");
+      expect(state.composerPromptHintPreview).toBe("Explain the current project");
+      chat.parts.composerDraft.value = "Something typed";
+      expect(state.composerPromptHintPlaceholder).toBe("Message the AI");
+      expect(state.composerPromptHintPreview).toBe("");
+    } finally {
+      chat.app.unmount();
+    }
+  });
+
+  it("names what an OpenCode session is doing from its realtime progress, and clears the name when the turn is idle", () => {
+    chatMocks.realtime.length = 0;
+    const props = reactive({ active: true, session: { assistantSelection: { engineId: "opencode" }, sessionId: "s1" },
+      sessionSelectionArchived: false });
+    const scope = effectScope();
+    const progress = scope.run(() => useVibe64OpenCodeProgress(props, { selectedAssistantSessionId: ref("s1") }));
+    try {
+      const subscription = chatMocks.realtime.at(-1);
+      expect(subscription.event).toBe(VIBE64_SESSION_CHANGED_EVENT);
+      const say = (payload) => subscription.onEvent({ payload: { sessionId: "s1", ...payload } });
+      const label = () => progress.openCodeProgressLabel.value;
+      say({ assistantProgress: { tool: "bash" } });
+      expect(label()).toBe("OpenCode is using a tool…");
+      say({ assistantProgress: { partType: "reasoning" } });
+      expect(label()).toBe("OpenCode is reasoning…");
+      say({ assistantProgress: { text: "Hello" } });
+      expect(label()).toBe("OpenCode is writing…");
+      say({ reason: "opencode-server-turn-active" });
+      expect(label()).toBe("OpenCode is working…");
+      say({ reason: "opencode-server-turn-idle" });
+      expect(label()).toBe("");
+      // Only the selected session's progress or turn events count, and only while it is an active OpenCode session.
+      expect(subscription.matches({ payload: { sessionId: "s1", assistantProgress: { text: "x" } } })).toBe(true);
+      expect(subscription.matches({ payload: { sessionId: "s1", reason: "opencode-server-message-delivered" } })).toBe(true);
+      expect(subscription.matches({ payload: { sessionId: "other", assistantProgress: { text: "x" } } })).toBe(false);
+      expect(subscription.matches({ payload: { sessionId: "s1", reason: "something-else" } })).toBe(false);
+      expect(subscription.enabled.value).toBe(true);
+      props.session = { assistantSelection: { engineId: "codex" }, sessionId: "s1" };
+      expect(subscription.enabled.value).toBe(false);
+      props.session = { assistantSelection: { engineId: "opencode" }, sessionId: "s1" };
+      props.sessionSelectionArchived = true;
+      expect(subscription.enabled.value).toBe(false);
+    } finally {
+      scope.stop();
+    }
+  });
+
+  // The prompt textarea is not rendered in this file (its attachments need the upload commands), so the events it
+  // relays to the chat are read from its source.
+  it("relays the prompt input's activity, focus and blur from the prompt textarea", () => {
     const promptTextarea = fs.readFileSync(promptTextareaPath, "utf8");
 
-    expect(autopilot).toContain('@select="selectPromptHint"');
-    expect(autopilot).toContain('@preview="previewPromptHint"');
-    expect(autopilot).toContain(':placeholder="composerPromptHintPlaceholder"');
-    expect(autopilot).toContain(
-      ':placeholder-affects-height="!composerPromptHintPreview"'
-    );
-    expect(autopilot).toContain("promptHintPreview.value");
-    expect(promptTextarea).toContain('"attachment-state-change"');
-    expect(promptTextarea).toContain('"escape"');
+    expect(promptTextarea).toContain('@input-activity="emit(\'input-activity\')"');
     expect(promptTextarea).toContain('@focus="emit(\'focus\', $event)"');
     expect(promptTextarea).toContain('@blur="emit(\'blur\', $event)"');
-    expect(promptTextarea).toContain("focus: focusTextarea");
-    expect(promptTextarea).toContain("function preserveHeightForNextModelValue()");
-    expect(promptTextarea).toContain("promptInput.value?.preserveHeightForNextModelValue()");
-    expect(autopilot).toContain('@blur="handleComposerBlur"');
-    expect(autopilot).toContain('@focusout="handleComposerRegionFocusOut"');
-    expect(autopilot).toContain('@dismiss="dismissPromptHintsAndFocus"');
+    expect(promptTextarea).toContain("preserveHeightForNextModelValue,");
   });
 
   it("renders a persistent live status and a keyboard-operable suggestion group", async () => {
@@ -440,7 +531,6 @@ describe("Vibe64 prompt hints UI", () => {
     const focusoutEvent = { relatedTarget: null };
     section.props.onFocusout(focusoutEvent);
     expect(mounted.events.focusout).toHaveBeenCalledWith(focusoutEvent);
-    mounted.app.unmount();
   });
 
   it("hydrates one shared project policy and passes it through hidden runtime hosts", () => {
@@ -452,6 +542,5 @@ describe("Vibe64 prompt hints UI", () => {
     expect(sessionPanelComposable).toContain("projectSettingsQueryKey(");
     expect(sessionPanel).toContain(':prompt-hint-policy="promptHintPolicy"');
     expect(runtimeHost).toContain(':prompt-hint-policy="props.promptHintPolicy"');
-    // The main chat hands that policy and the session's address to its hints: 'keeps static starters available ...'.
   });
 });

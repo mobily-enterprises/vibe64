@@ -239,6 +239,8 @@ test("its cost follows the plan records, never the sessions' other files or arch
   }
   const largeRun = await measuredApply(large.systemRoot);
   assert.ok(largeRun.read - smallRun.read < 1024 * 1024, `5 GiB more stored read ${largeRun.read - smallRun.read} bytes more`);
-  assert.ok(largeRun.ms < 10_000, `the large apply took ${Math.round(largeRun.ms)} ms`);
+  // The bytes above are the proof of the size rule. The time is only compared with the small run's, on the same machine
+  // and load, never with a clock of its own: a busy test machine slows both.
+  assert.ok(largeRun.ms < 20 * Math.max(smallRun.ms, 250), `the large apply took ${Math.round(largeRun.ms)} ms, the small ${Math.round(smallRun.ms)} ms`);
   assert.equal(JSON.parse(await readFile(path.join(large.activeSessionsRoot, "one/plans/state.json"), "utf8")).waiting.kind, "ended");
 });

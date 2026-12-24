@@ -6,7 +6,7 @@ import { createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapter
 import { ENGINE_SCOPES } from "../../packages/vibe64-deploy/src/adapters/mobilynet/standIn.js";
 import { labelsFor } from "../../packages/vibe64-deploy/src/record.js";
 import { refuseNetwork } from "./deployNoNetwork.js";
-import { CONTRACT_SENTINEL, secretsContract } from "./deploySecretsContract.js";
+import { secretsContract } from "./deploySecretsContract.js";
 import { SHOP, runningShop, settle, upload, webSpec, world } from "./vibe64DeployStandInHelpers.js";
 
 // Production's secrets at mobilynet (adapters/mobilynet/secrets.js) against its stand-in (standIn/secrets.js): the
@@ -86,14 +86,14 @@ test("mobilynet: an app's secrets go by name and revision in a list, a service a
 
   const asked = person.standIn.requests().filter((one) => one.path.includes("/apps/shop/secrets"));
   assert.deepEqual(asked.map((one) => [one.method, one.authenticatorCode]), [["PUT", null], ["GET", "[code]"], ["DELETE", null]], "the code goes with the read alone");
-  assert.equal(asked[0].body.value, "[secret]");
+  assert.equal(asked[0].body.value, "[secret]", "stand-in fidelity: its log masks a secret's value");
   assert.equal(asked[0].idempotencyKey, "set-stripe");
   const events = person.standIn.events().filter((one) => one.type.startsWith("app.secret_"));
   assert.deepEqual(events.map((one) => [one.type, one.details.name, one.details.app]), [
     ["app.secret_set", "STRIPE_KEY", "shop"], ["app.secret_read", "STRIPE_KEY", "shop"], ["app.secret_removed", "STRIPE_KEY", "shop"]
   ]);
   assert.equal(events[1].details.provedBy, OWNER);
-  for (const [what, held] of [["the stand-in's request log", person.standIn.requests()], ["the events", person.standIn.events()], ["onRequest's entries", person.entries]]) {
+  for (const [what, held] of [["the stand-in's request log (it masks values itself: fidelity)", person.standIn.requests()], ["the events", person.standIn.events()], ["onRequest's entries", person.entries]]) {
     assert.ok(!JSON.stringify(held).includes(SENTINEL), `no value in ${what}`);
   }
   assert.ok(person.entries.every((entry) => !("body" in entry)), "onRequest is told of no body");
@@ -676,5 +676,4 @@ test("mobilynet: an App Service's secretsApp is an app of its own project: anoth
 test("mobilynet: no test of these reached the network", () => {
   network.restore();
   assert.deepEqual(network.attempts, []);
-  assert.ok(CONTRACT_SENTINEL);
 });

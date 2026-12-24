@@ -23,7 +23,10 @@ const identity = {
   GIT_AUTHOR_EMAIL: "history@example.test",
   GIT_AUTHOR_NAME: "History Test",
   GIT_COMMITTER_EMAIL: "history@example.test",
-  GIT_COMMITTER_NAME: "History Test"
+  GIT_COMMITTER_NAME: "History Test",
+  // The machine's own Git configuration (signing, hooks, template folders) takes no part in these tests.
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1"
 };
 
 async function git(cwd, args) {
@@ -125,7 +128,7 @@ test("catalogue history uses repository storage and never the catalogue namespac
         requests.push(request);
         return { ok: false, stderr: "missing branch" };
       }
-    }));
+    }), { code: "vibe64_repository_history_failed" });
     assert.ok(requests.length > 0);
     assert.ok(requests.every((request) => request.cwd !== hostedNamespace));
     assert.ok(requests.every((request) => !request.allowedRoots.includes(hostedNamespace)));
@@ -266,7 +269,7 @@ test("session history reads its recorded commit in a created session without a l
     commits.unshift(await git(root, ["rev-parse", "HEAD"]));
   }
   const metadata = {};
-  const created = await createSessionSource({ env: process.env, project: localProject(root), runCommand: commandRunner,
+  const created = await createSessionSource({ env: { ...process.env, ...identity }, project: localProject(root), runCommand: commandRunner,
     runtime: { projectContextRoot: root, projectSessionSourceRoot: sessionSourceRoot },
     session: { sessionId: "history" },
     store: { async mutateSession(_id, write) { return write(); },

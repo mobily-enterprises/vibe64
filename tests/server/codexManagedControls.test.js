@@ -9,6 +9,14 @@ import path from "node:path";
 import test, { codexAppServerArguments } from "../fixtures/codexNativeNetwork.js";
 import { createCodexAppServerAgentProvider } from "../fixtures/codexAppServerAgentProvider.js";
 
+// A native test needs a Codex CLI that starts. Public's whole server run (the Stack's verify:public part,
+// `npm run test:full`) runs it on any host where `codex` starts under the run's host path guard. A Node-wrapped `codex`
+// (the test machines' own) cannot start its native binary under that guard, so on those machines, and wherever it is not
+// installed, this proof is covered by no run.
+const CODEX_PROBE = spawnSync("codex", ["--version"], { timeout: 5000 });
+const NO_CODEX = CODEX_PROBE.status === 0 ? false
+  : `Codex CLI ${CODEX_PROBE.error?.code === "ENOENT" ? "is not installed" : "does not start"} on this host: covered by no run here (see the note above)`;
+
 /** `controls`, when given, is the managed control environment every thread binding prepares instead of the rotating test one. */
 function harness({ status = "idle", historyMode = "paginated", goal = null, stayLoaded = false, beforeUnsubscribe = async () => {}, controls = null } = {}) {
   const calls = [];
@@ -150,7 +158,11 @@ test("recovery waits for an admitted send and never replays an uncertain turn", 
   let release;
   const admitted = new Promise((resolve) => { entered = resolve; });
   const gate = new Promise((resolve) => { release = resolve; });
+  // Whether the send's failure had been released when each detach reached the thread.
+  let released = false;
+  const detachedAfterRelease = [];
   h.client.request = async (method, params) => {
+    if (method === "thread/unsubscribe") detachedAfterRelease.push(released);
     const result = await request(method, params);
     if (method === "turn/start") {
       entered();
@@ -164,11 +176,14 @@ test("recovery waits for an admitted send and never replays an uncertain turn", 
   await admitted;
   h.rotate();
   const recovery = h.provider.ensureThreadControls("thread-1");
-  await new Promise((resolve) => setImmediate(resolve));
+  // Recovery has many turns of the loop to reach the thread and does not: it waits for the admitted send.
+  for (let turn = 0; turn < 10; turn += 1) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(h.calls.filter((call) => call.method === "thread/unsubscribe").length, 0);
+  released = true;
   release();
   await rejected;
   await recovery;
+  assert.deepEqual(detachedAfterRelease, [true], "the one detach comes only after the admitted send has ended");
   assert.equal(h.environment.MARKER, "B");
   assert.equal(h.calls.filter((call) => call.method === "turn/start").length, 1);
 });
@@ -241,7 +256,9 @@ for (const valid of [true, false]) {
     // A different item's correct digest cannot replace the command's own result.
     emit("item/completed", { turnId: "probe-turn", item: { ...item, id: "other-item", exitCode: 0, aggregatedOutput: `${marker}${digest}` } });
     emit("turn/completed", { turn: { id: "probe-turn", status: "completed" } });
-    assert.equal(await polled(4), valid ? "resolved" : "rejected", "its own turn's completion finishes the check");
+    // The check ends within a few polls of its turn's completion; how many event-loop turns each takes depends on the
+    // machine, so this waits for the end (bounded, and failing with what it waited for) instead of counting four.
+    assert.equal(await polled(200), valid ? "resolved" : "rejected", "its own turn's completion finishes the check");
     if (valid) {
       await check;
       assert.equal(h.provider.conversationRuntime.bindingCount, 1);
@@ -264,12 +281,29 @@ test("unsupported Codex history requires renewal without attempting native recov
 });
 
 test("native Codex paginated reload applies changed controls and preserves history, goal and files", {
-  skip: spawnSync("codex", ["--version"], { timeout: 5000 }).status !== 0 ? "Codex CLI is not installed" : false, timeout: 30_000 }, async (t) => {
+  skip: NO_CODEX }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-native-controls-"));
+  const clients = [];
+  let model = null;
+  let child = null;
+  // Registered before the first step that can fail, so a setup failure still stops what the test started and removes
+  // its folder.
+  t.after(async () => {
+    clients.forEach((client) => client.close());
+    if (child?.pid) {
+      try { process.kill(-child.pid, "SIGTERM"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+      await new Promise((resolve) => child.exitCode !== null || child.signalCode !== null ? resolve() : child.once("exit", resolve));
+    }
+    if (model?.listening) {
+      model.closeAllConnections();
+      await new Promise((resolve) => model.close(resolve));
+    }
+    await rm(root, { recursive: true, force: true });
+  });
   let modelRequests = 0;
   const modelInputs = [];
   let completeResponses = false;
-  const model = createServer(async (request, response) => {
+  model = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     if (!request.url.endsWith("/responses")) { response.writeHead(404).end(); return; }
@@ -297,21 +331,12 @@ test("native Codex paginated reload applies changed controls and preserves histo
     'wire_api = "responses"', 'requires_openai_auth = false', 'supports_websockets = false', ''
   ].join("\n"));
   const socketPath = path.join(root, "app-server.sock");
-  const child = spawn("codex", codexAppServerArguments(socketPath), {
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, CODEX_HOME: root, LANG: "C.UTF-8" },
+  child = spawn("codex", codexAppServerArguments(socketPath), {
+    env: { PATH: process.env.PATH, HOME: root, CODEX_HOME: root, LANG: "C.UTF-8" },
     detached: true, stdio: ["ignore", "ignore", "pipe"]
   });
-  const clients = [];
   const events = new Set();
   child.stderr.resume();
-  t.after(async () => {
-    clients.forEach((client) => client.close());
-    try { process.kill(-child.pid, "SIGTERM"); } catch (error) { if (error.code !== "ESRCH") throw error; }
-    await new Promise((resolve) => child.exitCode !== null || child.signalCode !== null ? resolve() : child.once("exit", resolve));
-    model.closeAllConnections();
-    await new Promise((resolve) => model.close(resolve));
-    await rm(root, { recursive: true, force: true });
-  });
   await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
   const deadline = Date.now() + 10_000;
   while (true) {
@@ -455,8 +480,7 @@ test("native Codex paginated reload applies changed controls and preserves histo
 });
 
 test("native Codex completes once when its active command deletes and restores a Genesis reference", {
-  skip: spawnSync("codex", ["--version"], { timeout: 5000 }).status !== 0 ? "Codex CLI is not installed" : false,
-  timeout: 60_000
+  skip: NO_CODEX
 }, async (t) => {
   const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
@@ -548,7 +572,8 @@ JS` };
   });
   await mkdir(home);
   await mkdir(cwd);
-  await promisify(execFile)("git", ["init", "--quiet"], { cwd });
+  // Git's own configuration is the fixture's, never the machine's.
+  await promisify(execFile)("git", ["init", "--quiet"], { cwd, env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
   await initializeGenesisProject({ projectRoot: cwd });
   await writeFile(path.join(cwd, "referenced.js"), "export const reference = 'original';\n");
   await mkdir(path.join(cwd, "genesis", "program", "reference"), { recursive: true });

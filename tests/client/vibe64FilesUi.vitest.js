@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { createRenderer, nextTick, reactive, ref, ssrContextKey } from "vue";
+import { createRenderer, createSSRApp, h, nextTick, reactive, ref, ssrContextKey } from "vue";
+import { renderToString } from "vue/server-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ requests: [], responses: null, uploads: [], feedback: [], downloads: [], route: null, replaced: [] }));
@@ -23,6 +24,12 @@ vi.mock("@jskit-ai/http-web/client/composables/useUiFeedback", () => ({
     error: (error, fallback) => mocks.feedback.push(["error", error?.message || fallback])
   })
 }));
+// The editor brings CodeMirror: here it is a marker that shows the `active` it was given.
+vi.mock("../../src/components/studio/vibe64-session/Vibe64SessionSourceEditor.vue", async () => {
+  const { h: render } = await import("vue");
+  return { __esModule: true, default: { inheritAttrs: false, props: { active: Boolean },
+    setup: (props) => () => render("div", { "data-editor-active": String(props.active) }) } };
+});
 vi.mock("../../src/lib/vibe64AttachmentDownload.js", () => ({
   downloadAttachment: (url, name) => new Promise((resolve) => mocks.downloads.push({ url, name, resolve }))
 }));
@@ -179,6 +186,7 @@ describe("Files area", () => {
     await settle();
     expect(mocks.requests.filter((request) => request.method !== "GET"), "nothing is sent").toEqual([]);
     expect(mocks.uploads).toEqual([]);
+    // Source guard: the area is mounted with its render replaced, so these two bindings are only readable as text.
     const template = readFileSync(new URL("../../src/components/studio/files/Vibe64FileArea.vue", import.meta.url), "utf8");
     expect(template).toContain(":read-only=\"readOnly\"");
     expect(template).toContain("readOnly ? 'Copy to…' : 'Move or copy…'");
@@ -495,6 +503,22 @@ describe("Files hosts", () => {
     expect(template).not.toContain("Project Backups");
   });
 
+  it("tells the Repo editor it is active only while Files itself is, and has none for an archived session", async () => {
+    mocks.responses = () => ({ ok: true, areas: ["repo", "drop-zone"] });
+    // vuetify is mocked for the file's other tests; the dialogs the host draws need the real defaults it installs.
+    const { createVuetify } = await vi.importActual("vuetify");
+    const editorFlags = async (props) => {
+      const app = createSSRApp({ render: () => h(Vibe64SessionFiles, { sessionId: "s1", sessionsApiPath: "/api/vibe64/sessions", ...props }) });
+      app.use(createVuetify());
+      const html = await renderToString(app);
+      return [...html.matchAll(/data-editor-active="([^"]+)"/gu)].map(([, flag]) => flag);
+    };
+    expect(await editorFlags({ active: true })).toEqual(["true"]);
+    expect(await editorFlags({ active: false })).toEqual(["false"]);
+    expect(await editorFlags({ active: true, archived: true })).toEqual([]);
+    expect(await editorFlags({ active: true, repoAvailable: false })).toEqual([]);
+  });
+
   it("uploads into the chosen Repo folder with the same conflict question and queue as the other areas", async () => {
     mocks.responses = (url) => url.endsWith("/repo/conflicts") ? { ok: true, existing: ["a.txt"] } : { ok: true, areas: ["repo", "drop-zone"] };
     const { setupState: state } = mount(Vibe64SessionFiles, { sessionId: "s1", sessionsApiPath: "/api/vibe64/sessions" });
@@ -510,6 +534,7 @@ describe("Files hosts", () => {
     await settle();
     expect(state.repoUploads.items.value.map((item) => item.fileName)).toEqual(["a.txt", "b.txt"]);
     expect(mocks.uploads.map((upload) => upload.path)).toEqual(["/api/vibe64/sessions/s1/files/repo/upload?path=src%2Flib%2Fa.txt&conflict=replace"]);
+    // Source guard: the host is mounted with its render replaced, so how it wires the editor is only readable as text.
     const template = readFileSync(new URL("../../src/components/studio/vibe64-session/Vibe64SessionFiles.vue", import.meta.url), "utf8");
     expect(template).toContain("files-actions");
     expect(template).toContain('@upload="uploadToRepo"');

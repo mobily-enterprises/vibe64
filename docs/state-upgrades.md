@@ -3429,9 +3429,15 @@ its check reads all of this, and its apply reads it again. Its time therefore
 grows with the archives' bytes, about twice what extracting every archive once
 takes, each tar run bounded by its size (`archiveProgress.js`, above) rather
 than by the start limit. It reads every archive because stored data is converted
-on every receiver, archives included. Not measured at size; a workspace recorded
-past it never runs it again, and one that still has it pending with GBs of
-archives shows its time with `--check` before the start.
+on every receiver, archives included. Measured at size, with its real owner and the next routing upgrade, by
+`privateStoresBounds.unit.test.js` ("the routing upgrades of 5 and 11 Dec"): beside two sessions
+that change, GBs of other archives and backups, thousands of private records and 30 open
+sessions that need no change add about 30 KB to the check's reads and 60 KB to the apply's
+(about 0.7 and 1.3 MB in all, 90 and 250 ms on a test machine), and the test fails past 2 MB
+more read, 96 MB more memory or 5 s. It does not bound what this section says grows: the
+bytes of each archived session's own archive, opened by design. A workspace recorded past it
+never runs it again, and one that still has it pending with GBs of archives shows its time
+with `--check` before the start.
 
 ## A request never waits (`20261211-requests-never-wait`)
 
@@ -3476,9 +3482,15 @@ prepares twice: its check reads all of this, and its apply reads it again. Its
 time therefore grows with the archives' bytes, about twice what extracting every
 archive once takes, each tar run bounded by its size (`archiveProgress.js`,
 above) rather than by the start limit. It reads every archive because stored
-data is converted on every receiver, archives included. Not measured at size; a
-workspace recorded past it never runs it again, and one that still has it
-pending with GBs of archives shows its time with `--check` before the start.
+data is converted on every receiver, archives included. Measured at size, with its real owner and the next routing upgrade, by
+`privateStoresBounds.unit.test.js` ("the routing upgrades of 5 and 11 Dec"): beside two sessions
+that change, GBs of other archives and backups, thousands of private records and 30 open
+sessions that need no change add about 30 KB to the check's reads and 60 KB to the apply's
+(about 0.7 and 1.3 MB in all, 90 and 250 ms on a test machine), and the test fails past 2 MB
+more read, 96 MB more memory or 5 s. It does not bound what this section says grows: the
+bytes of each archived session's own archive, opened by design. A workspace recorded past it
+never runs it again, and one that still has it pending with GBs of archives shows its time
+with `--check` before the start.
 
 ## A plan is on until paused (`20261215-plan-on-flag`)
 

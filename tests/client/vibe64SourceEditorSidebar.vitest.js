@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { compile } from "@vue/compiler-dom";
-import { compileScript, parse } from "@vue/compiler-sfc";
 import * as Vue from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -22,46 +19,15 @@ vi.mock("@/components/studio/vibe64-session/Vibe64SourceFileTree.vue", () => stu
 vi.mock("@/components/studio/vibe64-session/Vibe64StarredFilesList.vue", () => stub("starred-files"));
 
 import Sidebar from "../../src/components/studio/vibe64-session/Vibe64SourceEditorSidebar.vue";
+import { allNodes, compileClientRender, createTreeRenderer } from "./helpers/compiledComponent.js";
 
 // Vitest compiles components for server rendering; the sidebar gets the client render function its template compiles to.
-{
-  const filename = new URL("../../src/components/studio/vibe64-session/Vibe64SourceEditorSidebar.vue", import.meta.url).pathname;
-  const { descriptor } = parse(readFileSync(filename, "utf8"), { filename });
-  const { bindings } = compileScript(descriptor, { id: "source-editor-sidebar-test" });
-  Sidebar.render = new Function("Vue", compile(descriptor.template.content, {
-    bindingMetadata: bindings, mode: "function", prefixIdentifiers: true
-  }).code)(Vue);
-}
+compileClientRender(Sidebar, new URL("../../src/components/studio/vibe64-session/Vibe64SourceEditorSidebar.vue", import.meta.url).pathname,
+  "source-editor-sidebar-test");
 
-/** A renderer whose nodes are plain objects: an element keeps its tag, props and children. */
-function treeRenderer() {
-  const node = (fields) => ({ children: [], parent: null, props: {}, ...fields });
-  return Vue.createRenderer({
-    createComment: (text) => node({ comment: text }),
-    createElement: (tag) => node({ tag }),
-    createText: (text) => node({ text }),
-    insert(child, parent, anchor) {
-      child.parent?.children.splice(child.parent.children.indexOf(child), 1);
-      const at = anchor ? parent.children.indexOf(anchor) : -1;
-      parent.children.splice(at < 0 ? parent.children.length : at, 0, child);
-      child.parent = parent;
-    },
-    nextSibling: (child) => child.parent?.children[child.parent.children.indexOf(child) + 1] ?? null,
-    parentNode: (child) => child.parent,
-    patchProp(element, key, _previous, next) { element.props[Vue.camelize(key)] = next; },
-    remove(child) {
-      child.parent?.children.splice(child.parent.children.indexOf(child), 1);
-      child.parent = null;
-    },
-    setElementText(element, text) { element.children = [node({ text, parent: element })]; },
-    setText(textNode, text) { textNode.text = text; }
-  });
-}
-
-const all = (root) => [root, ...root.children.flatMap(all)];
-const textOf = (element) => all(element).map((one) => one.text ?? "").join("").replace(/\s+/gu, " ").trim();
-const button = (root, label) => all(root).find((one) => one.tag === "v-btn" && one.props.ariaLabel === label);
-const sidebar = (root) => all(root).find((one) => one.tag === "aside");
+const textOf = (element) => allNodes(element).map((one) => one.text ?? "").join("").replace(/\s+/gu, " ").trim();
+const button = (root, label) => allNodes(root).find((one) => one.tag === "v-btn" && one.props.ariaLabel === label);
+const sidebar = (root) => allNodes(root).find((one) => one.tag === "aside");
 
 /** The source editor's state as the composable hands it on: a loaded tree, no search. */
 function editorState() {
@@ -75,9 +41,12 @@ function editorState() {
 }
 
 let app;
+// Every Vue warning a test's app reports, which no test may leave unexplained.
+const warnings = [];
 afterEach(() => {
   app?.unmount();
   app = null;
+  expect(warnings.splice(0)).toEqual([]);
   uploadFeedback.error.mockReset();
   uploadFeedback.success.mockReset();
 });
@@ -87,10 +56,10 @@ async function mountSidebar(props = {}) {
   const upload = vi.fn();
   const openChange = vi.fn();
   const root = { children: [], parent: null, props: {}, tag: "root" };
-  app = treeRenderer().createApp(Sidebar, {
+  app = createTreeRenderer({ camelizeProps: true }).createApp(Sidebar, {
     editor: editorState(), onUpload: upload, onDirectoryOpenChange: openChange, ...props
   });
-  app.config.warnHandler = () => {};
+  app.config.warnHandler = (message) => { warnings.push(message); };
   // The server-compiled setup records its module in the render's context.
   app.provide(Vue.ssrContextKey, { modules: new Set() });
   app.component("VBtn", Vue.defineComponent({ name: "v-btn", inheritAttrs: false, setup: (_props, { attrs }) => () => Vue.h("v-btn", attrs) }));
@@ -119,7 +88,7 @@ it("uploads through the toolbar into the open file's folder, or the source root 
 
 it("uploads into the folder whose Upload here was chosen, opening it so the files show once they arrive", async () => {
   const { root, upload, openChange } = await mountSidebar({ displayedPath: "src/a/b.js", filesActions: true });
-  const tree = all(root).find((one) => one.tag === "file-tree");
+  const tree = allNodes(root).find((one) => one.tag === "file-tree");
   expect(tree.props.filesActions).toBe(true);
   tree.props.onUpload("docs");
   expect(openChange).toHaveBeenCalledWith({ open: true, path: "docs" });
@@ -157,7 +126,7 @@ it("refuses a dropped folder through the upload feedback, uploading nothing", as
 
 it("offers no upload where Files does not host it, and lets a drag of files pass", async () => {
   const { root, upload } = await mountSidebar({ displayedPath: "src/a/b.js", filesActions: false });
-  expect(all(root).some((one) => one.tag === "v-btn" && /^Upload files/u.test(one.props.ariaLabel || ""))).toBe(false);
+  expect(allNodes(root).some((one) => one.tag === "v-btn" && /^Upload files/u.test(one.props.ariaLabel || ""))).toBe(false);
   const enter = fileDrag([{ name: "notes.txt" }]);
   sidebar(root).props.onDragenter(enter);
   await Vue.nextTick();
@@ -171,7 +140,7 @@ it("offers no upload where Files does not host it, and lets a drag of files pass
 
 it("copies a file's path from the list and says so, or says the browser would not copy it", async () => {
   const { root } = await mountSidebar({ displayedPath: "src/a/b.js" });
-  const tree = all(root).find((one) => one.tag === "file-tree");
+  const tree = allNodes(root).find((one) => one.tag === "file-tree");
   clipboard.write = vi.fn(async () => true);
   await tree.props.onCopyPath("src/a/b.js");
   expect(clipboard.write).toHaveBeenCalledWith("src/a/b.js");

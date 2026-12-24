@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import process from "node:process";
 import test from "node:test";
 
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { projectRuntimeRoot, sourceMetadata, withTemporaryRoot } from "./vibe64TestHelpers.js";
 
-configureStudioProjectContext({ env: process.env });
+configureStudioProjectContext({ env: {} });
 
 // A session's artifacts (its database schema, ERD layout, helper results,
 // prompt hints) live in its state, which the session can write. The editor

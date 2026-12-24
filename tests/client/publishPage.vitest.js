@@ -364,9 +364,16 @@ it("a share started before Install on my phone was reopened changes nothing the 
   vi.useFakeTimers();
   try {
     const asked = [];
-    const call = vi.fn((suffix, { method = "POST" } = {}) => (method === "DELETE" ? Promise.resolve({ ok: true }) : new Promise((resolve, reject) => {
-      asked.push({ resolve, reject });
-    })));
+    const call = vi.fn((suffix, { method = "POST" } = {}) => {
+      if (method === "DELETE") return Promise.resolve({ ok: true });
+      const entry = {};
+      entry.promise = new Promise((resolve, reject) => {
+        entry.resolve = resolve;
+        entry.reject = reject;
+      });
+      asked.push(entry);
+      return entry.promise;
+    });
     const dialog = mount(InstallOnPhoneDialog, { modelValue: false, releaseId: "r-20261023-100000-abcdef", targetId: "app-phone", call });
     for (const open of [true, false, true, false, true]) {
       app._instance.props.modelValue = open;
@@ -376,7 +383,9 @@ it("a share started before Install on my phone was reopened changes nothing the 
     const answer = (url) => ({ ok: true, share: { url, expiresAt: new Date(Date.now() + 600_000).toISOString() } });
     asked[0].resolve(answer("http://192.168.1.5:41000/s/first.apk"));
     asked[1].reject(new Error("The network went away."));
-    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve(); // both abandoned answers are handled
+    // Both abandoned answers are handled: their promises have settled, and no microtask they queued is still waiting.
+    await Promise.allSettled([asked[0].promise, asked[1].promise]);
+    await vi.advanceTimersByTimeAsync(0);
     expect([dialog.busy, dialog.error, dialog.share]).toEqual([true, "", null]);
     asked[2].resolve(answer("http://192.168.1.5:41000/s/newest.apk"));
     await vi.waitFor(() => expect(dialog.share?.url).toBe("http://192.168.1.5:41000/s/newest.apk"));
@@ -409,7 +418,7 @@ it("closing and reopening Install on my phone stops only the closed share and ke
     starts[1](answer("second"));
     await vi.waitFor(() => expect(dialog.share?.id).toBe("second"));
     stops[0]({ ok: true, share: { sharing: true, id: "second" } });
-    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve(); // the closed share's stop has answered
+    await vi.advanceTimersByTimeAsync(0); // the closed share's stop has answered, and nothing it queued is still waiting
     expect(dialog.share?.id).toBe("second");
     expect(dialog.qr).not.toBe("");
     expect(call).toHaveBeenCalledTimes(3);

@@ -68,12 +68,15 @@ describe("useCodexTerminalLifecycle", () => {
     const { lifecycle, ensureTerminalReady } = mountLifecycle(codexCommands);
     const beforeDetach = ensureTerminalReady();
     lifecycle.detachTerminal();
-    void ensureTerminalReady();
+    const newerStart = ensureTerminalReady();
     expect(codexCommands.startAgentTerminal).toHaveBeenCalledTimes(2);
     starts[0]({ ok: false, error: "The old session's terminal is gone." });
     await beforeDetach;
     // The newer start is still under way: a third call joins it.
-    void ensureTerminalReady();
+    const joined = ensureTerminalReady();
     expect(codexCommands.startAgentTerminal).toHaveBeenCalledTimes(2);
+    // End the held start, so nothing is left waiting when the test ends.
+    starts[1]({ ok: false, error: "The newer start ended." });
+    await Promise.allSettled([newerStart, joined]);
   });
 });

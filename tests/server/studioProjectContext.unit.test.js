@@ -68,15 +68,21 @@ async function writeTestFile(filePath, text = "") {
   await writeFile(filePath, text, "utf8");
 }
 
+// The test's own Git: no global or system configuration (identity, default branch, URL rewrites, hooks, signing) of
+// the account that runs it applies to the repositories these tests make.
+const ISOLATED_GIT_ENV = Object.freeze({ ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_SYSTEM: "/dev/null" });
+
 async function runGit(cwd, args = []) {
   await execFileAsync("git", args, {
-    cwd
+    cwd,
+    env: ISOLATED_GIT_ENV
   });
 }
 
 async function gitOutput(cwd, args = []) {
   const result = await execFileAsync("git", args, {
-    cwd
+    cwd,
+    env: ISOLATED_GIT_ENV
   });
   return String(result.stdout || "").trim();
 }
@@ -1794,6 +1800,31 @@ test("A failed project deletion keeps its reason on the record until a Retry beg
       startedAt: "2030-01-01T00:00:00.000Z",
       steps: {}
     }, "a Retry keeps the deletion's start and clears its failure");
+  });
+});
+
+test("A deletion step is recorded only under a plain name, and a refused name leaves the record as it was", async () => {
+  await withTemporaryRoot(async (root) => {
+    const context = createStudioProjectContext({ explicitProjectsRoot: path.join(root, "projects"), env: {}, home: root });
+    await context.createWorkspaceProjectRecord({ slug: "doomed" });
+    await context.beginWorkspaceProjectDeletion({ slug: "doomed", startedAt: "2030-01-01T00:00:00.000Z" });
+    const recordPath = context.projectRecordPathForSlug("doomed");
+    const before = await readFile(recordPath);
+    for (const step of ["", "   ", "a b", "../x", "_hidden", "__proto__", "x".repeat(129), undefined]) {
+      await assert.rejects(
+        () => context.completeWorkspaceProjectDeletionStep({ slug: "doomed", step, completedAt: "2030-01-01T00:02:00.000Z" }),
+        { code: "vibe64_project_deletion_step_invalid" },
+        JSON.stringify(step)
+      );
+    }
+    assert.deepEqual(await readFile(recordPath), before);
+
+    await context.completeWorkspaceProjectDeletionStep({ slug: "doomed", step: " archive.done-1 ", completedAt: "2030-01-01T00:02:00.000Z" });
+    await context.completeWorkspaceProjectDeletionStep({ slug: "doomed", step: "y".repeat(128), completedAt: "2030-01-01T00:03:00.000Z" });
+    assert.deepEqual((await context.readWorkspaceProjectState({ slug: "doomed" })).metadata.deletion.steps, {
+      "archive.done-1": "2030-01-01T00:02:00.000Z",
+      ["y".repeat(128)]: "2030-01-01T00:03:00.000Z"
+    });
   });
 });
 

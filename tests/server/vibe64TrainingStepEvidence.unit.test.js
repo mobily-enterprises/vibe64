@@ -15,12 +15,15 @@ const { EVIDENCE_LIMITS } = __testables;
 const sessionId = "training-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const projectSlug = "training-aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa";
 
-async function fixture(t, { agentRuns = [], conversationLog = [] } = {}) {
+async function fixture(t, { agentRuns = [], conversationLog = [], conversationAnswer = null } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-step-evidence-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = path.join(root, "managed/sessions/active", sessionId, "source");
   await mkdir(source, { recursive: true });
-  const git = (...args) => execFileSync("git", ["-C", source, ...args], { encoding: "utf8" });
+  // The fixture's Git reads neither the host's global or system config nor runs a hook, and signs nothing.
+  const gitEnv = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (...args) => execFileSync("git", ["-C", source, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args],
+    { encoding: "utf8", env: gitEnv });
   git("init", "-q", "-b", "main");
   git("config", "user.email", "learner@example.invalid");
   git("config", "user.name", "Learner");
@@ -38,7 +41,7 @@ async function fixture(t, { agentRuns = [], conversationLog = [] } = {}) {
     createRuntimeWithoutSource(options) { return this.createRuntime(options); }
   };
   const actionCalls = [];
-  const actions = { async execute(call) { actionCalls.push(call); return { ok: true, conversationLog, pagination: { hasMoreBefore: false } }; } };
+  const actions = { async execute(call) { actionCalls.push(call); return conversationAnswer || { ok: true, conversationLog, pagination: { hasMoreBefore: false } }; } };
   const commands = [];
   const evidence = createTrainingStepEvidence({ project, actions,
     runCommand: async command => { commands.push(command); return runVibe64Command(command); } });
@@ -160,6 +163,22 @@ test("the conversation is the bounded end of the Main chat, learner and agent te
   assert.deepEqual(read.evidence.conversation.messages.map(message => [message.role, message.text.length, message.truncated === true]), [
     ["learner", 22, false], ["agent", 27, false], ["learner", EVIDENCE_LIMITS.messageCharacters, true]]);
   assert.equal(read.evidence.conversation.truncated, true);
+});
+
+test("a conversation that cannot be read refuses the evidence instead of reviewing the work without it", async t => {
+  for (const conversationAnswer of [{ ok: false, error: "no log" }, { ok: true, readError: true, conversationLog: [] }]) {
+    const f = await fixture(t, { conversationAnswer });
+    await assert.rejects(
+      f.evidence.read({ attempt: f.attempt, conversation: true, context: { channel: "api" } }),
+      error => error.code === "VIBE64_TRAINING_EVIDENCE_CONVERSATION_UNREADABLE" && error.statusCode === 409
+        && /coding conversation could not be read\. Nothing was recorded/u.test(error.message),
+      JSON.stringify(conversationAnswer)
+    );
+    assert.equal(f.actionCalls.length, 1);
+  }
+  const f = await fixture(t);
+  assert.equal((await f.evidence.read({ attempt: f.attempt, conversation: true, context: { channel: "api" } })).evidence.conversation.messages.length, 0,
+    "an empty readable conversation is evidence of nothing, not a refusal");
 });
 
 test("while the coding agent works nothing is read; a lesson without a start commit cannot be reviewed", async t => {

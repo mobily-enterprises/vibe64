@@ -132,6 +132,11 @@ published version.
 PROOF_CACHE_DIR=<scratch>/cache/maven ./prove.sh
 ```
 
+Without `PROOF_CACHE_DIR` the cache is the running user's own folder
+(`${TMPDIR:-/tmp}/vibe64-connected-proof-cache-<uid>/maven-adapter`). A host that cannot reach
+Maven Central cannot run the first (warming) run: the proof stops there saying so. Fill a
+cache on a host that can reach it, and name that folder.
+
 `JAVA_TOOL_OPTIONS=-Duser.home=<cache>/home` makes the cache's `home/.m2/repository` the
 developer's repository for both the adapter and Maven. The first run fills it online with the
 "published" library 1.0.0 and the plugins. From then on everything runs with

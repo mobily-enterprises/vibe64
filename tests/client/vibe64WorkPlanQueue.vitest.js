@@ -94,9 +94,9 @@ async function click(element) {
   await element.props.onClick();
   await Vue.nextTick();
 }
-/** Every request the press started has answered, and the views show it. */
-async function settle() {
-  for (let round = 0; round < 5; round += 1) await new Promise((resolve) => { setTimeout(resolve, 0); });
+/** Waits for a condition the press leads to (a request answered, a view drawn), failing with the assertion's own message. */
+async function until(condition) {
+  await vi.waitFor(condition);
   await Vue.nextTick();
 }
 
@@ -205,9 +205,8 @@ it("never moves a plan past either end, and while a request runs every control r
   await click(named(root, "Move Registers, part 4 up"));
   expect(mocks.request).toHaveBeenCalledTimes(1);
   answer({ ok: true, moved: true });
-  await settle();
-  expect(rowButtons(root).filter((one) => one.props.pending).map((one) => one.props.ariaLabel))
-    .toEqual(["Move Registers, part 2 up", "Move Registers, part 4 down"]);
+  await until(() => expect(rowButtons(root).filter((one) => one.props.pending).map((one) => one.props.ariaLabel))
+    .toEqual(["Move Registers, part 2 up", "Move Registers, part 4 down"]));
 });
 
 it("keeps the pressed button, pending and never disabled, once its plan has moved to an end", async () => {
@@ -216,7 +215,7 @@ it("keeps the pressed button, pending and never disabled, once its plan has move
   const pressed = named(root, "Move Registers, part 3 up");
   mocks.request.mockResolvedValueOnce({ ok: true, moved: true });
   await click(pressed);
-  await settle();
+  await until(() => expect(read.reload).toHaveBeenCalledTimes(1));
   read.data.value = summary({ queue: queue({ entries: [entries[1], entries[0], entries[2]] }) });
   await Vue.nextTick();
   expect(titles(root)).toEqual(["Registers, part 3", "Registers, part 2", "Registers, part 4"]);
@@ -250,7 +249,7 @@ it("asks before removing a plan, naming it and, only when it came from one, its 
   await click(saying(dialog(root), "Remove"));
   // Removed, the plan's place goes to the next plan's Remove.
   expect(focused).toBe(named(root, "Remove Registers, part 3"));
-  await settle();
+  await until(() => expect(read.reload).toHaveBeenCalledTimes(1));
   expect(mocks.request).toHaveBeenCalledTimes(1);
   expect(mocks.request).toHaveBeenLastCalledWith(`${ENDPOINT}/queue/${ids[0]}`, { method: "DELETE" });
   expect(dialog(root).props.modelValue).toBe(false);
@@ -274,8 +273,7 @@ it("shows a paused queue's reason with Resume queue, which says Resuming… whil
   expect([resuming.props.pending, Boolean(resuming.props.disabled)]).toEqual([true, false]);
   expect(saying(paused(), "Resume queue")).toBe(undefined);
   answer({ ok: true, started: false, paused: false, reason: "", notice: "The queue runs again: its next plan starts once the current plan is completed." });
-  await settle();
-  expect(read.reload).toHaveBeenCalledTimes(1);
+  await until(() => expect(read.reload).toHaveBeenCalledTimes(1));
   expect(saying(paused(), "Resume queue").props.pending).toBe(false);
   // An unpaused queue beside a current plan shows no state at all.
   read.data.value = summary({ available: true, current: CURRENT });
@@ -284,7 +282,7 @@ it("shows a paused queue's reason with Resume queue, which says Resuming… whil
 });
 
 it("offers Resume queue whenever plans wait and no plan is current, as after a plan archived by hand, though nothing paused it", async () => {
-  const { root } = await mountPlan(summary());
+  const { root, summary: read } = await mountPlan(summary());
   await openQueued(root);
   const idle = () => byTestId(root, "vibe64-plan-queue-idle")[0];
   expect(idle().props).toMatchObject({ type: "info", variant: "tonal" });
@@ -292,7 +290,7 @@ it("offers Resume queue whenever plans wait and no plan is current, as after a p
   expect(textOf(idle())).toContain("Resume queue starts “Registers, part 2”.");
   mocks.request.mockResolvedValueOnce({ ok: true, started: true, entry: { id: ids[0], title: entries[0].title }, paused: false, reason: "" });
   await click(saying(idle(), "Resume queue"));
-  await settle();
+  await until(() => expect(read.reload).toHaveBeenCalledTimes(1));
   expect(mocks.request).toHaveBeenLastCalledWith(`${ENDPOINT}/queue/resume`, { method: "POST", body: {} });
 });
 
@@ -336,24 +334,22 @@ it("moves, removes and resumes through the queue's routes, reading the plan agai
   await openQueued(root);
   mocks.request.mockResolvedValueOnce({ ok: true, moved: true });
   await click(named(root, "Move Registers, part 4 up"));
-  await settle();
+  await until(() => expect(read.reload).toHaveBeenCalledTimes(1));
   expect(mocks.request).toHaveBeenLastCalledWith(`${ENDPOINT}/queue/${ids[2]}/move`, { method: "POST", body: { direction: "up" } });
-  expect(read.reload).toHaveBeenCalledTimes(1);
   mocks.request.mockResolvedValueOnce({ ok: true, moved: true });
   await click(named(root, "Move Registers, part 2 down"));
-  await settle();
+  await until(() => expect(read.reload).toHaveBeenCalledTimes(2));
   expect(mocks.request).toHaveBeenLastCalledWith(`${ENDPOINT}/queue/${ids[0]}/move`, { method: "POST", body: { direction: "down" } });
   mocks.request.mockResolvedValueOnce({ ok: true, removed: { id: ids[1], title: entries[1].title }, notice: "Removed “Registers, part 3” from the queue." });
   await click(named(root, "Remove Registers, part 3"));
   await click(saying(dialog(root), "Remove"));
-  await settle();
+  await until(() => expect(read.reload).toHaveBeenCalledTimes(3));
   expect(mocks.request).toHaveBeenLastCalledWith(`${ENDPOINT}/queue/${ids[1]}`, { method: "DELETE" });
   mocks.request.mockResolvedValueOnce({ ok: true, started: true, entry: { id: ids[0], title: entries[0].title }, paused: false, reason: "",
     notice: "Starting the next queued plan: Registers, part 2." });
   await click(saying(byTestId(root, "vibe64-plan-queue-paused")[0], "Resume queue"));
-  await settle();
+  await until(() => expect(read.reload).toHaveBeenCalledTimes(4));
   expect(mocks.request).toHaveBeenLastCalledWith(`${ENDPOINT}/queue/resume`, { method: "POST", body: {} });
-  expect(read.reload).toHaveBeenCalledTimes(4);
   expect(textOf(all(root).find((one) => one.props.role === "status"))).toBe("Starting the next queued plan: Registers, part 2.");
   expect(mocks.report).not.toHaveBeenCalled();
 });
@@ -364,19 +360,21 @@ it("reports a refused queue request through the shared action feedback, reads th
   const error = "A request of this chat is under way: choose Resume queue once it ends. Nothing changed.";
   mocks.request.mockResolvedValueOnce({ ok: false, code: "vibe64_assistant_plan_queue_resume_busy", error });
   await click(saying(byTestId(root, "vibe64-plan-queue-paused")[0], "Resume queue"));
-  await settle();
-  expect(mocks.report).toHaveBeenCalledWith(expect.objectContaining({
-    source: "vibe64.work-plan.queue", intent: "action-feedback", severity: "error", message: error
-  }));
-  // The queue may have changed under the refused request: it is read again.
-  expect(read.reload).toHaveBeenCalledTimes(1);
+  await until(() => {
+    expect(mocks.report).toHaveBeenCalledWith(expect.objectContaining({
+      source: "vibe64.work-plan.queue", intent: "action-feedback", severity: "error", message: error
+    }));
+    // The queue may have changed under the refused request: it is read again.
+    expect(read.reload).toHaveBeenCalledTimes(1);
+  });
   expect(saying(byTestId(root, "vibe64-plan-queue-paused")[0], "Resume queue").props.pending).toBe(false);
   mocks.request.mockResolvedValueOnce({ ok: false, code: "vibe64_work_plan_queue_entry_missing",
     error: "That plan is no longer in the queue: it has started or was removed. Read the plan again." });
   await click(named(root, "Move Registers, part 3 up"));
-  await settle();
-  expect(mocks.report).toHaveBeenCalledTimes(2);
-  expect(read.reload).toHaveBeenCalledTimes(2);
+  await until(() => {
+    expect(mocks.report).toHaveBeenCalledTimes(2);
+    expect(read.reload).toHaveBeenCalledTimes(2);
+  });
 });
 
 it("reads a queued plan's whole text, read only, as History shows an archived plan", async () => {
@@ -384,7 +382,7 @@ it("reads a queued plan's whole text, read only, as History shows an archived pl
   await openQueued(root);
   mocks.request.mockResolvedValueOnce({ ok: true, queued: { ...entries[0], text: QUEUED_TEXT } });
   await click(named(root, "Read Registers, part 2"));
-  await settle();
+  await until(() => expect(textOf(root)).toContain("Queued · read-only"));
   expect(mocks.request).toHaveBeenLastCalledWith(`${ENDPOINT}?queueId=${ids[0]}`);
   expect(read.reload).not.toHaveBeenCalled();
   expect(byTestId(root, "vibe64-plan-queue-row")).toEqual([]);
@@ -400,7 +398,7 @@ it("reads a queued plan's whole text, read only, as History shows an archived pl
 });
 
 it("at compact width Read, Move up, Move down and Remove sit in the row's menu, and the row holds no control around it", async () => {
-  const { root } = await mountPlan(summary(), { compact: true });
+  const { root, summary: read } = await mountPlan(summary(), { compact: true });
   await openQueued(root);
   const [first, second] = byTestId(root, "vibe64-plan-queue-row");
   // The row is no button itself: its menu's button would be a control inside a control.
@@ -417,7 +415,7 @@ it("at compact width Read, Move up, Move down and Remove sit in the row's menu, 
     .toEqual([["Read", false, false], ["Move up", false, false], ["Move down", false, false], ["Remove", false, false]]);
   mocks.request.mockResolvedValueOnce({ ok: true, moved: true });
   await click(items(second)[2]);
-  await settle();
+  await until(() => expect(read.reload).toHaveBeenCalledTimes(1));
   expect(mocks.request).toHaveBeenLastCalledWith(`${ENDPOINT}/queue/${ids[1]}/move`, { method: "POST", body: { direction: "down" } });
   await click(items(byTestId(root, "vibe64-plan-queue-row")[1])[3]);
   expect(dialog(root).props.modelValue).toBe(true);
@@ -427,9 +425,8 @@ it("at compact width Read, Move up, Move down and Remove sit in the row's menu, 
   expect(focused).toBe(named(root, "Actions for Registers, part 3"));
   mocks.request.mockResolvedValueOnce({ ok: true, queued: { ...entries[1], text: QUEUED_TEXT.replace("part 2", "part 3") } });
   await click(items(byTestId(root, "vibe64-plan-queue-row")[1])[0]);
-  await settle();
+  await until(() => expect(textOf(root)).toContain("Queued · read-only"));
   expect(mocks.request).toHaveBeenLastCalledWith(`${ENDPOINT}?queueId=${ids[1]}`);
-  expect(textOf(root)).toContain("Queued · read-only");
 });
 
 it("shows a member the queue read only: each plan can be read, but nothing moved, removed or resumed", async () => {

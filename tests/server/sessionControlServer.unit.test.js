@@ -299,13 +299,22 @@ done
       });
       if (!held) await delay(10);
     }
-    const removal = removeCodexGitCommandSession(options).then(() => "removed");
-    // Proves a removal that does not wait: one that removes a few files ends well within this.
-    const early = await Promise.race([removal, delay(300).then(() => "waiting")]);
+    let settled = false;
+    const removal = removeCodexGitCommandSession(options).then(() => { settled = true; return "removed"; });
+    // The removal closes the session's control first (its socket leaves the folder), then waits for the write: from
+    // there a removal that did not wait would go on to remove the folder, so the folder must stay, and the removal
+    // stay unsettled, through a run of checks of it.
+    for (const deadline = Date.now() + 10_000; await stat(prepared.hostSocketPath).then(() => true, () => false);) {
+      if (Date.now() > deadline) assert.fail("the removal never closed the session's control");
+      await delay(5);
+    }
+    for (let check = 0; check < 40; check += 1) {
+      assert.equal(settled, false, "the removal waits for the git write under way");
+      await stat(prepared.hostWrapperDir);
+    }
     await held.write("an older git");
     await held.close();
     assert.equal(await removal, "removed");
-    assert.equal(early, "waiting", "the removal waits for the git write under way");
     assert.equal(await prepared.gitClient, "native");
     await assert.rejects(stat(prepared.hostWrapperDir), { code: "ENOENT" });
     assert.deepEqual(records.filter(({ level }) => level !== "info"), []);

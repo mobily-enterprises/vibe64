@@ -250,15 +250,27 @@ test("a database server an agent command starts is told at once, by its executab
 
   // A command whose text and process title name mariadbd but whose executable is bash is not told; nor is a mariadbd
   // that runs beside the command, outside its processes.
-  const beside = spawn(server, ["-c", "sleep 30; :"], { stdio: "ignore" });
-  t.after(() => beside.kill("SIGKILL"));
+  // Its own process group, so that killing the group ends its `sleep 30` child with it and leaves nothing behind.
+  const beside = spawn(server, ["-c", "sleep 30; :"], { detached: true, stdio: "ignore" });
+  t.after(() => { try { process.kill(-beside.pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; } });
   // In a subshell: exec in the command itself would replace its runner, which then writes no result.
   const named = await run("(exec -a mariadbd bash -c 'sleep 0.5; :'); echo named-only");
   assert.equal(named.ok, true);
   assert.equal(named.stdout, "named-only\n");
   assert.deepEqual(notes, []);
 
-  const started = await run(`echo starting; ${JSON.stringify(server)} -c 'sleep 1.5; :'; echo ended`);
+  // The server stays up until the notice has arrived, however long a busy host's scan of /proc takes: it ends when the
+  // test has its note; a test that failed waiting has the command's process group killed in its cleanup.
+  const release = path.join(temporaryRoot, "release-server");
+  const running = run(`echo starting; ${JSON.stringify(server)} -c 'until [ -e ${JSON.stringify(release)} ]; do sleep 0.05; done'; echo ended`);
+  running.catch(() => {});
+  const deadline = Date.now() + 30_000;
+  while (notes.length === 0) {
+    if (Date.now() > deadline) assert.fail("the scan never told the main chat of the database server within 30 s");
+    await delay(20);
+  }
+  await writeFile(release, "");
+  const started = await running;
   assert.equal(started.ok, true);
   assert.match(started.stdout, /^starting\n/u);
   assert.match(started.stdout, /\nended\n/u);

@@ -161,7 +161,7 @@ test("a browser test's change made outside any request reaches the session's vie
   assert.deepEqual(viewersOf(published), [{ room: "vibe64:project:alpha:session:s1" }]);
 });
 
-test("pages receive only the changes of the projects and sessions they watch", { timeout: 30_000 }, async (t) => {
+test("pages receive only the changes of the projects and sessions they watch", async (t) => {
   // Imported here so that the publisher tests above stand on their own.
   const [{ PROJECT_WATCH, PROJECT_WATCH_RELEASE }, { Vibe64RepositoryUpdatesFeature }] = await Promise.all([
     import("../../packages/vibe64-sessions/src/shared/projectWatch.js"),

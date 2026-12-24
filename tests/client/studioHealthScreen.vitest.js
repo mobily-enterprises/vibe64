@@ -149,7 +149,11 @@ function mountRow(initial) {
   const props = Vue.reactive(initial);
   const checks = [];
   app = treeRenderer().createApp({ render: () => Vue.h(ToolInstallRow, { ...props, onCheck: () => checks.push(true) }) });
-  app.config.warnHandler = () => {};
+  // The plain-node renderer leaves Vuetify's elements unresolved, which Vue warns of; any other warning (a missing
+  // prop, a bad emit) fails the test.
+  app.config.warnHandler = (message) => {
+    if (!/Failed to resolve component: v-/u.test(message)) throw new Error(`Unexpected Vue warning: ${message}`);
+  };
   app.provide(Vue.ssrContextKey, { modules: new Set() });
   app.mount(root);
   return { checks, props, root };

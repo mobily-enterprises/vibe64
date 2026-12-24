@@ -1,5 +1,5 @@
-import { computed, effectScope, nextTick, reactive, ref } from "vue";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { computed, effectScope as createEffectScope, nextTick, reactive, ref } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const creationHarness = vi.hoisted(() => ({
   createRun: null,
@@ -130,6 +130,19 @@ function deferred() {
   });
   return { promise, reject, resolve };
 }
+
+// Each scope a test opens is stopped after it, whether the test passed or failed, so a failing test leaves no watcher
+// running against the shared harness for the ones after it. Stopping a stopped scope does nothing.
+const openScopes = [];
+function effectScope() {
+  const scope = createEffectScope();
+  openScopes.push(scope);
+  return scope;
+}
+afterEach(() => {
+  for (const scope of openScopes.splice(0)) scope.stop();
+  vi.useRealTimers();
+});
 
 function mountSessionData() {
   const scope = effectScope();

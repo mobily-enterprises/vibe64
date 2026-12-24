@@ -10,10 +10,10 @@ import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
 import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { VIBE64_SERVICE_DATA_ROOT_ENV } from "@local/vibe64-core/server/studioRoots";
-import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
+import { configureIsolatedStudioProjectContext } from "./isolatedStudioContext.js";
 import { VIBE64_RUNTIME_NAMESPACE_ENV } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
 import { installVibe64ManagedExecutionProvider } from "../../packages/vibe64-execution/src/server/managedExecution.js";
-import { readTerminalSession, startTerminalSession } from "../../packages/vibe64-execution/src/server/engines/terminalSessions.js";
+import { closeTerminalSessionsForNamespace, readTerminalSession, startTerminalSession } from "../../packages/vibe64-execution/src/server/engines/terminalSessions.js";
 import { Vibe64TerminalsFeature } from "../../packages/vibe64-terminals/src/server/Vibe64TerminalsFeature.js";
 import {
   createLaunchPreviewProxyRegistry,
@@ -26,7 +26,7 @@ import { readSleepingPreviews } from "../../packages/vibe64-terminals/src/server
 import { Vibe64SessionRuntime } from "../../packages/vibe64-runtime/src/server/runtime.js";
 
 // The server configures the Studio project context before any feature reads it.
-configureStudioProjectContext({ env: process.env });
+await configureIsolatedStudioProjectContext();
 process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
 
 const PUBLIC_ORIGIN = "https://v64preview-abcdef123456.shop.preview.example";
@@ -135,6 +135,9 @@ async function startSleepFixture(t) {
     cleanups.push(shutdown);
     return { shutdown, terminals: outputs.terminals };
   }
+  // The Preview's app is a real process the tests start in the session's namespace: whatever way a test ends, it stops
+  // (a cleanup that runs before the feature's shutdown and the folders' removal).
+  cleanups.push(() => closeTerminalSessionsForNamespace(outputTargetTerminalNamespace(session.sessionId)));
   return {
     async addOpenSessions(count) {
       for (let index = 0; index < count; index += 1) {

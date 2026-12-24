@@ -64,6 +64,9 @@ beforeEach(() => {
   mocks.buttons = [];
 });
 
+// A reset deadline that has not passed, whenever the test runs; one in the past is shown as no reading.
+function aMonthFromNow() { return Math.floor(Date.now() / 1000) + 30 * 86_400; }
+
 async function render(data, props = {}, viewer = { actorKey: "local" }, goalState = {}, { loadError = "", dataUpdatedAt = Date.now() } = {}) {
   mocks.resource = { data: ref(data), loadError: ref(loadError), query: { dataUpdatedAt: ref(dataUpdatedAt) }, reload: vi.fn() };
   mocks.resources = [];
@@ -124,7 +127,7 @@ it("shows only the weekly percentage with explanatory details", async () => {
   // The server labels native plan usage with the engine's plan and usage page.
   const html = await render({ status: "available", providerLabel: "Codex",
     managementUrl: "https://chatgpt.com/codex/settings/usage", windows: [
-    { id: "primary", remainingPercent: 72, windowDurationMins: 300, resetsAt: 2000000000 },
+    { id: "primary", remainingPercent: 72, windowDurationMins: 300, resetsAt: aMonthFromNow() },
     { id: "secondary", remainingPercent: 0, windowDurationMins: 10080, resetsAt: null }
   ] });
   expect(html).toContain("Weekly Codex allowance remaining: 0%");
@@ -263,7 +266,7 @@ it("says it can't check Claude's allowance instead of showing a reading that is 
   const props = { session: { sessionId: "one", assistantSelection: { engineId: "claude" } } };
   const text = (html) => html.replace(/<!--.*?-->/g, "").replaceAll("&#39;", "'");
   const reading = { providerLabel: "Claude", managementUrl: "https://claude.ai/settings/usage", checkedAt: Date.parse("2026-10-29T00:43:00Z"),
-    windows: [{ id: "seven_day", remainingPercent: 93, windowDurationMins: 10080, resetsAt: 2000000000 }] };
+    windows: [{ id: "seven_day", remainingPercent: 93, windowDurationMins: 10080, resetsAt: aMonthFromNow() }] };
   const shown = (html) => />\s*93%\s*<\/button>/.test(text(html));
   expect(shown(await render({ ...reading, status: "available", currentForMs: 60_000 }, props))).toBe(true);
   for (const [data, resource] of [
@@ -306,7 +309,7 @@ it("hides plan information for other assistants, API accounts and inactive sessi
 
 it("includes known weekly reset times and omits missing five-hour data", async () => {
   const html = await render({ status: "available", windows: [
-    { id: "secondary", remainingPercent: 40, windowDurationMins: 10080, resetsAt: 2000000000 }
+    { id: "secondary", remainingPercent: 40, windowDurationMins: 10080, resetsAt: aMonthFromNow() }
   ] });
   expect(html).toContain("Weekly resets");
   expect(html).not.toContain("5h allowance");

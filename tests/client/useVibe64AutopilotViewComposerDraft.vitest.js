@@ -510,7 +510,7 @@ describe("useVibe64AutopilotView direct chat", () => {
     const { view, props } = await createViewWithProps({}, { runtimeOptions: { inspectConversationDelivery: inspect } });
     await vi.waitFor(() => expect(props.conversationRuntime.available.value).toBe(true));
     props.conversationRuntime.delivery.state.messages.push({ id: "delivered", text: "Hello?", payload: { message: "Hello?" }, status: "uncertain" });
-    expect(view.chatTurns.value[0].system.delivery).toBeTruthy();
+    expect(view.chatTurns.value[0].system.delivery).toMatchObject({ messageId: "delivered" });
     expect(await view.resendOptimisticMessage("delivered")).toBe(true);
     expect(inspect).toHaveBeenCalledWith(props.conversationRuntime.identity.conversationId, "delivered", { signal: expect.any(AbortSignal) });
     expect(props.sendAgentMessage).not.toHaveBeenCalled();
@@ -1745,6 +1745,37 @@ describe("useVibe64AutopilotView direct chat", () => {
     interrupt.reject(new Error("Late HTTP connection failure"));
     await nextTick();
     expect(view.composerCanSubmit.value).toBe(true);
+  });
+
+  it("says beside the composer that Send waits for Stop to be confirmed, then lets it go", async () => {
+    const interrupt = deferredResult();
+    const { view } = await createViewWithProps({
+      interruptAgentTurn: () => interrupt.promise,
+      session: {
+        ...viewProps().session,
+        agentSession: { turn: { active: true, id: "turn-1", state: "active" } }
+      }
+    });
+    view.composerDraft.value = "Typed while stopping.";
+    expect(view.composerHeldReason.value).toBe("");
+    const stopping = view.requestAgentInterrupt();
+    expect(view.composerCanSubmit.value).toBe(false);
+    expect(view.composerHeldReason.value).toBe("Send is available once Stop is confirmed.");
+    interrupt.resolve(true);
+    await expect(stopping).resolves.toBe(true);
+    expect(view.composerHeldReason.value).not.toBe("Send is available once Stop is confirmed.");
+  });
+
+  it.each(["queued", "starting", "running"])("says beside the composer that Send waits for Save or Update while it is %s", async (status) => {
+    const { props, view } = await createViewWithProps({ workState: { operation: { status } } });
+    view.composerDraft.value = "Typed during Save.";
+    expect(view.composerCanSubmit.value).toBe(false);
+    expect(view.composerHeldReason.value).toBe("Send is available once Save or Update finishes.");
+    props.workState.operation.status = "ready";
+    expect(view.composerCanSubmit.value).toBe(true);
+    expect(view.composerHeldReason.value).toBe("");
+    props.workState.updateOperation = { status };
+    expect(view.composerHeldReason.value).toBe("Send is available once Save or Update finishes.");
   });
 
   it("does not let an old session's pending send overwrite a new session's draft", async () => {

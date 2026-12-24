@@ -299,3 +299,29 @@ test("every non-custom dependency type gets Vibe64's own steps and no project co
     await assert.rejects(materializeConnectedDevelopmentInputs(input), { code: "vibe64_connections_invalid" });
   });
 });
+
+test("a custom connection whose script is a folder blocks setup with its own diagnostic, and an unprepared source map says to prepare", async () => {
+  await withTemporaryRoot(async target => {
+    const { root, connection, input, session } = await fixture(target);
+    await mkdir(path.join(root, "tooling", "custom-script"), { recursive: true });
+    await writeFile(path.join(root, "vibe64.connections.json"), JSON.stringify({
+      repositories: [{ ...connection, type: "custom", script: "tooling/custom-script" }]
+    }));
+    const runner = { label: "Custom source", argv: ["node"], runtimeRequirements: ["nodejs"], workdir: "." };
+    const inspect = () => inspectConnectedWorkspaceSetup({ session,
+      setup: { status: "ready", recipeHash: "ordinary", diagnostics: [], steps: [] },
+      inspection: { ...input.inspection, steps: [], customRunner: runner } });
+
+    const unprepared = await inspect();
+    assert.equal(unprepared.status, "blocked");
+    assert.equal(unprepared.diagnostics.at(-1).code, "vibe64_connected_inputs_required");
+    assert.equal(unprepared.diagnostics.at(-1).message, "Prepare this session's connected repositories for its current list.");
+
+    await materializeConnectedDevelopmentInputs({ ...input, inspection: { ...input.inspection, defaultPackageType: "" } });
+    const blocked = await inspect();
+    assert.equal(blocked.status, "blocked");
+    assert.deepEqual(blocked.steps, []);
+    assert.equal(blocked.diagnostics.at(-1).code, "vibe64_connected_custom_script_not_file");
+    assert.equal(blocked.diagnostics.at(-1).message, "Custom connection script must be a project file: tooling/custom-script.");
+  });
+});

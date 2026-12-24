@@ -8,6 +8,7 @@ import {
   runCaptureCommand,
   stopCaptureExecution
 } from "../../packages/vibe64-execution/src/server/engines/capture.js";
+import { FORCE_KILL_DELAY_MS } from "../../packages/vibe64-execution/src/server/engines/commandSpawner.js";
 
 // Capture results are read by their callers' own checks: Studio health matches
 // "Command failed with exit code N:", operator CLI and Git diagnosis match
@@ -88,12 +89,18 @@ test("a timeout stops the command and says so", posix, async () => {
   assert.equal(result.error, "Command timed out after 200 milliseconds: sleep 5");
 });
 
-test("a timed-out command that ignores SIGTERM is killed five seconds later", posix, async () => {
-  const result = await capture("sh", ["-c", "trap '' TERM; while :; do sleep 0.1; done"], { timeout: 200 });
+test("a timed-out command that ignores SIGTERM is killed after the force-kill delay, which is five seconds by default", posix, async () => {
+  // The delay is the command's own option, short here so the test does not wait out the real five seconds.
+  assert.equal(FORCE_KILL_DELAY_MS, 5_000);
+  const started = Date.now();
+  const result = await capture("sh", ["-c", "trap '' TERM; while :; do sleep 0.1; done"], {
+    forceKillDelayMs: 300, timeout: 200
+  });
+  assert.ok(Date.now() - started < FORCE_KILL_DELAY_MS, "the command was killed after the option's delay, not the default's");
   assert.equal(result.timedOut, true);
   assert.equal(result.signal, "SIGKILL");
   assert.match(result.error,
-    /^Command timed out after 200 milliseconds and was forcefully terminated after 5000 milliseconds: sh -c /u);
+    /^Command timed out after 200 milliseconds and was forcefully terminated after 300 milliseconds: sh -c /u);
 });
 
 test("a command ended by a signal is reported with that signal", posix, async () => {
@@ -166,12 +173,16 @@ test("output past maxBuffer fails the command even when the command exits 0", po
 
 test("an aborted capture stops its command and reports the cancellation", posix, async () => {
   const controller = new AbortController();
-  setTimeout(() => controller.abort(), 100);
   const started = Date.now();
-  const result = await capture("sleep", ["5"], { signal: controller.signal });
+  // The command says it has started, and the abort meets it running (not before it spawned).
+  const result = await capture("sh", ["-c", "echo started; exec sleep 5"], {
+    onOutput: () => controller.abort(),
+    signal: controller.signal
+  });
   assert.ok(Date.now() - started < 4_000);
   assert.equal(result.ok, false);
   assert.equal(result.code, "vibe64_command_cancelled");
+  assert.equal(result.stdout, "started\n");
   const early = await capture("sleep", ["5"], { signal: AbortSignal.abort() });
   assert.equal(early.code, "vibe64_command_cancelled");
 });

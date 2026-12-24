@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
-import { prepareAgentHelperCommand } from "../../packages/vibe64-terminals/src/server/agentHelperCommand.js";
+import { VIBE64_HELPER_GROUP_NAMES, prepareAgentHelperCommand } from "../../packages/vibe64-terminals/src/server/agentHelperCommand.js";
 import {
   createAgentSessionCommandService,
   prepareAgentSessionCommand
@@ -23,8 +23,6 @@ import { Vibe64TerminalsFeature } from "../../packages/vibe64-terminals/src/serv
 // output back as it comes, and the caller exits with its status, or runs its own command itself when the host says so.
 // Without a host, vibe64-helper is exactly its own groups.
 
-const PUBLIC_GROUPS = ["preview", "playwright", "env", "staging", "database", "github", "pages", "session", "reply", "browser", "services",
-  "plan", "passes", "raise-problem", "secret", "training", "spec"];
 // vibe64-helper --help with no host groups.
 const OWN_HELP = `Usage: vibe64-helper <group> [arguments]
 
@@ -205,7 +203,9 @@ test("without a host's groups, vibe64-helper lists and refuses exactly as before
 
 test("a host's group can never replace one of vibe64-helper's own groups: its registration fails, naming it", async () => {
   const { group } = inventoryGroup();
-  for (const name of PUBLIC_GROUPS) {
+  // The refusal covers every group vibe64-helper serves (OWN_HELP below is the text check), not a copied list.
+  assert.ok(VIBE64_HELPER_GROUP_NAMES.includes("coverage"), "coverage is one of vibe64-helper's own groups");
+  for (const name of VIBE64_HELPER_GROUP_NAMES) {
     assert.throws(() => assertHelperCommandGroups([{ ...group, name }]),
       { name: "TypeError", message: `A host helper command group cannot replace vibe64-helper's own ${name} group: choose another name.` });
     // Composition refuses it at the terminals feature's setup, before anything starts.

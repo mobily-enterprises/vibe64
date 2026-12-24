@@ -366,3 +366,24 @@ test("a browser suite's process reaches only its test-data target's test databas
   assert.deepEqual(browserSuiteDatabaseEnvironment([{ component: "cache", resource: { id: "cache", kind: "redis",
     environmentAlternatives: [{ preferred: true, bindings: { url: "REDIS_URL" } }] } }], { REDIS_URL: "redis://127.0.0.1" }), {});
 });
+
+test("two managed resources that bind one Env name to different values are refused, and the same value is allowed", () => {
+  const voice = (id, tokenName) => ({ component: "speech", resource: { id, kind: "voice", optionalBindings: {}, environmentAlternatives: [
+    { preferred: true, bindings: { endpoint: "SPEECH_ENDPOINT", accessTokenFile: tokenName }, allowEmpty: [] }
+  ] } });
+  const declarations = [voice("voice-a", "VOICE_A_TOKEN_FILE"), voice("voice-b", "VOICE_B_TOKEN_FILE")];
+  const provided = (endpointA, endpointB) => ({ contract: "vibe64.resource-environment.v2", resourceValues: [
+    { declaration: { component: "speech", id: "voice-a", kind: "voice" }, values: { endpoint: endpointA, accessTokenFile: "/run/app/a.token" } },
+    { declaration: { component: "speech", id: "voice-b", kind: "voice" }, values: { endpoint: endpointB, accessTokenFile: "/run/app/b.token" } }
+  ] });
+  assert.throws(
+    () => normalizeResourceEnvironment(declarations, provided("wss://one.example/v1/voice", "wss://two.example/v1/voice")),
+    (error) => error.code === "vibe64_resource_environment_collision" && error.message === "Managed resources assign conflicting values to SPEECH_ENDPOINT."
+  );
+  const shared = normalizeResourceEnvironment(declarations, provided("wss://one.example/v1/voice", "wss://one.example/v1/voice"));
+  assert.deepEqual(shared.environment, {
+    SPEECH_ENDPOINT: "wss://one.example/v1/voice",
+    VOICE_A_TOKEN_FILE: "/run/app/a.token",
+    VOICE_B_TOKEN_FILE: "/run/app/b.token"
+  });
+});

@@ -14,6 +14,9 @@ import { verifyRuntime } from "../../tooling/release/verify-runtime.mjs";
 import { endChildInput } from "./childInputTestHelpers.js";
 
 const execute = promisify(execFile);
+// A child sees only what it needs to run (PATH, HOME, TMPDIR, locale), never the shell's VIBE64_*, token or host settings.
+const baseChildEnv = () => Object.fromEntries(["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TZ"]
+  .filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
 const sourceRoot = fileURLToPath(new URL("../../", import.meta.url));
 
 test("bundled Genesis ownership hook defers the compiler until instructions are requested", async (t) => {
@@ -470,7 +473,7 @@ test("runtime release relocates, runs native and browser services, and packs wit
       codexRuntime, codexFixture, descriptor
     ], {
       cwd: installed,
-      env: { ...process.env, VIBE64_CODEX_APP_SERVER_RUNTIME_TOKEN: randomUUID() },
+      env: { ...baseChildEnv(), VIBE64_CODEX_APP_SERVER_RUNTIME_TOKEN: randomUUID() },
       timeout: 10000
     });
     assert.match(codexProcess.stdout, /packaged Codex child, model catalogue and history adapter ready/u);
@@ -521,7 +524,7 @@ test("runtime release relocates, runs native and browser services, and packs wit
         systemRoot: ${JSON.stringify(path.join(root, "boot-state"))}, logLevel: "silent" });
       console.log("started");
       process.exit(0);
-    `], { cwd: installed, timeout: 60_000, env: { ...process.env, APP_ENV: "production", NODE_ENV: "production",
+    `], { cwd: installed, timeout: 60_000, env: { ...baseChildEnv(), APP_ENV: "production", NODE_ENV: "production",
       VIBE64_RUNTIME_NAMESPACE: `boot-proof-${process.pid}` } });
     await assert.rejects(start, error => error.code === 1 && !/started/u.test(error.stdout) &&
       /command spawner could not run a command, and every command goes through it/u.test(error.stderr));

@@ -291,27 +291,17 @@ test("collaboration and prompt-hint settings use separate routes and actions", a
       errors: {},
       validatedObject: collaboration
     });
-    for (const length of [500, 501]) {
-      const requirements = "🌱".repeat(length);
-      assert.deepEqual(collaborationRoute.options.body.schema.patch({
-        ...collaboration,
-        requirements
-      }), {
-        errors: {},
-        validatedObject: {
-          ...collaboration,
-          requirements
-        }
-      });
-    }
+    // The route's schema checks only that each field is text: a value's length and a choice's name are refused where
+    // the guidance is written (the project service's COLLABORATION_INVALID, vibe64ProjectService.unit.test.js).
+    const requirements = "🌱".repeat(500);
     assert.deepEqual(collaborationRoute.options.body.schema.patch({
       ...collaboration,
-      tone: "sarcastic"
+      requirements
     }), {
       errors: {},
       validatedObject: {
         ...collaboration,
-        tone: "sarcastic"
+        requirements
       }
     });
     const vibe64User = {

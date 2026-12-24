@@ -18,6 +18,7 @@ import {
 } from "../../packages/vibe64-execution/src/server/runVibe64Command.js";
 import { RUNTIME_ENTRIES } from "../../tooling/release/runtime-package.mjs";
 import { endChildInput } from "./childInputTestHelpers.js";
+import { withoutGitMaintenance } from "./gitPackTestHelpers.js";
 
 const execFileAsync = promisify(execFile);
 const CHECKPOINT_SERVER_ROOT = fileURLToPath(new URL("../../packages/vibe64-execution/src/server/", import.meta.url));
@@ -355,7 +356,6 @@ test("a worktree tree hashes the files that changed, not every tracked file, and
   for (const files of [40, 400]) {
     const root = await createRepository();
     try {
-      await git(root, ["config", "gc.auto", "0"]);
       const written = [path.join(root, "tracked.txt")];
       for (let index = 0; index < files; index += 1) {
         const file = path.join(root, `dir${index % 8}`, `file${index}.txt`);
@@ -722,6 +722,7 @@ test("the checkpoint job's command checkpoints without loading a package or the 
 async function createRepository() {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-turn-checkpoint-"));
   await git(root, ["init", "--initial-branch=main"]);
+  await withoutGitMaintenance(root);
   await git(root, ["config", "user.name", "Vibe64 Test"]);
   await git(root, ["config", "user.email", "vibe64@example.test"]);
   await writeFile(path.join(root, "tracked.txt"), "base\n", "utf8");

@@ -43,12 +43,11 @@ import {
 
 import { agents, closeControllerHarness, controllerHarness, providerDefinition } from "../fixtures/opencodeController.js";
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
-import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { steerReplyLine, withSteerReplyRequest } from "../../packages/vibe64-terminals/src/server/steerReplies.js";
 
 // The server configures the Studio project context before any feature reads it.
-configureStudioProjectContext({ env: process.env });
+configureStudioProjectContext({ env: { APP_ENV: "test" } });
 
 const { resolveOpenCodeHelperExecutionProfile } = opencodeSessionAgentProviderTestables;
 const { sessionRenewalHandoverHash } = sessionRenewalHandoverTestables;
@@ -212,7 +211,7 @@ test("OpenCode changeover delivers one combined prompt, retains authored text, a
 });
 
 // The event connection takes 5.1 seconds on the clock the test controls.
-test("OpenCode waits for a cold event connection before submitting a prompt", { timeout: 10_000 }, async (t) => {
+test("OpenCode waits for a cold event connection before submitting a prompt", async (t) => {
   let ready = false;
   // Whether the event connection was ready when each prompt reached OpenCode: the order this test proves.
   const readyAtPrompt = [];
@@ -426,7 +425,7 @@ for (const replay of [false, true]) {
 }
 
 // 16 Dec 2026: a compaction dropped an Auto turn's outcome instructions, and the turn ended without reporting.
-test("OpenCode steers Main chat's afterCompaction text into the same running turn as a host note, and nothing when empty", { timeout: 10_000 }, async (t) => {
+test("OpenCode steers Main chat's afterCompaction text into the same running turn as a host note, and nothing when empty", async (t) => {
   const asked = [];
   const answers = ["Auto workflow stage: implementation. Report the outcome with vibe64-helper plan outcome.", ""];
   const response = { pending: true, text: "Working" };
@@ -504,14 +503,9 @@ test("OpenCode Stop settles a stalled turn after native abort without waiting fo
   await harness.controller.sendMessage("session-1", { message: "Answer briefly.", messageId: "stalled-turn" });
   const result = await harness.controller.interruptTurn("session-1");
   assert.equal(result.ok, true);
-  // The stalled turn never answers, so a turn that waited for its final answer would never settle: any bound well
-  // under the test timeout proves it. 2 s leaves room for a loaded runner, as in the in-flight history read test below.
-  let timer;
-  const settled = await Promise.race([
-    harness.controller.waitForTurn("session-1").then(() => true),
-    new Promise((resolve) => { timer = setTimeout(() => resolve(false), 2_000); })
-  ]).finally(() => clearTimeout(timer));
-  assert.equal(settled, true, "Stop acknowledged, but the turn still waits for an assistant final answer");
+  // The stalled turn never answers, so a turn that waited for its final answer would never settle: this wait would hang to
+  // the test's timeout ("Stop acknowledged, but the turn still waits for an assistant final answer").
+  await harness.controller.waitForTurn("session-1");
   assert.equal((await harness.controller.sessionState("session-1")).turn.active, false);
   assert.equal(result.turn.state, "interrupted");
   assert.equal(harness.systemMessages.length, 0);
@@ -558,11 +552,18 @@ test("OpenCode bounds an unresponsive abort and permits a second Stop attempt", 
     await closeControllerHarness(harness);
   });
   await harness.controller.sendMessage("session-1", { message: "Answer", messageId: "abort-timeout" });
-  const started = Date.now();
+  // JSKIT bounds the abort with AbortSignal.timeout(5000), on the real clock t.mock.timers does not move: its signal here
+  // times out at the next turn of the event loop, as a signal of that kind does.
+  const abortTimeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    if (ms !== 5_000) return abortTimeout(ms);
+    const timedOut = new AbortController();
+    setImmediate(() => timedOut.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")));
+    return timedOut.signal;
+  });
   await assert.rejects(harness.controller.interruptTurn("session-1"), (error) => (
     error.code === "vibe64_opencode_interrupt_timeout" && error.statusCode === 504
   ));
-  assert.ok(Date.now() - started < 6_000);
   assert.equal((await harness.controller.sessionState("session-1")).turn.active, true);
   const result = await harness.controller.interruptTurn("session-1");
   assert.equal(result.turn.active, false);
@@ -601,12 +602,9 @@ test("OpenCode Stop cancels an in-flight history read without waiting for its re
   });
   await harness.controller.sendMessage("session-1", { message: "Answer", messageId: "pending-read" });
   await reading.promise;
-  const started = Date.now();
+  // The read above ends only on abort, so a Stop that waited for its response would never return: it would hang to the
+  // test's timeout, with no bound on the elapsed time to fail under a loaded runner.
   assert.equal((await harness.controller.interruptTurn("session-1")).turn.state, "interrupted");
-  // The read above ends only on abort, so a Stop that waited for its response would never return: any bound well
-  // under the test timeout proves the cancellation. 2 s leaves room for a loaded runner (500 ms failed under load).
-  const elapsedMs = Date.now() - started;
-  assert.ok(elapsedMs < 2_000, `Stop waited ${elapsedMs} ms for the in-flight history read`);
 });
 
 test("OpenCode carries an early error forward but keeps Stop available until native work is idle", async (t) => {
@@ -1346,7 +1344,7 @@ test("OpenCode renders an explicit UI pass through Genesis with its scope as the
   assert.match(harness.promptCalls[1].input.prompt.text, /GENESIS ui-pass: Run the UI pass on this section of the app: the bookings pages\./u);
 });
 
-test("OpenCode verification observes a ready session without write admission or environment preparation", { timeout: 10_000 }, async (t) => {
+test("OpenCode verification observes a ready session without write admission or environment preparation", async (t) => {
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
   let checking = false;
@@ -1381,7 +1379,7 @@ test("OpenCode verification observes a ready session without write admission or 
   assert.equal(harness.switchedModels.length, 0);
 });
 
-test("OpenCode discards a late verification response after session closure", { timeout: 10_000 }, async (t) => {
+test("OpenCode discards a late verification response after session closure", async (t) => {
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
   let checking = false;
@@ -1543,7 +1541,7 @@ test("OpenCode fails explicitly after two reasoning-only completions", async (t)
   assert.deepEqual(harness.assistantMessages, []);
 });
 
-test("OpenCode close waits for the main turn's final durable write", { timeout: 10_000 }, async (t) => {
+test("OpenCode close waits for the main turn's final durable write", async (t) => {
   const harness = await controllerHarness({ assistantResponses: [{ pending: true, text: "Working" }] });
   const writing = Promise.withResolvers();
   const release = Promise.withResolvers();
@@ -2966,7 +2964,7 @@ async function boundMainOpenCodeFixture(t, options = {}) {
   const context = { runtime: harness.runtime, sessionId: suppliedRuntime ? harness.session.sessionId : "session-1", providerId: "opencode",
     vibe64User: { id: "owner", username: "Owner", role: "owner" } };
   conversations = createConversationRuntime({ authorize: ({ context, conversationId }) => context.sessionId === conversationId,
-    host: { env: process.env, nativeTools: true, conversation: ({ id, context, input, operation }) => operation === "dispose"
+    host: { env: { APP_ENV: "test" }, nativeTools: true, conversation: ({ id, context, input, operation }) => operation === "dispose"
       ? prepareSessionConversationDisposal(provider, id, context, input)
       : createSessionConversationBinding(provider, id, {
       ...context, prepareInput: (input, current) => current.prepareInput ? current.prepareInput(input) : input
@@ -2985,7 +2983,7 @@ async function boundMainOpenCodeFixture(t, options = {}) {
     open: (representation = "canonical") => conversations.open({ id: context.sessionId, context, representation }) };
 }
 
-test("main OpenCode binds the original receipt, stream, steering and native identity", { timeout: 15000 }, async t => {
+test("main OpenCode binds the original receipt, stream, steering and native identity", async t => {
   const first = { pending: true, text: "First partial" };
   const second = { pending: true, text: "Steered partial" };
   const streamed = Promise.withResolvers();
@@ -3034,7 +3032,7 @@ test("main OpenCode binds the original receipt, stream, steering and native iden
   assert.equal(saved.some(turn => turn.metadata.runtime), false);
 });
 
-test("main OpenCode Stop retains failed native cleanup and permits the original retry", { timeout: 15000 }, async t => {
+test("main OpenCode Stop retains failed native cleanup and permits the original retry", async t => {
   let attempts = 0;
   const f = await boundMainOpenCodeFixture(t, { assistantResponses: [{ pending: true, text: "" }],
     interrupt: async () => ++attempts > 1 });
@@ -3098,7 +3096,7 @@ async function mainOpenCodeServiceFixture(t, { actions = null, onSessionChanged 
   return { ...f, service, project, publications };
 }
 
-test("main OpenCode terminal service retains original admission, streaming and Stop", { timeout: 30000 }, async t => {
+test("main OpenCode terminal service retains original admission, streaming and Stop", async t => {
   const response = { pending: true, text: "Service progress" };
   const streamed = Promise.withResolvers();
   const f = await mainOpenCodeServiceFixture(t, {
@@ -3134,12 +3132,10 @@ test("main OpenCode terminal service retains original admission, streaming and S
   assert.equal(JSON.parse(metadata.assistant_changeover).engines.opencode.pending, undefined);
 });
 
-test("server shutdown stops a running session-naming Helper instead of waiting for its name", { timeout: 30000 }, async t => {
+test("server shutdown stops a running session-naming Helper instead of waiting for its name", async t => {
   const helperIds = new Set();
   const helperRunning = Promise.withResolvers();
   const helperStopped = Promise.withResolvers();
-  const timers = new Set();
-  t.after(() => { for (const timer of timers) clearTimeout(timer); });
   const f = await mainOpenCodeServiceFixture(t, {
     helperResponse: '{"name":"Bookings"}',
     beforePrompt({ id, input }) {
@@ -3149,8 +3145,8 @@ test("server shutdown stops a running session-naming Helper instead of waiting f
     },
     async beforeMessages(id) {
       if (!helperIds.has(id)) return;
-      // A slow Helper: it answers when stopped, or by itself after 3 s.
-      await Promise.race([helperStopped.promise, new Promise(resolve => timers.add(setTimeout(resolve, 3000)))]);
+      // A slow Helper: it answers only when stopped, so a shutdown that waited for its name would hang to the test's timeout.
+      await helperStopped.promise;
     },
     async interrupt() {
       helperStopped.resolve();
@@ -3165,10 +3161,7 @@ test("server shutdown stops a running session-naming Helper instead of waiting f
   assert.equal(sent.delivered, true, JSON.stringify(sent));
   await helperRunning.promise;
 
-  const started = Date.now();
   await f.service.invalidateAgentRuntimes({ reason: "server-shutdown" });
-  const elapsedMs = Date.now() - started;
-  assert.ok(elapsedMs < 2500, `server shutdown waited ${elapsedMs} ms for a discarded session name`);
   const task = await f.store.readBackgroundTask("session-1", "session-name");
   assert.equal(task.status, "failed");
   assert.equal(task.assistantHelper, null, "the stopped Helper's conversation is closed");
@@ -3176,24 +3169,18 @@ test("server shutdown stops a running session-naming Helper instead of waiting f
 });
 
 
-test("main OpenCode preserves immediate native duplicates and ownership conflicts over an existing monitor", { timeout: 10000 }, async t => {
+test("main OpenCode preserves immediate native duplicates and ownership conflicts over an existing monitor", async t => {
   const f = await boundMainOpenCodeFixture(t, { assistantResponses: [{ pending: true, text: "Still working" }] });
   const request = { message: "Keep working", messageId: "already-native" };
   const original = await f.controller.sendMessage("session-1", request, f.context);
   assert.equal(original.delivered, true);
   const context = { ...f.context, turnOwnership: { threadId: original.thread.id, turnId: original.turn.id, reusable: false } };
-  // The monitor never finishes (its answer stays pending), so a result that waited for it would never come: 2 s,
-  // well under the test timeout, proves it and leaves room for a loaded runner.
-  const promptly = async operation => {
-    let timer;
-    try { return await Promise.race([operation, new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Original immediate result waited for an unrelated native monitor.")), 2_000);
-    })]); } finally { clearTimeout(timer); }
-  };
-  const conflict = await promptly(f.manager.sendMessage(context.sessionId, { message: "Another user's instruction", messageId: "wrong-owner" }, context));
+  // The monitor never finishes (its answer stays pending), so a result that waited for it would never come: it would hang
+  // to the test's timeout ("Original immediate result waited for an unrelated native monitor").
+  const conflict = await f.manager.sendMessage(context.sessionId, { message: "Another user's instruction", messageId: "wrong-owner" }, context);
   assert.equal(conflict.code, "vibe64_agent_turn_owner_conflict");
   assert.equal(conflict.delivered, false);
-  const duplicate = await promptly(f.manager.sendMessage(f.context.sessionId, request, f.context));
+  const duplicate = await f.manager.sendMessage(f.context.sessionId, request, f.context);
   assert.equal(duplicate.duplicate, true);
   assert.equal(duplicate.delivered, true);
   assert.equal(f.promptCalls.length, 1);
@@ -3201,7 +3188,7 @@ test("main OpenCode preserves immediate native duplicates and ownership conflict
   assert.equal((await f.manager.interruptTurn(f.context.sessionId, {}, f.context)).turn.active, false);
 });
 
-test("main OpenCode closes its retained native owner when the session is unreadable or removed", { timeout: 15000 }, async t => {
+test("main OpenCode closes its retained native owner when the session is unreadable or removed", async t => {
   for (const unavailable of ["unreadable", "removed"]) {
     const f = await boundMainOpenCodeFixture(t, { assistantResponses: [{ pending: true, text: "Still working" }] });
     const handle = await f.open("native");
@@ -3224,7 +3211,7 @@ test("main OpenCode closes its retained native owner when the session is unreada
   }
 });
 
-test("main OpenCode close retires delayed initialization without deleting a later binding", { timeout: 15000 }, async t => {
+test("main OpenCode close retires delayed initialization without deleting a later binding", async t => {
   for (const outcome of ["resolve", "reject"]) {
     const f = await boundMainOpenCodeFixture(t);
     const readSession = f.runtime.getSession;
@@ -3261,7 +3248,7 @@ test("main OpenCode close retires delayed initialization without deleting a late
   }
 });
 
-test("Main OpenCode browser facade keeps original action authority and live native state", { timeout: 30000 }, async t => {
+test("Main OpenCode browser facade keeps original action authority and live native state", async t => {
   const actions = createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: false }) });
   const access = { allowed: true, user: { ...os.userInfo(), role: "owner" } };
   const response = { pending: true, text: "Service progress" };
@@ -3401,7 +3388,7 @@ test("Main OpenCode browser facade keeps original action authority and live nati
   }
 });
 
-test("OpenCode renewal preserves ACK-write and stop failure ordering while retrying one native seed", { timeout: 15000 }, async (t) => {
+test("OpenCode renewal preserves ACK-write and stop failure ordering while retrying one native seed", async (t) => {
   const handover = renewalHandover();
   const handoverHash = sessionRenewalHandoverHash(handover);
   const acknowledgement = JSON.stringify({
@@ -3483,7 +3470,7 @@ test("OpenCode renewal preserves ACK-write and stop failure ordering while retry
   assert.equal(harness.userMessages.length, 0, "Hidden seeding creates no Main authored row");
 });
 
-test("OpenCode renewal rejects changed and unrelated native histories before dispatch", { timeout: 15000 }, async (t) => {
+test("OpenCode renewal rejects changed and unrelated native histories before dispatch", async (t) => {
   const handover = renewalHandover();
   const handoverHash = sessionRenewalHandoverHash(handover);
   let historyReads = 0;
@@ -3538,7 +3525,7 @@ test("OpenCode renewal rejects changed and unrelated native histories before dis
   assert.equal(harness.promptCalls.length, 1, "Unrelated successor history is rejected before another dispatch");
 });
 
-test("OpenCode renewal leaves an accepted seed available when ACK validation fails", { timeout: 15000 }, async (t) => {
+test("OpenCode renewal leaves an accepted seed available when ACK validation fails", async (t) => {
   const handover = renewalHandover();
   const harness = await controllerHarness({ assistantResponses: ["{}"] });
   t.after(async () => {
@@ -3565,7 +3552,7 @@ test("OpenCode renewal leaves an accepted seed available when ACK validation fai
 // R19 probes retain the original controller and its native protocol hooks.
 // These assertions describe required observations; they do not approve the
 // changed completion policy or substitute for real OpenCode inference.
-test("R19 completed tool-call rows retain native ownership until the actual idle final answer", { timeout: 15000 }, async (t) => {
+test("R19 completed tool-call rows retain native ownership until the actual idle final answer", async (t) => {
   const busyPolls = Promise.withResolvers();
   const response = { messages: [] };
   const created = Date.now();
@@ -3612,7 +3599,7 @@ test("R19 completed tool-call rows retain native ownership until the actual idle
   assert.deepEqual(harness.userMessages.map(message => message.messageId), ["r19-tool-input"]);
 });
 
-test("R19 steering during awaited projection or status cannot complete the predecessor input", { timeout: 15000 }, async (t) => {
+test("R19 steering during awaited projection or status cannot complete the predecessor input", async (t) => {
   for (const boundary of ["projection", "status"]) {
     await t.test(boundary, async (t) => {
       const entered = Promise.withResolvers();
@@ -3696,7 +3683,7 @@ test("R19 steering during awaited projection or status cannot complete the prede
   }
 });
 
-test("R19 completed errors wait for idle and a failed status observation retains the original failure cleanup", { timeout: 15000 }, async (t) => {
+test("R19 completed errors wait for idle and a failed status observation retains the original failure cleanup", async (t) => {
   await t.test("completed error remains owned while busy and surfaces exactly when idle", async (t) => {
     const busyPolls = Promise.withResolvers();
     let busy = true;
@@ -3763,7 +3750,7 @@ test("R19 completed errors wait for idle and a failed status observation retains
   });
 });
 
-test("R19 native-admitted steering cannot retire its monitor while the authored-row commit is held", { timeout: 15000 }, async (t) => {
+test("R19 native-admitted steering cannot retire its monitor while the authored-row commit is held", async (t) => {
   const secondRead = Promise.withResolvers();
   const releaseRead = Promise.withResolvers();
   const commitEntered = Promise.withResolvers();
@@ -3839,7 +3826,7 @@ test("R19 native-admitted steering cannot retire its monitor while the authored-
   assert.equal(harness.promptCalls.length, 2);
 });
 
-test("R19 two completed native B polls still await its original authored-row commit", { timeout: 15000 }, async (t) => {
+test("R19 two completed native B polls still await its original authored-row commit", async (t) => {
   const commitEntered = Promise.withResolvers();
   const releaseCommit = Promise.withResolvers();
   const twoCompletedPolls = Promise.withResolvers();
@@ -3908,7 +3895,7 @@ test("R19 two completed native B polls still await its original authored-row com
   assert.equal(harness.promptCalls.length, 2);
 });
 
-test("R19 rejected Main B restores A observation without stopping or replaying", { timeout: 15000 }, async (t) => {
+test("R19 rejected Main B restores A observation without stopping or replaying", async (t) => {
   const response = { messages: [] };
   const interrupted = [];
   const created = Date.now();
@@ -3959,7 +3946,7 @@ test("R19 rejected Main B restores A observation without stopping or replaying",
 // An unknown acknowledgement of steer B marks only B (JSKIT assistant-core 0.2.166, the rule Claude's steers keep too):
 // A's turn goes on unstopped, B keeps its exact input as uncertain, and once the turn ends B's receipt is read from
 // OpenCode, never sent again.
-test("R19 unknown Main B stays uncertain on its own while A goes on, and its receipt is read, never resent", { timeout: 15000 }, async (t) => {
+test("R19 unknown Main B stays uncertain on its own while A goes on, and its receipt is read, never resent", async (t) => {
   const response = { messages: [] };
   const interrupted = [];
   const created = Date.now();
@@ -4010,7 +3997,7 @@ test("R19 unknown Main B stays uncertain on its own while A goes on, and its rec
   assert.equal(harness.promptCalls.length, 2, "B is never sent twice.");
 });
 
-test("R19 admitted Main B commit failure keeps native identity and never replays", { timeout: 15000 }, async (t) => {
+test("R19 admitted Main B commit failure keeps native identity and never replays", async (t) => {
   const response = { messages: [] };
   const interrupted = [];
   const persistenceFailure = new Error("Controlled admitted B commit failure");
@@ -4059,7 +4046,7 @@ test("R19 admitted Main B commit failure keeps native identity and never replays
   assert.equal(harness.processStops.length, 0);
 });
 
-test("R19 Main B fences an awaited final A projection before checkpoint", { timeout: 15000 }, async (t) => {
+test("R19 Main B fences an awaited final A projection before checkpoint", async (t) => {
   const projectionEntered = Promise.withResolvers();
   const releaseProjection = Promise.withResolvers();
   let steering;
@@ -4094,7 +4081,7 @@ test("R19 Main B fences an awaited final A projection before checkpoint", { time
   assert.equal(harness.checkpoints.length, 1);
 });
 
-test("R19 Main B joins claimed A terminal cleanup before its own original monitor", { timeout: 15000 }, async (t) => {
+test("R19 Main B joins claimed A terminal cleanup before its own original monitor", async (t) => {
   const checkpointEntered = Promise.withResolvers();
   const releaseCheckpoint = Promise.withResolvers();
   const requestEntered = Promise.withResolvers();
@@ -4146,7 +4133,7 @@ test("R19 Main B joins claimed A terminal cleanup before its own original monito
   assert.equal(harness.checkpoints.length, 2);
 });
 
-test("R20 reasoning-only recovery retains the exact native ID and selected settings for one attempt", { timeout: 15000 }, async (t) => {
+test("R20 reasoning-only recovery retains the exact native ID and selected settings for one attempt", async (t) => {
   const { upstreamMessageId } = await import("../../packages/vibe64-terminals/src/server/openCodeConversationStorage.js");
   const harness = await controllerHarness({ assistantResponses: [
     { text: "", content: [{ id: "r20-reasoning", type: "reasoning", text: "The saved result is 42." }] },
@@ -4178,7 +4165,7 @@ test("R20 reasoning-only recovery retains the exact native ID and selected setti
   assert.deepEqual(harness.assistantMessages, []);
 });
 
-test("R20 confirmed Stop at the completed-empty recovery projection never submits another prompt", { timeout: 15000 }, async (t) => {
+test("R20 confirmed Stop at the completed-empty recovery projection never submits another prompt", async (t) => {
   const projectionEntered = Promise.withResolvers();
   const releaseProjection = Promise.withResolvers();
   const nativeIdle = Promise.withResolvers();
@@ -4228,7 +4215,7 @@ test("R20 confirmed Stop at the completed-empty recovery projection never submit
   assert.equal(harness.processStops.length, 0, "Independent Stop leaves the original shared service warm.");
 });
 
-test("R20 accepted completed-empty renewal seed retries preserve native history without resending or cleanup", { timeout: 15000 }, async (t) => {
+test("R20 accepted completed-empty renewal seed retries preserve native history without resending or cleanup", async (t) => {
   const harness = await controllerHarness({ assistantResponses: [{ text: "" }] });
   t.after(async () => {
     await closeControllerHarness(harness);
@@ -4267,7 +4254,7 @@ test("R20 accepted completed-empty renewal seed retries preserve native history 
 
 // The recovery input is already in native history before B; only its ACK is
 // delayed. This proves the receipt fence, not native HTTP created-time ordering.
-test("R19 a late recovery ACK cannot replace admitted B or bypass its authored-row commit", { timeout: 15000 }, async (t) => {
+test("R19 a late recovery ACK cannot replace admitted B or bypass its authored-row commit", async (t) => {
   const { upstreamMessageId } = await import("../../packages/vibe64-terminals/src/server/openCodeConversationStorage.js");
   const recoveryEntered = Promise.withResolvers();
   const releaseRecoveryAck = Promise.withResolvers();
@@ -4409,7 +4396,7 @@ test("a credential publication keeps the OpenCode server and its conversations, 
 // These companions use the original Main controller and native-history fixture.
 // A prompt ACK deliberately precedes native user creation, as prompt_async does.
 for (const order of ["later", "safe-tie", "unsafe-tie"]) {
-  test(`R19 recovery receipt gates native B creation and preserves its authored commit (${order})`, { timeout: 15000 }, async t => {
+  test(`R19 recovery receipt gates native B creation and preserves its authored commit (${order})`, async t => {
     const { upstreamMessageId } = await import("../../packages/vibe64-terminals/src/server/openCodeConversationStorage.js");
     const firstMessageId = `r19-native-receipt-A-${order}`;
     const firstInputId = upstreamMessageId(firstMessageId);
@@ -4523,7 +4510,7 @@ for (const order of ["later", "safe-tie", "unsafe-tie"]) {
 }
 
 for (const stopAt of ["R", "B"]) {
-  test(`R19 Stop releases unknown native ${stopAt} custody without dispatching or replaying queued work`, { timeout: 15000 }, async t => {
+  test(`R19 Stop releases unknown native ${stopAt} custody without dispatching or replaying queued work`, async t => {
     const { upstreamMessageId } = await import("../../packages/vibe64-terminals/src/server/openCodeConversationStorage.js");
     const firstMessageId = `r19-stop-receipt-A-${stopAt}`;
     const latestMessageId = `r19-stop-receipt-B-${stopAt}`;
@@ -4606,7 +4593,7 @@ for (const stopAt of ["R", "B"]) {
 }
 
 for (const failureAt of ["R", "B"]) {
-  test(`R19 original native failure releases missing ${failureAt} custody without resending`, { timeout: 15000 }, async t => {
+  test(`R19 original native failure releases missing ${failureAt} custody without resending`, async t => {
     const { upstreamMessageId } = await import("../../packages/vibe64-terminals/src/server/openCodeConversationStorage.js");
     const firstMessageId = `r19-failed-receipt-A-${failureAt}`;
     const latestMessageId = `r19-failed-receipt-B-${failureAt}`;
@@ -4702,7 +4689,7 @@ for (const failureAt of ["R", "B"]) {
 }
 
 
-test("R20 hidden renewal successor preserves the original invalid-ACK boundary through the real store", { timeout: 15_000 }, async t => {
+test("R20 hidden renewal successor preserves the original invalid-ACK boundary through the real store", async t => {
   const { Vibe64SessionRuntime } = await import("@local/vibe64-runtime/server/runtime");
   const handover = renewalHandover();
   const handoverHash = sessionRenewalHandoverHash(handover);
@@ -4733,7 +4720,7 @@ test("R20 hidden renewal successor preserves the original invalid-ACK boundary t
     async runtimeFactory({ harness }) {
       const { managedSessionSourcePath } = await import("@local/vibe64-core/server/sessionSourcePath");
       const predecessorSource = harness.session.metadata.source_path;
-      const runtime = new Vibe64SessionRuntime({ promptEnvironment: process.env, projectContextRoot: harness.root,
+      const runtime = new Vibe64SessionRuntime({ promptEnvironment: { APP_ENV: "test" }, projectContextRoot: harness.root,
         projectRuntimeRoot: path.join(harness.root, "runtime"), projectSessionSourceRoot: harness.root,
         createSessionSource: async ({ session, store, expectedCommit }) => {
           // Use the original renewal fixture's real clone/private attachment sequence.

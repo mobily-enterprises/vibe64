@@ -16,8 +16,8 @@ const SESSION_SECRETS_FOLDER = "v64-session-secrets";
 // has the same name.
 const SESSION_TEMP_FOLDER_NAME = /^v64s-[0-9a-f]{12}$/u;
 
-function workspaceRoot(owner = {}) {
-  return path.join(MANAGED_ROOT, workspaceFromDaemonUsername(safeUsername(owner.username)));
+function workspaceRoot(owner = {}, managedRoot = MANAGED_ROOT) {
+  return path.join(managedRoot, workspaceFromDaemonUsername(safeUsername(owner.username)));
 }
 
 /** The name of the session temporary folder `sessionTempPath` names, or a refusal. @param {string} sessionTempPath */
@@ -58,10 +58,12 @@ function sessionSecretsLines(owner = {}) {
  * @param {{ username?: string, uid: number }} owner the workspace daemon's account
  * @param {number} gid the shared group
  * @param {string} [sessionTempFolder]
+ * @param {{ managedRoot?: string, parentUid?: number }} [options] the folder the workspaces are below and the one
+ *   account that must own it, which only a test of another place names
  */
-function ensureSessionSecretsFolders(owner, gid, sessionTempFolder = "") {
+function ensureSessionSecretsFolders(owner, gid, sessionTempFolder = "", { managedRoot = MANAGED_ROOT, parentUid = 0 } = {}) {
   const parts = ["tmp", SESSION_SECRETS_FOLDER, ...(sessionTempFolder ? [sessionName(sessionTempFolder)] : [])];
-  ensureOwnedFolders(workspaceRoot(owner), parts, { gid, modes: [0o2770, 0o700, 0o700], uid: owner.uid });
+  ensureOwnedFolders(workspaceRoot(owner, managedRoot), parts, { gid, modes: [0o2770, 0o700, 0o700], parentUid, uid: owner.uid });
 }
 
 export { SESSION_SECRETS_FOLDER, ensureSessionSecretsFolders, sessionSecretsFolder, sessionSecretsLines };

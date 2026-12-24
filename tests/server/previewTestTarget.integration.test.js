@@ -12,7 +12,7 @@ import { initializeGenesisProject, inspectVibe64Outputs, inspectVibe64WorkspaceS
 import { createOutputTargetTerminalController } from "../../packages/vibe64-terminals/src/server/outputTargetTerminal.js";
 import { browserSuiteDatabaseEnvironment } from "../../packages/vibe64-project/src/server/browserSuiteDatabaseEnvironment.js";
 import { createAgentPreviewCommandService, prepareAgentPreviewCommand } from "../../packages/vibe64-terminals/src/server/agentPreviewCommand.js";
-import { closeTerminalSessionsForNamespace, startTerminalSession } from "../../packages/vibe64-execution/src/server/engines/terminalSessions.js";
+import { closeTerminalSession, closeTerminalSessionsForNamespace, startTerminalSession } from "../../packages/vibe64-execution/src/server/engines/terminalSessions.js";
 import { outputTargetTerminalNamespace } from "../../packages/vibe64-terminals/src/server/terminalShared.js";
 import { readSleepingPreviews, recordSleepingPreview } from "../../packages/vibe64-terminals/src/server/previewSleepRecord.js";
 import { configureVibe64Host } from "../../packages/vibe64-execution/src/server/index.js";
@@ -1244,6 +1244,44 @@ test("a test target taking {workers} serves one app server per worker, each with
   await personsAppIsBack();
 });
 
+test("a browser-test worker signs in only on an app server its test target serves", async t => {
+  const f = await fixture(t, "parallel-identity", { testBudget: () => 4, availableMemory: async () => 64 * 1024 ** 3 },
+    { extraOutputs: parallelTarget });
+  await f.waitReady(await f.controller.startTerminal(f.sessionId, { outputTargetId: "app", outputParameters: { label: "the person's" } }));
+  let granted;
+  let refused;
+  const result = await f.controller.withPreviewTarget(f.sessionId, "parallel", async () => {
+    const select = worker => f.controller.selectPreviewIdentity(f.sessionId, { identityName: "tester", worker });
+    granted = await Promise.all([0, 1].map(select));
+    // The run serves two app servers: worker 2 is none of them, nor is a negative, fractional or non-numeric worker.
+    refused = await Promise.all([2, -1, 1.5, "1"].map(select));
+    return { ok: true, exitCode: 0 };
+  }, { waitUntilReady: f.waitReady, workers: 2 });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(granted.map(({ ok }) => ok), [true, true], JSON.stringify(granted));
+  assert.ok(granted.every(({ grant }) => typeof grant === "string" && grant), "each served worker is granted its sign-in");
+  assert.notEqual(granted[0].grant, granted[1].grant, "each worker's grant is its own");
+  assert.deepEqual(refused.map(({ ok, code }) => [ok, code]), Array(4).fill([false, "vibe64_preview_identity_worker_unavailable"]));
+  assert.ok(refused.every(({ grant }) => grant === undefined), "no grant is given for a server that does not exist");
+});
+
+test("a start that finds the test target stopped during a browser-test run is refused, not started over the run's fixtures", async t => {
+  const f = await fixture(t, "test-target-stopped");
+  await f.waitReady(await f.controller.startTerminal(f.sessionId, { outputTargetId: "app" }));
+  const startsBefore = f.previewStarts.length;
+  let refusal;
+  const result = await f.controller.withPreviewTarget(f.sessionId, "test-app", async () => {
+    const { activeTerminal } = await f.controller.launchStatus(f.sessionId);
+    await closeTerminalSession(activeTerminal.id, { namespace: outputTargetTerminalNamespace(f.sessionId) });
+    refusal = await f.controller.ensurePreview(f.sessionId);
+    return { ok: true, exitCode: 0 };
+  }, { waitUntilReady: f.waitReady });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual([refusal.ok, refusal.code], [false, "vibe64_preview_test_not_ready"], JSON.stringify(refusal));
+  assert.equal(refusal.error, "The browser-test Preview stopped. Tests cannot restart it while using its fixtures.");
+  assert.deepEqual(f.previewStarts.slice(startsBefore), ["test-app"], "nothing started the test target again");
+});
+
 test("a suite on a test target serving workers signs each Playwright worker in on its own server, and a normal end or a cancel leaves nothing behind", async t => {
   await runWithProjectRequestContext({ slug: "test-target" }, async () => {
     const f = await fixture(t, "parallel-suite", { testBudget: () => 8, availableMemory: async () => 64 * 1024 ** 3 },
@@ -1417,8 +1455,12 @@ for (const n of [0, 1]) {
 // server, as on a laptop or in CI), and Vibe64 runs it unchanged: on its declared test target, which it starts from the
 // project's Run command and whose address and login it hands over as optional overrides, or serving itself in the run's
 // unit on the browser-test database. The Python suite needs pytest-playwright pinned to this Playwright's version:
-// VIBE64_TEST_PYTEST_PLAYWRIGHT_BIN names the folder of such a pytest (a venv's bin); without it that suite is skipped.
+// VIBE64_TEST_PYTEST_PLAYWRIGHT_BIN names the folder of such a pytest (a venv's bin); without it that suite is skipped, and no declared run provides one (the skip's reason says how to run it by hand).
 const pytestBin = String(process.env.VIBE64_TEST_PYTEST_PLAYWRIGHT_BIN || "").trim();
+// What a suite run "with no Vibe64" starts from: only what finding a program and its browsers takes, never this
+// process's other settings (a shell's DB_* or any VIBE64_* setting would reach the suite's own server and its database).
+const plainSuiteEnvironment = () => playwrightChildEnvironment({}, Object.fromEntries(
+  ["PATH", "HOME", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH"].filter(name => process.env[name]).map(name => [name, process.env[name]])));
 const declaredSuites = `
 ## Browser suites
 ### Suite \`node-target\`: Node on the test target
@@ -1553,13 +1595,13 @@ test("a Stack-declared suite in any language runs unchanged with no Vibe64, on i
       : development;
     const read = async (file) => JSON.parse(await readFile(path.join(f.sourceRoot, file), "utf8"));
     // No Vibe64 at all: none of its variables, and the suite starts its own server.
-    const plainEnv = Object.fromEntries(Object.entries(playwrightChildEnvironment({})).filter(([name]) => !name.startsWith("VIBE64_")));
+    const plainEnv = plainSuiteEnvironment();
 
     await execFileAsync(process.execPath, ["suite-node.mjs", "plain-node.json"], { cwd: f.sourceRoot, env: plainEnv });
     const plain = await read("plain-node.json");
     assert.equal(plain.own, true, "without Vibe64 the suite serves itself");
     assert.equal(plain.heading, "test-app");
-    assert.equal(plain.database, process.env.DB_NAME ?? null);
+    assert.equal(plain.database, null, "with no Vibe64, no database setting reaches the suite");
 
     // On its declared test target: the target Vibe64 starts, its address, its test database; the person's data untouched.
     const starts = f.previewStarts.length;
@@ -1591,7 +1633,8 @@ test("a Stack-declared suite in any language runs unchanged with no Vibe64, on i
 });
 
 test("a pytest-playwright suite runs unchanged with no Vibe64, and through the runner on its signed-in test target", {
-  skip: !pytestBin && "VIBE64_TEST_PYTEST_PLAYWRIGHT_BIN names no pytest with pytest-playwright"
+  skip: !pytestBin && "VIBE64_TEST_PYTEST_PLAYWRIGHT_BIN names no pytest with pytest-playwright. No declared run sets it, so no " +
+    "run covers the Python suite: run it by hand with VIBE64_TEST_PYTEST_PLAYWRIGHT_BIN=<a venv's bin> on this file"
 }, async t => {
   await runWithProjectRequestContext({ slug: "test-target" }, async () => {
     const f = await fixture(t, "pytest", {}, { extraStack: declaredSuites, commandPath: pytestBin });
@@ -1600,7 +1643,7 @@ test("a pytest-playwright suite runs unchanged with no Vibe64, and through the r
     await writeFile(path.join(f.sourceRoot, "e2e_py", "conftest.py"), conftest);
     await writeFile(path.join(f.sourceRoot, "e2e_py", "test_suite.py"), pytestSuite);
     const read = async () => JSON.parse(await readFile(path.join(f.sourceRoot, "py-suite.json"), "utf8"));
-    const plainEnv = Object.fromEntries(Object.entries(playwrightChildEnvironment({})).filter(([name]) => !name.startsWith("VIBE64_")));
+    const plainEnv = plainSuiteEnvironment();
 
     await execFileAsync(path.join(pytestBin, "pytest"), ["-q", "-p", "no:cacheprovider", "e2e_py"], { cwd: f.sourceRoot, env: plainEnv });
     const plain = await read();

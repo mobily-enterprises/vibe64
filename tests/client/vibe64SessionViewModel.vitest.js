@@ -29,10 +29,17 @@ describe("plain Vibe64 session view", () => {
   it("distinguishes open and archived sessions", () => {
     expect(isOpenVibe64Session({ status: "active" })).toBe(true);
     expect(isArchivedVibe64Session({ status: "archived" })).toBe(true);
+    expect(isOpenVibe64Session({ status: "archived" })).toBe(false);
+    expect(isArchivedVibe64Session({ status: "active" })).toBe(false);
+    // A session with no status yet is open, and the status is read trimmed.
+    expect(isOpenVibe64Session({})).toBe(true);
+    expect(isArchivedVibe64Session({ status: " archived " })).toBe(true);
   });
 
   it("presents the small plain-session status set", () => {
     expect(vibe64SessionStatusLabel("active")).toBe("active");
+    expect(vibe64SessionStatusLabel("needs_review")).toBe("needs review");
+    expect(vibe64SessionStatusLabel("")).toBe("active");
     expect(vibe64SessionStatusColor("archived")).toBe("primary");
     expect(vibe64SessionStatusColor("blocked")).toBe("error");
     expect(vibe64SessionStatusColor("active")).toBe("primary");

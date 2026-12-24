@@ -16,7 +16,7 @@ vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
 vi.mock("@jskit-ai/http-web/client/lib/httpClient", () => ({ getHttpWebClient: () => ({ request: mocks.request }) }));
 vi.mock("../../packages/vibe64-accounts/src/client/lib/accountsGateApi.js", () => ({ ACCOUNTS_ENDPOINT: "/api/accounts" }));
 import ModelRoutingForm from "../../packages/vibe64-accounts/src/client/studio/ModelRoutingForm.vue";
-import ModelRoutingRow from "../../packages/vibe64-accounts/src/client/studio/ModelRoutingRow.vue";
+import ModelRoutingRow, { routingSelectionText } from "../../packages/vibe64-accounts/src/client/studio/ModelRoutingRow.vue";
 
 const VARIANTS = [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" }];
 const selection = (engineId, provider, modelId, variantId = "high", selectionSource = "recommended") => ({
@@ -87,10 +87,10 @@ describe("setups", () => {
     expect(state.baseRevision).toBe(3);
     expect(state.draft.owner.explain).toEqual({ follows: "quickHelper" });
     expect(state.draft.nonOwner).toEqual({ fix: { follows: "colleague" }, explain: { follows: "quickHelper" } });
-    expect(state.showSwitch).toBe(false, "a default Same as is not a team model");
+    expect(state.showSwitch, "a default Same as is not a team model").toBe(false);
     expect(mocks.command.buildRawPayload()).toEqual({ revision: 3 });
     state.update("nonOwner", "fix", { follows: "colleague" });
-    expect(mocks.command.buildRawPayload()).toEqual({ revision: 3 }, "choosing the default again changes nothing");
+    expect(mocks.command.buildRawPayload(), "choosing the default again changes nothing").toEqual({ revision: 3 });
     state.update("owner", "quickHelper", { ...flash, selectionSource: "explicit" });
     state.update("nonOwner", "colleague", { ...flash, selectionSource: "explicit" });
     expect(mocks.command.buildRawPayload()).toEqual({ revision: 3,
@@ -158,10 +158,10 @@ describe("setups", () => {
     expect(owner).toContain("Same as Colleague · Not chosen yet");
     expect(owner).toContain("Same as Quick helper · Not chosen yet");
     expect(owner).toMatch(/>Colleague model</u);
-    expect(owner).not.toMatch(/>Fix it with AI model</u, "no blank picker for a default Same as role");
+    expect(owner, "no blank picker for a default Same as role").not.toMatch(/>Fix it with AI model</u);
     expect(owner).not.toMatch(/Review recommendations|No recommended changes/u);
-    expect(await render(ModelRoutingForm, { initialSetup: "nonOwner" })).not.toContain("Add a DeepSeek key",
-      "no button where the host can't open the team key step");
+    expect(await render(ModelRoutingForm, { initialSetup: "nonOwner" }), "no button where the host can't open the team key step")
+      .not.toContain("Add a DeepSeek key");
     mocks.resource.data.value = resourceData({ canConfigure: false });
     const member = await render(ModelRoutingForm, { readonly: true });
     expect(member).toContain("No team AI yet. Ask Tony to set up AI for team members.");
@@ -175,7 +175,7 @@ describe("setups", () => {
     const state = mount(ModelRoutingForm);
     expect(state.recommendedChanges).toEqual([]);
     state.activeSetup = "nonOwner";
-    expect(state.recommendedChanges.map(({ role }) => role)).toEqual(["colleague", "quickHelper"], "Same as roles already follow");
+    expect(state.recommendedChanges.map(({ role }) => role), "Same as roles already follow").toEqual(["colleague", "quickHelper"]);
     state.reviewRecommendations();
     state.useRecommendations();
     expect(state.draft.nonOwner).toMatchObject({ colleague: proClaude, fix: { follows: "colleague" }, quickHelper: flash });
@@ -337,5 +337,25 @@ describe("rows", () => {
     expect(follows).toContain("Same as Junior · Opus 5.5 · Medium");
     expect(follows).toContain("Change");
     expect(follows).not.toContain("Advanced");
+  });
+});
+
+describe("routingSelectionText", () => {
+  it("names a selection's model and thinking by their catalogue labels, joined by a dot", () => {
+    expect(routingSelectionText(OWNER_CHOICES, opus)).toBe("Opus 5.5 · High");
+    expect(routingSelectionText(OWNER_CHOICES, opusMedium)).toBe("Opus 5.5 · Medium");
+    expect(routingSelectionText(OWNER_CHOICES, flash)).toBe("DeepSeek V4.1 Flash · Low");
+  });
+
+  it("shows nothing for a selection that is not one (following, off or never chosen)", () => {
+    for (const value of [undefined, null, { follows: "senior" }]) expect(routingSelectionText(OWNER_CHOICES, value)).toBe("");
+  });
+
+  it("falls back to the raw model and thinking ids when the catalogue no longer lists them", () => {
+    const gone = selection("codex", "openai", "gpt-6-astra", "xhigh");
+    expect(routingSelectionText(OWNER_CHOICES, gone)).toBe("gpt-6-astra · xhigh");
+    expect(routingSelectionText(undefined, gone)).toBe("gpt-6-astra · xhigh");
+    expect(routingSelectionText(OWNER_CHOICES, { ...opus, variantId: "max" })).toBe("Opus 5.5 · max");
+    expect(routingSelectionText(OWNER_CHOICES, { ...gone, variantId: "" })).toBe("gpt-6-astra");
   });
 });

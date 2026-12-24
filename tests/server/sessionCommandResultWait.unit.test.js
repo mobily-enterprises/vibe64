@@ -9,7 +9,11 @@ import test from "node:test";
 import { createCommandRun, waitForCommandResult } from "../../packages/vibe64-terminals/src/server/agentSessionCommandRun.js";
 
 // The editor waits for each agent command's result while the command runs, often for many minutes and many commands
-// at once. The wait must sleep until the runner writes the result, not keep reading the run folder.
+// at once. The wait must sleep until the runner writes the result, not keep reading the run folder. A wait that
+// must not poll is given a fallback check of 5 s, so a pickup well under it (the bound, 2 s, leaves a loaded host's
+// delays room) can only be the folder watch, the abort or the time limit, and the first test's read count shows it does
+// not poll.
+const PROMPT_PICKUP_MS = 2000;
 async function withRunFolder(callback) {
   const base = await mkdtemp(path.join(tmpdir(), "vibe64-command-result-wait-"));
   try {
@@ -71,7 +75,7 @@ test("the wait reads the result once the runner renames it into place, not on ev
     const renamedAt = Date.now();
     await rename(`${commandRun.resultPath}.tmp`, commandRun.resultPath);
     assert.equal(await waiting, "0");
-    assert.ok(Date.now() - renamedAt < 200, `picked up ${Date.now() - renamedAt} ms after the rename`);
+    assert.ok(Date.now() - renamedAt < PROMPT_PICKUP_MS, `picked up ${Date.now() - renamedAt} ms after the rename`);
     assert.ok(reads >= 1 && reads <= 3, `read the result ${reads} times`);
   });
 });
@@ -93,7 +97,7 @@ test("a cancelled command stops its wait at once", async () => {
       assert.equal(error.code, "vibe64_agent_session_command_cancelled");
       return true;
     });
-    assert.ok(Date.now() - abortedAt < 100, `noticed ${Date.now() - abortedAt} ms after the abort`);
+    assert.ok(Date.now() - abortedAt < PROMPT_PICKUP_MS, `noticed ${Date.now() - abortedAt} ms after the abort`);
     assert.equal(getEventListeners(controller.signal, "abort").length, 0, "the ended wait left its abort listener");
   });
 });
@@ -111,7 +115,7 @@ test("a wait that cannot watch its run folder still finds the result on its fall
     await writeFile(resultPath, "0\n");
     const writtenAt = Date.now();
     assert.equal(await waiting, "0");
-    assert.ok(Date.now() - writtenAt < 500, `found ${Date.now() - writtenAt} ms after the write`);
+    assert.ok(Date.now() - writtenAt < PROMPT_PICKUP_MS, `found ${Date.now() - writtenAt} ms after the write`);
   } finally {
     await rm(base, { recursive: true, force: true });
   }
@@ -120,11 +124,11 @@ test("a wait that cannot watch its run folder still finds the result on its fall
 test("a command with no result ends its wait at its time limit", async () => {
   await withRunFolder(async (commandRun) => {
     const startedAt = Date.now();
-    await assert.rejects(waitForCommandResult(commandRun.resultPath, { timeoutMs: 300 }), (error) => {
+    await assert.rejects(waitForCommandResult(commandRun.resultPath, { timeoutMs: 300, fallbackMs: 5000 }), (error) => {
       assert.equal(error.code, "vibe64_agent_session_command_timeout");
       return true;
     });
     // At the limit, not at the next fallback check.
-    assert.ok(Date.now() - startedAt < 900, `timed out after ${Date.now() - startedAt} ms`);
+    assert.ok(Date.now() - startedAt < PROMPT_PICKUP_MS, `timed out after ${Date.now() - startedAt} ms`);
   });
 });

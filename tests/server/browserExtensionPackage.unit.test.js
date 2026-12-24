@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { EXTENSION_IDS } from "../../packages/vibe64-browser-loan/extension/protocol.js";
 import * as pack from "../../packages/vibe64-browser-loan/bin/pack-extension.mjs";
 import { zipEntries } from "../fixtures/zipEntries.js";
+import { LOCAL_EDITOR_MATCHES } from "../fixtures/browserExtensionLocalMatches.js";
 
 const { EXTENSION_ROOT, extensionIdFromKey, packExtension } = pack;
 const PACK_EXTENSION = fileURLToPath(new URL("../../packages/vibe64-browser-loan/bin/pack-extension.mjs", import.meta.url));
@@ -97,7 +98,7 @@ test("the store zip with a host's editors still has no key", async (t) => {
   const { file } = await packExtension({ outputDir, editorOrigins: ["https://*.example.studio/*"] });
   const manifest = JSON.parse(zipEntries(await readFile(file)).get("manifest.json").toString("utf8"));
   assert.equal(manifest.key, undefined);
-  assert.deepEqual(manifest.externally_connectable.matches, ["http://localhost/*", "http://127.0.0.1/*", "https://*.example.studio/*"]);
+  assert.deepEqual(manifest.externally_connectable.matches, [...LOCAL_EDITOR_MATCHES, "https://*.example.studio/*"]);
 });
 
 test("the packer refuses to run without exactly one output folder", async () => {

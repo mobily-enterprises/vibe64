@@ -132,19 +132,32 @@ test("a changed generated header is a new key, built on its own", async () => {
 // never waits for the build: the session's git is the Node script until the native client is ready, then the native one.
 test("a prepare never waits for the native client's build: git is the Node script until the build is done", async () => {
   const { writeWrappers } = await freshEditor("slow-compiler");
+  // A compiler that ends only once the test lets it: the prepare returning while the gate is closed is the proof that
+  // it did not wait, on any host, with no clock.
+  const gate = path.join(root, "slow-build-gate");
   const slowBin = path.join(root, "slow-bin");
   await mkdir(slowBin, { recursive: true });
-  await writeFile(path.join(slowBin, "cc"), `#!/bin/sh\nsleep 2\nexec '${path.join(root, "bin", "cc")}' "$@"\n`);
+  await writeFile(path.join(slowBin, "cc"), `#!/bin/sh\nwhile [ ! -e '${gate}' ]; do sleep 0.02; done\nexec '${path.join(root, "bin", "cc")}' "$@"\n`);
   await chmod(path.join(slowBin, "cc"), 0o755);
   const slow = { VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(root, "slow-attachments"), PATH: `${slowBin}${path.delimiter}${process.env.PATH}` };
   const options = { env: slow, sessionId: "slow-a", stateRoot: root, logger: silentLogger };
   const gitPath = path.join(commandHostDir(options), "git");
-  const startedAt = Date.now();
-  const written = await writeWrappers(options);
-  assert.ok(Date.now() - startedAt < 1500, `the wrappers were written in ${Date.now() - startedAt} ms, not after the build`);
-  assert.match(await readFile(gitPath, "utf8"), /^#!/u, "git is the Node script while the native client builds");
-  assert.equal(await written.gitClient, "native");
-  assert.equal((await readFile(gitPath)).subarray(0, 4).toString("latin1"), "\x7fELF");
+  let hangCap;
+  try {
+    const written = await Promise.race([
+      writeWrappers(options),
+      new Promise((resolve, reject) => {
+        hangCap = setTimeout(() => reject(new Error("the prepare waited for the native client's build, which cannot end yet")), 8000);
+      })
+    ]).finally(() => clearTimeout(hangCap));
+    assert.match(await readFile(gitPath, "utf8"), /^#!/u, "git is the Node script while the native client builds");
+    await writeFile(gate, "");
+    assert.equal(await written.gitClient, "native");
+    assert.equal((await readFile(gitPath)).subarray(0, 4).toString("latin1"), "\x7fELF");
+  } finally {
+    // Whatever happened, the stand-in compiler ends: its wait loop never outlives the test.
+    await writeFile(gate, "");
+  }
 });
 
 // The Review's checkpoint, 23 Dec 2026: a session's final close removed its folder while the prepare's native git was

@@ -43,6 +43,8 @@ async function withTemporaryRoot(operation) {
       explicitSystemRoot: path.join(root, "system"), home: root });
     return await operation(root);
   } finally {
+    // The roots just removed are not the module's context any more.
+    configureStudioProjectContext({ env: process.env });
     await rm(root, { force: true, recursive: true });
   }
 }

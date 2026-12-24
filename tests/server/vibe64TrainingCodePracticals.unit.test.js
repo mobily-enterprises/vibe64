@@ -488,3 +488,40 @@ test("an attempt that ends while a save holds its ledger's lock keeps no ledger 
   await saving;
   await assert.rejects(readFile(path.join(f.systemRoot, "training/users/NDI/code-ledgers", `${f.attemptId}.json`)), { code: "ENOENT" });
 });
+
+// The code check's answer is trusted only when it is for this check and this exact observation, has an outcome the check
+// can give, and names who wrote the code: work the learner did not write never records a pass.
+test("a code step's Check records nothing unless the check confirms this exact observation, and never a pass for code the learner did not write", async t => {
+  const f = await fixture(t, entered);
+  await f.learnerSave(solved);
+  const answers = [];
+  const stub = { async runCodeCheck(input) { answers.push(input); return reply(input); } };
+  let reply;
+  const steps = createTrainingStepChecks({ learners: f.learners, content: f.content, checks: stub, authorship: f.authorship });
+  const stepProgress = path.join(f.systemRoot, "training/users/NDI/step-progress.json");
+  const run = requestId => steps.runCheck({ actor: f.actor, attemptId: f.attemptId, stepId: "refuse-empty", requestId, context: { channel: "api" } });
+  const result = (input, change = {}) => ({ check: "notes-title-required", observationId: input.observationId, outcome: "passed", ...change });
+  const refused = {
+    "another check": input => ({ checkResult: result(input, { check: "other-check" }), authorship: "learner" }),
+    "another observation": input => ({ checkResult: result(input, { observationId: randomUUID() }), authorship: "learner" }),
+    "an outcome it cannot give": input => ({ checkResult: result(input, { outcome: "maybe" }), authorship: "learner" }),
+    "an author it cannot name": input => ({ checkResult: result(input), authorship: "agent" }),
+    "a pass for another's code": input => ({ checkResult: result(input), authorship: "other" }),
+    "no answer": () => ({})
+  };
+  let count = 0;
+  for (const [name, answer] of Object.entries(refused)) {
+    reply = answer;
+    await assert.rejects(run(`refused-${count += 1}`), error => error.code === "VIBE64_TRAINING_STEP_CODE_OBSERVATION_UNCONFIRMED"
+      && error.statusCode === 409 && /did not confirm this exact native observation/u.test(error.message), name);
+    await assert.rejects(readFile(stepProgress), { code: "ENOENT" }, `${name} recorded nothing`);
+  }
+  assert.equal(answers.length, Object.keys(refused).length);
+  assert.ok(answers.every(input => input.attemptId === f.attemptId && input.sessionId === f.sessionId && input.stepId === "refuse-empty"));
+
+  // Not passing is accepted for another's code: it is the honest answer, and records no pass.
+  reply = input => ({ checkResult: result(input, { outcome: "not-yet-passed" }), authorship: "other", reason: "needs an independent attempt" });
+  assert.deepEqual(await run("other-not-yet").then(value => ({ outcome: value.outcome, recorded: value.recorded })), { outcome: "not-yet-passed", recorded: true });
+  reply = input => ({ checkResult: result(input), authorship: "learner" });
+  assert.deepEqual(await run("learner-pass").then(value => ({ outcome: value.outcome, recorded: value.recorded })), { outcome: "passed", recorded: true });
+});

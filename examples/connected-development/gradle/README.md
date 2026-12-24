@@ -133,7 +133,8 @@ on Save, and only to a published version.
 ## Running the proof
 
 ```
-PROOF_CACHE_DIR=<scratch>/cache/gradle ./prove.sh
+./prove.sh                                      # a cache folder for this run alone, removed at its end
+PROOF_CACHE_DIR=<scratch>/cache/gradle ./prove.sh   # or one you keep between runs
 ```
 
 The proof uses an isolated default `GRADLE_USER_HOME` (no daemon; `mavenLocal()` inside the cache)

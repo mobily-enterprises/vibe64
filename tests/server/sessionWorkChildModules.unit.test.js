@@ -12,8 +12,15 @@ import { readSessionWorkOperationInput } from "../../packages/vibe64-terminals/s
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const child = path.join(repository, "packages/vibe64-terminals/src/server/sessionWorkOperationCommand.js");
 
-// The files the session work child loads, as a loader hook reports them, for one request it refuses.
-async function childModules() {
+// The files the session work child loads, as a loader hook reports them, for one request it refuses. Both module tests
+// read the same list, so the child starts once for the file (its hooks folder is removed as soon as it ends).
+let childModulesRun = null;
+function childModules() {
+  childModulesRun ??= startChildModules();
+  return childModulesRun;
+}
+
+async function startChildModules() {
   const hooks = await mkdtemp(path.join(os.tmpdir(), "vibe64-child-modules-"));
   try {
     await writeFile(path.join(hooks, "hook.mjs"), `import { writeSync } from "node:fs";

@@ -40,8 +40,15 @@ function messageId(seed) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-/** A chat of `count` turns Codex answered, at the measured shape of a long-lived one: 3.35 messages and 1.85 KB a turn. */
+// Each size's record is built once for the file: its four tests only write it (conversationFiles reads it, never changes it).
+const recordsBySize = new Map();
 function chatRecord(count) {
+  if (!recordsBySize.has(count)) recordsBySize.set(count, buildChatRecord(count));
+  return recordsBySize.get(count);
+}
+
+/** A chat of `count` turns Codex answered, at the measured shape of a long-lived one: 3.35 messages and 1.85 KB a turn. */
+function buildChatRecord(count) {
   const turns = new Map();
   let made = 0;
   const start = Date.UTC(2026, 8, 26);

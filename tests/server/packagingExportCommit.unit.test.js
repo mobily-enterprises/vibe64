@@ -2,7 +2,7 @@
 // a bare canonical repository alike, with file times set to the commit time.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -57,4 +57,30 @@ test("a package build leaves out the project's Genesis and agent files, from che
   }
   const { stdout } = await run("git", ["-C", root, "status", "--porcelain"]);
   assert.equal(stdout, "", "the project's own index and worktree are untouched");
+});
+
+test("an export is refused for a commit that is not a full id, a folder that is not absolute and one that is not empty, and writes nothing", async (t) => {
+  const { root, commit } = await gitProject(t, { "package.json": "{\"name\":\"notes\"}\n", "src/index.js": "export {};\n" });
+  const scratch = await mkdtemp(path.join(os.tmpdir(), "vibe64-export-refused-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const directory = path.join(scratch, "out");
+  const refused = (fields, code) => assert.rejects(exportSavedCommit({ projectRoot: root, commit, directory, ...fields }), { code }, JSON.stringify(fields));
+
+  await refused({ commit: commit.slice(0, 12) }, "VIBE64_PUBLISH_EXPORT_COMMIT_INVALID");
+  await refused({ commit: "HEAD" }, "VIBE64_PUBLISH_EXPORT_COMMIT_INVALID");
+  await refused({ commit: "" }, "VIBE64_PUBLISH_EXPORT_COMMIT_INVALID");
+  await refused({ directory: "relative/out" }, "VIBE64_PUBLISH_EXPORT_FOLDER_INVALID");
+  await refused({ projectRoot: "relative/project" }, "VIBE64_PUBLISH_EXPORT_ROOT_INVALID");
+  await assert.rejects(stat(directory), { code: "ENOENT" }, "a refused export made no folder");
+
+  // A folder with anything in it is no place for a release's files: an earlier build's would be built in again.
+  await mkdir(directory);
+  await writeFile(path.join(directory, "stale.txt"), "from an earlier build\n");
+  await refused({}, "VIBE64_PUBLISH_EXPORT_FOLDER_NOT_EMPTY");
+  assert.deepEqual(await readdir(directory), ["stale.txt"], "nothing was written over it");
+  await rm(path.join(directory, "stale.txt"));
+  // An empty folder is taken as it is.
+  const exported = await exportSavedCommit({ projectRoot: root, commit, directory });
+  assert.equal(exported.directory, directory);
+  assert.equal(await readFile(path.join(directory, "src", "index.js"), "utf8"), "export {};\n");
 });

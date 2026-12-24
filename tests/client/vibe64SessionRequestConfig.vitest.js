@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
-import * as sessionRequestConfig from "../../src/lib/vibe64SessionRequestConfig.js";
+import { VIBE64_SOURCE_EDITOR_FILE_CHANGED_EVENT as SERVER_FILE_CHANGED_EVENT } from "../../packages/vibe64-core/src/server/sourceEditorRealtimeEvents.js";
 
 import {
   VIBE64_SESSION_CHANGED_EVENT,
   VIBE64_SOURCE_EDITOR_FILE_CHANGED_EVENT,
-  SELECTED_SESSION_STORAGE_KEY,
   selectedSessionStorageKey,
   vibe64AgentAttachmentPath,
   vibe64ConversationLogPath,
@@ -27,13 +26,10 @@ import {
 
 describe("Vibe64 session request config", () => {
   it("uses current Vibe64 storage and route names", () => {
-    expect(SELECTED_SESSION_STORAGE_KEY).toBe("vibe64:selected-session-id");
+    // The names the client listens for are the names the server publishes: the file event is the server's own
+    // constant, and the session event is the wire name its publisher emits (its module does not export it).
+    expect(VIBE64_SOURCE_EDITOR_FILE_CHANGED_EVENT).toBe(SERVER_FILE_CHANGED_EVENT);
     expect(VIBE64_SESSION_CHANGED_EVENT).toBe("vibe64.session.changed");
-    expect(VIBE64_SOURCE_EDITOR_FILE_CHANGED_EVENT).toBe("vibe64.source-editor.file.changed");
-    expect(sessionRequestConfig).not.toHaveProperty("VIBE64_SESSION_VIEW_CHANGED_EVENT");
-    expect(sessionRequestConfig).not.toHaveProperty("VIBE64_SOURCE_EDITOR_FILE_OPENED_EVENT");
-    expect(sessionRequestConfig).not.toHaveProperty("vibe64SessionViewStatePath");
-    expect(sessionRequestConfig).not.toHaveProperty("vibe64SourceEditorOpenFilePath");
     expect(vibe64SessionsQueryKey("home", "public")).toEqual([
       "vibe64",
       "project",

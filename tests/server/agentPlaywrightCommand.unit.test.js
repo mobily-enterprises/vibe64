@@ -686,7 +686,7 @@ function approvalCommand(command, args, options) {
 
 test("memory approval retains the original live command across the real wrapper/socket boundary", async (t) => {
   for (const action of ["accept", "start-failure", "cancel", "expire", "disconnect", "script-change", "session-close", "control-release", "release-during-resume", "generation-change"]) {
-    await t.test(action, { timeout: 15_000 }, async (t) => {
+    await t.test(action, async (t) => {
       const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-playwright-approval-"));
       const admissionId = randomUUID();
       const waiting = Promise.withResolvers();
@@ -1272,7 +1272,7 @@ test("managed Playwright test command refuses mismatched runtimes and browser in
   try {
     fixture = await prepareFixture(root, "1.62.0", "1.61.1");
     const readiness = JSON.parse((await execFileAsync(fixture.prepared.hostPlaywrightWrapperPath,
-      ["readiness"], { cwd: fixture.projectRoot })).stdout);
+      ["readiness"], { cwd: fixture.projectRoot, env: playwrightChildEnvironment(fixture.prepared.env) })).stdout);
     assert.equal(readiness.status, "unsupported-runtime");
     assert.equal(readiness.installedVersion, "1.62.0");
     // The agent is told the host's single version to pin, not to ask for another runtime.
@@ -1282,17 +1282,17 @@ test("managed Playwright test command refuses mismatched runtimes and browser in
     assert.equal(fixture.managedCommands.length, 0);
     await assert.rejects(
       execFileAsync(fixture.prepared.hostPlaywrightWrapperPath, ["test"], {
-        cwd: fixture.projectRoot
+        cwd: fixture.projectRoot, env: playwrightChildEnvironment(fixture.prepared.env)
       }),
       /requires Playwright 1\.62\.0.*does not provide its matching managed browser runtime.*Pin .* to exactly 1\.61\.1/isu
     );
 
     await createRuntime(fixture.runtimeRoot, "1.62.0");
     assert.equal(JSON.parse((await execFileAsync(fixture.prepared.hostPlaywrightWrapperPath,
-      ["readiness"], { cwd: fixture.projectRoot })).stdout).status, "ready");
+      ["readiness"], { cwd: fixture.projectRoot, env: playwrightChildEnvironment(fixture.prepared.env) })).stdout).status, "ready");
     await assert.rejects(
       execFileAsync(fixture.prepared.hostPlaywrightWrapperPath, ["install", "chromium"], {
-        cwd: fixture.projectRoot
+        cwd: fixture.projectRoot, env: playwrightChildEnvironment(fixture.prepared.env)
       }),
       /Browser installation is never permitted/iu
     );
@@ -1346,10 +1346,10 @@ test("managed Playwright help works without matching runtimes or an installed pr
     }
     await rm(path.join(fixture.projectRoot, "node_modules"), { recursive: true });
     assert.equal(JSON.parse((await execFileAsync(fixture.prepared.hostPlaywrightWrapperPath,
-      ["readiness"], { cwd: fixture.projectRoot })).stdout).status, "dependencies-not-prepared");
+      ["readiness"], { cwd: fixture.projectRoot, env: playwrightChildEnvironment(fixture.prepared.env) })).stdout).status, "dependencies-not-prepared");
     await rm(path.join(fixture.projectRoot, "package.json"));
     assert.equal(JSON.parse((await execFileAsync(fixture.prepared.hostPlaywrightWrapperPath,
-      ["readiness"], { cwd: fixture.projectRoot })).stdout).status, "not-configured");
+      ["readiness"], { cwd: fixture.projectRoot, env: playwrightChildEnvironment(fixture.prepared.env) })).stdout).status, "not-configured");
     const result = await execFileAsync(fixture.prepared.hostPlaywrightWrapperPath, ["--help"], {
       cwd: fixture.projectRoot,
       env: playwrightChildEnvironment(fixture.prepared.env)
@@ -1381,12 +1381,12 @@ test("without a managed runtime the project's own Playwright runs and browser in
     await mkdir(path.join(root, "node_modules/@playwright/test"), { recursive: true });
     await writeFile(path.join(root, "node_modules/@playwright/test/package.json"), '{"version":"1.50.1"}');
     await writeFile(path.join(root, "node_modules/@playwright/test/cli.js"), "");
-    const readiness = JSON.parse((await execFileAsync(process.execPath, [commandPath, "readiness"], { cwd: root })).stdout);
+    const readiness = JSON.parse((await execFileAsync(process.execPath, [commandPath, "readiness"], { cwd: root, env: playwrightChildEnvironment() })).stdout);
     assert.equal(readiness.status, "unsupported-runtime");
     assert.match(readiness.recovery, /Run the project's own Playwright instead: npx playwright test\./u);
     assert.match(readiness.recovery, /ask the person before running npx playwright install chromium/u);
     await assert.rejects(
-      execFileAsync(process.execPath, [commandPath, "test"], { cwd: root }),
+      execFileAsync(process.execPath, [commandPath, "test"], { cwd: root, env: playwrightChildEnvironment() }),
       /If its browser is missing, report that and ask the person/u
     );
   } finally {

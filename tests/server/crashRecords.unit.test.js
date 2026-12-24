@@ -15,6 +15,7 @@ import {
   crashRecordId,
   readVibe64CrashRecords,
   recordVibe64CrashResumedTurns,
+  takeLastExit,
   writeCrashRecordSync
 } from "@local/vibe64-core/server/crashRecords";
 import { crashError, markerProcessAlive, recordUntracedStops, startCrashWatch } from "@local/vibe64-core/server/crashWatch";
@@ -299,6 +300,7 @@ test("a child process whose promise rejects unhandled records it and still exits
 test("a process killed with SIGKILL leaves its marker, and the next start records it with its last heartbeat and the host's exit", async (t) => {
   const root = await systemRoot(t);
   const { child, exited } = watchedChild(root, "setInterval(() => {}, 1000);");
+  t.after(() => child.kill("SIGKILL"));
   await once(child.stdout, "data");
   // It is killed once its heartbeat has rewritten the marker, as a server's is after its first heartbeat.
   await eventually(async () => {
@@ -345,4 +347,30 @@ test("the next start leaves the marker of a server that is still running alone",
   assert.deepEqual(await recordUntracedStops({ systemRoot: root, countActiveTurns: async () => 0, logger: SILENT }), []);
   assert.equal((await readdir(path.join(crashes(root), "running"))).length, 1);
   assert.equal((await readVibe64CrashRecords({ systemRoot: root })).records.length, 0);
+});
+
+test("takeLastExit reads what the host wrote in whatever shape, caps it, and removes the file", async (t) => {
+  const root = await systemRoot(t);
+  const file = path.join(crashes(root), "last-exit.json");
+  await mkdir(crashes(root), { recursive: true });
+  assert.equal(await takeLastExit({ systemRoot: root }), null, "the host wrote none");
+
+  // Plain text, as a supervisor script might write it: the trimmed text, capped at 80, is the status.
+  await writeFile(file, `  ${"x".repeat(200)}\n`);
+  assert.deepEqual(await takeLastExit({ systemRoot: root }), { result: null, code: null, status: "x".repeat(80) });
+  await assert.rejects(stat(file), { code: "ENOENT" });
+  assert.equal(await takeLastExit({ systemRoot: root }), null, "a second call finds nothing");
+
+  // A file with only blanks has no status.
+  await writeFile(file, "  \n");
+  assert.deepEqual(await takeLastExit({ systemRoot: root }), { result: null, code: null, status: null });
+
+  // JSON: a number is read as text, a long string is capped, any other type is dropped.
+  await writeFile(file, JSON.stringify({ result: ["signal"], code: 137, status: "s".repeat(200) }));
+  assert.deepEqual(await takeLastExit({ systemRoot: root }), { result: null, code: "137", status: "s".repeat(80) });
+  await assert.rejects(stat(file), { code: "ENOENT" });
+
+  // JSON that is not an object has no fields.
+  await writeFile(file, "null");
+  assert.deepEqual(await takeLastExit({ systemRoot: root }), { result: null, code: null, status: null });
 });

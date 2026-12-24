@@ -24,6 +24,7 @@ import { registerRoutes } from "../../packages/vibe64-project/src/server/registe
 import { findRegisteredRoute, routeProjectParams, testReply, testRouteApp, withRouteProject } from "./vibe64RouteTestHelpers.js";
 import { projectServiceCollaborators } from "./vibe64TestHelpers.js";
 import { endChildInput } from "./childInputTestHelpers.js";
+import { withoutGitMaintenance } from "./gitPackTestHelpers.js";
 
 const user = { username: "alice", home: "/home/alice", uid: 1001, gid: 1001 };
 const project = { repositoryMode: "github", repository: { defaultBranch: "main", mode: "github" },
@@ -321,6 +322,22 @@ test("PR updates compare live refs even when GitHub's summary and update suggest
   assert.match(moving.pullRequest.actions.merge, /still updating/u);
 });
 
+test("a compare answer GitHub gives without a valid behind_by is refused, never read as a branch that can update", async () => {
+  const current = { ...mergeablePr, viewerCanUpdateBranch: true };
+  for (const behind of [null, -1, 1.5, "2", Number.MAX_SAFE_INTEGER + 1]) {
+    const f = fixture([readPr(current)], behind);
+    await assert.rejects(
+      githubPullRequests(project, { operation: "read", number: 7, vibe64User: user }, f.options),
+      (error) => error.code === "vibe64_github_pull_request_comparison_failed"
+        && error.message === "GitHub could not compare the pull request branches. Refresh and try again.",
+      String(behind)
+    );
+    assert.equal(f.calls.length, 2, `${behind}: the pull request and its comparison were asked for, nothing more`);
+  }
+  const answered = fixture([readPr(current)], 0);
+  assert.equal((await githubPullRequests(project, { operation: "read", number: 7, vibe64User: user }, answered.options)).pullRequest.behindBase, 0);
+});
+
 test("PR actions use the signed-in actor, current PR ID and reviewed head without retries", async () => {
   for (const [operation, current, response] of [
     ["ready", { ...mergeablePr, isDraft: true }, success({ data: {
@@ -470,7 +487,9 @@ test(`${withPullRequest ? "PR" : "Named branch"} sessions clone the head and kee
   try {
     const remote = path.join(root, "remote.git"), seed = path.join(root, "seed");
     await git(root, ["init", "--bare", "--initial-branch=main", remote]);
+    await withoutGitMaintenance(remote);
     await git(root, ["clone", remote, seed]);
+    await withoutGitMaintenance(seed);
     await writeFile(path.join(seed, "file.txt"), "base\n");
     await git(seed, ["add", "."]); await git(seed, ["commit", "-m", "base"]); await git(seed, ["push", "origin", "main"]);
     const main = await git(seed, ["rev-parse", "HEAD"]);
@@ -493,6 +512,7 @@ test(`${withPullRequest ? "PR" : "Named branch"} sessions clone the head and kee
       store: { async mutateSession(_id, write) { return write(); },
         async writeMetadataValue(_id, name, value) { session.metadata[name] = value; } } });
     session.sourcePath = session.metadata.source_path;
+    await withoutGitMaintenance(session.sourcePath);
     assert.equal(await git(session.sourcePath, ["rev-parse", "HEAD"]), head);
     // Only the session branch exists locally; the cloned head stays a remote-tracking ref.
     const heads = () => git(session.sourcePath, ["for-each-ref", "--format=%(refname)", "refs/heads"]);

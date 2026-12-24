@@ -13,7 +13,7 @@ import { createPublishPlan } from "../../packages/vibe64-packaging/src/server/pl
 import { buildPackage } from "../../packages/vibe64-packaging/src/server/release/buildPackage.js";
 import { prepareReleaseChange } from "../../packages/vibe64-packaging/src/server/release/prepareChange.js";
 import { publishTarget, withStageCredentials } from "../../packages/vibe64-packaging/src/server/stages.js";
-import { commitFiles, gitProject, startPypiServer, temporaryFolder } from "./packagingRegistryTestTools.js";
+import { commitFiles, gitProject, registryToolsSkip, startPypiServer, temporaryFolder } from "./packagingRegistryTestTools.js";
 
 const STACK = `# Stack
 
@@ -48,8 +48,11 @@ license = "MIT"
 packages = ["vibe64_canary"]
 `;
 
-test("a Python library is built once, checked, uploaded, read back and re-released safely", { timeout: 600_000 }, async (t) => {
+test("a Python library is built once, checked, uploaded, read back and re-released safely", { skip: await registryToolsSkip("python"), timeout: 600_000 }, async (t) => {
   const index = await startPypiServer(t);
+  // A project the index does not hold is a 404 here, never a redirect to public PyPI (pypiserver's default fallback).
+  const unknown = await fetch(`${index.index}vibe64-no-such-project/`, { redirect: "manual" });
+  assert.equal(unknown.status, 404, "the index sends no project it lacks to another host");
   const project = await gitProject(t, {
     "genesis/stack.md": STACK,
     "client/pyproject.toml": PYPROJECT,

@@ -847,129 +847,38 @@ describe("useVibe64ConversationLog", () => {
     scope.stop();
   });
 
-  it("refreshes only for selected-session events that can change durable chat text", () => {
-    expect(conversationLogRealtimeShouldRefresh({ payload: {
-      reason: "conversation-rewound", sessionId: "session-1"
-    } }, "session-1")).toBe(true);
-    expect(conversationLogRealtimeShouldRefresh({ payload: {
-      reason: "session-assistant-selection-updated", sessionId: "session-1"
-    } }, "session-1")).toBe(true);
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(true);
+  // A session event that carries no reason is one of the durable-text changes too.
+  it.each([
+      "conversation-rewound",
+      "session-assistant-selection-updated",
+      undefined,
+      "codex-app-server-terminal-user-message",
+      "codex-app-server-reasoning-summary",
+      "codex-app-server-live-progress",
+      "codex-app-server-terminal-thinking-message",
+      "codex-app-server-terminal-assistant-message",
+      "codex-app-server-agent-result",
+      "codex-app-server-final-assistant-message",
+      "assistant-response-bundle",
+      "codex-app-server-message-delivered",
+      "session-agent-message-delivered",
+      "opencode-provider-failure",
+      "codex-turn-outcome"
+  ])("refreshes the selected session's chat for the reason %s", (reason) => {
+    expect(conversationLogRealtimeShouldRefresh({ payload: { reason, sessionId: "session-1" } }, "session-1"), String(reason)).toBe(true);
+  });
 
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "codex-app-server-terminal-user-message",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(true);
+  it.each([
+      "codex-prompt-injected",
+      "codex-app-server-turn-active",
+      "agent-terminal-closed"
+  ])("leaves the selected session's chat alone for the reason %s", (reason) => {
+    expect(conversationLogRealtimeShouldRefresh({ payload: { reason, sessionId: "session-1" } }, "session-1"), reason).toBe(false);
+  });
 
+  it("leaves the selected session's chat alone for another session's event", () => {
     expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "codex-app-server-reasoning-summary",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(true);
-
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "codex-app-server-live-progress",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(true);
-
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "codex-app-server-terminal-thinking-message",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(true);
-
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "codex-app-server-terminal-assistant-message",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(true);
-
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "codex-app-server-agent-result",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(true);
-
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "codex-app-server-final-assistant-message",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(true);
-
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "assistant-response-bundle",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(true);
-
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "codex-app-server-message-delivered",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(true);
-
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "session-agent-message-delivered",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(true);
-
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "opencode-provider-failure",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(true);
-
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "codex-turn-outcome",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(true);
-
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "codex-prompt-injected",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(false);
-
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "codex-app-server-turn-active",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(false);
-
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "agent-terminal-closed",
-        sessionId: "session-1"
-      }
-    }, "session-1")).toBe(false);
-
-    expect(conversationLogRealtimeShouldRefresh({
-      payload: {
-        reason: "codex-app-server-terminal-assistant-message",
-        sessionId: "session-2"
-      }
+      payload: { reason: "codex-app-server-terminal-assistant-message", sessionId: "session-2" }
     }, "session-1")).toBe(false);
   });
 

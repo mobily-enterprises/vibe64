@@ -296,7 +296,7 @@ test("the host's narrow sudo commands come only from a file root alone can chang
   await rm(file);
   await symlink(path.join(root, "elsewhere"), file);
   await writeFile(path.join(root, "elsewhere"), "/usr/bin/vim\n");
-  assert.throws(() => personSudoCommands(file, UID));
+  assert.throws(() => personSudoCommands(file, UID), { code: "ELOOP" }, "a link in place of the list is never followed");
   assert.throws(() => personSudoCommands(file, UID + 1), /only root can change/u);
 });
 

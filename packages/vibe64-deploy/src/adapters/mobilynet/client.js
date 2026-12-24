@@ -602,10 +602,12 @@ const removedOn404 = (remove) => on404(remove, () => ({ removed: true }));
  *   process, shared by every client of the key (KEY_PACE when the client connects itself; none over a given fetch)
  * @param {{ sharedMs: number, pictureMs: number, now?: () => number } | null} [options.keep] how long the reads it shares
  *   are kept (KEPT_READS when the client connects itself; none over a given fetch), `now` the clock they are kept by
+ * @param {(ms: number, signal?: AbortSignal) => Promise<void>} [options.wait] how a `429 rate_limited`'s wait is waited
+ *   out (real time by default; a test gives one that records the wait and returns)
  */
 function createMobilynetClient({
   baseUrl, credential, fetch: given, lookup = routableLookup(), onRequest = () => {}, timeoutMs = REQUEST_TIMEOUT_MS, pace = given ? null : KEY_PACE,
-  keep = given ? null : KEPT_READS
+  keep = given ? null : KEPT_READS, wait: waitForRate = waitFor
 }) {
   const root = apiRoot(baseUrl);
   const reads = createKeptReads(keep);
@@ -710,7 +712,7 @@ function createMobilynetClient({
         rateWaits += 1;
         const ms = Math.max(rateWait, RATE_WAIT_MIN_MS);
         keyPace?.hold(ms);
-        await waitFor(ms, request.signal);
+        await waitForRate(ms, request.signal);
         continue;
       }
       // A key that needs approval: waits for its approver (long polls), then sent again naming it, once (approvals.js).

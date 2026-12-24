@@ -1,10 +1,12 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import {
   DASHBOARD_PATH,
   DEVELOPMENT_PATH,
   SCOPED_API_PREFIX
 } from "./support/base-shell-data";
+import { fulfillJson } from "./support/base-shell/http";
+import { mockLifecycleSocket } from "./support/base-shell/setup-mocks";
 import { expectReadableButton } from "./support/readable-button";
 import { SHELL_READS } from "./support/shell-reads";
 import { suppressAiOnboarding } from "./support/suppressAiOnboarding";
@@ -501,54 +503,4 @@ function unscopedApiPathname(pathname = "") {
     return pathname;
   }
   return `/api${pathname.slice(SCOPED_API_PREFIX.length)}`;
-}
-
-async function mockLifecycleSocket(page: Page) {
-  await page.addInitScript(() => {
-    const OriginalWebSocket = window.WebSocket;
-
-    class MockLifecycleWebSocket extends EventTarget {
-      static CONNECTING = 0;
-      static OPEN = 1;
-      static CLOSING = 2;
-      static CLOSED = 3;
-      readyState = MockLifecycleWebSocket.CONNECTING;
-      url = "";
-
-      constructor(url) {
-        super();
-        this.url = String(url || "");
-        const pathname = new URL(this.url, window.location.href).pathname;
-        if (pathname !== "/api/studio/browser-lifecycle/ws") {
-          return new OriginalWebSocket(url);
-        }
-        window.setTimeout(() => {
-          this.readyState = MockLifecycleWebSocket.OPEN;
-          this.dispatchEvent(new Event("open"));
-          this.dispatchEvent(new MessageEvent("message", {
-            data: JSON.stringify({
-              state: "active",
-              type: "state"
-            })
-          }));
-        }, 0);
-      }
-
-      send() {}
-
-      close() {
-        this.readyState = MockLifecycleWebSocket.CLOSED;
-        this.dispatchEvent(new CloseEvent("close"));
-      }
-    }
-
-    window.WebSocket = MockLifecycleWebSocket as unknown as typeof WebSocket;
-  });
-}
-
-async function fulfillJson(route: Route, payload: unknown) {
-  await route.fulfill({
-    body: JSON.stringify(payload),
-    contentType: "application/json"
-  });
 }

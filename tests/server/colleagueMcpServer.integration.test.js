@@ -43,7 +43,7 @@ after(async () => {
   }
 });
 
-test("the editor signs an agent in through its own page and serves it Colleague's MCP tools", { timeout: 30000 }, async t => {
+test("the editor signs an agent in through its own page and serves it Colleague's MCP tools", async t => {
   const browser = (url, options = {}) => fetch(`${origin}${url}`, { ...options, signal: t.signal,
     headers: { Origin: origin, ...(options.body ? { "content-type": "application/json" } : {}), ...options.headers } });
 

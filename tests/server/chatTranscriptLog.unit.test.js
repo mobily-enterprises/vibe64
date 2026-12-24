@@ -107,8 +107,9 @@ test("a message costs the same few written bytes at 200 turns as at 5,000, both 
   assert.ok(large.bytes <= small.bytes * 1.25 + 2048, `5,000 turns writes ${large.bytes} bytes per message, 200 turns ${small.bytes}.`);
   assert.ok(large.calls <= small.calls + 2, `5,000 turns makes ${large.calls} write calls per message, 200 turns ${small.calls}.`);
   assert.ok(large.grewBy < 6 * 4096, `Six messages grew the chat by ${large.grewBy} bytes.`);
-  // The history step is one shard read, the same at either history size: never one that grows with the chat.
-  assert.ok(Math.abs((large.calls - none.calls) - (small.calls - none.calls)) <= 2 && small.calls - none.calls <= 8,
+  // The history step is one shard read, the same at either history size: never one that grows with the chat. It is
+  // compared between the two sizes in this run, never against a count tuned to one Node's libuv notifications.
+  assert.ok(Math.abs((large.calls - none.calls) - (small.calls - none.calls)) <= 2,
     `History adds ${small.calls - none.calls} write calls at 200 turns and ${large.calls - none.calls} at 5,000.`);
 });
 

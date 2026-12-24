@@ -76,6 +76,17 @@ async function fixture(t) {
   await chmod(path.join(shimDir, "git"), 0o755);
   const realGit = (await exec("sh", ["-c", "command -v git"], { env })).stdout.trim();
   const hang = { on: "", pidFile: path.join(root, "hang.pid") };
+  // A Cancel that regressed leaves the stand-in's `sleep 600` running: stop it with the test, whatever the outcome.
+  t.after(async () => {
+    const pid = Number(await readFile(hang.pidFile, "utf8").catch(() => ""));
+    if (pid > 0) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Already stopped, as a working Cancel leaves it.
+      }
+    }
+  });
   const runCommand = request => runCaptureCommand(request.command, request.args, {
     cwd: request.cwd,
     env: { ...env, HANG_ON: hang.on, HANG_PID_FILE: hang.pidFile, PATH: `${shimDir}:${env.PATH}`, REAL_GIT: realGit,

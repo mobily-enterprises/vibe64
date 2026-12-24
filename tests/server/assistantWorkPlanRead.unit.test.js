@@ -20,7 +20,7 @@ import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 
 // The server configures the Studio project context before any feature reads it.
-configureStudioProjectContext({ env: process.env });
+configureStudioProjectContext({ env: { APP_ENV: "test" } });
 
 const { workPlanPath } = __testables;
 
@@ -442,7 +442,7 @@ test("plan history prints every archived plan, and only a page bounds history", 
 
 // 24 Dec 2026 (the owner's design): plan commands no longer gate, count or recheck a pass's reads. The deep-run gate
 // recounted every part against the working tree and the session's own and outside commits at each read, tick and
-// complete (80 s and more on compas's 365-item plan, 23 Dec); a pass's files are now its ledger beside the plan, and a
+// complete (80 s and more on a project's 365-item plan, 23 Dec); a pass's files are now its ledger beside the plan, and a
 // plan read's first page answers that ledger's counts as they are, with no read coverage asked.
 const GATE_MODULES = ["deepRunCoverage.js", "deepRunOwnChanges.js", "deepRunPlanGate.js", "deepRunParts.js", "deepRunInventory.js",
   "deepRunSources.js"];

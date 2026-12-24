@@ -96,8 +96,12 @@ test("cancelled retirement waits for its admitted preservation callback before e
   await entered.promise;
   controller.abort(new Error("cancelled preservation"));
   try {
-    await new Promise(setImmediate);
-    assert.equal(sockets[0].readyState, 3, "cancellation closes the provider connection immediately");
+    // The abort has been handled once the provider's connection is closed: wait for that, not for a number of ticks.
+    const deadline = Date.now() + 5_000;
+    while (sockets[0].readyState !== 3) {
+      assert.ok(Date.now() < deadline, "cancellation never closed the provider connection");
+      await new Promise(setImmediate);
+    }
     assert.equal(settled, false, "retirement still owns the admitted callback");
     assert.equal(callbackFinished, false);
     assert.equal(deleted, false);

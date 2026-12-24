@@ -12,11 +12,22 @@ import { servicePackages, servicePackagesProblem } from "../../packages/vibe64-d
 import { needsOfStack } from "../../packages/vibe64-deploy/src/needsOfStack.js";
 import { envEntryProblem, settingValues, settingsPerService, stackSettingsPerService } from "../../packages/vibe64-deploy/src/package.js";
 import { MEMOBOT_COMPUTERS_PACKAGES, MEMOBOT_DEPLOYMENT_LINES, MEMOBOT_RESOURCES } from "../fixtures/deploymentServices.js";
+import { refuseNetwork } from "./deployNoNetwork.js";
+
+// Every outbound connection of this process is refused and kept from here on: a client or adapter path that ignores the
+// stand-in it was given fails, and the file ends by proving it tried none.
+const network = refuseNetwork();
+test.after(() => {
+  network.restore();
+  assert.deepEqual(network.attempts, [], "nothing reached for the network");
+});
 
 // The package of a two-service app: one declaration for both at mobilynet (one build), or one per service where the needs
 // build each alone, the settings each service is given, and the serve scripts run in bash as each instance runs them,
 // with the environment mobilynet gives every process of the app.
 const exec = promisify(execFile);
+// The longest a release script, which only runs a few stand-in commands, may take: a hung one is stopped and fails the test.
+const SCRIPT_LIMIT_MS = 8_000;
 
 const DEPLOYMENT = vibe64DeploymentInspection({
   environment: { stackHash: "sha256:stack", resources: MEMOBOT_RESOURCES },
@@ -278,6 +289,18 @@ test("a service given more settings than mobilynet takes, or one by a name mobil
 
 // 23 Dec 2026: the check counted each service's packages on its own, but services built together are one declaration
 // holding all of theirs, so two services that each fit could together pass mobilynet's 200 and be refused at Deploy.
+test("a service whose - Sandbox allows: names something no machine feature stands for is refused, naming the service and the allowance, before any package is made", () => {
+  const [first, second, ...rest] = DEPLOYMENT.services;
+  const allowing = (allowances) => ({ ...DEPLOYMENT, services: [first, { ...second, sandboxAllowances: allowances }, ...rest] });
+  assert.equal(problemOf(allowing(["fuse", "gvisor"])), null, "the allowances a machine feature stands for are taken");
+  assert.deepEqual(problemOf(allowing(["fuse", "docker", "kvm"])), {
+    code: "vibe64_app_package_sandbox_unsupported",
+    message: `Service ${second.id}'s - Sandbox allows: names docker, kvm, which a mobilynet package can't declare yet.`
+  });
+  assert.throws(() => servicePackages({ app: "shop", deployment: allowing(["docker"]), needs: NEEDS, settings: settingsPerService(NEEDS, ENV) }),
+    { code: "vibe64_app_package_sandbox_unsupported" });
+});
+
 test("services built together are counted together against mobilynet's 200 packages, naming every service of the build; built apart, each counts its own", () => {
   const own = (service, count) => Array.from({ length: count }, (_, at) => `${service}extra${at}`);
   // The base's, the runtime's and the shared are 87; web's 60 (147) and computers' 10 and 60 (157) each fit, together 217.
@@ -446,7 +469,7 @@ test("the release's service script runs the service its V64_SERVICE names, whose
   const run = async (script, env) => {
     await rm(path.join(root, "given"), { force: true });
     await rm(path.join(root, "steps"), { force: true });
-    await exec("bash", [script], { cwd: release, env: { PATH: `${bin}:${process.env.PATH}`, ...env } });
+    await exec("bash", [script], { cwd: release, timeout: SCRIPT_LIMIT_MS, env: { PATH: `${bin}:${process.env.PATH}`, ...env } });
     return { given: await readFile(path.join(root, "given"), "utf8").then((text) => text.trim().split("\n"), () => []), steps: await readFile(path.join(root, "steps"), "utf8") };
   };
   const computers = await run("vibe64-app/serve.sh", { V64_SERVICE: "computers", MEMOBOT_COMPUTERS_AGENT: "1", DB_HOST: "db.internal", V64_INSTANCE_ID: "c-0a1b" });
@@ -487,6 +510,6 @@ test("a role's steps run one line each in the build script, so the first that fa
   const release = path.join(root, "release");
   await mkdir(path.join(release, "vibe64-app"), { recursive: true });
   for (const [file, text] of Object.entries(scripts)) await writeFile(path.join(release, file), text);
-  await assert.rejects(exec("bash", ["vibe64-app/build.sh"], { cwd: release, env: { PATH: `${bin}:${process.env.PATH}` } }), (error) => error.code === 3);
+  await assert.rejects(exec("bash", ["vibe64-app/build.sh"], { cwd: release, timeout: SCRIPT_LIMIT_MS, env: { PATH: `${bin}:${process.env.PATH}` } }), (error) => error.code === 3);
   assert.equal(await readFile(path.join(root, "steps"), "utf8"), "npm run deploy:check\n");
 });

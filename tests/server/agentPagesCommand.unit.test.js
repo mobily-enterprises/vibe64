@@ -57,8 +57,16 @@ async function commandFixture(t) {
       return { code: error.code, stdout: error.stdout, stderr: error.stderr };
     }
   }
+  /**
+   * The command service's own answer to a command line it refuses by reading the line alone (an option or a count
+   * wrong), with no wrapper and no process: what the wrapper prints and exits with, as `pagesCommand` gives it.
+   */
+  async function refusedByService(...args) {
+    const answer = await commandService.run({ args, sessionId: "session-1" });
+    return { code: answer.exitCode, stdout: answer.stdout || "", stderr: answer.stderr || "" };
+  }
   const inProject = (operation) => runWithProjectRequestContext({ slug: SLUG, projectRuntimeRoot }, operation);
-  return { pages, pagesCommand, prepared, work, inProject, setProvider: (next) => { provider = next; } };
+  return { pages, pagesCommand, prepared, refusedByService, work, inProject, setProvider: (next) => { provider = next; } };
 }
 
 test("the pages command publishes a file or a folder, prints its link first, and updates, reverts and lists", async (t) => {
@@ -117,7 +125,7 @@ test("the pages command publishes a file or a folder, prints its link first, and
 });
 
 test("the pages command refuses what a page cannot be, with a usable message", async (t) => {
-  const { pagesCommand, work, setProvider } = await commandFixture(t);
+  const { pagesCommand, refusedByService, work, setProvider } = await commandFixture(t);
   await mkdir(path.join(work, "no-index"), { recursive: true });
   await writeFile(path.join(work, "no-index", "about.html"), "<p>About</p>");
   await mkdir(path.join(work, "linked"), { recursive: true });
@@ -131,14 +139,23 @@ test("the pages command refuses what a page cannot be, with a usable message", a
     [["publish", "linked"], 2, /secret\.txt is a link/u],
     [["publish", "notes.md"], 2, /Publish an HTML file, or a folder with an index\.html/u],
     [["publish", "missing.html"], 2, /There is no file or folder at missing\.html/u],
-    [["publish"], 2, /accepts publish, update, revert, data, refresh, list or guide/u],
+    // The wrapper reads no file of a line with an option it does not know, and says so, as the service does.
     [["publish", "notes.md", "--force"], 2, /Unsupported option: --force/u],
-    [["list", "--title", "x"], 2, /--title takes a title/u],
-    [["revert", "page-1", "latest"], 2, /revert takes the page id and the version number/u],
     [["update", "no-such-page-000000", "linked/index.html"], 1, /No page no-such-page-000000 exists/u]
   ];
   for (const [args, code, message] of cases) {
     const result = await pagesCommand(...args);
+    assert.equal(result.code, code, `${args.join(" ")}: ${result.stderr}`);
+    assert.match(result.stderr, message, args.join(" "));
+  }
+  // A command line wrong by its words alone is refused by the service, with the same message and exit code the wrapper
+  // gives it: no process is needed for each.
+  for (const [args, code, message] of [
+    [["publish"], 2, /accepts publish, update, revert, data, refresh, list or guide/u],
+    [["list", "--title", "x"], 2, /--title takes a title/u],
+    [["revert", "page-1", "latest"], 2, /revert takes the page id and the version number/u]
+  ]) {
+    const result = await refusedByService(...args);
     assert.equal(result.code, code, `${args.join(" ")}: ${result.stderr}`);
     assert.match(result.stderr, message, args.join(" "));
   }
@@ -149,7 +166,7 @@ test("the pages command refuses what a page cannot be, with a usable message", a
 });
 
 test("the pages command replaces only a page's data, and sets, shows and stops its refresh", async (t) => {
-  const { pages, pagesCommand, work, inProject } = await commandFixture(t);
+  const { pages, pagesCommand, refusedByService, work, inProject } = await commandFixture(t);
   t.after(() => pages.closeRefreshes());
   await mkdir(path.join(work, "board"), { recursive: true });
   await writeFile(path.join(work, "board", "index.html"), "<p>Board</p>");
@@ -180,18 +197,25 @@ test("the pages command replaces only a page's data, and sets, shows and stops i
   await writeFile(path.join(work, "notes.txt"), "plain words");
   const cases = [
     [["refresh", page.id, "--every", "5m", "--command", "refresh.mjs"], 1, /at most every 15 minutes/u],
+    [["refresh", page.id, "--every", "30m", "--command", "notes.txt"], 1, /\.mjs, \.js, \.cjs, \.py or \.sh file/u],
+    [["refresh", page.id, "--every", "30m", "--command", "missing.mjs"], 2, /There is no file at missing\.mjs/u],
+    [["data", page.id, "notes.txt"], 1, /not valid JSON/u]
+  ];
+  for (const [args, code, message] of cases) {
+    const result = await pagesCommand(...args);
+    assert.equal(result.code, code, `${args.join(" ")}: ${result.stderr}`);
+    assert.match(result.stderr, message, args.join(" "));
+  }
+  // The lines wrong by their words alone are the service's to refuse, with the same exit code, with no process each.
+  for (const [args, code, message] of [
     [["refresh", page.id, "--every", "30m"], 2, /--command <script> or --prompt/u],
     [["refresh", page.id, "--command", "refresh.mjs"], 2, /--every \(such as 30m or 2h\) or --daily/u],
     [["refresh", page.id, "--off", "--every", "30m"], 2, /--off takes no other option/u],
     [["refresh", page.id, "--every", "30m", "--time-zone", "Europe/Rome", "--prompt", "Count"], 2, /--time-zone goes with --daily/u],
-    [["refresh", page.id, "--every", "30m", "--command", "notes.txt"], 1, /\.mjs, \.js, \.cjs, \.py or \.sh file/u],
-    [["refresh", page.id, "--every", "30m", "--command", "missing.mjs"], 2, /There is no file at missing\.mjs/u],
     [["publish", "board", "--every", "30m"], 2, /go with refresh/u],
-    [["data", page.id, "notes.txt"], 1, /not valid JSON/u],
     [["data", page.id], 2, /accepts publish, update, revert, data, refresh, list or guide/u]
-  ];
-  for (const [args, code, message] of cases) {
-    const result = await pagesCommand(...args);
+  ]) {
+    const result = await refusedByService(...args);
     assert.equal(result.code, code, `${args.join(" ")}: ${result.stderr}`);
     assert.match(result.stderr, message, args.join(" "));
   }

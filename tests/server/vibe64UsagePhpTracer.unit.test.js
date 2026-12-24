@@ -41,8 +41,11 @@ function onPath(command) {
   });
 }
 
-// Building needs php-config (PHP's development package) on PATH.
-const BUILD_SKIP = !onPath("php") ? "php is not on PATH" : !onPath("php-config") ? "php-config (PHP's development package) is not on PATH" : false;
+// Building needs php-config (PHP's development package) on PATH. No declared run installs it, so on a computer without it
+// the PHP behaviors below have no proof: run this file on one with php and php-config on PATH (a PHP development package).
+const NO_RUN_COVERS = "no declared run installs it, so run this file on a computer that has it";
+const BUILD_SKIP = !onPath("php") ? `php is not on PATH (${NO_RUN_COVERS})`
+  : !onPath("php-config") ? `php-config (PHP's development package) is not on PATH (${NO_RUN_COVERS})` : false;
 let build = null;
 let recordingCount = 0;
 
@@ -173,7 +176,11 @@ function scopeKeys(scope) {
 
 after(() => fs.rmSync(SCRATCH, { recursive: true, force: true }));
 
-test("prepare says what to run while the module is not built", () => {
+test("prepare says what to run while the module is not built", (t) => {
+  // An empty module cache of this test's own, whatever another test of the file has built into the shared one.
+  const saved = process.env.VIBE64_USAGE_PHP_MODULE_CACHE;
+  process.env.VIBE64_USAGE_PHP_MODULE_CACHE = fs.mkdtempSync(path.join(SCRATCH, "empty-cache-"));
+  t.after(() => { process.env.VIBE64_USAGE_PHP_MODULE_CACHE = saved; });
   const result = php.prepare({ recordingDirectory: SCRATCH, sourceRoot: FIXTURE, recordingId: "rec_abcdefghijklmnopqrst", targetKind: "web" });
   assert.equal(result.available, false);
   assert.match(result.reason, /runtime\/php\/build\.mjs/u);
@@ -310,7 +317,7 @@ test("the scan folder a Nix PHP wrapper declares is read from the wrapper, which
 });
 
 // The module's label rule needs nothing from PHP, so this compiles it alone.
-test("the PHP module labels a local request's path with its opaque segments redacted", { skip: onPath("cc") ? false : "cc is not on PATH" }, () => {
+test("the PHP module labels a local request's path with its opaque segments redacted", { skip: onPath("cc") ? false : `cc is not on PATH (${NO_RUN_COVERS})` }, () => {
   const harness = path.join(SCRATCH, "recorded-path.c");
   fs.writeFileSync(harness, [
     "#include <stdio.h>",
@@ -376,8 +383,6 @@ const RUN_COUNTS = {
 };
 
 describe("with the module built for this computer's PHP", { skip: BUILD_SKIP }, () => {
-  let serverTrace = [];
-
   before(() => {
     build = buildPhpUsageModule();
   });
@@ -516,7 +521,7 @@ describe("with the module built for this computer's PHP", { skip: BUILD_SKIP }, 
       responses.forEach((response, index) => assert.equal(JSON.parse(response.body).service, jobs[index].service));
       assert.equal((await request(port, "/alpha?token=hidden#part")).status, 200);
     });
-    serverTrace = readTrace(directory);
+    const serverTrace = readTrace(directory);
     const scopes = new Map(serverTrace.flatMap((trace) => [...trace.scopes].map(([id, scope]) => [id, { ...scope, pid: trace.pid }])));
     // Every request includes the helpers and both services' files.
     const shared = [
@@ -631,7 +636,7 @@ describe("with the module built for this computer's PHP", { skip: BUILD_SKIP }, 
   test("a process that keeps its pid writes its own second file", (t) => {
     const probe = recordedEnvironment({ recordingDirectory: newRecordingDirectory(), targetKind: "terminal" });
     if (runPhp(["-r", "echo function_exists('pcntl_exec') ? 'yes' : 'no';"], { env: probe }).stdout !== "yes") {
-      t.skip("pcntl is not available in this PHP");
+      t.skip(`pcntl is not available in this PHP (${NO_RUN_COVERS}: a PHP built with pcntl)`);
       return;
     }
     const directory = newRecordingDirectory();
@@ -642,7 +647,17 @@ describe("with the module built for this computer's PHP", { skip: BUILD_SKIP }, 
     assert.equal(traces[0].pid, traces[1].pid);
   });
 
-  test("the usage map joins modules exactly, named functions by name and line, and leaves closures unjoined", () => {
+  test("the usage map joins modules exactly, named functions by name and line, and leaves closures unjoined", async () => {
+    // Its own recording: one request to each service of the fixture under php -S.
+    const directory = newRecordingDirectory();
+    const port = await portBelowEphemeralRange();
+    const env = recordedEnvironment({ recordingDirectory: directory });
+    await withServer(["-d", `auto_prepend_file=${FIXTURE}/prepend.php`, "-S", `127.0.0.1:${port}`, "-t", "public"], { env, port }, async () => {
+      for (const [index, service] of ["alpha", "beta"].entries()) {
+        await request(port, `/${service}`, { headers: { "x-vibe64-recording-request": `r_00000${index + 1}` } });
+      }
+    });
+    const serverTrace = readTrace(directory);
     const recorded = serverTrace.flatMap((trace) => [...trace.functions.values()]);
     const key = (fn) => `${fn.path}#${fn.name || "-"}@${fn.start.line}`;
     const statuses = (joined) => Object.fromEntries(recorded.map((fn, position) => [key(fn), joined[position].join]));

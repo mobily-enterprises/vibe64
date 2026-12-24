@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { once, on } from "node:events";
+import http from "node:http";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -95,15 +96,31 @@ test("voice catalogue HTTP reads dispatch through the canonical voice action", {
   assert.equal(calls[0].context.requestMeta.request, request);
 });
 
-test("canonical voice catalogue action reads the catalogue through the voice capability", { timeout: 5000 }, async () => {
-  const context = { channel: "api", surface: "app", requestMeta: { request: { vibe64User: { uid: 42 } } } };
-  const reads = [];
-  const [action] = createVoiceActions({
-    voice: { async readCatalogueForColleague(readContext) { reads.push(readContext); return [{ id: "voice-two" }]; } }
+test("canonical voice catalogue action returns the speech service's voices, as Colleague sees them", { timeout: 5000 }, async (t) => {
+  // The real voice capability over a stand-in speech service, so the assertion is on the catalogue the person gets.
+  const received = [];
+  const service = http.createServer((request, response) => {
+    received.push({ url: request.url, authorization: request.headers.authorization });
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ defaultVoice: "bella", engine: "private-engine",
+      voices: [{ id: "bella", label: "Bella (American female)", language: "en-us", path: "/private/model" }] }));
   });
+  await new Promise(resolve => service.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => service.close(resolve)));
+  const authorizations = [];
+  const [action] = createVoiceActions({ voice: createVoice({
+    actionCatalogue: { async execute(call) { authorizations.push(call.actionId); return { ok: true }; } },
+    proxyConfig: { available: true, endpoint: `ws://127.0.0.1:${service.address().port}/v1/voice`, token: "voice-token" }
+  }) });
   assert.equal(action.id, ACTION_READ_VOICE_CATALOGUE);
-  assert.deepEqual(await action.execute({}, context), [{ id: "voice-two" }]);
-  assert.deepEqual(reads, [context]);
+  const context = { channel: "api", surface: "app", requestMeta: { request: { vibe64User: { uid: 42 } } } };
+  const catalogue = await action.execute({}, context);
+  assert.deepEqual(authorizations, ["vibe64.colleague.state.read"]);
+  assert.equal(received.length, 1);
+  assert.equal(received[0].authorization, "Bearer voice-token");
+  assert.deepEqual(action.extensions.assistant.transformResult(catalogue), {
+    defaultVoice: "bella", voices: [{ id: "bella", label: "Bella (American female)", language: "en-us" }]
+  });
 });
 
 test("the voice capability preserves Colleague authorization before reading voices", { timeout: 5000 }, async () => {

@@ -22,6 +22,15 @@ import { needsWithSources, outsideResources } from "../../packages/vibe64-deploy
 import { deploy } from "../../packages/vibe64-deploy/src/steps.js";
 import { MEMOBOT_DEPLOYMENT_LINES, MEMOBOT_RESOURCES } from "../fixtures/deploymentServices.js";
 import { settle, world } from "./vibe64DeployStandInHelpers.js";
+import { refuseNetwork } from "./deployNoNetwork.js";
+
+// Every outbound connection of this process is refused and kept from here on: a client or adapter path that ignores the
+// stand-in it was given fails, and the file ends by proving it tried none.
+const network = refuseNetwork();
+test.after(() => {
+  network.restore();
+  assert.deepEqual(network.attempts, [], "nothing reached for the network");
+});
 
 // Where each resource of Production comes from (sources.js): made new, connected to a hosted service mobilynet runs
 // already (the project's own, or one another project shares with it), or kept outside mobilynet, checked from where
@@ -284,7 +293,7 @@ test("the release's own check refuses an outside database at an internal address
   }
   // The task runs as the app would, with the outside database's settings under the names genesis/stack.md binds.
   const ran = spawnSync(process.execPath, ["vibe64-app/probe/outside.mjs"], {
-    cwd: root, encoding: "utf8", timeout: 60_000, env: { PATH: process.env.PATH, ...OUTSIDE_ENV, DB_HOST: "10.20.30.40" }
+    cwd: root, encoding: "utf8", timeout: 10_000, env: { PATH: process.env.PATH, ...OUTSIDE_ENV, DB_HOST: "10.20.30.40" }
   });
   assert.equal(ran.status, 1, ran.stderr);
   assert.deepEqual(probeLinesOf(ran.stdout.split("\n")).map(({ resource, ok, reason }) => ({ resource, ok, reason })), [{ resource: "database", ok: false, reason: "internal" }]);
@@ -329,7 +338,7 @@ test("an outside secrets store's seven settings, its transit key's two among the
   const SECRET_ID = "vault-secret-id-never-shown-3Kq";
   const env = { VAULT_URL: "https://10.9.8.7:8200", VAULT_MOUNT: "kv", VAULT_PATH: "memobot", VAULT_ROLE_ID: "role-memobot", VAULT_SECRET_ID: SECRET_ID,
     VAULT_TRANSIT_MOUNT: "transit", VAULT_TRANSIT_KEY: "memobot" };
-  const check = (given) => spawnSync(process.execPath, ["vibe64-app/probe/outside.mjs"], { cwd: root, encoding: "utf8", timeout: 60_000, env: { PATH: process.env.PATH, ...given } });
+  const check = (given) => spawnSync(process.execPath, ["vibe64-app/probe/outside.mjs"], { cwd: root, encoding: "utf8", timeout: 10_000, env: { PATH: process.env.PATH, ...given } });
   // Without its transit key's settings the check refuses, naming them; with all seven it goes on (here, to the
   // address it refuses before connecting).
   const withoutTransit = check({ ...env, VAULT_TRANSIT_KEY: undefined });

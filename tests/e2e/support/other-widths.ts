@@ -138,8 +138,15 @@ async function expectUsableAtOtherWidths(page: Page, root: string, widths: Viewp
   if (!unchanged) await atOtherWidths(page, widths, (width) => expectUsable(page, root, width.name), { returnHome });
 }
 
+// 360px takes the same phone code path as 390px (`compact`), so a flow does not run again there: it is checked there, in
+// place, for the sideways scroll that is all a narrower phone changes.
+const SMALLEST_PHONE: Viewport[] = [{ name: "360px", width: 360, height: 780 }];
+
+/** How many pixels the page scrolls sideways: 0 when it fits. */
+const sidewaysScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
 function viewportsNamed(...names: string[]): Viewport[] {
   return names.map((name) => viewports.find((viewport) => viewport.name === name)!);
 }
 
-export { atOtherWidths, expectUsable, expectUsableAtOtherWidths, unusableControls, viewportsNamed };
+export { SMALLEST_PHONE, atOtherWidths, expectUsable, expectUsableAtOtherWidths, sidewaysScroll, unusableControls, viewportsNamed };

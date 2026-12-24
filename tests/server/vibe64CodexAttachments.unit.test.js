@@ -142,115 +142,49 @@ test("assistant attachment route reads one bounded multipart file into the uploa
   }
 });
 
-test("assistant attachment route stores nothing when the request has no multipart iteration", async () => {
+test("assistant attachment route refuses a request that is not multipart and stores nothing", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-attachment-route-no-parts-test-"));
-  const app = testApp();
-  const executeAction = test.mock.fn();
+  const harness = await realAttachmentRouteHarness(root);
   try {
-    registerRoutes(app.http, {
-      fastify: app.fastify,
-      projectContext: explicitProjectContext(root),
-      terminals: app.terminals,
-      uploads: { readSingleMultipartFile() {} }
+    const reply = await harness.fastify.inject({
+      headers: { "content-type": "application/json" },
+      method: "POST",
+      payload: "{}",
+      url: harness.url
     });
-    const attachmentRoute = app.registeredRoutes.find((route) => {
-      return route.method === "POST" && route.path.endsWith("/sessions/:sessionId/agent-attachments");
-    });
-    assert.ok(attachmentRoute);
-
-    await assert.rejects(() => attachmentRoute.handler({
-      executeAction,
-      headers: { host: "localhost" },
-      ip: "127.0.0.1",
-      params: {
-        sessionId: "session-1",
-        slug: "project"
-      }
-    }, testReply()), { name: "TypeError" });
-    assert.equal(executeAction.mock.callCount(), 0);
+    assert.equal(reply.statusCode, 406);
+    assert.match(reply.json().message, /the request is not multipart/u);
+    assert.deepEqual(harness.actions, []);
   } finally {
+    await harness.close();
     await rm(root, { force: true, recursive: true });
   }
 });
 
 test("real multipart parsing accepts exactly one file and removes a stored first file when extras follow", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-attachment-http-route-test-"));
-  const captured = testApp();
-  const fastify = Fastify();
-  const actions = [];
+  const harness = await realAttachmentRouteHarness(root);
   try {
-    registerRoutes(captured.http, {
-      fastify: captured.fastify,
-      projectContext: explicitProjectContext(root),
-      terminals: captured.terminals,
-      uploads: { readSingleMultipartFile() {} }
-    });
-    const attachmentRoute = captured.registeredRoutes.find((route) => {
-      return route.method === "POST" && route.path.endsWith("/sessions/:sessionId/agent-attachments");
-    });
-    assert.ok(attachmentRoute);
-
-    await registerMultipartSupport(fastify);
-    fastify.route({
-      bodyLimit: attachmentRoute.options.bodyLimit,
-      method: attachmentRoute.method,
-      url: attachmentRoute.path,
-      async handler(request, reply) {
-        request.executeAction = async (action) => {
-          actions.push(action);
-          if (action.actionId === "vibe64.terminals.agent-attachment.delete") {
-            return { ok: true };
-          }
-          let size = 0;
-          for await (const chunk of action.input.stream) {
-            size += chunk.length;
-          }
-          return {
-            attachmentId: "11111111-1111-4111-8111-111111111111",
-            ok: true,
-            size
-          };
-        };
-        return attachmentRoute.handler(request, reply);
-      }
-    });
-    await fastify.ready();
-    const url = attachmentRoute.path
-      .replace(":slug", "project")
-      .replace(":sessionId", "session-1");
-
-    const accepted = multipartPayload([
+    const acceptedReply = await injectRealMultipart(harness, [
       { contents: Buffer.from([0, 1, 2, 255]), fileName: "one.bin", name: "file" }
     ]);
-    const acceptedReply = await fastify.inject({
-      headers: { "content-type": accepted.contentType },
-      method: "POST",
-      payload: accepted.body,
-      url
-    });
     assert.equal(acceptedReply.statusCode, 200);
     assert.equal(acceptedReply.json().size, 4);
-    assert.equal(actions.filter((action) => action.actionId.endsWith(".upload")).length, 1);
+    assert.equal(harness.actions.filter((action) => action.actionId.endsWith(".upload")).length, 1);
 
-    actions.length = 0;
-    const rejected = multipartPayload([
+    harness.actions.length = 0;
+    const rejectedReply = await injectRealMultipart(harness, [
       { contents: "first", fileName: "first.txt", name: "file" },
       { contents: "second", fileName: "second.txt", name: "file" }
     ]);
-    const rejectedReply = await fastify.inject({
-      headers: { "content-type": rejected.contentType },
-      method: "POST",
-      payload: rejected.body,
-      url
-    });
     assert.equal(rejectedReply.statusCode, 400);
     assert.match(rejectedReply.body, /Validation failed/u);
-    assert.deepEqual(actions.map((action) => action.actionId), [
+    assert.deepEqual(harness.actions.map((action) => action.actionId), [
       "vibe64.terminals.agent-attachment.upload",
       "vibe64.terminals.agent-attachment.delete"
     ]);
   } finally {
-    await fastify.close();
+    await harness.close();
     await rm(root, { force: true, recursive: true });
   }
 });
@@ -292,18 +226,7 @@ test("real multipart parsing rejects missing, ordered field, and misnamed file p
       assert.match(reply.body, /Validation failed/u, rejected.label);
       assert.deepEqual(harness.actions, [], rejected.label);
     }
-
-    harness.actions.length = 0;
-    const trailingFieldReply = await injectRealMultipart(harness, [
-      { contents: "file", fileName: "before.txt", name: "file" },
-      { contents: "metadata", name: "description" }
-    ]);
-    assert.equal(trailingFieldReply.statusCode, 400);
-    assert.match(trailingFieldReply.body, /Validation failed/u);
-    assert.deepEqual(harness.actions.map((action) => action.actionId), [
-      "vibe64.terminals.agent-attachment.upload",
-      "vibe64.terminals.agent-attachment.delete"
-    ]);
+    // A file followed by a field is rolled back too: the drain test below proves it with a file nobody read.
   } finally {
     await harness.close();
     await rm(root, { force: true, recursive: true });
@@ -334,6 +257,7 @@ test("real multipart parsing drains file streams when the action returns or thro
       { contents: "not allowed", name: "description" }
     ], 1_000);
     assert.equal(rolledBack.statusCode, 400);
+    assert.match(rolledBack.body, /Validation failed/u);
     assert.deepEqual(harness.actions.map((action) => action.actionId), [
       "vibe64.terminals.agent-attachment.upload",
       "vibe64.terminals.agent-attachment.delete"
@@ -357,9 +281,11 @@ test("real multipart parsing drains file streams when the action returns or thro
   }
 });
 
-test("real multipart parsing accepts exactly 500 MiB and rejects the next byte without buffering the test payload", async () => {
+test("real multipart parsing accepts a file of exactly the limit and rejects the next byte", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-attachment-http-boundary-test-"));
-  const harness = await realAttachmentRouteHarness(root);
+  // The limit is the route's own option, small here; the product's 500 MiB is asserted once, below.
+  const limit = 64;
+  const harness = await realAttachmentRouteHarness(root, { attachmentMaxBytes: limit });
   try {
     harness.setUploadAction(async (action) => {
       let size = 0;
@@ -374,29 +300,45 @@ test("real multipart parsing accepts exactly 500 MiB and rejects the next byte w
       return { ok: true, size };
     });
 
-    const exactPayload = streamingBoundaryMultipartPayload();
-    const exactReply = await settleWithin(harness.fastify.inject({
-      headers: { "content-type": exactPayload.contentType },
-      method: "POST",
-      payload: exactPayload.body,
-      url: harness.url
-    }), 5_000, "The exact 500 MiB multipart request did not settle.");
+    const exactReply = await injectRealMultipart(harness, [
+      { contents: Buffer.alloc(limit, 0x61), fileName: "boundary.bin", name: "file" }
+    ]);
     assert.equal(exactReply.statusCode, 200);
-    assert.equal(exactReply.json().size, CODEX_ATTACHMENT_MAX_BYTES);
+    assert.equal(exactReply.json().size, limit);
 
-    const oversizedPayload = streamingBoundaryMultipartPayload({ extraByte: true });
-    const oversizedReply = await settleWithin(harness.fastify.inject({
-      headers: { "content-type": oversizedPayload.contentType },
-      method: "POST",
-      payload: oversizedPayload.body,
-      url: harness.url
-    }), 5_000, "The oversized multipart request did not settle.");
+    const oversizedReply = await injectRealMultipart(harness, [
+      { contents: Buffer.alloc(limit + 1, 0x61), fileName: "boundary.bin", name: "file" }
+    ]);
     assert.equal(oversizedReply.statusCode, 413);
     assert.match(oversizedReply.body, /too large/u);
   } finally {
     await harness.close();
     await rm(root, { force: true, recursive: true });
   }
+});
+
+test("the attachment upload route reads at most the product's 500 MiB unless a test gives it another limit", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-attachment-default-limit-test-"));
+  const harness = await realAttachmentRouteHarness(root);
+  try {
+    const reply = await injectRealMultipart(harness, [
+      { contents: "small", fileName: "note.txt", name: "file" }
+    ]);
+    assert.equal(reply.statusCode, 200, reply.body);
+    assert.deepEqual(harness.partsOptions, [{
+      throwFileSizeLimit: true,
+      limits: { fileSize: CODEX_ATTACHMENT_MAX_BYTES, files: 2, parts: 2 }
+    }]);
+    assert.equal(CODEX_ATTACHMENT_MAX_BYTES, 500 * 1024 * 1024);
+  } finally {
+    await harness.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("the attachment limit is 500 MiB and the request body limit leaves room for the multipart framing", () => {
+  assert.equal(CODEX_ATTACHMENT_MAX_BYTES, 500 * 1024 * 1024);
+  assert.ok(CODEX_ATTACHMENT_REQUEST_BODY_LIMIT_BYTES > CODEX_ATTACHMENT_MAX_BYTES);
 });
 
 test("Codex attachment streams preserve binary bytes and atomically expose the final file", async () => {
@@ -842,6 +784,7 @@ test("a cleanup timer in another process observes a later lease renewal", async 
     });
     let output = "";
     let errors = "";
+    let outputEnded = false;
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
@@ -850,7 +793,13 @@ test("a cleanup timer in another process observes a later lease renewal", async 
     child.stderr.on("data", (chunk) => {
       errors += chunk;
     });
-    await waitForOutput(() => output, "READY");
+    child.once("close", () => {
+      outputEnded = true;
+    });
+    await waitForOutput(() => output, "READY", () => (
+      outputEnded
+        ? `the other process exited before it was ready${errors ? `: ${errors}` : ""}` : ""
+    ));
 
     assert.deepEqual(await renewCodexAttachments(
       "/source/project",
@@ -1636,41 +1585,39 @@ test("attachment cleanup is idempotent and cannot cross session namespaces", asy
   }
 });
 
-test("the exact binary 500 MiB boundary succeeds and one extra byte is rejected", async () => {
+test("a file of exactly the configured limit is stored and one extra byte is rejected with nothing left behind", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-attachment-binary-limit-test-"));
-  const oneMegabyte = Buffer.alloc(1024 * 1024, 0x61);
-  function binaryUpload(extraByte = false) {
-    return Readable.from((function *attachmentChunks() {
-      for (let index = 0; index < 500; index += 1) {
-        yield oneMegabyte;
-      }
-      if (extraByte) {
-        yield Buffer.from([0x62]);
-      }
-    })());
-  }
+  const limit = 4096;
+  const upload = (extraByte = false) => Readable.from((function *attachmentChunks() {
+    yield Buffer.alloc(limit / 2, 0x61);
+    yield Buffer.alloc(limit / 2, 0x61);
+    if (extraByte) {
+      yield Buffer.from([0x62]);
+    }
+  })());
   try {
     const env = attachmentRootEnv(root);
-    assert.equal(CODEX_ATTACHMENT_MAX_BYTES, 500 * 1024 * 1024);
     const accepted = await storeCodexAttachment({
       env,
       executionRoot: "/source/project",
-      input: { fileName: "exact.bin", stream: binaryUpload() },
+      input: { fileName: "exact.bin", stream: upload() },
+      maxBytes: limit,
       sessionId: "exact-limit"
     });
     const rejected = await storeCodexAttachment({
       env,
       executionRoot: "/source/project",
-      input: { fileName: "too-large.bin", stream: binaryUpload(true) },
+      input: { fileName: "too-large.bin", stream: upload(true) },
+      maxBytes: limit,
       sessionId: "over-limit"
     });
 
     assert.equal(accepted.ok, true);
-    assert.equal(accepted.size, 500 * 1024 * 1024);
-    assert.equal((await stat(accepted.path)).size, 500 * 1024 * 1024);
+    assert.equal(accepted.size, limit);
+    assert.equal((await stat(accepted.path)).size, limit);
     assert.equal(rejected.ok, false);
     assert.equal(rejected.code, "vibe64_agent_attachment_too_large");
-    assert.match(rejected.error, /500 MiB/u);
+    assert.equal(rejected.error, `Attachment file is too large. Maximum allowed size is ${limit} bytes.`);
     assert.deepEqual((await attachmentFiles(root)).filter((name) => name.includes("uploading")), []);
     await cleanupCodexAttachments("/source/project", "exact-limit", "", { env });
   } finally {
@@ -1742,40 +1689,78 @@ function attachmentRootEnv(root) {
   return { [VIBE64_CODEX_ATTACHMENTS_ROOT_ENV]: root };
 }
 
-async function attachmentFiles(root) {
-  const files = [];
-  async function visit(directory) {
-    let entries = [];
-    try {
-      entries = await readdir(directory, { withFileTypes: true });
-    } catch (error) {
-      if (error?.code === "ENOENT") {
-        return;
-      }
-      throw error;
+// Every entry under one folder of the attachment root, depth first; a folder that is not there has none.
+async function treeEntries(directory) {
+  let entries = [];
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      return [];
     }
-    for (const entry of entries) {
-      const entryPath = path.join(directory, entry.name);
-      if (entry.isDirectory()) {
-        await visit(entryPath);
-      } else if (entry.name !== ".lease-lock") {
-        files.push(entry.name);
-      }
+    throw error;
+  }
+  const found = [];
+  for (const entry of entries) {
+    const entryPath = path.join(directory, entry.name);
+    found.push({ directory: entry.isDirectory(), name: entry.name, path: entryPath });
+    if (entry.isDirectory()) {
+      found.push(...await treeEntries(entryPath));
     }
   }
-  await visit(path.join(root, "files"));
-  return files.sort();
+  return found;
+}
+
+async function attachmentDataPaths(root) {
+  return (await treeEntries(path.join(root, "files")))
+    .filter((entry) => !entry.directory && entry.name !== ".lease-lock")
+    .map((entry) => entry.path)
+    .sort();
+}
+
+async function attachmentFiles(root) {
+  return (await attachmentDataPaths(root)).map((filePath) => path.basename(filePath)).sort();
+}
+
+async function attachmentIds(root) {
+  const attachmentIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+  return (await treeEntries(path.join(root, "files")))
+    .filter((entry) => entry.directory && attachmentIdPattern.test(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+}
+
+// How long a wait for something another process or the code under test does may take before the test says what it
+// waited for. It is a cap on a hang, never a pause: each wait returns as soon as its condition holds, and a loaded
+// machine can hold a process start back for seconds.
+const WAIT_CAP_MS = 8_000;
+
+// Polls `find` until it answers something, then returns that. `abandoned` may name why waiting is pointless (a child
+// that has exited), which fails at once with it.
+async function waitFor(find, what, { abandoned = () => "", capMs = WAIT_CAP_MS, everyMs = 5 } = {}) {
+  const deadline = Date.now() + capMs;
+  for (;;) {
+    const found = await find();
+    if (found) {
+      return found;
+    }
+    const why = abandoned();
+    if (why) {
+      assert.fail(`Stopped waiting for ${what}: ${why}`);
+    }
+    if (Date.now() >= deadline) {
+      assert.fail(`Timed out after ${capMs} ms waiting for ${what}.`);
+    }
+    await delay(everyMs);
+  }
 }
 
 async function waitForOnlyAttachmentFile(root) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const files = await attachmentFiles(root);
-    if (files.length === 1) {
-      return files[0];
-    }
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  assert.fail("Attachment partial file was not created.");
+  const files = await waitFor(async () => {
+    const found = await attachmentFiles(root);
+    return found.length === 1 ? found : null;
+  }, "the one partial attachment file");
+  return files[0];
 }
 
 async function fileMtime(filePath) {
@@ -1787,14 +1772,13 @@ async function writeFileAfterMkdir(filePath, contents) {
   await writeFile(filePath, contents);
 }
 
-async function waitForOutput(readOutput, expected) {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (readOutput().includes(expected)) {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.fail(`Timed out waiting for child-process output: ${expected}`);
+// `abandoned` names why the child can no longer print it (it exited), with its stderr, so a child that failed to start
+// is reported by its own error rather than as a timeout.
+async function waitForOutput(readOutput, expected, abandoned = () => "") {
+  await waitFor(() => readOutput().includes(expected), `child-process output ${JSON.stringify(expected)}`, {
+    abandoned,
+    everyMs: 10
+  });
 }
 
 async function spawnExclusiveLockHolder(lockPath, cwd) {
@@ -1826,6 +1810,8 @@ async function spawnExclusiveLockHolder(lockPath, cwd) {
     stdio: ["pipe", "pipe", "pipe"]
   });
   let closed = false;
+  // Set once the child has exited and all its output has been read, so what it printed last is never missed.
+  let outputEnded = false;
   let output = "";
   let errors = "";
   let releaseStarted = false;
@@ -1841,8 +1827,13 @@ async function spawnExclusiveLockHolder(lockPath, cwd) {
   child.once("exit", () => {
     closed = true;
   });
+  child.once("close", () => {
+    outputEnded = true;
+  });
   try {
-    await waitForOutput(() => output, "READY");
+    await waitForOutput(() => output, "READY", () => (
+      outputEnded ? `the lock holder exited before it was ready${errors ? `: ${errors}` : ""}` : ""
+    ));
   } catch (error) {
     child.kill("SIGKILL");
     await exited.catch(() => null);
@@ -1872,7 +1863,9 @@ async function spawnExclusiveLockHolder(lockPath, cwd) {
       }
       releaseStarted = true;
       child.stdin.end("release\n");
-      await waitForOutput(() => output, "RELEASED");
+      await waitForOutput(() => output, "RELEASED", () => (
+        outputEnded ? `the lock holder exited without releasing${errors ? `: ${errors}` : ""}` : ""
+      ));
       const [code, signal] = await exited;
       assert.equal(code, 0, errors);
       assert.equal(signal, null, errors);
@@ -1880,101 +1873,19 @@ async function spawnExclusiveLockHolder(lockPath, cwd) {
   };
 }
 
-async function attachmentDataPaths(root) {
-  const files = [];
-  async function visit(directory) {
-    let entries = [];
-    try {
-      entries = await readdir(directory, { withFileTypes: true });
-    } catch (error) {
-      if (error?.code === "ENOENT") {
-        return;
-      }
-      throw error;
-    }
-    for (const entry of entries) {
-      const entryPath = path.join(directory, entry.name);
-      if (entry.isDirectory()) {
-        await visit(entryPath);
-      } else if (entry.name !== ".lease-lock") {
-        files.push(entryPath);
-      }
-    }
-  }
-  await visit(path.join(root, "files"));
-  return files.sort();
-}
-
-async function attachmentIds(root) {
-  const ids = [];
-  const attachmentIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
-  async function visit(directory) {
-    let entries = [];
-    try {
-      entries = await readdir(directory, { withFileTypes: true });
-    } catch (error) {
-      if (error?.code === "ENOENT") {
-        return;
-      }
-      throw error;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) {
-        continue;
-      }
-      if (attachmentIdPattern.test(entry.name)) {
-        ids.push(entry.name);
-      } else {
-        await visit(path.join(directory, entry.name));
-      }
-    }
-  }
-  await visit(path.join(root, "files"));
-  return ids.sort();
-}
-
 async function waitForAttachmentStage(root) {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const stage = (await attachmentDataPaths(root)).find((filePath) => (
-      path.basename(filePath).startsWith(".uploading-")
-    ));
-    if (stage) {
-      return stage;
-    }
-    await delay(5);
-  }
-  assert.fail("Attachment partial file was not created.");
+  return waitFor(async () => (await attachmentDataPaths(root)).find((filePath) => (
+    path.basename(filePath).startsWith(".uploading-")
+  )), "the partial attachment file");
 }
 
 async function waitForOnlySessionLock(root) {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const lockPaths = [];
-    async function visit(directory) {
-      let entries = [];
-      try {
-        entries = await readdir(directory, { withFileTypes: true });
-      } catch (error) {
-        if (error?.code === "ENOENT") {
-          return;
-        }
-        throw error;
-      }
-      for (const entry of entries) {
-        const entryPath = path.join(directory, entry.name);
-        if (entry.isDirectory()) {
-          await visit(entryPath);
-        } else if (entry.name.endsWith(".lock")) {
-          lockPaths.push(entryPath);
-        }
-      }
-    }
-    await visit(path.join(root, "locks"));
-    if (lockPaths.length === 1) {
-      return lockPaths[0];
-    }
-    await delay(5);
-  }
-  assert.fail("Expected exactly one persistent attachment session lock.");
+  const lockPaths = await waitFor(async () => {
+    const found = (await treeEntries(path.join(root, "locks")))
+      .filter((entry) => !entry.directory && entry.name.endsWith(".lock"));
+    return found.length === 1 ? found : null;
+  }, "exactly one persistent attachment session lock");
+  return lockPaths[0].path;
 }
 
 async function waitForMissing(filePath, timeoutMs) {
@@ -2050,10 +1961,11 @@ function testApp() {
   };
 }
 
-async function realAttachmentRouteHarness(root) {
+async function realAttachmentRouteHarness(root, { attachmentMaxBytes } = {}) {
   const captured = testApp();
   const fastify = Fastify();
   const actions = [];
+  const partsOptions = [];
   let uploadAction = async (action) => {
     let size = 0;
     for await (const chunk of action.input.stream) {
@@ -2067,6 +1979,7 @@ async function realAttachmentRouteHarness(root) {
   };
 
   registerRoutes(captured.http, {
+    attachmentMaxBytes,
     fastify: captured.fastify,
     projectContext: explicitProjectContext(root),
     terminals: captured.terminals,
@@ -2083,6 +1996,11 @@ async function realAttachmentRouteHarness(root) {
     method: attachmentRoute.method,
     url: attachmentRoute.path,
     async handler(request, reply) {
+      const parts = request.parts.bind(request);
+      request.parts = (options) => {
+        partsOptions.push(options);
+        return parts(options);
+      };
       request.executeAction = async (action) => {
         actions.push(action);
         if (action.actionId === "vibe64.terminals.agent-attachment.delete") {
@@ -2101,6 +2019,7 @@ async function realAttachmentRouteHarness(root) {
       await fastify.close();
     },
     fastify,
+    partsOptions,
     setUploadAction(action) {
       uploadAction = action;
     },
@@ -2132,29 +2051,6 @@ async function settleWithin(promise, timeoutMs, message) {
   } finally {
     clearTimeout(timeout);
   }
-}
-
-function streamingBoundaryMultipartPayload({ extraByte = false } = {}) {
-  const boundary = `----vibe64-boundary-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const megabyte = Buffer.alloc(1024 * 1024, 0x61);
-  const body = Readable.from((function *multipartChunks() {
-    yield Buffer.from(
-      `--${boundary}\r\n` +
-      "Content-Disposition: form-data; name=\"file\"; filename=\"boundary.bin\"\r\n" +
-      "Content-Type: application/octet-stream\r\n\r\n"
-    );
-    for (let index = 0; index < 500; index += 1) {
-      yield megabyte;
-    }
-    if (extraByte) {
-      yield Buffer.from([0x62]);
-    }
-    yield Buffer.from(`\r\n--${boundary}--\r\n`);
-  })());
-  return {
-    body,
-    contentType: `multipart/form-data; boundary=${boundary}`
-  };
 }
 
 function multipartPayload(parts) {

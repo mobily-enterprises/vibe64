@@ -710,7 +710,7 @@ test("session status refreshes do not inspect Git and explicit source health che
     project: {
       async createRuntime(options = {}) {
         runtime = new Vibe64SessionRuntime({
-          promptEnvironment: process.env,
+          promptEnvironment: { APP_ENV: "test" },
           inspectSourceByDefault: !options.withoutSource,
           sourceInspectionAvailable: false,
           store: {
@@ -1332,7 +1332,10 @@ test("overlapping work inspections recover an interrupted Save and Update once, 
   const second = service.inspectSessionWork("session-1");
   // Both inspections have read the Save and the first recovery has re-read it (or, without the shared recovery, both
   // recover); one more turn lets the second inspection's read reach recovery, which it does without waiting.
-  while (saveReads < 3 && recovered.save < 2) await new Promise(resolve => setImmediate(resolve));
+  for (let turns = 0; saveReads < 3 && recovered.save < 2; turns += 1) {
+    assert.ok(turns < 1000, `the inspections never reached recovery: ${saveReads} Save reads, recovered ${JSON.stringify(recovered)}`);
+    await new Promise(resolve => setImmediate(resolve));
+  }
   await new Promise(resolve => setImmediate(resolve));
   lock.resolve();
   const results = await Promise.all([first, second]);
@@ -4061,10 +4064,12 @@ async function answeredWithin(promise, ms, message) {
   }
 }
 
-// The held answer window is shortened to HELD_MS, so these tests never sleep the editor's real two seconds; a request
-// still waiting ANSWER_MS after it arrived waited for its work, never for the window.
+// The held answer window is shortened to HELD_MS, so these tests never sleep the editor's real two seconds. The work
+// each test holds stays unresolved until the held answer has come back, so a service that waited for it could never
+// answer: ANSWER_MS only turns that hang into a named failure, well inside the 10 s per-test limit, and is far above
+// anything a loaded test machine stalls for.
 const HELD_MS = 20;
-const ANSWER_MS = 1_000;
+const ANSWER_MS = 8_000;
 
 test("a session the page creates answers within its held window while its source is made, and its repeat joins it, then reads the session",
   async () => {
@@ -4365,9 +4370,11 @@ test("assistant selection checks destination access and prepares routing before 
         assistantSelection: next, originId: "owner-browser", vibe64User: { role: "owner", username: "owner" }
       });
       if (["active", "goal"].includes(failure)) {
-        assert.notEqual(result.ok, false, JSON.stringify(result));
+        assert.equal(result.ok, true, JSON.stringify(result));
         assert.deepEqual(JSON.parse(session.metadata.assistant_selection), current);
         assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "custom", ...customSteps, override: next });
+        // A turn or goal still running never prepares the new selection, only records it for later.
+        assert.ok(!operations.includes("prepare"), operations.join(","));
         assert.deepEqual(operations, ["access", "state", "future", "write"]);
         assert.equal(events.length, 1);
       } else if (failure) {
@@ -4375,9 +4382,9 @@ test("assistant selection checks destination access and prepares routing before 
         assert.deepEqual(JSON.parse(session.metadata.assistant_selection), current);
         assert.ok(!operations.includes("write"));
         assert.equal(events.length, 0);
-        if (failure === "active") assert.ok(!operations.includes("prepare"));
+        assert.deepEqual(operations, ["access", "state", "prepare"]);
       } else {
-        assert.notEqual(result.ok, false, JSON.stringify(result));
+        assert.equal(result.ok, true, JSON.stringify(result));
         assert.equal(JSON.parse(session.metadata.assistant_selection).modelProviderId, next.modelProviderId);
         assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "custom", ...customSteps, override: next });
         assert.deepEqual(operations, ["access", "state", "prepare", "write", "write"]);
@@ -5395,7 +5402,7 @@ function selectionHarness(metadata = {}) {
 test("chat mode changes save for the next message without changing the main AI", async () => {
   const { session, current, update } = selectionHarness();
   const changed = await update({ mode: "senior" });
-  assert.notEqual(changed.ok, false, JSON.stringify(changed));
+  assert.equal(changed.ok, true, JSON.stringify(changed));
   assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "senior", autoSave: true, workInParallel: true, fullTestSuite: true });
   assert.deepEqual(JSON.parse(session.metadata.assistant_selection), current);
   // A mode change that omits a choice keeps the chat's own; the passes save in Master pass order.
@@ -5415,7 +5422,7 @@ test("a chat has no passes after a plan: the server refuses afterPlan or afterPl
     assert.match(JSON.stringify(refused), /one automatic step is its Review and Deslop/u);
     assert.equal(session.metadata.assistant_routing, saved, "nothing is saved");
   }
-  assert.notEqual((await update({ mode: "auto" })).ok, false);
+  assert.equal((await update({ mode: "auto" })).ok, true);
   assert.equal(JSON.parse(session.metadata.assistant_routing).afterPlan, undefined);
 });
 
@@ -5441,7 +5448,7 @@ test("a team member can't change main chat's mode or model outside their lesson"
   assert.equal(session.metadata.assistant_routing, juniorRouting());
   const practice = await runWithPracticeProjectContext("test", { vibe64User: member },
     () => service.updateAssistantSelection(session.sessionId, { assistantRouting: { mode: "senior" }, vibe64User: member }));
-  assert.notEqual(practice.ok, false, JSON.stringify(practice));
+  assert.equal(practice.ok, true, JSON.stringify(practice));
   assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "senior", autoSave: true, workInParallel: true, fullTestSuite: true });
 });
 
@@ -5468,13 +5475,13 @@ test("Auto preferences can be saved without changing an unfinished goal when obs
   for (const status of ["active", "paused", "blocked", "budgetLimited", "usageLimited"]) {
     session.metadata.assistant_routing_goal = JSON.stringify({ status, mode: "junior" });
     const saved = await service.updateAssistantSelection(session.sessionId, input);
-    assert.notEqual(saved.ok, false, `${status}: ${JSON.stringify(saved)}`);
+    assert.equal(saved.ok, true, `${status}: ${JSON.stringify(saved)}`);
     assert.equal(JSON.parse(session.metadata.assistant_routing).mode, "auto");
     assert.deepEqual(JSON.parse(session.metadata.assistant_routing_goal), { status, mode: "junior" });
   }
   observed = { status: "available", goal: null };
   const cleared = await service.updateAssistantSelection(session.sessionId, input);
-  assert.notEqual(cleared.ok, false, JSON.stringify(cleared));
+  assert.equal(cleared.ok, true, JSON.stringify(cleared));
   assert.equal(JSON.parse(session.metadata.assistant_routing).mode, "auto");
 });
 
@@ -5524,7 +5531,7 @@ test("named chat modes rebind only an unfinished goal, through authorized access
         assert.deepEqual(session.metadata, original);
         continue;
       }
-      assert.notEqual(result.ok, false, `${mode}/${failure}: ${JSON.stringify(result)}`);
+      assert.equal(result.ok, true, `${mode}/${failure}: ${JSON.stringify(result)}`);
       assert.equal(session.metadata.assistant_selection, original.assistant_selection);
       assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode, ...defaultSteps });
       assert.deepEqual(operations, failure === "no-goal" ? ["write"] : ["resolve", "access", "future", "write"]);
@@ -5555,7 +5562,7 @@ test("a chat mode change sees the live session's unfinished goal once, like a mo
   const result = await service.updateAssistantSelection(session.sessionId, {
     assistantRouting: { mode: "senior" }, vibe64User: { role: "owner", username: "owner" }
   });
-  assert.notEqual(result.ok, false, JSON.stringify(result));
+  assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(session.metadata.assistant_selection, JSON.stringify(current));
   assert.deepEqual(operations, ["state", "goal", "resolve", "access", "future", "write"]);
 });
@@ -5623,7 +5630,7 @@ test("credit exhaustion permits an authorized assistant change without replaying
       assert.equal(retained.attemptedMessageId, original.attemptedMessageId);
       assert.equal(retained.threadId, original.threadId);
       if (failure === "native-started") {
-        assert.notEqual(result.ok, false, `${status}: ${JSON.stringify(result)}`);
+        assert.equal(result.ok, true, `${status}: ${JSON.stringify(result)}`);
         assert.deepEqual(JSON.parse(session.metadata.assistant_selection), current, "the newly started turn retains its settings");
         assert.deepEqual(JSON.parse(session.metadata.assistant_routing).override, next);
         assert.equal(prepared, false);
@@ -5636,7 +5643,7 @@ test("credit exhaustion permits an authorized assistant change without replaying
         if (failure === "helper-cleanup") assert.equal(retained.helper.conversationId, "retained-helper");
         if (failure === "request-changed") assert.equal(retained.messageId, "newer-request");
       } else {
-        assert.notEqual(result.ok, false, `${status}: ${JSON.stringify(result)}`);
+        assert.equal(result.ok, true, `${status}: ${JSON.stringify(result)}`);
         assert.deepEqual(JSON.parse(session.metadata.assistant_selection), next);
         assert.equal(retained.stopped, true);
         assert.equal(retained.review, original.review, "Stopping preserves the saved preference; stopped custody forbids automatic follow-up.");
@@ -5821,7 +5828,7 @@ test("a Custom chat's automatic save choice saves only that choice, after a cata
     assistantRouting: { mode: "custom", ...customSteps, override: { ...custom, catalogRevision: `sha256:${"b".repeat(64)}` } },
     vibe64User: { role: "owner", username: "owner" }
   });
-  assert.notEqual(result.ok, false, JSON.stringify(result));
+  assert.equal(result.ok, true, JSON.stringify(result));
   assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "custom", ...customSteps, override: custom });
   assert.deepEqual(JSON.parse(session.metadata.assistant_routing_request), handoff);
   assert.deepEqual(JSON.parse(session.metadata.assistant_selection), custom);
@@ -5873,7 +5880,7 @@ test("paused goals save next-turn settings without clearing, resuming or replaci
         assert.equal(result.ok, false, `${mode}/${failure}: ${JSON.stringify(result)}`);
         assert.deepEqual(session.metadata, original);
       } else {
-        assert.notEqual(result.ok, false, JSON.stringify(result));
+        assert.equal(result.ok, true, JSON.stringify(result));
         assert.deepEqual(JSON.parse(session.metadata.assistant_routing_goal),
           ["goal-unavailable", "other-agent"].includes(failure) ? pinned : { ...pinned, mode, selection: next });
         assert.equal(JSON.parse(session.metadata.assistant_routing).mode, mode);
@@ -5915,7 +5922,7 @@ test("source pin works during assistant preparation and retains closing and rene
     });
     await store.createSession({ sessionId: "source", runtimeKind: "genesis" });
     await writeProjectRuntimeOpenState({ projectRuntimeRoot: projectRuntimeRoot(root) });
-    const runtime = new Vibe64SessionRuntime({ store, promptEnvironment: process.env, inspectSourceByDefault: false });
+    const runtime = new Vibe64SessionRuntime({ store, promptEnvironment: { APP_ENV: "test" }, inspectSourceByDefault: false });
     const service = createService({ project: { createRuntime: async () => runtime, createRuntimeWithoutSource(options) { return this.createRuntime(options); } }, terminals: {} });
     const ready = Promise.withResolvers();
     const release = Promise.withResolvers();

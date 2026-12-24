@@ -11,6 +11,7 @@ import { createInstalledTrainingContent } from "../../packages/vibe64-training/s
 import { createTrainingLearnerState } from "../../packages/vibe64-training/src/server/learnerState.js";
 import { __testables, createTrainingLearningSpace } from "../../packages/vibe64-training/src/server/learningSpace.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
+import { isolatedEnv } from "./vibe64TrainingLearnerStateTestHelpers.js";
 
 const { KEPT_ARCHIVED_PROJECTS, MAX_ARCHIVES } = __testables;
 
@@ -63,7 +64,7 @@ async function fixture(t, { headroom = async () => {}, release = async () => {},
   const store = createTrainingLearnerState({ logger: silentLogger, systemRoot, content });
   const working = path.join(root, "working");
   await mkdir(working);
-  const projectContext = createStudioProjectContext({ env: process.env, explicitTargetRoot: working, explicitSystemRoot: systemRoot,
+  const projectContext = createStudioProjectContext({ env: isolatedEnv(), explicitTargetRoot: working, explicitSystemRoot: systemRoot,
     explicitManagedSourceRoot: path.join(root, "managed-source"), home: root, runtimeProfile: { local: true } });
   const closed = [];
   const failClose = { next: false };

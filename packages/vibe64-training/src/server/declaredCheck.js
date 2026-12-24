@@ -49,6 +49,7 @@ const codeInputSchema = createSchema({
   stepId
 });
 const DEFAULT_CODE_TIMEOUT_SECONDS = 15;
+const DEFAULT_ORIENTATION_TIMEOUT_MS = 5000;
 
 /**
  * A 409 check refusal. `fields` keeps what the execution's cleanup owner needs (its execution and private scratch
@@ -108,13 +109,15 @@ function activeRun(status, session, input) {
  * @param {ProjectService} dependencies.project
  * @param {TerminalsService} dependencies.terminals
  * @param {typeof runVibe64Command} [dependencies.runCommand]
+ * @param {number} [dependencies.orientationTimeoutMs] how long the orientation response check may run
  */
 function createTrainingDeclaredCheckOwner({
   learners,
   content,
   project,
   terminals,
-  runCommand = runVibe64Command
+  runCommand = runVibe64Command,
+  orientationTimeoutMs = DEFAULT_ORIENTATION_TIMEOUT_MS
 }) {
   async function readAttempt(actor, input) {
     const state = await learners.readState({ actor, includeCompletion: true });
@@ -198,7 +201,7 @@ function createTrainingDeclaredCheckOwner({
             interactionId: input.interactionId,
             requestId: input.requestId
           }),
-          timeout: 5000,
+          timeout: orientationTimeoutMs,
           maxBuffer: 4096,
           signal
         });

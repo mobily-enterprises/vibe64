@@ -1556,3 +1556,16 @@ test("a build that waits says why in mobilynet's words and ends at once when end
   const queuedAbort = await client.abortServiceRefresh(serviceId, third.refresh.id);
   assert.equal(queuedAbort.state, "aborted");
 });
+
+test("a public service's refresh to a release that declares no port fails once built, in mobilynet's words, with the version before serving and none of its instances started", async () => {
+  const { standIn, client, serviceId } = await runningShop();
+  const before = (await client.readService(serviceId)).version;
+  const asked = await client.createServiceRelease(serviceId, upload({ ...SHOP, services: [{ name: "web", command: "bin/web" }] }, "no-port"));
+  settle(standIn);
+  const refresh = standIn.services.refreshes(serviceId).find((one) => one.id === asked.refresh.id);
+  assert.deepEqual([refresh.state, refresh.steps.at(-1).step, refresh.error], [
+    "failed", "build_failed", { code: "port_missing", message: "The app declares no service with a port for the load balancer." }
+  ]);
+  assert.equal((await client.readService(serviceId)).version, before, "the version before serves");
+  assert.equal(standIn.services.instances(serviceId).some((one) => one.refreshId === refresh.id), false);
+});

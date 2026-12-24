@@ -19,9 +19,12 @@ if incus list --format csv > /dev/null 2>&1; then incus=(incus); else incus=(sud
 I() { "${incus[@]}" "$@" < /dev/null; }
 vm=vibe64-workflow-proof-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')
 
+# The run's output file, once it exists: the cleanup removes it however the proof ends (an interrupt included).
+log=""
 cleanup() {
   local status=$?
   trap - EXIT INT TERM
+  [ -z "$log" ] || rm -f "$log"
   # Kept: a proof that stops before its launch has no VM to delete; the list below says whether one is left.
   "${incus[@]}" delete --force "$vm" > /dev/null 2>&1 < /dev/null || true
   # Listed first: in the if's pipeline a list that failed read as "not listed", and the proof said it deleted the VM.

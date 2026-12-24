@@ -15,6 +15,7 @@ import { registerVibe64ActionContext, createVibe64ActionPolicy } from "@local/vi
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { currentProjectRequestContext, runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { createService } from "../../packages/vibe64-source-editor/src/server/service.js";
+import { VIBE64_UPLOAD_BODY_LIMIT_BYTES, VIBE64_UPLOAD_MAX_BYTES } from "@local/vibe64-core/shared";
 import { registerRoutes } from "../../packages/vibe64-source-editor/src/server/registerRoutes.js";
 import { createSourceEditorActions } from "../../packages/vibe64-source-editor/src/server/sourceEditorActions.js";
 import { testRouteApp } from "./vibe64RouteTestHelpers.js";
@@ -37,6 +38,9 @@ const AREA_METHODS = Object.freeze({
 });
 
 const exec = promisify(execFile);
+// The upload limit the HTTP test sets (the product's is 500 MiB, which the default-limit test below proves): small, so the
+// boundary and the byte past it cost KiB, not hundreds of MiB (above the 64 KiB an interrupted upload sends).
+const TEST_UPLOAD_MAX_BYTES = 128 * 1024;
 async function fixture(t) {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-file-areas-"));
   const stores = new Map();
@@ -199,7 +203,7 @@ test("HTTP Files routes retain trusted identity and stream binary uploads/downlo
       context: { ...context, channel: "api", surface: "app", requestMeta: { request } }
     });
   });
-  registerRoutes(app.http, { sourceEditor: service, routeRelativePath: "vibe64", projectContext });
+  registerRoutes(app.http, { sourceEditor: service, routeRelativePath: "vibe64", projectContext, uploadMaxBytes: TEST_UPLOAD_MAX_BYTES });
   for (const route of app.registeredRoutes) server.route({ method: route.method, url: route.path, handler: route.handler, bodyLimit: route.options.bodyLimit });
   await server.listen({ host: "127.0.0.1", port: 0 });
   t.after(() => server.close());
@@ -245,21 +249,21 @@ test("HTTP Files routes retain trusted identity and stream binary uploads/downlo
   for (let attempt = 0; attempt < 100 && (await stagedFiles()).length; attempt++) await delay(10);
   assert.deepEqual(await stagedFiles(), [], "peer disconnect removes incomplete upload");
   assert.ok(!(await readdir(dropZone)).includes("interrupted.bin"));
-  // Exercise the real HTTP parser and streaming writer without allocating a
-  // 500 MiB buffer. The next byte must reject and remove the staged file.
-  const chunk = Buffer.alloc(1024 * 1024, 0x5a);
+  // Exercise the real HTTP parser and streaming writer at the limit this test set: the limit's own bytes are taken, and
+  // the next byte rejects and removes the staged file.
+  const chunk = Buffer.alloc(1024, 0x5a);
   const boundary = "vibe64-upload-limit-proof";
   for (const extra of [false, true]) {
     const name = extra ? "oversized.bin" : "boundary.bin";
     const body = Readable.from((function* () {
       yield `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: application/octet-stream\r\n\r\n`;
-      for (let i = 0; i < 500; i++) yield chunk;
+      for (let i = 0; i < TEST_UPLOAD_MAX_BYTES / chunk.length; i++) yield chunk;
       if (extra) yield Buffer.from([1]);
       yield `\r\n--${boundary}--\r\n`;
     })());
     const reply = await fetch(`${base}/drop-zone/upload?path=${name}`, {
       method: "POST", headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
-      body, duplex: "half", signal: AbortSignal.timeout(30_000)
+      body, duplex: "half", signal: AbortSignal.timeout(5000)
     });
     assert.equal(reply.status, extra ? 413 : 200, await reply.text());
     if (extra) {
@@ -271,11 +275,47 @@ test("HTTP Files routes retain trusted identity and stream binary uploads/downlo
         received += bytes.length;
         assert.ok(bytes.every(value => value === 0x5a));
       }
-      assert.equal(received, 500 * 1024 * 1024);
+      assert.equal(received, TEST_UPLOAD_MAX_BYTES);
     }
     assert.deepEqual(await stagedFiles(), [], name);
   }
 
+});
+
+test("upload routes take the product's upload limit unless a test sets another", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-upload-default-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const projectContext = {
+    currentPracticeProjectScope: () => null,
+    projectsRoot: root,
+    async readWorkspaceProject() { return { project: { path: path.join(root, "one") } }; }
+  };
+  const app = testRouteApp();
+  registerRoutes(app.http, { localhostCheckBypassed: true, projectContext, sourceEditor: {} });
+  const server = Fastify();
+  let limits = null;
+  server.addHook("preHandler", async (request) => {
+    request.vibe64User = { username: "test", role: "member" };
+    request.parts = (options) => { limits = options.limits; return (async function* () {})(); };
+    request.executeAction = async ({ context }) => {
+      context.sourceEditorUpload.readUpload();
+      return { ok: true };
+    };
+  });
+  const uploads = app.registeredRoutes.filter((route) => route.method === "POST" && route.path.endsWith("files/:area/upload"));
+  assert.equal(uploads.length, 2, "a session's and the project's upload routes");
+  for (const route of uploads) {
+    assert.equal(route.options.bodyLimit, VIBE64_UPLOAD_BODY_LIMIT_BYTES);
+    server.route({ method: route.method, url: route.path, handler: route.handler, bodyLimit: route.options.bodyLimit });
+  }
+  await server.listen({ host: "127.0.0.1", port: 0 });
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.server.address().port}/api/app/one/vibe64`;
+  for (const url of [`${base}/sessions/s/files/drop-zone/upload`, `${base}/project-files/drop-zone/upload`]) {
+    limits = null;
+    assert.equal((await fetch(url, { method: "POST", signal: AbortSignal.timeout(5000) })).status, 200, url);
+    assert.deepEqual(limits, { files: 1, fields: 0, parts: 1, fileSize: VIBE64_UPLOAD_MAX_BYTES }, url);
+  }
 });
 
 // An upload streams into the Drop Zone without the session's lease and takes it only to publish

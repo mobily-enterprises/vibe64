@@ -74,7 +74,9 @@ it("restores the control after an error through the command's feedback", async (
   const { props, state } = mount();
   await state.toggle();
   expect(state.pending).toBe(false);
+  // The pin's own words for the failure it hands the command.
   expect(mocks.error).toHaveBeenCalledOnce();
+  expect(mocks.error).toHaveBeenCalledWith(expect.any(Error), "The session pin could not be changed.");
   expect(props.refresh).not.toHaveBeenCalled();
 });
 

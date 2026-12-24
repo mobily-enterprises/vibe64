@@ -17,15 +17,16 @@ import {
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 // Every source file of the app is scanned, from its root (its server folder and entry file, bin, tooling, packages
-// and src alike), but tests, documentation, dependencies, build output and hidden folders.
-const IGNORED_DIRECTORIES = new Set([
+// and src alike), but the root's own tests, documentation and build output, dependencies and hidden folders. A folder
+// of one of those names deeper in the app (`packages/x/src/server/build/`) is app code like any other.
+const IGNORED_ROOT_DIRECTORIES = new Set([
   "build",
   "coverage",
   "dist",
   "docs",
-  "node_modules",
   "tests"
 ]);
+const IGNORED_DIRECTORIES = new Set(["node_modules"]);
 
 const SCANNED_PATTERNS = [
   {
@@ -76,7 +77,7 @@ const EXPECTED_TERMINAL_INVENTORY = [
 ];
 
 function isScannableFile(filePath) {
-  return filePath.endsWith(".js") || filePath.endsWith(".mjs") || filePath.endsWith(".cjs");
+  return [".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"].some((extension) => filePath.endsWith(extension));
 }
 
 function sortEntries(entries) {
@@ -89,18 +90,19 @@ function sortEntries(entries) {
   });
 }
 
-async function listSourceFiles(rootPath) {
+async function listSourceFiles(rootPath, { atRoot = true } = {}) {
   const entries = await readdir(rootPath, {
     withFileTypes: true
   });
   const files = [];
   for (const entry of entries.toSorted((left, right) => left.name.localeCompare(right.name))) {
-    if (IGNORED_DIRECTORIES.has(entry.name) || (entry.isDirectory() && entry.name.startsWith("."))) {
+    if (IGNORED_DIRECTORIES.has(entry.name) || (atRoot && IGNORED_ROOT_DIRECTORIES.has(entry.name)) ||
+      (entry.isDirectory() && entry.name.startsWith("."))) {
       continue;
     }
     const entryPath = path.join(rootPath, entry.name);
     if (entry.isDirectory()) {
-      files.push(...await listSourceFiles(entryPath));
+      files.push(...await listSourceFiles(entryPath, { atRoot: false }));
       continue;
     }
     if (entry.isFile() && isScannableFile(entryPath)) {
@@ -298,8 +300,15 @@ test("the terminal inventory scans every source file of the app and reads past r
     "packages/demo/src/server/afterRegex.js": "const quote = /'/u;\nconst other = /[\"/]/u;\nstartTerminalSession({});\n",
     "packages/demo/src/server/afterDivision.js": "const half = total / 2; const third = total / 3;\nstartTerminalSessionFn({});\n",
     "packages/demo/src/server/comments.js": "// startTerminalSession(\n/* registerTerminalWebSocketRoute( */\n",
+    "packages/demo/src/server/build/openShell.js": "startTerminalSession({});\n",
+    "packages/demo/src/server/tests/openShell.js": "startTerminalSession({});\n",
+    "packages/demo/src/server/openTyped.ts": "startTerminalSession({});\n",
+    "packages/demo/src/server/openModule.mts": "registerTerminalWebSocketRoute(fastify, {});\n",
     "tests/server/demo.unit.test.js": "startTerminalSession({});\n",
-    "node_modules/demo/index.js": "startTerminalSession({});\n"
+    "build/out.js": "startTerminalSession({});\n",
+    "docs/example.js": "startTerminalSession({});\n",
+    "node_modules/demo/index.js": "startTerminalSession({});\n",
+    "packages/demo/node_modules/dep/index.js": "startTerminalSession({});\n"
   };
   for (const [relative, source] of Object.entries(files)) {
     await mkdir(path.dirname(path.join(root, relative)), { recursive: true });
@@ -309,6 +318,10 @@ test("the terminal inventory scans every source file of the app and reads past r
     { count: 1, file: "bin/open.mjs", pattern: "startTerminalSessionFn(" },
     { count: 1, file: "packages/demo/src/server/afterDivision.js", pattern: "startTerminalSessionFn(" },
     { count: 1, file: "packages/demo/src/server/afterRegex.js", pattern: "startTerminalSession(" },
+    { count: 1, file: "packages/demo/src/server/build/openShell.js", pattern: "startTerminalSession(" },
+    { count: 1, file: "packages/demo/src/server/openModule.mts", pattern: "registerTerminalWebSocketRoute(" },
+    { count: 1, file: "packages/demo/src/server/openTyped.ts", pattern: "startTerminalSession(" },
+    { count: 1, file: "packages/demo/src/server/tests/openShell.js", pattern: "startTerminalSession(" },
     { count: 1, file: "server.js", pattern: "startTerminalSession(" },
     { count: 1, file: "server/terminals.js", pattern: "registerTerminalWebSocketRoute(" }
   ]));

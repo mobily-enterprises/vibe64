@@ -182,9 +182,9 @@ test("the identity read never runs a git shim that leads the command's PATH", as
   const marker = path.join(root, "shim-ran");
   await mkdir(shimDir, { recursive: true });
   await writeFile(path.join(shimDir, "git"), `#!/bin/sh\ntouch '${marker}'\nsleep 5\nexit 1\n`, { mode: 0o755 });
-  const started = Date.now();
+  // The shim records that it ran and then sleeps 5 s before it fails: the identity read through the real git, and a shim
+  // that never ran, prove the read did not wait on it, whatever the speed of the machine.
   const identity = await readPersonIdentity({ env: { ...env, PATH: `${shimDir}:${env.PATH}` } });
-  assert.ok(Date.now() - started < 1_500, "the read waited on the shim");
   assert.equal(identity?.authorName, "Ana Shim");
   assert.equal(await stat(marker).then(() => true, () => false), false, "the shim ran");
 });
@@ -263,14 +263,16 @@ test("a command never reads Git's identity with a blocking spawnSync", async (t)
   const { run, setIdentity } = await identityCommand(t);
   await setIdentity("Ana Diaz", "ana@example.test");
   const blocking = [];
-  const original = childProcess.spawnSync;
-  childProcess.spawnSync = (command, ...rest) => {
-    blocking.push(command);
-    return original(command, ...rest);
-  };
+  const originals = { execFileSync: childProcess.execFileSync, spawnSync: childProcess.spawnSync };
+  for (const name of Object.keys(originals)) {
+    childProcess[name] = (command, ...rest) => {
+      blocking.push(command);
+      return originals[name](command, ...rest);
+    };
+  }
   syncBuiltinESMExports();
   t.after(() => {
-    childProcess.spawnSync = original;
+    Object.assign(childProcess, originals);
     syncBuiltinESMExports();
   });
   let ticks = 0;
@@ -281,7 +283,8 @@ test("a command never reads Git's identity with a blocking spawnSync", async (t)
     clearInterval(ticker);
   }
   assert.deepEqual(blocking, []);
-  assert.ok(ticks >= 5, `the server's thread was held while git read the identity (${ticks} ticks)`);
+  // Git sleeps 0.3 s: a thread held through it would tick at most once, one that is free ticks every 20 ms.
+  assert.ok(ticks >= 3, `the server's thread was held while git read the identity (${ticks} ticks)`);
 });
 
 test("synchronous command envs share the identity memo, however many are built", async (t) => {

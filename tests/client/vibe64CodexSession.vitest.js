@@ -1,12 +1,14 @@
 import { readFileSync } from "node:fs";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-const componentPath = path.resolve("src/components/studio/Vibe64CodexSession.vue");
-const sessionStatePath = path.resolve("src/composables/useCodexTerminalSession.js");
-const nativeComponentPath = path.resolve("src/components/studio/Vibe64NativeAgentSession.vue");
-const nativeSessionStatePath = path.resolve("src/composables/useNativeAgentTerminalSession.js");
-const presentationPath = path.resolve("src/composables/useCodexTerminalPresentation.js");
+// Resolved from this file, not the working directory.
+const sourceFile = (relative) => fileURLToPath(new URL(`../../${relative}`, import.meta.url));
+const componentPath = sourceFile("src/components/studio/Vibe64CodexSession.vue");
+const sessionStatePath = sourceFile("src/composables/useCodexTerminalSession.js");
+const nativeComponentPath = sourceFile("src/components/studio/Vibe64NativeAgentSession.vue");
+const nativeSessionStatePath = sourceFile("src/composables/useNativeAgentTerminalSession.js");
+const presentationPath = sourceFile("src/composables/useCodexTerminalPresentation.js");
 
 describe("Vibe64CodexSession", () => {
   it("composes Codex behavior around the canonical terminal element", () => {

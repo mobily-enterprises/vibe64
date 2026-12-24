@@ -18,12 +18,21 @@ import { LABEL, newRecord } from "../../packages/vibe64-deploy/src/record.js";
 import { deploy } from "../../packages/vibe64-deploy/src/steps.js";
 import { MEMOBOT_COMPUTERS_PACKAGES, MEMOBOT_DEPLOYMENT_LINES, MEMOBOT_RESOURCES } from "../fixtures/deploymentServices.js";
 import { settle, world } from "./vibe64DeployStandInHelpers.js";
+import { refuseNetwork } from "./deployNoNetwork.js";
 
 // One build per Deployment build: a two-service app whose services build from one source is one app at mobilynet, its
 // one release uploaded once and built once, each App Service running that app with its own settings, exposure, count
 // and size. A Production made with one app per service moves to it on its next Deploy, its old App Services serving
 // until the new ones are healthy, its resources kept.
 const exec = promisify(execFile);
+
+// Every outbound connection of this process is refused and kept from here on: a client or adapter path that ignores the
+// stand-in it was given fails, and the file ends by proving it tried none.
+const network = refuseNetwork();
+test.after(() => {
+  network.restore();
+  assert.deepEqual(network.attempts, [], "nothing reached for the network");
+});
 const DOMAIN = "memobot.example.com";
 const HOLDER = "Vibe64 on laptop";
 const ENV_RECORDS = [

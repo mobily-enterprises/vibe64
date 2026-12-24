@@ -458,15 +458,13 @@ describe("Temporary AI workspace accessibility", () => {
     const container = { children: [], parent: null, type: "root" };
     const { app, workspace } = mountWorkspace(container, { sessionId: "one", active: true, mainHasMessages: false });
     try {
-      const settle = () => new Promise(resolve => setTimeout(resolve, 0)).then(nextTick);
       workspace.showWorkspace();
-      await settle();
-      expect(temporary.createTask).toHaveBeenCalledWith({ includeRecentChatContext: false, taskId: "" });
+      await vi.waitFor(() => expect(temporary.createTask).toHaveBeenCalledWith({ includeRecentChatContext: false, taskId: "" }));
+      await flushWorkspaceReveal();
       expect(findNode(container, node => node.props?.label === "Include recent chat context")).toBeNull();
       temporary.createTask.mockRejectedValueOnce(Object.assign(new Error("No capacity"), { taskId: "retry-me" }));
       workspace.showWorkspace();
-      await settle();
-      expect(findNode(container, node => node.props?.label === "Include recent chat context")).toBeTruthy();
+      await vi.waitFor(() => expect(findNode(container, node => node.props?.label === "Include recent chat context")).toBeTruthy());
       expect(findNode(container, node => nodeText(node) === "No capacity")).toBeTruthy();
     } finally { app.unmount(); }
   });
@@ -488,13 +486,14 @@ describe("Temporary AI workspace accessibility", () => {
     const { app, workspace } = mountWorkspace(container, { sessionId: "one", active: true, mainHasMessages });
     const newChatDialog = () => findNode(container, node => node.props?.label === "Include recent chat context");
     try {
-      const settle = () => new Promise(resolve => setTimeout(resolve, 0)).then(nextTick);
       workspace.showWorkspace();
-      await settle();
+      await vi.waitFor(() => expect(temporary.restoreTasks).toHaveBeenCalled());
+      await flushWorkspaceReveal();
       expect(temporary.createTask).not.toHaveBeenCalled();
       expect(newChatDialog()).toBeNull();
       loaded.resolve();
-      await settle();
+      // The saved chat is drawn once the list has loaded: only then does "nothing was created" say anything.
+      await vi.waitFor(() => expect(findNode(container, node => node.props?.["data-temporary-ai-task-id"] === "saved")).toBeTruthy());
       expect(temporary.createTask).not.toHaveBeenCalled();
       expect(newChatDialog()).toBeNull();
       expect(workspace.visible).toBe(true);
@@ -512,7 +511,10 @@ describe("Temporary AI workspace accessibility", () => {
     const { app, workspace } = mountWorkspace(container, { sessionId: "one", active: true, mainHasMessages: false });
     try {
       workspace.showWorkspace();
-      await new Promise(resolve => setTimeout(resolve, 0)).then(nextTick);
+      await vi.waitFor(() => expect(temporary.restoreTasks).toHaveBeenCalled());
+      // The read has answered, and what the workspace does with its answer has run: it then asks for nothing.
+      await temporary.restoreTasks.mock.results[0].value;
+      await flushWorkspaceReveal();
       expect(temporary.createTask).not.toHaveBeenCalled();
       expect(findNode(container, node => node.props?.label === "Include recent chat context")).toBeNull();
       expect(workspace.visible).toBe(true);
@@ -772,31 +774,32 @@ describe("Temporary AI workspace accessibility", () => {
       sessionId: "session-1",
       sessionsApiPath: "/api/vibe64/sessions"
     });
-    await flushWorkspaceReveal();
+    try {
+      await flushWorkspaceReveal();
 
-    const secondTaskButton = findNode(container, (node) => (
-      node.props?.["data-temporary-ai-task-id"] === "second"
-    ));
-    secondTaskButton.focus.mockClear();
-    secondTaskButton.scrollIntoView.mockClear();
+      const secondTaskButton = findNode(container, (node) => (
+        node.props?.["data-temporary-ai-task-id"] === "second"
+      ));
+      secondTaskButton.focus.mockClear();
+      secondTaskButton.scrollIntoView.mockClear();
 
-    workspace.showWorkspace();
-    await flushWorkspaceReveal();
-    const firstTaskButton = findNode(container, (node) => (
-      node.props?.["data-temporary-ai-task-id"] === "first"
-    ));
-    expect(firstTaskButton.scrollIntoView).toHaveBeenCalled();
-    expect(firstTaskButton.focus).not.toHaveBeenCalled();
+      workspace.showWorkspace();
+      await flushWorkspaceReveal();
+      const firstTaskButton = findNode(container, (node) => (
+        node.props?.["data-temporary-ai-task-id"] === "first"
+      ));
+      expect(firstTaskButton.scrollIntoView).toHaveBeenCalled();
+      expect(firstTaskButton.focus).not.toHaveBeenCalled();
 
-    temporary.activeTaskId.value = "second";
-    await flushWorkspaceReveal();
+      temporary.activeTaskId.value = "second";
+      await flushWorkspaceReveal();
 
-    expect(secondTaskButton.scrollIntoView).toHaveBeenCalledWith({
-      block: "nearest",
-      inline: "nearest"
-    });
-    expect(secondTaskButton.focus).not.toHaveBeenCalled();
-    app.unmount();
+      expect(secondTaskButton.scrollIntoView).toHaveBeenCalledWith({
+        block: "nearest",
+        inline: "nearest"
+      });
+      expect(secondTaskButton.focus).not.toHaveBeenCalled();
+    } finally { app.unmount(); }
   });
 
   it("offers Main chat first without closing or changing temporary tasks", async () => {
@@ -821,32 +824,33 @@ describe("Temporary AI workspace accessibility", () => {
       sessionId: "session-1",
       sessionsApiPath: "/api/vibe64/sessions"
     });
-    await flushWorkspaceReveal();
+    try {
+      await flushWorkspaceReveal();
 
-    const conversationNavigation = findNode(container, (node) => (
-      node.props?.["aria-label"] === "Main and temporary conversations"
-    ));
-    const mainChatButton = findNode(container, (node) => (
-      node.props?.["data-temporary-ai-main-chat"] === ""
-    ));
-    const currentTaskButton = findNode(container, (node) => (
-      node.props?.["data-temporary-ai-task-id"] === "first"
-    ));
+      const conversationNavigation = findNode(container, (node) => (
+        node.props?.["aria-label"] === "Main and temporary conversations"
+      ));
+      const mainChatButton = findNode(container, (node) => (
+        node.props?.["data-temporary-ai-main-chat"] === ""
+      ));
+      const currentTaskButton = findNode(container, (node) => (
+        node.props?.["data-temporary-ai-task-id"] === "first"
+      ));
 
-    expect(conversationNavigation).toBeTruthy();
-    expect(mainChatButton).toBeTruthy();
-    expect(currentTaskButton.props["aria-current"]).toBe("page");
-    mainChatButton.props.onClick();
+      expect(conversationNavigation).toBeTruthy();
+      expect(mainChatButton).toBeTruthy();
+      expect(currentTaskButton.props["aria-current"]).toBe("page");
+      mainChatButton.props.onClick();
 
-    expect(selectMainChat).toHaveBeenCalledTimes(1);
-    expect(temporary.closeTask).not.toHaveBeenCalled();
-    expect(temporary.tasks.value).toHaveLength(2);
-    expect(temporary.activeTaskId.value).toBe("first");
-    const workspaceComponentSource = ["Vibe64TemporaryAiWorkspace", "Vibe64TemporaryAiTabs", "Vibe64TemporaryAiRecoveryRow"]
-      .map((name) => fs.readFileSync(path.resolve(`src/components/studio/vibe64-session/${name}.vue`), "utf8")).join("\n");
-    expect(workspaceComponentSource).not.toContain("position: sticky");
-    expect(mainChatButton.parent).not.toBe(currentTaskButton.parent.parent);
-    app.unmount();
+      expect(selectMainChat).toHaveBeenCalledTimes(1);
+      expect(temporary.closeTask).not.toHaveBeenCalled();
+      expect(temporary.tasks.value).toHaveLength(2);
+      expect(temporary.activeTaskId.value).toBe("first");
+      const workspaceComponentSource = ["Vibe64TemporaryAiWorkspace", "Vibe64TemporaryAiTabs", "Vibe64TemporaryAiRecoveryRow"]
+        .map((name) => fs.readFileSync(path.resolve(`src/components/studio/vibe64-session/${name}.vue`), "utf8")).join("\n");
+      expect(workspaceComponentSource).not.toContain("position: sticky");
+      expect(mainChatButton.parent).not.toBe(currentTaskButton.parent.parent);
+    } finally { app.unmount(); }
   });
 });
 

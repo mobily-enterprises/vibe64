@@ -13,7 +13,24 @@ import { prepareAgentHelperCommand } from "../../packages/vibe64-terminals/src/s
 import { createProjectServices } from "../../packages/vibe64-terminals/src/server/projectServices.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
-test("project messages use only the current selected Main session with fresh access and fire-and-forget delivery", { timeout: 15_000 }, async (t) => {
+/** A signal tests wake on each publication: `wake()` resolves every `next()` asked before it; `next()` fails after `ms` naming what it waited for. */
+function publicationSignal() {
+  const waiting = new Set();
+  return {
+    wake() {
+      for (const wake of [...waiting]) wake();
+    },
+    next(label, ms = 8_000) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { waiting.delete(wake); reject(new Error(`Timed out waiting for ${label}`)); }, ms);
+        const wake = () => { clearTimeout(timer); waiting.delete(wake); resolve(); };
+        waiting.add(wake);
+      });
+    }
+  };
+}
+
+test("project messages use only the current selected Main session with fresh access and fire-and-forget delivery", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "project-message-history-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const store = createVibe64SessionStore({ projectContextRoot: root, projectRuntimeRoot: path.join(root, "runtime") });
@@ -25,6 +42,8 @@ test("project messages use only the current selected Main session with fresh acc
   const sent = [];
   const delivery = Promise.withResolvers();
   const failures = [];
+  const publications = publicationSignal();
+  let publishCount = 0;
   const dependencies = {
     authorize: async (identity, slug) => {
       assert.equal(identity, actor); assert.equal(slug, "jskit-ai");
@@ -43,7 +62,7 @@ test("project messages use only the current selected Main session with fresh acc
     assertOpen: () => { if (closing) throw new Error("Project is closing"); },
     prepare: async () => {},
     send: async (...args) => { sent.push(args); return delivery.promise; },
-    publish: async (sessionId, patch) => { assert.equal(sessionId, "source"); published.push(patch); },
+    publish: async (sessionId, patch) => { assert.equal(sessionId, "source"); published.push(patch); publishCount += 1; publications.wake(); },
     reportFailure: (error, receipt) => failures.push({ error, receipt })
   };
   // Native delivery stays pending until this test resolves it below, so the send resolving at all
@@ -86,13 +105,14 @@ test("project messages use only the current selected Main session with fresh acc
   await assert.rejects(sendProjectMessage(input, dependencies), /Assistant unavailable/);
   assert.equal(sent.length, 2);
   delivery.resolve({ ok: true, delivered: true });
+  // The log is written before each publication, so a read after one sees what it announced.
   async function waitForStatus(status, count) {
-    for (let attempt = 0; attempt < 100; attempt++) {
+    for (;;) {
+      const seen = publishCount;
       const turns = await store.readConversationLog("source");
       if (turns.filter(turn => turn.metadata?.projectMessage?.status === status).length === count) return turns;
-      await new Promise(resolve => setTimeout(resolve, 20));
+      if (publishCount === seen) await publications.next(`${count} sender turn(s) with status ${status}`);
     }
-    assert.fail(`Sender history did not reach ${status}`);
   }
   await waitForStatus("delivered", 2);
   assert.equal(failures.length, 0);
@@ -348,6 +368,7 @@ async function booksProject(t, extraSessions = []) {
   const selection = { sessionId: GEOFF };
   const sent = [];
   const deliveredReceipts = [];
+  const deliveries = publicationSignal();
   const project = {
     runInProjectContext: async (slug, operation) => { assert.equal(slug, "books"); return operation(); },
     readCurrentProject: async () => ({ runtime: { open: true } }),
@@ -364,13 +385,12 @@ async function booksProject(t, extraSessions = []) {
     send: async (sessionId, message) => { sent.push({ sessionId, message }); return { ok: true, delivered: true }; },
     publish: async (_sessionId, patch) => {
       if (patch.payload.conversationLogPatch.turn.metadata.projectMessage.status === "delivered") deliveredReceipts.push(patch);
+      deliveries.wake();
     },
     reportFailure: error => assert.fail(error)
   };
   async function waitForDeliveries(count) {
-    for (let attempt = 0; attempt < 100 && deliveredReceipts.length < count; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
+    while (deliveredReceipts.length < count) await deliveries.next(`${count} delivered receipts (${deliveredReceipts.length} so far)`);
     assert.equal(deliveredReceipts.length, count);
   }
   return { root, store, selection, sent, access, messaging, waitForDeliveries };

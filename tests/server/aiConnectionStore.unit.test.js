@@ -47,14 +47,35 @@ async function fixture(t, options = {}) {
   };
 }
 
+// How long a test waits for something the store does in the background before it fails naming it. A whole run's load
+// makes one check take more than a second, so this leaves a wide margin, yet fails inside the test's own limit.
+const BACKGROUND_WAIT_MS = 8000;
+
 // The Zen connection once its model check has ended. The check runs in the background and writes the store's file at
 // each model, which a busy host makes slow (more than a second at a whole run's load), so the wait lasts until the
-// check ends, and the test's timeout catches one that never does.
-async function zenConnectionAfterCheck(store) {
+// check ends or the deadline passes. It also stops when the test is cancelled, so no poll outlives its test.
+async function zenConnectionAfterCheck(store, t) {
+  const deadline = Date.now() + BACKGROUND_WAIT_MS;
   for (;;) {
     const connection = (await store.listConnections()).find(({ id }) => id === "opencode");
-    if (!["starting", "running", "cancelling"].includes(connection.modelAccess.check?.status)) return connection;
+    const status = connection.modelAccess.check?.status;
+    if (!["starting", "running", "cancelling"].includes(status)) return connection;
+    if (t.signal.aborted) throw new Error(`The test ended while the Zen check was still "${status}".`);
+    if (Date.now() > deadline) throw new Error(`The Zen check was still "${status}" after ${BACKGROUND_WAIT_MS} ms.`);
     await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+// A background event the test waits for, failing by name at the deadline instead of waiting for the test's timeout.
+async function happens(promise, what) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} did not happen within ${BACKGROUND_WAIT_MS} ms.`)), BACKGROUND_WAIT_MS);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -167,7 +188,7 @@ test("a real Zen key starts with the recommended Zen model, never Big Pickle, an
   ]);
 });
 
-test("Zen checks models sequentially in the background and enables only confirmed models", { timeout: 30_000 }, async (t) => {
+test("Zen checks models sequentially in the background and enables only confirmed models", async (t) => {
   const verificationCalls = [];
   const { store } = await fixture(t, {
     async readModelIds() {
@@ -198,7 +219,7 @@ test("Zen checks models sequentially in the background and enables only confirme
   const started = await store.updateModelAccess("opencode", { operation: "check-available" });
   assert.equal(started.modelAccess.check.status, "starting");
 
-  const connection = await zenConnectionAfterCheck(store);
+  const connection = await zenConnectionAfterCheck(store, t);
 
   assert.equal(connection.modelAccess.mode, "verified");
   assert.equal(connection.modelAccess.check.status, "complete");
@@ -228,7 +249,7 @@ test("Zen checks models sequentially in the background and enables only confirme
 
 // A Cancel clicked while the check's end is being saved, just after its last model: the check is still registered as
 // it is clicked, and its end is saved before the Cancel's own change runs. A whole run's load once lined them up so.
-test("a Cancel that arrives while a finished Zen check's end is saved leaves its outcome alone", { timeout: 30_000 }, async (t) => {
+test("a Cancel that arrives while a finished Zen check's end is saved leaves its outcome alone", async (t) => {
   const fsPromises = process.getBuiltinModule("node:fs/promises");
   const rename = fsPromises.rename;
   let endSaving = () => {};
@@ -249,15 +270,15 @@ test("a Cancel that arrives while a finished Zen check's end is saved leaves its
     provider: provider("opencode", { defaultModelId: "big-pickle", label: "OpenCode Zen" })
   });
   await store.updateModelAccess("opencode", { operation: "check-available" });
-  await saving;
+  await happens(saving, "The write that saves the Zen check's end");
   const cancelled = store.updateModelAccess("opencode", { operation: "cancel-check" });
   saveEnd();
   const afterCancel = await cancelled;
   assert.deepEqual([afterCancel.modelAccess.check.status, afterCancel.modelAccess.check.enabled], ["complete", 1]);
-  assert.equal((await zenConnectionAfterCheck(store)).modelAccess.check.status, "complete");
+  assert.equal((await zenConnectionAfterCheck(store, t)).modelAccess.check.status, "complete");
 });
 
-test("a Zen check whose start or end could not be saved leaves no check running, so the next one starts", { timeout: 30_000 }, async (t) => {
+test("a Zen check whose start or end could not be saved leaves no check running, so the next one starts", async (t) => {
   const fsPromises = process.getBuiltinModule("node:fs/promises");
   const rename = fsPromises.rename;
   let refuseWrites = false;
@@ -289,20 +310,20 @@ test("a Zen check whose start or end could not be saved leaves no check running,
   const started = await store.updateModelAccess("opencode", { operation: "check-available" });
   assert.equal(catalogueReads, 1, "a check whose start was never saved does not block the next one");
   assert.equal(started.modelAccess.check?.status, "starting");
-  assert.equal((await zenConnectionAfterCheck(store)).modelAccess.check.status, "complete");
+  assert.equal((await zenConnectionAfterCheck(store, t)).modelAccess.check.status, "complete");
 
   catalogueDown = true;
   const endRefused = new Promise((resolve) => { refused = resolve; });
   await store.updateModelAccess("opencode", { operation: "check-available" });
-  await endRefused;
+  await happens(endRefused, "The refused save of the Zen check's end");
   refuseWrites = false;
   catalogueDown = false;
   await store.updateModelAccess("opencode", { operation: "check-available" });
   assert.equal(catalogueReads, 3, "a check whose end was never saved does not block the next one");
-  assert.equal((await zenConnectionAfterCheck(store)).modelAccess.check.status, "complete");
+  assert.equal((await zenConnectionAfterCheck(store, t)).modelAccess.check.status, "complete");
 });
 
-test("a running Zen model check reports restart interruption and can cancel before the next model", { timeout: 30_000 }, async (t) => {
+test("a running Zen model check reports restart interruption and can cancel before the next model", async (t) => {
   let releaseFirstModel;
   const firstModelStarted = new Promise((resolve) => {
     releaseFirstModel = resolve;
@@ -336,7 +357,7 @@ test("a running Zen model check reports restart interruption and can cancel befo
     providerRevision: revisionA
   }, { provider: opencode });
   await store.updateModelAccess("opencode", { operation: "check-available" });
-  await firstModelStarted;
+  await happens(firstModelStarted, "The first Zen model check");
 
   const restartedStore = createAiConnectionStore({
     onConnectionChanged: () => null,
@@ -354,7 +375,7 @@ test("a running Zen model check reports restart interruption and can cancel befo
   assert.equal(cancelling.modelAccess.check.status, "cancelling");
   continueFirstModel();
 
-  const connection = await zenConnectionAfterCheck(store);
+  const connection = await zenConnectionAfterCheck(store, t);
   assert.equal(connection.modelAccess.check.status, "cancelled");
   assert.equal(connection.modelAccess.check.checked, 0);
   assert.deepEqual(verificationCalls, ["claude-haiku-4-5", "first-model"]);

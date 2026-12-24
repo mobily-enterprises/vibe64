@@ -4,6 +4,7 @@ import { renderToString } from "vue/server-renderer";
 import { createVuetify } from "vuetify";
 import Vibe64PreviewStatus from "../../src/components/studio/Vibe64PreviewStatus.vue";
 import { useVibe64PreviewPresentation } from "../../src/composables/useVibe64PreviewPresentation.js";
+import { previewStatusSurface } from "./helpers/outputControlsFixtures.js";
 
 // Each part's refs, created on first read: false, or an empty list for the
 // output targets.
@@ -55,13 +56,7 @@ describe("empty Preview pulse", () => {
     // passing it on is vibe64OutputControlsSurface.vitest.js's).
     async function renderEmptyPreview(outputValues) {
       const { outputs, state } = presentation(outputValues);
-      const surface = { ...state };
-      for (const name of ["acceptResourceRetry", "embeddedManualStartButtonDisabled", "embeddedManualStartButtonVisible",
-        "forceStartEmbeddedPreview", "loading", "operationBusy", "previewCanShowLog", "previewState", "previewSuspended",
-        "previewUrl", "recheckResourceAdmission", "recoverEmbeddedPreview", "resourceAdmissionId", "resumePreview",
-        "retryLaunchStatus", "retryPreviewWorkspaceSetup", "showLaunchLog"]) {
-        if (!(name in surface)) surface[name] = outputs[name];
-      }
+      const surface = previewStatusSurface(state, outputs);
       const app = createSSRApp({ render: () => h(Vibe64PreviewStatus, { surface }) });
       app.use(createVuetify({ ssr: true }));
       return renderToString(app);

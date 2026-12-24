@@ -7,8 +7,17 @@ import test from "node:test";
 import { createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapters/mobilynet/index.js";
 import { createMobilynetClient } from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
 import { openRequestOf, signedRelease } from "../../packages/vibe64-deploy/src/signedRelease.js";
-import { MACHINE_SCOPES, OLD_VERSION, machineWorld, prebuiltRelease, releaseKey, sha256 } from "./vibe64DeployPrebuiltHelpers.js";
+import { COMMIT, MACHINE_SCOPES, NEXT_COMMIT, OLD_VERSION, machineWorld, prebuiltRelease, refused, releaseKey, sha256, writes } from "./vibe64DeployPrebuiltHelpers.js";
 import { AT, plainTarOf } from "./vibe64DeployStandInHelpers.js";
+import { refuseNetwork } from "./deployNoNetwork.js";
+
+// Every outbound connection of this process is refused and kept from here on: a client or adapter path that ignores the
+// stand-in it was given fails, and the file ends by proving it tried none.
+const network = refuseNetwork();
+test.after(() => {
+  network.restore();
+  assert.deepEqual(network.attempts, [], "nothing reached for the network");
+});
 
 // A signed release whose host's key may file sign requests (`signRequests`): once its build waits for the signature,
 // the engine asks the release key's holder through a mobilynet sign request, so the holder approves it on their own
@@ -19,8 +28,6 @@ import { AT, plainTarOf } from "./vibe64DeployStandInHelpers.js";
 // stand-in plays the requests, the organisation's signers and the device's picks.
 
 const SIGNED = Object.freeze({ name: "Control plane release", argv: ["sh", "release/signed-release.sh"] });
-const COMMIT = "0123456789abcdef0123456789abcdef01234567";
-const NEXT_COMMIT = "fedcba9876543210fedcba9876543210fedcba98";
 const SIGN_SCOPES = Object.freeze([...MACHINE_SCOPES, "signatures:request"]);
 // A match code as mobilynet makes it (its docs/sign-requests.md, "Match code"): a number from 10 to 99, as text.
 const CODE = /^[1-9][0-9]$/u;
@@ -82,19 +89,6 @@ function askingWorld(t, { scopes = SIGN_SCOPES, signer = true, now = () => AT, f
     assert.equal(standIn.signRequests.sign(request.id, key.sign(standIn.signRequests.subject(request.id))), true);
   };
   return { ...world, signerId, adapter, sent, releases, kept, events, parts, start, approve };
-}
-
-/** What the engine asked mobilynet to change: every request but a read. */
-const writes = (standIn) => standIn.requests().filter((one) => one.method !== "GET").map((one) => [one.method, one.path, one.status]);
-
-/** Awaits a call the engine must refuse, answering the refusal. */
-async function refused(promise) {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
-  return assert.fail("the engine went on where it should refuse");
 }
 
 // Each event the engine reports carries the real clock's time (`at`), whose month, day, hours or minutes can be the

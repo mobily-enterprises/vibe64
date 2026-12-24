@@ -513,15 +513,20 @@ test("cargo: a Save that cannot move the lock puts it back where it is, never th
   const outside = path.join(path.dirname(path.dirname(f.source)), "outside.lock");
   await writeFile(outside, "OUTSIDE");
   const runner = toolchain({ published: ["1.0.0", "1.1.0"], reachable: false });
+  let swapped = false;
   // The session swaps its Cargo.lock for a link while cargo runs.
   const swapping = async (request) => {
     if (request.command === "cargo" && request.args[0] === "update" && request.args.includes("--manifest-path")) {
+      swapped = true;
       await rm(path.join(f.source, "Cargo.lock"));
       await symlink(outside, path.join(f.source, "Cargo.lock"));
     }
     return runner(request);
   };
-  await cargoAdapter.bump(saveContext(f, swapping)).catch(() => null);
+  const refused = await cargoAdapter.bump(saveContext(f, swapping)).catch(error => error);
+  assert.equal(swapped, true, "cargo update ran, and the link was swapped in while it did");
+  // The lock, now a link out, is refused rather than written through.
+  assert.equal(refused?.code, "vibe64_path_outside_root", String(refused?.stack ?? refused));
   assert.equal(await readFile(outside, "utf8"), "OUTSIDE");
 });
 
@@ -533,6 +538,7 @@ test("cargo: once no Cargo connection remains, nothing is removed through a link
   await writeFile(path.join(outside, "cargo", "Cargo.lock"), "SECRET");
   await rm(path.join(f.source, ".development"), { recursive: true });
   await symlink(outside, path.join(f.source, ".development"));
-  await restoreDisconnected({ repositories: [], sessionSourceRoot: f.source }).catch(() => null);
+  const refused = await restoreDisconnected({ repositories: [], sessionSourceRoot: f.source }).catch(error => error);
+  assert.equal(refused?.code, "vibe64_path_outside_root", String(refused?.stack ?? refused));
   assert.equal(await readFile(path.join(outside, "cargo", "Cargo.lock"), "utf8").catch(error => error.code), "SECRET");
 });

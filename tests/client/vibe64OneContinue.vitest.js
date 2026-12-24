@@ -66,7 +66,7 @@ const ROUTING = { mode: "senior", autoSave: false };
 afterEach(() => { mocks.chat = null; feedback.report.mockClear(); });
 
 /** The chat in one state, rendered once; `chat` is its setup state, for pressing what it offers. */
-async function renderChat({ request = null, step = BUILDING, running = false, goal = null, routing = ROUTING, purpose = "", revision = "" } = {}) {
+async function renderChat({ request = null, step = BUILDING, running = false, goal = null, routing = ROUTING, purpose = "", revision = "", approvalMode = false } = {}) {
   const { default: Chat } = await import("../../src/components/studio/vibe64-session/Vibe64AutopilotChat.vue");
   mocks.passes = { recommendation: ref(null), starting: ref(""), error: ref(""), passes: ref([]), unavailable: ref(""),
     planPause: vi.fn(async () => true), planResume: vi.fn(async () => true) };
@@ -81,7 +81,7 @@ async function renderChat({ request = null, step = BUILDING, running = false, go
   });
   const parts = { props, routingRequest: computed(() => assistantRoutingRequestForDisplay(props.session?.metadata)),
     agentActive: ref(running), agentStopVisible: ref(running), agentStopEnabled: ref(running), agentObservationLost: ref(false),
-    assistantAccountUnavailable: ref(false), conversationLogVisible: ref(true), approvalMode: ref(false), chatTurns: ref([]),
+    assistantAccountUnavailable: ref(false), conversationLogVisible: ref(true), approvalMode: ref(approvalMode), chatTurns: ref([]),
     composerDraft: ref(""), composerSending: ref(false), numberedQuestions: ref([]), answerChoices: ref([]),
     numberedQuestionSelectItems: ref([]), composerAttachments: ref([]), previewAttachmentState: ref({}),
     mainChatApprovals: reactive({ entries: [] }), submitComposerMessage: vi.fn(async () => true) };
@@ -128,8 +128,16 @@ it("offers no Continue for a request outside a plan that ended early, and none w
   expect(continues((await renderChat({ step: BUILT })).buttons)).toEqual([]);
 });
 
+// A member's main-chat message waits for the owner to approve it, so the message box sends it for approval.
+it("offers a member Send for approval in place of Send, and no Stop", async () => {
+  const { buttons } = await renderChat({ approvalMode: true, step: null });
+  expect(buttons).toContain("Send for approval");
+  expect(buttons).not.toContain("Send");
+  expect(buttons).not.toContain("Stop");
+});
+
 it("offers a paused goal's Continue in the same place, once", async () => {
-  const { html, buttons, props, chat } = await renderChat({ plan: null, step: null,
+  const { html, buttons, props, chat } = await renderChat({ step: null,
     goal: { status: "paused", objective: "Ship the threads report" } });
   expect(continues(buttons)).toEqual(["Continue"]);
   expect(html).toContain("Goal paused");
@@ -266,6 +274,8 @@ it("shows none of the plan states the simple machine removed, whatever a request
     ["usage-limit wait", { request: usageLimit }], ["paused plan", { request: pausedPlan }], ["held review", { step: BUILT }],
     ["paused review", { request: stoppedReview, step: BUILT }], ["finished", { step: { step: "completed" } }]]) {
     const { html, buttons } = await renderChat(input);
+    // The chat rendered: its message box offers Send, or Stop while a turn runs, so an empty page proves nothing.
+    expect(buttons.some((label) => label === "Send" || label === "Stop"), `${name} renders the message box`).toBe(true);
     expect(plain(html), name).not.toMatch(removed);
     expect(buttons, name).not.toContain("Don't start it");
     expect(buttons.filter((label) => ["Retry", "Fix it"].includes(label)), name).toEqual([]);

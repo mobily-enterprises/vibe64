@@ -1,45 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  DEPLOYMENT_ENTRY_FORMS,
-  parseVibe64DeploymentLines,
-  vibe64DeploymentInspection
-} from "../../packages/vibe64-genesis/src/server/applicationDeployment.js";
+import { DEPLOYMENT_ENTRY_FORMS, parseVibe64DeploymentLines } from "../../packages/vibe64-genesis/src/server/applicationDeployment.js";
 import { needsOfStack } from "../../packages/vibe64-deploy/src/needsOfStack.js";
-import { preferredAlternative, resourceKindIsDatabase } from "../../packages/vibe64-project/src/server/resourceEnvironment.js";
 import { MEMOBOT_DEPLOYMENT_LINES, MEMOBOT_RESOURCES } from "../fixtures/deploymentServices.js";
+import { RESOURCE_RULES, STEPS, inspect, refusedAt } from "./deploymentLineHelpers.js";
 
 // A Deployment's `- Production: managed by `name` at `https://address`` says that something other than a host's Deploy
 // to production deploys the app's Production. The Stack line is the one place the name and address live: the
 // inspection carries them, the deploy engine refuses Production naming them, and Staging reads the section as before.
-const RESOURCE_RULES = Object.freeze({ preferredAlternative, resourceKindIsDatabase });
 const NAME = "Example Console";
 const ADDRESS = "https://console.example.com/deployments";
 const LINE = `- Production: managed by \`${NAME}\` at \`${ADDRESS}\``;
-const STEPS = [
-  "- Runtimes: `nodejs`",
-  "- Prepare `Install`: `npm` `ci`",
-  "- Serve `Start`: `node` `server.js`",
-  "- Ready when: `GET` `/health` returns `200`"
-];
-
-function inspect(lines, resources = []) {
-  return vibe64DeploymentInspection({
-    environment: { stackHash: "sha256:stack", resources },
-    section: { status: "ready", stackHash: "sha256:stack", lines, components: [], source: "project" }
-  });
-}
-
-/** The refusal of these section lines: its code, the line it names in the section, and its message. */
-function refusedAt(lines, line, pattern) {
-  assert.throws(() => parseVibe64DeploymentLines(lines), (error) => {
-    assert.equal(error?.code, "VIBE64_DEPLOYMENT_INVALID", error?.message);
-    assert.equal(error.details?.line, line, error.message);
-    assert.match(error.message, pattern);
-    return true;
-  }, lines.join("\n"));
-}
 
 test("the Production line names who manages Production and where, alone or beside the steps, and leaves Staging's recipe as it was", () => {
   assert.ok(DEPLOYMENT_ENTRY_FORMS.includes("- Production: managed by `name` at `https://address`"), "the form is listed");

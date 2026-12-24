@@ -222,6 +222,7 @@ async function startEditor(t, root) {
       return Promise.race([promise, ended]);
     },
     async settle() {
+      // jskit-test: fixed-wait - the window in which an editor that mishandles a reset would crash: a reset the editor handles in silence leaves no event to wait for, and a crash later than this is still caught by the closing exit-code and stderr checks
       await Promise.race([exited, delay(RESET_SETTLE_MS)]);
     },
     async untilEndedOr(check) {

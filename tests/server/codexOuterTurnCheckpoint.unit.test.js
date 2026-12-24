@@ -282,14 +282,16 @@ test("temporary and Main Codex turns record the same checkpoint outcome for a tu
   }
 });
 
-test("Main Codex renders its Genesis guidance again only when the session's source changed since the last render", { timeout: 20000 }, async (t) => {
+test("Main Codex renders its Genesis guidance again only when the session's source changed since the last render", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-codex-guidance-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   // A managed session source, as every session's is: only that is the session's source folder.
   const workdir = path.join(root, "sessions", "active", "session-1", "source");
-  execFileSync("git", ["init", "--quiet", "--initial-branch=main", workdir]);
+  // Git's own configuration is the fixture's, never the machine's (no signing, hooks path or template of a developer's).
+  const gitEnv = { PATH: process.env.PATH, HOME: root, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  execFileSync("git", ["init", "--quiet", "--initial-branch=main", workdir], { env: gitEnv });
   execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--quiet", "--allow-empty", "-m", "Initial"],
-    { cwd: workdir });
+    { cwd: workdir, env: gitEnv });
   const session = { sessionId: "session-1", sourcePath: workdir,
     metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: workdir } };
   const runtime = {

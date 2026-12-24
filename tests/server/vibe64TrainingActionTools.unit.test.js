@@ -473,6 +473,14 @@ test("standalone Training Feature uses actual OS-owner authority only for truste
     sessions: { createSession: unexpected, inspectSession: unexpected },
     sourceEditor,
     terminals: { outputTargetStatus: unexpected, closeProjectRuntime: unexpected }, trainingHost: null });
+  // A failed assertion still releases the process-wide core readers setup registered.
+  let shutDown = false;
+  const shutdownFeature = () => {
+    if (shutDown) return;
+    shutDown = true;
+    Vibe64TrainingFeature.shutdown({ sourceEditor, trainingHost: null }, { outputs: { training } });
+  };
+  t.after(shutdownFeature);
   assert.deepEqual(fileSaveOwners.map(owner => typeof owner), ["function"], "the learner's Files saves record their code authorship");
   // Learner-scoped realtime notices go through the runtime events.
   assert.deepEqual(Vibe64TrainingFeature.optional, {
@@ -558,7 +566,7 @@ test("standalone Training Feature uses actual OS-owner authority only for truste
     assert.equal(result.context.vibe64Action, undefined, "Working/Colleague do not acquire OS-owner authority");
   }
   // Shutdown releases the core readers setup registered and clears the save owner it filled.
-  Vibe64TrainingFeature.shutdown({ sourceEditor, trainingHost: null }, { outputs: { training } });
+  shutdownFeature();
   assert.deepEqual(fileSaveOwners.slice(1), [null]);
 });
 

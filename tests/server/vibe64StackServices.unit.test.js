@@ -32,7 +32,7 @@ async function fixture(targetRoot, pieces) {
   await addGenesisStack({ projectRoot: root, pieces });
   const service = createService({ ...projectServiceCollaborators(), logger: console, env: {},
     projectContext: createStudioProjectContext({
-      env: process.env,
+      env: {},
       explicitManagedSourceRoot: path.join(path.dirname(targetRoot), "managed-source"),
       explicitSystemRoot: path.join(path.dirname(targetRoot), "system"),
       explicitTargetRoot: targetRoot,

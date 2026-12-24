@@ -47,7 +47,6 @@ import {
   __testables as previewHeaderTestables,
   appendPreviewTokenQueryParam,
   normalizePreviewTargetHref,
-  previewTokenCookie,
   stripPreviewTokenQueryParam
 } from "../../packages/vibe64-terminals/src/server/launchPreviewHeaders.js";
 import {
@@ -63,6 +62,7 @@ const { end: PREVIEW_PROXY_PORT_END, start: PREVIEW_PROXY_PORT_START } = preview
 
 const TEST_PREVIEW_IDENTITY_SECRET = "a".repeat(64);
 
+// What the injected script does is proved by running it, in launchPreviewBridge.unit.test.js; this checks the markup.
 test("launch preview bridge injects once and reports target URLs", () => {
   const html = "<!doctype html><html><head><title>App</title></head><body></body></html>";
   const injected = injectLaunchPreviewBridge(html, {
@@ -77,14 +77,7 @@ test("launch preview bridge injects once and reports target URLs", () => {
   assert.match(injected, new RegExp(PREVIEW_IDENTITY_RESPONSE_MESSAGE_TYPE, "u"));
   assert.match(injected, new RegExp(PREVIEW_RESOURCE_FAILURE_MESSAGE_TYPE, "u"));
   assert.match(injected, /Application resource failed to load/u);
-  assert.match(injected, /resourceFailurePublished/u);
-  assert.match(injected, /force: true/u);
-  assert.match(injected, /title: String\(document\.title/u);
-  assert.match(injected, /networkCharacterCount/u);
-  assert.match(injected, /networkEntryCharacterCounts = new WeakMap/u);
-  assert.doesNotMatch(injected, /networkEntries\.reduce/u);
   assert.doesNotMatch(injected, /vibe64:preview-ready/u);
-  assert.doesNotMatch(injected, /MutationObserver/u);
   assert.match(injected, /http:\/\/127\.0\.0\.1:4103/u);
   assert.equal(injectLaunchPreviewBridge(injected), injected);
 });
@@ -103,19 +96,6 @@ test("launch preview target URLs are constrained to loopback HTTP origins", () =
   assert.throws(() => normalizePreviewTargetHref("http://vibe64-launch-notvalid:4103/home"), /must be loopback/u);
 });
 
-test("launch preview bearer cookies are host-only __Host- cookies on proxied HTTPS origins", () => {
-  const hostedCookie = previewTokenCookie("secret", {
-    proxyOrigin: "https://v64preview-abc123def456.workspace.studio.example"
-  });
-  // Cross-site attributes: launchPreviewCrossSiteCookies.unit.test.js.
-  assert.match(hostedCookie, /^__Host-vibe64_preview_token_443=secret; Path=\/; HttpOnly; Secure; SameSite=None; Partitioned$/u);
-  assert.doesNotMatch(hostedCookie, /Domain=/iu);
-  const localCookie = previewTokenCookie("secret", {
-    proxyOrigin: "http://127.0.0.1:49000"
-  });
-  assert.match(localCookie, /^vibe64_preview_token_49000=secret; Path=\/; SameSite=Lax; HttpOnly$/u);
-});
-
 test("launch preview public socket path accepts Previews nested under their editor host", () => {
   const env = { VIBE64_PREVIEW_PROXY_SOCKET_DIR: "/srv/preview-sockets" };
   assert.equal(
@@ -131,7 +111,7 @@ test("launch preview public socket path accepts Previews nested under their edit
 
 test("launch preview proxy injects HTML and proxies app-relative requests", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const preview = await registry.ensure("session-1", `${target.origin}/home?mode=dev`);
 
@@ -230,7 +210,7 @@ test("launch preview proxy injects HTML and proxies app-relative requests", asyn
 
 test("launch preview proxy never revalidates transformed HTML with upstream validators", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const preview = await registry.ensure("session-transformed-cache", `${target.origin}/cached-page`);
       const previewUrl = new URL(preview.href);
@@ -293,7 +273,7 @@ test("launch preview proxy uses the configured local port range", async () => {
 
 test("local preview keeps bootstrap and app redirects on the browser's loopback host", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const preview = await registry.ensure("loopback-alias", `${target.origin}/forwarded-redirect?mode=dev`);
       const browserUrl = new URL(preview.href);
@@ -336,7 +316,7 @@ test("local preview keeps bootstrap and app redirects on the browser's loopback 
 
 test("launch preview proxy preserves the canonical target host when using an alternate connect URL", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     const canonicalHref = "http://127.0.0.1:4101/home?mode=dev";
     try {
       const preview = await registry.ensure({
@@ -366,7 +346,7 @@ async function previewBootstrapCookie(href) {
 
 test("Preview streams every method's request body upstream with its own framing", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const preview = await registry.ensure({
         sessionId: "session-request-body",
@@ -411,7 +391,7 @@ test("Preview streams every method's request body upstream with its own framing"
 
 test("Preview refuses an HTML page too large to inject the bridge", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const preview = await registry.ensure({
         sessionId: "session-huge-html",
@@ -432,7 +412,7 @@ test("Preview refuses an HTML page too large to inject the bridge", async () => 
 
 test("an injected Preview page is addressed only by the editors that asked for it and sets no frame-ancestors", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     const input = {
       sessionId: "session-editor-origin",
       targetHref: `${target.origin}/home`,
@@ -875,7 +855,9 @@ test("a Preview without XDG_RUNTIME_DIR listens under a long TMPDIR", async (t) 
 });
 
 // The real fallback folder is shared with this user's other Previews, so the
-// check is proved on a folder of its own.
+// check is proved on a folder of its own. (The test above is the one in this file that listens under the real
+// /tmp/vibe64-<uid>/apps, because the product names that folder and takes no other root: it removes the folders only
+// when it made them and they are empty.)
 test("the temporary preview socket folder must be private to this user", async (t) => {
   const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-socket-parent-"));
   t.after(() => rm(tmpRoot, { force: true, recursive: true }));
@@ -1231,7 +1213,7 @@ test("launch preview proxy keeps public tokens valid after local status ensures"
 
 test("launch preview proxy refuses another project's token for the same session id", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const alpha = await runWithProjectRequestContext({
         slug: "alpha_1",
@@ -1269,7 +1251,7 @@ test("launch preview proxy refuses another project's token for the same session 
 
 test("launch preview proxy does not inject JSKIT auth cookies into ordinary requests", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const previewAuth = commandPreviewAuth(target.origin, "ordinary-request");
       const preview = await registry.ensure({
@@ -1298,7 +1280,7 @@ test("launch preview proxy does not inject JSKIT auth cookies into ordinary requ
 
 test("launch preview proxy preserves browser-owned native JSKIT auth cookies", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const previewAuth = commandPreviewAuth(target.origin, "native-cookie");
       const preview = await registry.ensure({
@@ -1332,7 +1314,7 @@ test("launch preview proxy preserves browser-owned native JSKIT auth cookies", a
 
 test("launch preview proxy treats a retired preview auth kind as no preview auth", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const preview = await registry.ensure({
         previewAuth: {
@@ -1381,7 +1363,7 @@ test("launch preview proxy delegates identity exchange to the app-owned command"
           statusCode: 200
         };
       };
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const previewAuth = {
         ...commandPreviewAuth(target.origin, "application-command"),
@@ -1449,7 +1431,7 @@ test("launch preview proxy delegates identity exchange to the app-owned command"
 
 test("launch preview identity control requires preview authorization and a valid scoped grant", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const previewAuth = commandPreviewAuth(target.origin, "grant-validation");
       const preview = await registry.ensure({
@@ -1529,7 +1511,7 @@ test("launch preview identity failure leaves the browser signed out with the exa
         signedOut: true,
         statusCode: 404
       });
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const previewAuth = commandPreviewAuth(target.origin, "missing-user");
       const preview = await registry.ensure({
@@ -1580,7 +1562,7 @@ test("launch preview Guest exchange forwards native logout cookies", async () =>
           statusCode: 200
         };
       };
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const previewAuth = commandPreviewAuth(target.origin, "guest");
       const preview = await registry.ensure({
@@ -1634,7 +1616,7 @@ test("separate preview browsers can exchange different identities without shared
           statusCode: 200
         };
       };
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const previewAuth = commandPreviewAuth(target.origin, "two-browsers");
       const preview = await registry.ensure({
@@ -1674,7 +1656,7 @@ test("separate preview browsers can exchange different identities without shared
 
 test("launch preview proxy forwards provider-native JSKIT cookies from ordinary app responses", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const previewAuth = commandPreviewAuth(target.origin, "native-set-cookie");
       const preview = await registry.ensure({
@@ -1701,7 +1683,7 @@ test("preview HTTP and WebSockets present their own origin on loopback and forwa
   for (const transport of ["http", "websocket"]) {
     const withServer = transport === "http" ? withTargetServer : withWebSocketTargetServer;
     await withServer(async (target) => {
-      const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+      const registry = createLaunchPreviewProxyRegistry({ env: {} });
       try {
         const preview = await registry.ensure("origin-proof", `${target.origin}/api/ping`);
         const browserUrl = new URL(preview.href);
@@ -1744,7 +1726,7 @@ test("preview HTTP and WebSockets present their own origin on loopback and forwa
 
 test("a form post presented on loopback returns its page on the preview origin", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const preview = await registry.ensure("form-origin", `${target.origin}/form-page`);
       const browserUrl = new URL(preview.href);
@@ -1773,7 +1755,7 @@ test("a form post presented on loopback returns its page on the preview origin",
 
 test("launch preview proxy forwards tokenized WebSocket upgrades without leaking token material", async () => {
   await withWebSocketTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const preview = await registry.ensure({
         sessionId: "session-websocket",
@@ -1813,32 +1795,39 @@ test("launch preview proxy forwards tokenized WebSocket upgrades without leaking
 
 test("launch preview proxy close resolves while a browser WebSocket is still open", async () => {
   await withWebSocketTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
-    const preview = await registry.ensure({
-      sessionId: "session-websocket-close",
-      targetHref: `${target.origin}/hmr`,
-      terminalSessionId: "terminal-websocket-close"
-    });
-    const accepted = await connectWebSocket(previewWebSocketHref(preview.href));
-    assert.equal(accepted.ok, true);
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
+    let accepted = null;
+    try {
+      const preview = await registry.ensure({
+        sessionId: "session-websocket-close",
+        targetHref: `${target.origin}/hmr`,
+        terminalSessionId: "terminal-websocket-close"
+      });
+      accepted = await connectWebSocket(previewWebSocketHref(preview.href));
+      assert.equal(accepted.ok, true);
 
-    await withTimeout(
-      registry.closeAll(),
-      1000,
-      "Preview proxy close should not wait for browser WebSocket clients to disconnect."
-    );
-    await waitForWebSocketClose(accepted.socket);
-    await waitForCondition(
-      () => target.targetSockets.size === 0,
-      "Preview proxy close should destroy upstream WebSocket sockets."
-    );
+      await withTimeout(
+        registry.closeAll(),
+        1000,
+        "Preview proxy close should not wait for browser WebSocket clients to disconnect."
+      );
+      await waitForWebSocketClose(accepted.socket);
+      await waitForCondition(
+        () => target.targetSockets.size === 0,
+        "Preview proxy close should destroy upstream WebSocket sockets."
+      );
+    } finally {
+      // Idempotent: a failed assertion above never leaves the proxy listening or the browser socket open.
+      await registry.closeAll();
+      accepted?.socket.terminate();
+    }
   });
 });
 
 test("launch preview proxy keeps idle WebSocket upgrades alive until proxy close", async () => {
   await withWebSocketTargetServer(async (target) => {
     const registry = createLaunchPreviewProxyRegistry({
-      env: process.env,
+      env: {},
       socketIdleTimeoutMs: 50
     });
     try {
@@ -1878,7 +1867,7 @@ test("launch preview proxy keeps idle WebSocket upgrades alive until proxy close
 
 test("launch preview proxy handles client abort during rejected WebSocket upgrade", async () => {
   await withRejectedUpgradeTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const preview = await registry.ensure({
         sessionId: "session-websocket-rejected-abort",
@@ -1930,7 +1919,7 @@ test("launch preview proxy keeps target redirects on clean proxy URLs", () => {
 
 test("launch preview proxy strips only its token while preserving app query flags", async () => {
   await withTargetServer(async (target) => {
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+    const registry = createLaunchPreviewProxyRegistry({ env: {} });
     try {
       const preview = await registry.ensure("session-query-flags", `${target.origin}/home`);
       const previewUrl = new URL(preview.href);
@@ -2006,9 +1995,9 @@ async function startingPageOutcome(html, answers) {
 }
 
 test("launch preview proxy serves stable starting HTML while the target is unavailable", async () => {
-  const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+  const registry = createLaunchPreviewProxyRegistry({ env: {} });
   try {
-    const preview = await registry.ensure("session-unavailable", "http://127.0.0.1:9/home");
+    const preview = await registry.ensure("session-unavailable", `http://127.0.0.1:${await portBelowEphemeralRange()}/home`);
     const previewUrl = new URL(preview.href);
     const cleanPreviewUrl = new URL(preview.href);
     cleanPreviewUrl.searchParams.delete(PREVIEW_PROXY_TOKEN_QUERY_PARAM);
@@ -2071,11 +2060,10 @@ test("launch preview proxy records a page load that got the starting page and th
     response.writeHead(200, { "Content-Type": "text/html" });
     response.end("<h1>App</h1>");
   });
-  await new Promise(resolve => target.listen(0, "127.0.0.1", resolve));
-  const { port } = target.address();
-  await new Promise(resolve => target.close(resolve));
+  // Nothing listens on it yet, and no other process's listen(0) or outgoing connection is given it meanwhile.
+  const port = await portBelowEphemeralRange();
   const records = [];
-  const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+  const registry = createLaunchPreviewProxyRegistry({ env: {} });
   try {
     const preview = await registry.ensure({
       recordFrameLoad: record => records.push(record),
@@ -2123,7 +2111,7 @@ test("a Preview page load is activity at most once a minute; its assets and live
   await withWebSocketTargetServer(async (target) => {
     let now = 1_000_000;
     let activity = 0;
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env, nowMs: () => now });
+    const registry = createLaunchPreviewProxyRegistry({ env: {}, nowMs: () => now });
     try {
       const preview = await registry.ensure({
         onActivity: () => { activity += 1; },
@@ -2161,12 +2149,9 @@ test("a Preview page load is activity at most once a minute; its assets and live
 
 test("the starting page's checks of its own address are not someone looking at the Preview; a page load is", async () => {
   // An app that is not answering: every page request gets the starting page, which checks its address once a second.
-  const target = createServer();
-  await new Promise(resolve => target.listen(0, "127.0.0.1", resolve));
-  const { port } = target.address();
-  await new Promise(resolve => target.close(resolve));
+  const port = await portBelowEphemeralRange();
   let activity = 0;
-  const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+  const registry = createLaunchPreviewProxyRegistry({ env: {} });
   try {
     const preview = await registry.ensure({
       onActivity: () => { activity += 1; },
@@ -2210,7 +2195,7 @@ test("the bridge's presence beacon is activity the Preview answers itself, once 
   await withTargetServer(async (target) => {
     let now = 1_000_000;
     let activity = 0;
-    const registry = createLaunchPreviewProxyRegistry({ env: process.env, nowMs: () => now });
+    const registry = createLaunchPreviewProxyRegistry({ env: {}, nowMs: () => now });
     try {
       const preview = await registry.ensure({
         onActivity: () => { activity += 1; },
@@ -2263,11 +2248,10 @@ test("a module the page asks for while its app restarts is answered by the resta
     target.closeAllConnections();
     return new Promise(resolve => target.close(resolve));
   };
-  await listen();
-  const { port } = target.address();
-  await stop();
+  // The app starts and stops on this port: below the ephemeral range, no other process is given it while it is away.
+  const port = await portBelowEphemeralRange();
   const targetRestartWaitMs = 5000;
-  const registry = createLaunchPreviewProxyRegistry({ env: process.env, targetRestartWaitMs });
+  const registry = createLaunchPreviewProxyRegistry({ env: {}, targetRestartWaitMs });
   try {
     const preview = await registry.ensure("session-restart-wait", `http://127.0.0.1:${port}/home`);
     const cookie = await previewBootstrapCookie(preview.href);
@@ -2335,7 +2319,7 @@ test("a terminal session's first real page is recorded with its status, with or 
   assert.deepEqual(records, [{ details: { httpStatus: 500 }, reason: "first_page", status: "frame-load" }]);
 });
 
-test("launch preview proxy gives reused HTTP connections the configured request idle window", { timeout: 15000 }, async () => {
+test("launch preview proxy gives reused HTTP connections the configured request idle window", async () => {
   const sockets = [];
   const server = createServer(async (request, response) => {
     sockets.push(request.socket.remotePort);
@@ -2345,7 +2329,7 @@ test("launch preview proxy gives reused HTTP connections the configured request 
     response.end('{"ok":true}');
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  const registry = createLaunchPreviewProxyRegistry({ env: process.env, socketIdleTimeoutMs: 10000 });
+  const registry = createLaunchPreviewProxyRegistry({ env: {}, socketIdleTimeoutMs: 10000 });
   try {
     const preview = await registry.ensure("session-http-reuse", `http://127.0.0.1:${server.address().port}/api/save`);
     const warmup = await fetch(preview.href);
@@ -2382,7 +2366,7 @@ test("launch preview proxy cuts the browser's body off where the app cut its own
       resolve();
     });
   });
-  const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+  const registry = createLaunchPreviewProxyRegistry({ env: {} });
   try {
     const address = server.address();
     const preview = await registry.ensure("session-aborted-body", `http://127.0.0.1:${address.port}/stream`);

@@ -130,7 +130,7 @@ test("Google: no value reaches the client's request reports or any request but t
   await secrets.remove("STRIPE_KEY", { idempotencyKey: "google-sentinel-remove" });
   for (const form of [value, Buffer.from(value).toString("base64")]) {
     assert.ok(!JSON.stringify(reports).includes(form), "a request report holds no value");
-    assert.ok(!JSON.stringify(standIn.requests()).includes(form), "the stand-in's log keeps a version's digest, and no other request holds the value");
+    assert.ok(!JSON.stringify(standIn.requests()).includes(form), "stand-in fidelity: its log keeps a version's digest, and no other request holds the value");
   }
   assert.ok(standIn.requests().some((request) => request.path.endsWith(":addVersion") && /^[0-9a-f]{64}$/u.test(request.body.payload.sha256)));
 });

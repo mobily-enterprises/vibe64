@@ -24,10 +24,13 @@ const RETIRED_WORKFLOW_WORDS = Object.freeze([
   "work_source_selected"
 ]);
 
+// Files are read from public's own root, whatever directory the run starts in.
+const publicSource = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+
 describe("direct session client ownership", () => {
   it("does not interpret workflow stages or actions", () => {
     for (const filePath of DIRECT_SESSION_FILES) {
-      const source = readFileSync(filePath, "utf8");
+      const source = publicSource(filePath);
       for (const word of RETIRED_WORKFLOW_WORDS) {
         expect(source, `${filePath} should not branch on ${word}`).not.toContain(word);
       }
@@ -39,7 +42,7 @@ describe("direct session client ownership", () => {
 
   it("keeps conversation history and input in one direct chat surface", () => {
     const component = readAutopilotViewSource();
-    const composable = readFileSync("src/composables/useVibe64AutopilotView.js", "utf8");
+    const composable = publicSource("src/composables/useVibe64AutopilotView.js");
 
     expect(component).toContain("<Vibe64ConversationLog");
     expect(component).toContain("<Vibe64AutopilotPromptTextarea");

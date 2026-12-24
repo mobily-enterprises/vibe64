@@ -44,7 +44,8 @@ test("a detached job's unit ends with its runner; every other execution's runs w
 function userManagerSkipReason() {
   if (process.platform !== "linux") return "it needs systemd";
   const probe = spawnSync("systemd-run", ["--user", "--quiet", "--wait", "--collect", "true"], { encoding: "utf8", timeout: 15_000 });
-  return probe.status === 0 ? false : "it needs a systemd user manager (systemd-run --user)";
+  return probe.status === 0 ? false
+    : "it needs a systemd user manager (systemd-run --user); no declared run is known to have one, so run this file on a machine that has one (npm test -- tests/server/vibe64ManagedJobContainment.integration.test.js)";
 }
 
 const LEFTOVERS = ["background", "nohup", "setsid", "double-fork"];
@@ -138,7 +139,7 @@ function processSpaceSkipReason() {
   const probe = spawnSync("systemd-run", ["--user", "--quiet", "--wait", "--pipe", "--collect", "--property=PrivatePIDs=yes",
     "/bin/cat", "/proc/1/comm"], { encoding: "utf8", timeout: 15_000 });
   return probe.status === 0 && probe.stdout.trim() === "cat" ? false
-    : "it needs a systemd that gives a unit a process space of its own (PrivatePIDs=, systemd 257 on)";
+    : "it needs a systemd that gives a unit a process space of its own (PrivatePIDs=, systemd 257 on); no declared run is known to have one, so run this file on a machine that has one (npm test -- tests/server/vibe64ManagedJobContainment.integration.test.js)";
 }
 
 /** The pids a process has in each process space it is in, this host's first (/proc/<pid>/status's NSpid). */
@@ -375,6 +376,7 @@ test("a finite command in its own process space still returns after what it left
     `( sleep 0.2 & ); ( sleep 2; echo late > '${late}' ) & echo "init $(tr '\\0' ' ' < /proc/1/cmdline)"; exit 3` });
   assert.equal(capture.status, 3, capture.stderr);
   assert.match(capture.stdout, /^init .* run-managed /mu);
+  // What the command left running wrote its file after 2 s, so a return that came sooner would find none: the file is
+  // the proof the caller waited for it, whatever the machine's speed.
   assert.equal(existsSync(late) ? readFileSync(late, "utf8").trim() : "", "late");
-  assert.ok(capture.elapsedMs >= 2000 && capture.elapsedMs < 30_000, `it returned after ${capture.elapsedMs} ms`);
 });

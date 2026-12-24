@@ -551,8 +551,9 @@ test("an archive failure after source recovery remains marked for a safe retry",
       metadata: sourceMetadata(targetRoot, sessionId),
       sessionId
     });
+    // The recovery was saved before the removal failed (set here, not by the stub): the failed archive must not clear it.
+    await runtime.store.writeMetadataValue(sessionId, "source_recovery_saved", "yes");
     runtime.archiveSessionSource = async () => {
-      await runtime.store.writeMetadataValue(sessionId, "source_recovery_saved", "yes");
       throw new Error("Worktree removal raced a preview writer.");
     };
 

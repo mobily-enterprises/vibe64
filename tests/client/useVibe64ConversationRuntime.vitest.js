@@ -656,6 +656,9 @@ function spyableBinding(binding) {
 }
 
 describe("actual shared VoiceHost restores loaded saved review policy before replacing a Main target", () => {
+  // Setup that throws before a test's own try/finally still leaves the browser globals real for the next one.
+  afterEach(() => { vi.unstubAllGlobals(); });
+
   it("keeps the existing controller target and capture until preparation publishes edit, then maps it for Main and Colleague", async () => {
     const endpoints = controlledVoiceBrowserEndpoints();
     window.location = { href: "http://localhost/app", origin: "http://localhost" };

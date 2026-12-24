@@ -18,7 +18,9 @@ const secretRequest = (extra = {}) => ({ id: "req-1", kind: "secret", projectSlu
 
 let app;
 let emitted;
-const settle = () => new Promise((resolve) => { setTimeout(resolve, 0); });
+// One macrotask turn: every microtask the component queued has run when it ends, however many awaits that took. Used
+// only where a test asserts that something did NOT change, which no state can be waited for.
+const drainMicrotasks = () => new Promise((resolve) => { setTimeout(resolve, 0); });
 function mount(component, props) {
   emitted = [];
   const renderer = createRenderer({ createComment: (text) => ({ text }), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
@@ -78,14 +80,11 @@ it("lists the person's requests from one asker, reads them again on each change,
     return { ok: true, requests: [secretRequest(), secretRequest({ id: "req-2", secret: { name: "MAIL_PASSWORD", destination: "development", sessionId: "" } })] };
   };
   const state = mount(SecureRequests, { asker: "colleague", send });
-  await nextTick();
-  await settle();
+  await vi.waitFor(() => expect(state.requests.map(({ id }) => id)).toEqual(["req-1", "req-2"]));
   expect(calls).toEqual([{ url: "/api/vibe64/secure-requests?asker=colleague", method: "GET" }]);
-  expect(state.requests.map(({ id }) => id)).toEqual(["req-1", "req-2"]);
   expect(mocks.realtime.map(({ event }) => event)).toEqual(["vibe64.secure-request.changed"]);
   mocks.realtime[0].onEvent();
-  await settle();
-  expect(calls.length).toBe(2);
+  await vi.waitFor(() => expect(calls.length).toBe(2));
   state.answered("req-1");
   expect(state.requests.map(({ id }) => id)).toEqual(["req-2"]);
 });
@@ -96,15 +95,15 @@ it("shows the newest read of the list when two reads answer out of order", async
   const state = mount(SecureRequests, { asker: "colleague", send });
   await nextTick();
   reads[0]({ ok: true, requests: [] });
-  await settle();
+  await drainMicrotasks();
   mocks.realtime[0].onEvent();
   mocks.realtime[0].onEvent();
   expect(reads).toHaveLength(3);
   // The newer read (the request was answered) arrives first; the older one, still listing it, arrives last.
   reads[2]({ ok: true, requests: [] });
-  await settle();
+  await drainMicrotasks();
   reads[1]({ ok: true, requests: [secretRequest()] });
-  await settle();
+  await drainMicrotasks();
   expect(state.requests).toEqual([]);
 });
 
@@ -113,9 +112,8 @@ it("the page shows the card while it waits, then its outcome, and a refusal in i
   const calls = [];
   const send = async (url, options) => { calls.push({ url, ...options }); return replies.shift(); };
   const state = mount(SecureRequestScreen, { requestId: "req-1", send });
-  await settle();
+  await vi.waitFor(() => expect(state.ended).toBe(true));
   expect(calls).toEqual([{ url: "/api/vibe64/secure-requests/req-1", method: "GET" }]);
-  expect(state.ended).toBe(true);
   expect(state.secureRequest.outcome).toBe("STRIPE_SECRET_KEY is set in Staging Env.");
   replies.push({ ok: false, error: "This request is for another person: only the person it asks can open or answer it." });
   await state.load();
@@ -129,8 +127,7 @@ it("the page's line is the secret line once the request is read, and none before
   const state = mount(SecureRequestScreen, { requestId: "req-1", send });
   expect(state.introduction).toBe("");
   reply({ ok: true, request: secretRequest() });
-  await settle();
-  expect(state.introduction).toBe("Answer it here: a secret goes straight to where it is kept, never to any AI.");
+  await vi.waitFor(() => expect(state.introduction).toBe("Answer it here: a secret goes straight to where it is kept, never to any AI."));
 });
 
 it("Colleague's chat shows its cards above the message box", () => {

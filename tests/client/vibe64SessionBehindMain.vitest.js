@@ -1,12 +1,9 @@
 // A session saving to another branch says, in its tab's details, how many commits of the project's branch it lacks,
 // with Bring in main (vibe64SessionRepositoryWorkState.js, Vibe64SessionToolbar.vue). 20 Dec 2026: a session on
 // another branch never said that main had moved on.
-import fs from "node:fs";
 import path from "node:path";
-import { compile } from "@vue/compiler-dom";
-import { compileScript, parse } from "@vue/compiler-sfc";
 import * as VueRuntime from "vue";
-import { createRenderer, createSSRApp, defineComponent, h } from "vue";
+import { createSSRApp, defineComponent, h } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { describe, expect, it, vi } from "vitest";
 
@@ -22,15 +19,10 @@ vi.mock("@/components/studio/vibe64-session/Vibe64AssistantSessionDialog.vue", (
 import Vibe64SessionToolbar from "../../src/components/studio/vibe64-session/Vibe64SessionToolbar.vue";
 import { createVibe64SessionTooltipState, VIBE64_SESSION_TOOLTIP_KEY } from "../../src/lib/vibe64SessionTooltip.js";
 import { sessionRepositoryWorkState } from "../../src/lib/vibe64SessionRepositoryWorkState.js";
+import { allNodes, compileClientRender, createTreeRenderer, textOf } from "./helpers/compiledComponent.js";
 
-const toolbarPath = path.resolve("src/components/studio/vibe64-session/Vibe64SessionToolbar.vue");
-const { descriptor } = parse(fs.readFileSync(toolbarPath, "utf8"), { filename: toolbarPath });
-const script = compileScript(descriptor, { id: "vibe64-session-behind-main-test" });
-const render = new Function("Vue", compile(descriptor.template.content, {
-  bindingMetadata: script.bindings,
-  mode: "function",
-  prefixIdentifiers: true
-}).code)(VueRuntime);
+compileClientRender(Vibe64SessionToolbar, path.resolve("src/components/studio/vibe64-session/Vibe64SessionToolbar.vue"),
+  "vibe64-session-behind-main-test");
 
 function passthroughComponent(element) {
   return defineComponent({
@@ -66,25 +58,38 @@ describe("A session behind the project's branch", () => {
   it("says so in the tab's details with Bring in main, which asks for main", async () => {
     const bringInBranch = vi.fn();
     const session = behindSession({ branch: "main", behind: 3 });
-    const app = createSSRApp({ ...Vibe64SessionToolbar, render }, toolbarProps(session, bringInBranch));
+    const app = createSSRApp(Vibe64SessionToolbar, toolbarProps(session, bringInBranch));
     app.provide(VIBE64_SESSION_TOOLTIP_KEY, createVibe64SessionTooltipState());
     const html = await renderToString(app);
     expect(html).toMatch(/<dt[^>]*>Project branch<\/dt><dd[^>]*>3 commits behind main<\/dd>/u);
     expect(html).toContain("Bring in main");
 
-    const renderer = createRenderer({ createComment: (text) => ({ text }), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
-    const mounted = renderer.createApp({ render: () => h({ ...Vibe64SessionToolbar, render: () => null }, toolbarProps(session, bringInBranch)) });
+    // The rendered Bring in main button is the one pressed, and pressing it does not also press the tab around it.
+    const mounted = createTreeRenderer().createApp(Vibe64SessionToolbar, { ...toolbarProps(session, bringInBranch), createVisible: false });
     mounted.provide(VIBE64_SESSION_TOOLTIP_KEY, createVibe64SessionTooltipState());
     mounted.provide(VueRuntime.ssrContextKey, { modules: new Set() });
-    mounted.mount({});
-    mounted._instance.subTree.component.setupState.bringInMain(session);
-    expect(bringInBranch).toHaveBeenCalledWith("main");
-    mounted.unmount();
+    mounted.component("VBtn", passthroughComponent("button"));
+    mounted.component("VChip", passthroughComponent("button"));
+    mounted.component("VIcon", passthroughComponent("span"));
+    mounted.component("VProgressCircular", passthroughComponent("span"));
+    mounted.component("VTooltip", passthroughComponent("aside"));
+    const root = { tag: "root", children: [], props: {} };
+    try {
+      mounted.mount(root);
+      const buttons = allNodes(root).filter((node) => node.tag === "button" && textOf(node).trim() === "Bring in main");
+      expect(buttons).toHaveLength(1);
+      const stopPropagation = vi.fn();
+      buttons[0].props.onClick({ stopPropagation });
+      expect(stopPropagation).toHaveBeenCalledTimes(1);
+      expect(bringInBranch).toHaveBeenCalledWith("main");
+    } finally {
+      mounted.unmount();
+    }
   });
 
   it("says nothing of it for a session level with the project's branch, or with nothing to bring it in", async () => {
     for (const [session, bringInBranch] of [[behindSession(null), vi.fn()], [behindSession({ branch: "main", behind: 2 }), null]]) {
-      const app = createSSRApp({ ...Vibe64SessionToolbar, render }, toolbarProps(session, bringInBranch));
+      const app = createSSRApp(Vibe64SessionToolbar, toolbarProps(session, bringInBranch));
       app.provide(VIBE64_SESSION_TOOLTIP_KEY, createVibe64SessionTooltipState());
       const html = await renderToString(app);
       expect(html).not.toContain("Bring in main");

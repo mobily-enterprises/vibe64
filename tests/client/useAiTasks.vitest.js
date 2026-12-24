@@ -30,9 +30,9 @@ afterEach(() => {
   realtime.subscriptions.splice(0);
 });
 
-const settle = async () => {
-  for (let round = 0; round < 10; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
-};
+// The code under test has no timers: all its work is promise chains, and every promise job of a chain, however
+// long, runs before the next timer turn. One turn is therefore "every pending answer has been handled", with no count.
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 /** A server that answers each request only when the test says, so answers can arrive in any order. */
 function heldServer() {

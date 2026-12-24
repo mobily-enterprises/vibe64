@@ -189,17 +189,18 @@ test("a native version tag cannot hide corrupt captured routing", () => {
   const route = { ...pickle, selectionSource: "explicit" };
   const saved = { schemaVersion: 4, mode: "senior", status: "done", workflowEngineId: "opencode",
     assignments: { senior: route }, configuration: { revision: 1, orchestrators: { opencode: { senior: route, junior: route } } } };
-  for (const patch of [ { schemaVersion: 5 }, { mode: "unknown" }, { status: "unknown" },
-    { assignments: { plan: route } }, { assignments: { senior: {} } },
-    { configuration: { revision: 1, orchestrators: { opencode: { intern: route } } } },
-    { mode: "custom", assignments: {} }, { override: { role: "senior" } },
-    { decision: { role: "junior", effectiveSelection: {} } }, { planCodePair: {} } ]) {
+  for (const [patch, refusal] of [ [{ schemaVersion: 5 }, /unsupported routing request/], [{ mode: "unknown" }, /unknown role/],
+    [{ status: "unknown" }, /unsupported routing request/],
+    [{ assignments: { plan: route } }, /unknown assignment role/], [{ assignments: { senior: {} } }, /invalid assistant selection/],
+    [{ configuration: { revision: 1, orchestrators: { opencode: { intern: route } } } }, /unsupported shape/],
+    [{ mode: "custom", assignments: {} }, /unsupported routing request/], [{ override: { role: "senior" } }, /no captured model selection/],
+    [{ decision: { role: "junior", effectiveSelection: {} } }, /invalid assistant selection/], [{ planCodePair: {} }, /legacy workflow pair/] ]) {
     const raw = JSON.stringify({ ...saved, ...patch });
     const input = session({ assistant_routing_request: raw });
-    assert.throws(() => upgradeAssistantRoutingSession(input));
+    assert.throws(() => upgradeAssistantRoutingSession(input), refusal);
     assert.equal(input.metadata.assistant_routing_request, raw);
   }
-  assert.throws(() => upgradeAssistantRoutingSession(session({ assistant_routing: JSON.stringify({ mode: "custom" }) })));
+  assert.throws(() => upgradeAssistantRoutingSession(session({ assistant_routing: JSON.stringify({ mode: "custom" }) })), /Choose a custom model first/);
 });
 
 
@@ -209,14 +210,14 @@ test("only validated versioned legacy terminal records gain the existing admissi
     const result = upgradeAssistantRoutingSession(session({ assistant_routing_request: JSON.stringify(saved) }));
     assert.deepEqual(parse(result, "assistant_routing_request"), { ...saved, admissionRequired: true });
     assert.deepEqual(upgradeAssistantRoutingSession(session({ assistant_routing_request: JSON.stringify(saved), ...result.metadata })), { metadata: {}, conversations: [] });
-    for (const patch of [ { assignments: {} }, { assignments: { senior: planner } },
-      { assignments: { plan: {} } }, { configuration: null },
-      { configuration: { schemaVersion: 4, revision: 1, orchestrators: {} } },
-      { configuration: { schemaVersion: 1, revision: -1, orchestrators: {} } } ]) {
-      assert.throws(() => upgradeAssistantRoutingSession(session({ assistant_routing_request: JSON.stringify({ ...saved, ...patch }) })));
+    for (const [patch, refusal] of [ [{ assignments: {} }, /invalid legacy terminal assignments/], [{ assignments: { senior: planner } }, /invalid legacy terminal assignments/],
+      [{ assignments: { plan: {} } }, /invalid assistant selection/], [{ configuration: null }, /unsupported shape/],
+      [{ configuration: { schemaVersion: 4, revision: 1, orchestrators: {} } }, /unsupported shape/],
+      [{ configuration: { schemaVersion: 1, revision: -1, orchestrators: {} } }, /unsupported shape/] ]) {
+      assert.throws(() => upgradeAssistantRoutingSession(session({ assistant_routing_request: JSON.stringify({ ...saved, ...patch }) })), refusal);
     }
   }
   const native = { schemaVersion: 4, mode: "senior", status: "done", assignments: { senior: planner } };
-  assert.throws(() => upgradeAssistantRoutingSession(session({ assistant_routing_request: JSON.stringify(native) })));
+  assert.throws(() => upgradeAssistantRoutingSession(session({ assistant_routing_request: JSON.stringify(native) })), /unsupported routing request/);
   assert.equal(native.admissionRequired, undefined);
 });

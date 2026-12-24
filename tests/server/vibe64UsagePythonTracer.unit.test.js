@@ -24,7 +24,7 @@ const HITS_FILE = /^hits-python-[0-9]+(-[0-9]+)?\.ndjson$/u;
 const [pythonTracer] = usageTracersForRuntimes(["python"]);
 
 const pythonVersion = spawnSync("python3", ["-c", "import sys; print(sys.version_info >= (3, 12))"], { encoding: "utf8" });
-const skip = pythonVersion.stdout?.trim() === "True" ? false : "needs python3 3.12 or newer";
+const skip = pythonVersion.stdout?.trim() === "True" ? false : "needs python3 3.12 or newer (the Stack's `python` runtime, which a test machine runs checks with, has it; elsewhere install it)";
 
 async function recordingDirectory(t, { label = "Report", state = "recording" } = {}) {
   const parent = await mkdtemp(path.join(os.tmpdir(), "vibe64-usage-python-"));

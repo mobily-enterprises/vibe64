@@ -97,7 +97,7 @@ test("says which files were received in full, partly or not at all, with each re
     end: evidence.end, total: evidence.total, matches: evidence.matches },
   { engine: "claude", agent: "main", transcript: f.main, start: 1, end: 3, total: 3, matches: true });
   assert.match(evidence.hash, /^[a-f0-9]{64}$/u);
-  assert.match(evidence.at, /^2026-12-06T10:00:\d\dZ|^2026-12-06T10:00:\d\d\.\d{3}Z$/u);
+  assert.match(evidence.at, /^2026-12-06T10:00:\d\d(?:\.\d{3})?Z$/u);
   assert.equal(files["src/b.js"].status, "partial");
   assert.equal(files["src/b.js"].linesReceived, 15);
   assert.equal(files["src/b.js"].reads.length, 2);

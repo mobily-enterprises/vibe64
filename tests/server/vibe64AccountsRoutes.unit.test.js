@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import test from "node:test";
+import test, { after } from "node:test";
 import { setImmediate } from "node:timers/promises";
 
 import {
@@ -20,10 +20,15 @@ import {
   testReply,
   withRouteProject
 } from "./vibe64RouteTestHelpers.js";
-import process from "node:process";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
-// The server configures the Studio project context before any feature reads it.
-configureStudioProjectContext({ env: process.env });
+// The server configures the Studio project context before any feature reads it: here from this file's own home,
+// never the host's environment or the account's home.
+const home = mkdtempSync(path.join(os.tmpdir(), "vibe64-account-routes-"));
+after(() => rmSync(home, { recursive: true, force: true }));
+configureStudioProjectContext({ env: {}, home });
 
 function testAccountRouteRuntime() {
   const registeredRoutes = [];

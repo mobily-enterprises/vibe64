@@ -21,6 +21,7 @@ import { registerBrowserLoanRoutes } from "@local/vibe64-browser-loan/server/rou
 import { BROWSER_EXTENSION_DOWNLOAD_PATH } from "@local/vibe64-browser-loan/shared";
 
 import { zipEntries } from "../fixtures/zipEntries.js";
+import { LOCAL_EDITOR_MATCHES } from "../fixtures/browserExtensionLocalMatches.js";
 
 // The package's folder, as a release ships it beside the module: never a copy elsewhere.
 const PACKAGE_EXTENSION = fileURLToPath(new URL("../../packages/vibe64-browser-loan/extension/", import.meta.url));
@@ -70,7 +71,7 @@ test("the local editor's zip is the package's extension folder, its manifest kee
   const manifest = JSON.parse(entries.get("manifest.json").toString("utf8"));
   assert.deepEqual(manifest, sourceManifest, "the manifest, key and all");
   assert.ok(manifest.key, "the development key stays, for the ID the editor pairs with");
-  assert.deepEqual(manifest.externally_connectable.matches, ["http://localhost/*", "http://127.0.0.1/*"]);
+  assert.deepEqual(manifest.externally_connectable.matches, LOCAL_EDITOR_MATCHES);
   for (const name of entries.keys()) {
     if (name !== "manifest.json") assert.deepEqual(entries.get(name), await readFile(path.join(PACKAGE_EXTENSION, name)), name);
   }
@@ -80,7 +81,7 @@ test("a host's editor addresses join the manifest's matches, and nothing else ch
   const download = await servedDownload(t, { editorOrigins: HOST_EDITORS });
   const entries = assertZipDownload(await download());
   const manifest = JSON.parse(entries.get("manifest.json").toString("utf8"));
-  assert.deepEqual(manifest.externally_connectable.matches, ["http://localhost/*", "http://127.0.0.1/*", ...HOST_EDITORS]);
+  assert.deepEqual(manifest.externally_connectable.matches, [...LOCAL_EDITOR_MATCHES, ...HOST_EDITORS]);
   assert.deepEqual({ ...manifest, externally_connectable: sourceManifest.externally_connectable }, sourceManifest);
   assert.equal(manifest.key, sourceManifest.key);
 });

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { AsyncLocalStorage } from "node:async_hooks";
+import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after, afterEach } from "node:test";
 
 import { createSessionRenewalController } from "../../packages/vibe64-sessions/src/server/sessionRenewal.js";
 import { restoreRenewalActorWith, restoreStandaloneRenewalActor } from "../../packages/vibe64-sessions/src/server/sessionRenewalActors.js";
@@ -85,6 +85,27 @@ async function eventually(operation, predicate, attempts = 100, pollIntervalMs =
   assert.fail("Timed out waiting for the renewal state.");
 }
 
+// Every controller a test made. A renewal's COMPLETED status is written before its maintenance (releases, thaw,
+// finalize) and its retry timers have finished, so a test that ends on COMPLETED would leave that work running into
+// the next test and past its fixture: each test's controllers are closed (their work drained) when it ends.
+const renewalControllers = [];
+function trackedController(controller) {
+  renewalControllers.push(controller);
+  return controller;
+}
+afterEach(async () => {
+  const controllers = renewalControllers.splice(0);
+  await Promise.all(controllers.map((controller) => controller.closeSessionRenewalWork()));
+});
+
+// COMPLETED, and the maintenance that follows it done: for a test that asserts what that maintenance does.
+function maintainedRenewal(context) {
+  return eventually(
+    () => readSessionRenewalState(context.runtime, OLD_SESSION_ID),
+    (state) => state?.status === SESSION_RENEWAL_STATUS.COMPLETED && state.maintenance?.status === "completed"
+  );
+}
+
 function workflowBarrier() {
   let signalStarted;
   let release;
@@ -121,7 +142,8 @@ function manualRetryTimers() {
         timer.cleared = true;
       },
       setTimeoutFn(callback, delayMs) {
-        const timer = { callback, cleared: false, delayMs, fired: false, unref() {} };
+        // As a real timer does, the callback runs in the async context that armed it (a project's scope).
+        const timer = { callback: AsyncResource.bind(callback), cleared: false, delayMs, fired: false, unref() {} };
         timers.push(timer);
         return timer;
       }
@@ -134,8 +156,15 @@ function runLocalCommand(request = {}) {
   return new Promise((resolve) => {
     const child = spawn(request.command, request.args || [], {
       cwd: request.cwd,
+      // Git sees only what is declared here: no global or system config, no GIT_DIR or hook path from the shell that
+      // started the suite.
       env: {
-        ...process.env,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_TERMINAL_PROMPT: "0",
+        HOME: os.tmpdir(),
+        PATH: process.env.PATH,
+        ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
         GIT_AUTHOR_EMAIL: "vibe64@example.test",
         GIT_AUTHOR_NAME: "Vibe64 Test",
         GIT_COMMITTER_EMAIL: "vibe64@example.test",
@@ -180,7 +209,46 @@ async function runGit(cwd, args = []) {
   return String(result.stdout || "").trim();
 }
 
-async function createRealGitSuccessorFixture(root, {
+// The plain fixture (no submodule) is built once for the file in a template folder and copied for each scenario, with
+// its two clones pointed at the copy's own remote; a scenario's changes go to its copy only. The submodule fixture's
+// URLs are recorded in more places than a copy fixes, so it is built for its one scenario.
+let plainFixtureTemplate = null;
+after(async () => {
+  if (plainFixtureTemplate) await rm((await plainFixtureTemplate).root, { force: true, recursive: true });
+});
+
+function realGitFixtureAt(root, canonicalCommit) {
+  const remote = path.join(root, "remote.git");
+  return {
+    canonicalCommit,
+    project: {
+      githubRepository: { cloneUrl: remote },
+      path: path.join(root, "project-namespace"),
+      projectRuntimeRoot: path.join(root, "project-runtime"),
+      repository: { defaultBranch: "main", mode: "github" },
+      repositoryMode: "github"
+    },
+    remote,
+    seed: path.join(root, "seed"),
+    sourcePath: path.join(root, "successor-source")
+  };
+}
+
+async function createRealGitSuccessorFixture(root, { withSubmodule = false } = {}) {
+  if (withSubmodule) return buildRealGitSuccessorFixture(root, { withSubmodule });
+  plainFixtureTemplate ??= (async () => {
+    const templateRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-renewal-git-template-"));
+    return { root: templateRoot, canonicalCommit: (await buildRealGitSuccessorFixture(templateRoot)).canonicalCommit };
+  })();
+  const template = await plainFixtureTemplate;
+  await cp(template.root, root, { preserveTimestamps: true, recursive: true });
+  const copy = realGitFixtureAt(root, template.canonicalCommit);
+  await runGit(copy.seed, ["remote", "set-url", "origin", copy.remote]);
+  await runGit(copy.sourcePath, ["remote", "set-url", "origin", copy.remote]);
+  return copy;
+}
+
+async function buildRealGitSuccessorFixture(root, {
   withSubmodule = false
 } = {}) {
   const remote = path.join(root, "remote.git");
@@ -232,19 +300,7 @@ async function createRealGitSuccessorFixture(root, {
       "--recursive"
     ]);
   }
-  return {
-    canonicalCommit,
-    project: {
-      githubRepository: { cloneUrl: remote },
-      path: path.join(root, "project-namespace"),
-      projectRuntimeRoot: path.join(root, "project-runtime"),
-      repository: { defaultBranch: "main", mode: "github" },
-      repositoryMode: "github"
-    },
-    remote,
-    seed,
-    sourcePath
-  };
+  return realGitFixtureAt(root, canonicalCommit);
 }
 
 function fixture({
@@ -1259,7 +1315,7 @@ function fixture({
       }
     }
   };
-  const newController = (overrides = {}) => createSessionRenewalController({
+  const newController = (overrides = {}) => trackedController(createSessionRenewalController({
     prepareArchive: async () => undefined,
     project,
     publishSessionChanged: async (_sessionId, event) => events.push(event),
@@ -1274,7 +1330,7 @@ function fixture({
     terminals,
     workflowLockRetryMs,
     ...overrides
-  });
+  }));
   const controller = newController();
 
   return {
@@ -1412,10 +1468,12 @@ test("renewal uses verified project authority despite missing or stale session s
 
 test("draft requests cannot create renewal state for a non-active session", async (t) => {
   const scenarios = [{
+    code: "vibe64_session_not_found",
     prepare() {},
     sessionId: "session-does-not-exist",
     title: "nonexistent"
   }, {
+    code: "vibe64_session_renewal_session_inactive",
     prepare(context) {
       Object.assign(context.sessions.get(OLD_SESSION_ID), {
         archived: true,
@@ -1425,6 +1483,8 @@ test("draft requests cannot create renewal state for a non-active session", asyn
     sessionId: OLD_SESSION_ID,
     title: "archived"
   }, {
+    // The fixture's store has no private-renewal refusal: a renewal successor is a session that is not active.
+    code: "vibe64_session_renewal_session_inactive",
     prepare(context) {
       context.sessions.set("session-hidden-successor", {
         agentRuns: [],
@@ -1452,7 +1512,8 @@ test("draft requests cannot create renewal state for a non-active session", asyn
       await assert.rejects(
         () => context.controller.requestSessionRenewalDraft(scenario.sessionId, {
           operationKey: `renewal:invalid-${scenario.title}`
-        })
+        }),
+        { code: scenario.code }
       );
 
       assert.equal(context.artifacts.has(scenario.sessionId), false);
@@ -1549,7 +1610,9 @@ test("boot recovery retries a contended workflow lock without another request", 
     },
     createRuntimeWithoutSource(options) { return this.createRuntime(options); }
   };
-  const controller = context.newController({ project: scopedProject });
+  // The lock's retry timers are the test's own: it fires each retry, so no count depends on how fast the machine runs.
+  const retries = manualRetryTimers();
+  const controller = context.newController({ project: scopedProject, ...retries.timerFns });
 
   const first = await projectScope.run(
     "project-a",
@@ -1566,17 +1629,23 @@ test("boot recovery retries a contended workflow lock without another request", 
   assert.equal(context.calls.workflowLockAttempts, 2);
   assert.equal(context.calls.workflowLockMisses, 2);
 
-  // The lock's next retry runs on its own timer; poll for it every 2 ms.
-  await eventually(() => context.calls.workflowLockAttempts, (attempts) => attempts >= 3, 100, 2);
+  // The lock's next retry runs on the scheduler's timer, which the test fires.
+  const firstRetry = await eventually(retries.armedRetry, Boolean);
+  assert.equal(firstRetry.delayMs, 10);
+  assert.equal(retries.armedRetries().length, 1, "two recoveries of one renewal arm one retry");
+  retries.runRetry(firstRetry);
+  await eventually(
+    () => context.calls.workflowLockAttempts >= 3 && retries.armedRetry(),
+    Boolean
+  );
   assert.equal(context.calls.workflowLockAttempts, 3);
   assert.equal(context.calls.workflowLockMisses, 3);
 
   context.setWorkflowLockHeld(false);
+  retries.runRetry(retries.armedRetry());
   const reviewed = await eventually(
     () => readSessionRenewalState(context.runtime, OLD_SESSION_ID),
-    (current) => current?.status === SESSION_RENEWAL_STATUS.REVIEW,
-    100,
-    2
+    (current) => current?.status === SESSION_RENEWAL_STATUS.REVIEW
   );
 
   assert.equal(reviewed.status, SESSION_RENEWAL_STATUS.REVIEW);
@@ -2176,10 +2245,7 @@ test("confirmation and retry replays return the completed renewal with confirmer
     vibe64User: { id: "confirmer-2", name: "Rae" }
   };
   await context.controller.confirmSessionRenewal(OLD_SESSION_ID, confirmation);
-  const completed = await eventually(
-    () => readSessionRenewalState(context.runtime, OLD_SESSION_ID),
-    (state) => state?.status === SESSION_RENEWAL_STATUS.COMPLETED
-  );
+  const completed = await maintainedRenewal(context);
   const confirmedReplay = await context.controller.confirmSessionRenewal(
     OLD_SESSION_ID,
     confirmation
@@ -2677,10 +2743,7 @@ test("confirmed renewal creates a hidden successor and selects it only after ack
     operationKey: reviewed.operationKey,
     vibe64User: { id: "user-1", name: "Jo" }
   });
-  const completed = await eventually(
-    () => readSessionRenewalState(context.runtime, OLD_SESSION_ID),
-    (state) => state?.status === SESSION_RENEWAL_STATUS.COMPLETED
-  );
+  const completed = await maintainedRenewal(context);
   await context.controller.inspectSessionRenewal(OLD_SESSION_ID, {});
 
   assert.equal(context.calls.close, 2);

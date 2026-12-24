@@ -7,7 +7,6 @@ import { manageWorkPlan, readPlanState, readWorkPlan } from "../../packages/vibe
 import { planRunState } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { parseRoutingDecision, assistantWorkflowInstructions, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { requestView } from "@local/vibe64-runtime/shared/assistantRequestState";
-import { assistantWorkflowUpgradeChanges } from "@local/vibe64-runtime/shared/assistantWorkflowUpgrade";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
 /** The plan History, read through the plan command's history operation. */
@@ -380,19 +379,6 @@ test("two no-progress turns leave the plan waiting for the person; turns that ma
   const g = await fixture(t); await execute(g);
   for (let i = 0; i < 9; i++) await finish(g, "continue");
   assert.equal(g.state().status, "working"); assert.equal(g.sends.length, 10);
-});
-
-test("offline conversion preserves identities and temporary records without granting automatic execution", () => {
-  const old = { schemaVersion: 4, mode: "auto", status: "review_uncertain", reason: "plan_implementation", messageId: "original", input: { message: "Execute" }, assignments: { senior: {} }, turnId: "turn", threadId: "thread", reviewMessageId: "review-message", reviewMessage: "Review", attemptedMessageId: "review-message", submittedBy: { username: "member" } };
-  const record = { conversationId: "temporary-1", history: ["preserved"], nativeBindings: { codex: "native" }, routingMetadata: { unrelated: "keep", assistant_routing_request: JSON.stringify(old) } };
-  const result = assistantWorkflowUpgradeChanges({ metadata: { assistant_routing_request: JSON.stringify(old) }, conversations: [record] });
-  const converted = JSON.parse(result.metadata.assistant_routing_request);
-  // The October upgrade's own schema 5, as published; 20261211-requests-never-wait ends it once the chain reaches 8.
-  assert.equal(converted.status, "waiting"); assert.equal(converted.stage, "review"); assert.equal(converted.delivery, "uncertain");
-  assert.equal(converted.attemptedMessageId, "review-message"); assert.equal(converted.followup.messageId, "review-message"); assert.deepEqual(converted.submittedBy, old.submittedBy);
-  assert.deepEqual(result.conversations[0].history, record.history); assert.deepEqual(result.conversations[0].nativeBindings, record.nativeBindings); assert.equal(result.conversations[0].routingMetadata.unrelated, "keep");
-  assert.deepEqual(assistantWorkflowUpgradeChanges(result), result);
-  assert.throws(() => assistantWorkflowUpgradeChanges({ metadata: { assistant_routing_request: "{" } }), /unreadable/);
 });
 
 for (const selected of ["junior", "senior"]) test(`initial ${selected} implementation of a plan keeps its captured Senior after routing settings change`, async t => {

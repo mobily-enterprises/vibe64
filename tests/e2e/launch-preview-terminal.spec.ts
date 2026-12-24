@@ -434,15 +434,17 @@ for (const width of [1440, 390]) {
       const previousNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
       process.env.VIBE64_RUNTIME_NAMESPACE = "preview-preparation-browser";
       let publishReady = async () => {};
-      const fixture = await createPreviewPreparationFixture({
-        publishSessionChanged: {
-          async outputTarget(_sessionId, event) {
-            if (event.reason === "output-target-ready") await publishReady();
-          }
-        }
-      });
+      // Assigned inside the try, so a failed setup still restores the namespace; the finally closes it only if it exists.
+      let fixture!: Awaited<ReturnType<typeof createPreviewPreparationFixture>>;
       let release = async () => {};
       try {
+        fixture = await createPreviewPreparationFixture({
+          publishSessionChanged: {
+            async outputTarget(_sessionId, event) {
+              if (event.reason === "output-target-ready") await publishReady();
+            }
+          }
+        });
         await fixture.prepare();
         if (changeEnvironment) {
           await writeFile(fixture.stackPath, (await readFile(fixture.stackPath, "utf8")).replace("`initial`", "`updated`"));
@@ -472,6 +474,8 @@ for (const width of [1440, 390]) {
           await release();
         }
         const preview = page.frameLocator(".vibe64-launch-controls__preview-frame");
+        // The real preview process starts and answers here: whole tests took 9.8 to 11.0 s on a test machine (tf42, 24 Dec
+        // 2026), most of it this wait, so the 10 s expect default would sit at its edge under load.
         await expect(preview.getByRole("heading", { name: `Preview works: ${changeEnvironment ? "updated" : "initial"}` })).toBeVisible({ timeout: 15_000 });
         expect(starts).toBe(1);
         await expect(page.getByText("Another assistant operation is starting. Try again in a moment.", { exact: true })).toHaveCount(0);
@@ -480,11 +484,14 @@ for (const width of [1440, 390]) {
         }
         await page.screenshot({ path: testInfo.outputPath("real-preview-running.png") });
       } finally {
-        await page.unrouteAll({ behavior: "wait" });
-        await release();
-        await fixture.close();
-        if (previousNamespace === undefined) delete process.env.VIBE64_RUNTIME_NAMESPACE;
-        else process.env.VIBE64_RUNTIME_NAMESPACE = previousNamespace;
+        try {
+          await page.unrouteAll({ behavior: "wait" });
+          await release();
+          await fixture?.close();
+        } finally {
+          if (previousNamespace === undefined) delete process.env.VIBE64_RUNTIME_NAMESPACE;
+          else process.env.VIBE64_RUNTIME_NAMESPACE = previousNamespace;
+        }
       }
     });
   }
@@ -1705,7 +1712,7 @@ test("@preview-lifecycle reduced motion keeps unknown upload progress stationary
   const activeHeight = Number((await row.boundingBox())?.height || 0);
 
   launchSession.releaseAttachmentUpload();
-  await expect(row).toContainText("Ready", { timeout: 12_000 });
+  await expect(row).toContainText("Ready");
   const readyHeight = Number((await row.boundingBox())?.height || 0);
   expect(Math.abs(activeHeight - readyHeight)).toBeLessThanOrEqual(6);
 });
@@ -1752,7 +1759,7 @@ test("@preview-lifecycle Temporary AI keeps its shared upload queue across task 
   await navigation.getByRole("button", { name: "Temporary 1", exact: true }).click();
   await expect(row).toBeVisible();
   launchSession.releaseAttachmentUpload();
-  await expect(row).toContainText("Ready", { timeout: 12_000 });
+  await expect(row).toContainText("Ready");
   await expect(send).toBeEnabled();
 
   const rowBounds = await row.boundingBox();
@@ -2932,9 +2939,7 @@ test("@preview-lifecycle lets a slow first iframe load finish without restarting
   launchSession.openPreviewResponses();
   await expect(
     page.frameLocator(".vibe64-launch-controls__preview-frame").getByText("Preview app")
-  ).toBeVisible({
-    timeout: 10000
-  });
+  ).toBeVisible();
   await expect(page.locator(".vibe64-launch-controls__preview-overlay")).toHaveCount(0);
   expect(launchSession.getPreviewLoadCount()).toBe(1);
 });
@@ -3121,6 +3126,11 @@ test("@session-switch-cache loaded session switching makes no chat or repository
   page.on("pageerror", (error) => errors.push(error.message));
   const requests: string[] = [];
   let checking = false;
+  // The requests still unanswered: the quiet before the window opens is "none in flight", not a timed network idle.
+  let inFlight = 0;
+  page.on("request", () => { inFlight += 1; });
+  page.on("requestfinished", () => { inFlight -= 1; });
+  page.on("requestfailed", () => { inFlight -= 1; });
   // AI access is deliberately re-read whenever a session's chat is shown.
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
@@ -3131,7 +3141,7 @@ test("@session-switch-cache loaded session switching makes no chat or repository
   const composer = chat.getByLabel("Message AI assistant");
   const save = chat.getByRole("button", { name: "Review selected session changes", exact: true });
   const switchWithoutReloads = async () => {
-    await page.waitForLoadState("networkidle");
+    await expect.poll(() => inFlight).toBe(0);
     checking = true;
     for (const name of ["Alpha", "Beta", "Alpha", "Beta"]) {
       await chat.locator(".studio-ai-sessions__tab", { hasText: name }).click();
@@ -3139,7 +3149,9 @@ test("@session-switch-cache loaded session switching makes no chat or repository
       expect(await save.isEnabled()).toBe(true);
       await expect(chat.getByText("Loading assistant…", { exact: true })).toHaveCount(0);
     }
-    await page.waitForLoadState("networkidle");
+    // A reload the switches caused would arrive after them: watch for it over a window, not at a network idle.
+    await expect.poll(() => inFlight).toBe(0);
+    await expectSteady(() => requests.length, 0, 500);
     checking = false;
     expect(requests).toEqual([]);
   };
@@ -3501,27 +3513,8 @@ test("@preview-lifecycle an occupied shared database exposes no session creation
     await expectUsableIn(page, SESSION_AREA, other.name);
   });
 
-  const rejected = await page.evaluate(async ({ apiPrefix }) => {
-    const response = await fetch(`${apiPrefix}/vibe64/sessions`, {
-      body: "{}",
-      headers: {
-        "content-type": "application/json"
-      },
-      method: "POST"
-    });
-    return {
-      body: await response.json(),
-      status: response.status
-    };
-  }, {
-    apiPrefix: SCOPED_API_PREFIX
-  });
-  expect(rejected.status).toBe(409);
-  expect(rejected.body).toMatchObject({
-    code: "vibe64_session_creation_limit",
-    ok: false
-  });
-
+  // The server's own refusal (409 vibe64_session_creation_limit) is proved in tests/server/vibe64SessionsDirect.unit.test.js;
+  // this test's mock answers it itself, so it is not asserted here.
   await page.evaluate(async ({ apiPrefix }) => {
     await fetch(`${apiPrefix}/vibe64/sessions/session-created-1/archive`, {
       body: "{}",
@@ -3607,6 +3600,9 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 960, height: 900 
     let failWrite = "";
     let failRead = "";
     let holdRead = "";
+    // What the route saw that the test does not allow: recorded here and asserted from the test body, because an
+    // assertion that throws inside a route handler leaves the request unanswered and ends the test on a vague timeout.
+    const routeProblems: string[] = [];
     const settingsRoute = new RegExp(
       `^${escapeRegExp(`${BASE_URL}${SCOPED_API_PREFIX}/vibe64/settings`)}(?:/(?:collaboration|engineering))?(?:\\?.*)?$`,
       "u"
@@ -3618,8 +3614,12 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 960, height: 900 
       const payload = request.method() === "PUT" ? request.postDataJSON() as Record<string, string> : null;
       // The persistent session panel also reads the selected-source policy without a query.
       const sessionId = payload ? payload.sessionId : url.searchParams.get("sessionId") || sessionA.sessionId;
-      expect([sessionA.sessionId, sessionB.sessionId]).toContain(sessionId);
       const selected = settings[sessionId];
+      if (!selected) {
+        routeProblems.push(`${request.method()} ${url.pathname} named the unknown session ${sessionId}`);
+        await fulfillJson(route, { errors: [{ code: "not_found", message: "Unknown session." }], ok: false }, { status: 404 });
+        return;
+      }
       if (payload) {
         writes[kind].push(payload);
         if (failWrite === kind) {
@@ -3633,11 +3633,11 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 960, height: 900 
           selected.profile = payload.profile;
         } else {
           const { sessionId: targetSessionId, ...collaboration } = payload;
-          expect(targetSessionId).toBe(sessionB.sessionId);
+          if (targetSessionId !== sessionB.sessionId) routeProblems.push(`collaboration was saved for ${targetSessionId}`);
           selected.collaboration = collaboration;
         }
       } else {
-        expect(request.method()).toBe("GET");
+        if (request.method() !== "GET") routeProblems.push(`${request.method()} ${url.pathname} was neither a read nor a save`);
         if (holdRead === kind && sessionId === sessionB.sessionId) {
           heldReads.push(kind);
           await canonicalReads[kind].promise;
@@ -3819,6 +3819,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 960, height: 900 
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       }
       expect(settings[sessionA.sessionId]).toEqual(originalA);
+      expect(routeProblems).toEqual([]);
     } finally {
       canonicalReads.collaboration.resolve();
       canonicalReads.engineering.resolve();
@@ -3986,6 +3987,7 @@ test("@preview-lifecycle switching to per-session databases restores the ordinar
     sharedDevelopmentDatabase: true
   });
   let databaseScope = "project";
+  const databaseChoiceRequests: Array<{ body: unknown; method: string }> = [];
   const developmentDatabase = () => ({
     canChange: true,
     managed: true,
@@ -4007,11 +4009,8 @@ test("@preview-lifecycle switching to per-session databases restores the ordinar
       return;
     }
     if (new URL(request.url()).pathname.endsWith("/development-database")) {
-      expect(request.method()).toBe("PUT");
-      expect(request.postDataJSON()).toEqual({
-        allowSharedDatabaseSessions: false,
-        scope: "session"
-      });
+      // Asserted from the test body below, where a wrong body is shown as the mismatch it is.
+      databaseChoiceRequests.push({ body: request.postDataJSON(), method: request.method() });
       databaseScope = "session";
       creation.setSharedDevelopmentDatabase(false);
       await fulfillJson(route, {
@@ -4067,6 +4066,10 @@ test("@preview-lifecycle switching to per-session databases restores the ordinar
   });
   await saveDatabase.focus();
   await saveDatabase.press("Enter");
+  await expect.poll(() => databaseChoiceRequests).toEqual([{
+    body: { allowSharedDatabaseSessions: false, scope: "session" },
+    method: "PUT"
+  }]);
   await expect.poll(() => databaseScope).toBe("session");
 
   await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
@@ -5871,12 +5874,22 @@ async function proxiedTargetThatIsDown(html: (url: string) => string) {
   });
   await listenOnLoopback(target);
   const { port } = target.address() as AddressInfo;
-  const registry = createLaunchPreviewProxyRegistry({ env: process.env });
-  const proxy = await registry.ensure({
-    editorOrigin: BASE_URL,
-    sessionId: SESSION_ID,
-    targetHref: TARGET_APP_URL
-  }, `http://127.0.0.1:${port}/home`);
+  // An explicit environment: the runner's shell must not change what the proxy does.
+  const registry = createLaunchPreviewProxyRegistry({ env: { APP_ENV: "test" } });
+  let proxy: Awaited<ReturnType<typeof registry.ensure>>;
+  try {
+    proxy = await registry.ensure({
+      editorOrigin: BASE_URL,
+      sessionId: SESSION_ID,
+      targetHref: TARGET_APP_URL
+    }, `http://127.0.0.1:${port}/home`);
+  } catch (error) {
+    // The caller's try is not entered yet: nothing else closes the target that already holds its port.
+    await registry.closeAll();
+    target.closeAllConnections();
+    await closeHttpServer(target);
+    throw error;
+  }
   return {
     previewHref: proxy.href,
     proxyOrigin: new URL(proxy.href).origin,
@@ -6362,6 +6375,8 @@ for (const engine of ["codex", "opencode"]) {
     const { conversation } = await mockLaunchSession(page, { session, conversationLog, realChat: true, assistantCatalog: assistantCatalogPayload({ includeOpenCode: true }) });
     const uploads = new Map<string, AttachmentUpload>();
     const deleted: string[] = [];
+    // Attachment requests outside the session's own attachment path; asserted from the test body, not inside the route.
+    const foreignAttachmentPaths: string[] = [];
     const messages = conversation!.state.messages;
     let imageUnavailable = false;
     // Chromium's same-origin `download` requests bypass page routing. Serve
@@ -6390,7 +6405,7 @@ for (const engine of ["codex", "opencode"]) {
     await page.route(/\/agent-attachments(?:\/[^/?]+)?(?:\?.*)?$/u, async (route) => {
       const request = route.request();
       const url = new URL(request.url());
-      expect(url.pathname.startsWith(`${SCOPED_API_PREFIX}/vibe64/sessions/${SESSION_ID}/agent-attachments`)).toBe(true);
+      if (!url.pathname.startsWith(`${SCOPED_API_PREFIX}/vibe64/sessions/${SESSION_ID}/agent-attachments`)) foreignAttachmentPaths.push(url.pathname);
       if (request.method() === "POST") {
         const uploaded = await readMultipartAttachment(request);
         const id = `aaaaaaaa-aaaa-4aaa-8aaa-${String(uploads.size + 1).padStart(12, "0")}`;
@@ -6517,6 +6532,7 @@ for (const engine of ["codex", "opencode"]) {
     await page.getByRole("button", { name: "Add to message", exact: true }).click({ trial: true });
     await expectUsableIn(page, SESSION_AREA, wide.name);
     expect(errors).toEqual([]);
+    expect(foreignAttachmentPaths).toEqual([]);
     } finally {
       downloadServer.closeAllConnections();
       await closeHttpServer(downloadServer);

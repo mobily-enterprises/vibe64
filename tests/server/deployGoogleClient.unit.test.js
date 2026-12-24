@@ -3,12 +3,21 @@ import test from "node:test";
 
 import { GoogleError, apiRoot, createGoogleClient } from "../../packages/vibe64-deploy/src/adapters/google/client.js";
 import { createGoogleStandIn } from "../../packages/vibe64-deploy/src/adapters/google/standIn.js";
+import { refuseNetwork } from "./deployNoNetwork.js";
 
 // The Google client: each API at its own googleapis.com host, or every API under one gateway; Google's two error
 // shapes read as one GoogleError, retried or refused; a token source refreshed once after a 401; listings paged; and
 // no request body ever handed to the logger.
 
 const SECRETS = (project) => `v1/projects/${project}/secrets`;
+
+// Every outbound connection of this process is refused and kept from here on: a client or adapter path that ignores the
+// stand-in it was given fails, and the file ends by proving it tried none.
+const network = refuseNetwork();
+test.after(() => {
+  network.restore();
+  assert.deepEqual(network.attempts, [], "nothing reached for the network");
+});
 
 test("the direct pathway calls each API at its googleapis.com host; through a gateway, the same calls go under its address", async () => {
   assert.equal(apiRoot(undefined, "run").href, "https://run.googleapis.com/");

@@ -74,7 +74,13 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       ["GET", "/sessions/:sessionId/read-coverage", "read-coverage.read", "readSessionReadCoverage", { files: "src/*.js", at: "HEAD" }],
       ["POST", "/sessions/:sessionId/agent-session", "agent-session.prepare", "prepareAgentSession", { onScreen: true }],
       // Only the person's Retry records an ended Master pass again: not an assistant tool.
-      ["POST", "/sessions/:sessionId/master-pass/record-retry", "master-pass.record-retry", "retrySessionMasterPassRecord", {}]
+      ["POST", "/sessions/:sessionId/master-pass/record-retry", "master-pass.record-retry", "retrySessionMasterPassRecord", {}],
+      // A temporary conversation's own operations. The route names the conversation; create and turn have route tests of their own.
+      ["GET", "/sessions/:sessionId/temporary-conversations", "temporary-conversation.list", "listTemporaryConversations", {}],
+      ["GET", "/sessions/:sessionId/temporary-conversations/:conversationId", "temporary-conversation.read", "readTemporaryConversation", { messageLimit: 5 }],
+      ["PATCH", "/sessions/:sessionId/temporary-conversations/:conversationId", "temporary-conversation.update", "updateTemporaryConversation", { conversationId: "forged-conversation", sessionId: "forged-session", presentation: { title: "Investigate" } }],
+      ["POST", "/sessions/:sessionId/temporary-conversations/:conversationId/stop", "temporary-conversation.stop", "stopTemporaryConversation", { conversationId: "forged-conversation", sessionId: "forged-session", runId: "turn-1" }],
+      ["DELETE", "/sessions/:sessionId/temporary-conversations/:conversationId", "temporary-conversation.delete", "deleteTemporaryConversation", {}]
     ];
     for (const [prefix, suffix, read, close, write] of [
       ["output-terminal", "/sessions/:sessionId/output-runs/:terminalSessionId/terminal", "readOutputTargetTerminal", "closeOutputTargetTerminal"],
@@ -128,7 +134,7 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       assert.ok(route, suffix);
       let actionInput;
       const request = { headers: { host: "owner.example.test", "x-forwarded-proto": "https" },
-        params: routeProjectParams({ sessionId: "session-1", terminalSessionId: "terminal-1" }),
+        params: routeProjectParams({ sessionId: "session-1", terminalSessionId: "terminal-1", conversationId: "temporary-1" }),
         input: { [method === "GET" ? "query" : "body"]: data },
         executeAction({ actionId: actualId, input }) {
           assert.equal(actualId, actionId);
@@ -168,9 +174,15 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       }
       // The page says which session it shows, which goes first among those a restart left at work.
       if (operation === "agent-session.prepare") assert.equal(fromHttp.args[1].onScreen, true);
+      // The address names the session and the conversation: a body's own copy of either never moves the action elsewhere.
+      if (operation.startsWith("temporary-conversation.")) {
+        assert.equal(fromHttp.args[0], "session-1", operation);
+        if (operation !== "temporary-conversation.list") assert.equal(fromHttp.args[1].conversationId, "temporary-1", operation);
+      }
       assert.equal(actions.getDefinition(actionId).input.mode, "create");
       assert.equal(actions.getDefinition(actionId).extensions.assistant.exclude === true,
-        !["agent-goal.read", "agent-plan-usage.read", "project-runtime.close", "work-plan.read", "work-plan.archive", "work-plan.restore", "outputs.read", "output-target.start", "output-target.stop", "output-terminal.read", "output-terminal.close"].includes(operation));
+        !["agent-goal.read", "agent-plan-usage.read", "project-runtime.close", "work-plan.read", "work-plan.archive", "work-plan.restore", "outputs.read", "output-target.start", "output-target.stop", "output-terminal.read", "output-terminal.close",
+          "temporary-conversation.list", "temporary-conversation.read", "temporary-conversation.update", "temporary-conversation.stop", "temporary-conversation.delete"].includes(operation));
       const count = calls.length;
       allowed = false;
       await assert.rejects(route.handler(request, reply), { statusCode: 403 });

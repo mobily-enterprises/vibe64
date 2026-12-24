@@ -10,9 +10,16 @@ import test, { codexAppServerArguments } from "../fixtures/codexNativeNetwork.js
 import { CodexAppServerJsonRpcClient } from "@jskit-ai/assistant-core/testing/native-codex";
 import { createCodexAppServerAgentProvider } from "../fixtures/codexAppServerAgentProvider.js";
 
+// A native test needs a Codex CLI that starts. Public's whole server run (the Stack's verify:public part,
+// `npm run test:full`) runs it on any host where `codex` starts under the run's host path guard. A Node-wrapped `codex`
+// (the test machines' own) cannot start its native binary under that guard, so on those machines, and wherever it is not
+// installed, this proof is covered by no run.
+const CODEX_PROBE = spawnSync("codex", ["--version"], { timeout: 5000 });
+const NO_CODEX = CODEX_PROBE.status === 0 ? false
+  : `Codex CLI ${CODEX_PROBE.error?.code === "ENOENT" ? "is not installed" : "does not start"} on this host: covered by no run here (see the note above)`;
+
 test("native provider switches preserve history without restarting, and cold recovery restores the provider", {
-  skip: spawnSync("codex", ["--version"], { timeout: 5000 }).status !== 0 ? "Codex CLI is not installed" : false,
-  timeout: 60_000
+  skip: NO_CODEX
 }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-provider-switch-"));
   const requests = [];
@@ -22,7 +29,29 @@ test("native provider switches preserve history without restarting, and cold rec
   let heldRequest = null;
   let rejectContext = false;
   let failCompaction = false;
-  const server = createServer(async (request, response) => {
+  let client;
+  let observer;
+  let nextChild;
+  let nextClient;
+  let server = null;
+  let adapter = null;
+  let child = null;
+  // Registered before the first step that can fail, so a setup failure still stops what the test started and removes
+  // its folder.
+  t.after(async () => {
+    t.diagnostic(JSON.stringify({ stage, events: nativeEvents.slice(-12), logs: logs.slice(-8),
+      routes: requests.slice(-4).map(request => request.route) }));
+    heldRequest?.release.resolve();
+    observer?.close(); client?.close(); nextClient?.close();
+    for (const ownedChild of [child, nextChild].filter(Boolean)) {
+      try { process.kill(-ownedChild.pid, "SIGTERM"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+      await new Promise((resolve) => ownedChild.exitCode !== null || ownedChild.signalCode !== null ? resolve() : ownedChild.once("exit", resolve));
+    }
+    await adapter?.close();
+    if (server?.listening) { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); }
+    await rm(root, { recursive: true, force: true });
+  });
+  server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
     if (!request.url.endsWith("/responses")) { response.writeHead(404).end(); return; }
@@ -83,7 +112,7 @@ test("native provider switches preserve history without restarting, and cold rec
     response.end();
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const adapter = await startCodexHistoryAdapter({ token: randomUUID(), fetchImpl: (_url, options) =>
+  adapter = await startCodexHistoryAdapter({ token: randomUUID(), fetchImpl: (_url, options) =>
     fetch(`http://127.0.0.1:${server.address().port}/openai/responses`, options) });
   await writeFile(path.join(root, "config.toml"), "check_for_update_on_startup = false\n");
   // Every app-server starts as the product starts it (prepareCodexModelCatalog), with the CLI's own model catalogue:
@@ -95,27 +124,10 @@ test("native provider switches preserve history without restarting, and cold rec
   await writeFile(path.join(root, "models.json"), exported.stdout);
   const catalog = ["-c", `model_catalog_json=${JSON.stringify(path.join(root, "models.json"))}`];
   const socket = path.join(root, "server.sock");
-  const child = spawn("codex", codexAppServerArguments(socket, catalog), {
+  child = spawn("codex", codexAppServerArguments(socket, catalog), {
     env: { PATH: process.env.PATH, HOME: root, CODEX_HOME: root, LANG: "C.UTF-8" }, stdio: ["ignore", "ignore", "pipe"], detached: true
   });
   child.stderr.resume();
-  let client;
-  let observer;
-  let nextChild;
-  let nextClient;
-  t.after(async () => {
-    t.diagnostic(JSON.stringify({ stage, events: nativeEvents.slice(-12), logs: logs.slice(-8),
-      routes: requests.slice(-4).map(request => request.route) }));
-    heldRequest?.release.resolve();
-    observer?.close(); client?.close(); nextClient?.close();
-    for (const ownedChild of [child, nextChild].filter(Boolean)) {
-      try { process.kill(-ownedChild.pid, "SIGTERM"); } catch (error) { if (error.code !== "ESRCH") throw error; }
-      await new Promise((resolve) => ownedChild.exitCode !== null || ownedChild.signalCode !== null ? resolve() : ownedChild.once("exit", resolve));
-    }
-    await adapter.close();
-    server.closeAllConnections(); await new Promise((resolve) => server.close(resolve));
-    await rm(root, { recursive: true, force: true });
-  });
   const deadline = Date.now() + 10_000;
   while (true) {
     try { await access(socket); break; } catch {

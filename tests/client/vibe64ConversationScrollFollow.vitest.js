@@ -169,6 +169,8 @@ function createHostElement(type) {
 // full, filled the check's output past its limit and cut off the results, so they alone are not printed.
 const UNRENDERED_IN_THIS_HOST = /^(?:Failed to resolve component: v-|injection "Symbol\(router\)" not found|Component is missing template or render function)/u;
 
+const mountedApps = new Set();
+
 function testRenderer() {
   const renderer = createRenderer({
     createComment: (text) => ({ children: [], props: {}, text, type: "comment" }),
@@ -210,6 +212,19 @@ function testRenderer() {
       const app = renderer.createApp(...args);
       app.config.warnHandler = (message, _instance, trace) => {
         if (!UNRENDERED_IN_THIS_HOST.test(message)) console.warn(`[Vue warn]: ${message}${trace}`);
+      };
+      // Every mounted app is unmounted by afterEach, so a failed assertion leaves none running; a test's own unmount
+      // takes it off that list.
+      const mount = app.mount.bind(app);
+      const unmount = app.unmount.bind(app);
+      app.mount = (...mountArgs) => {
+        const mounted = mount(...mountArgs);
+        mountedApps.add(app);
+        return mounted;
+      };
+      app.unmount = () => {
+        if (!mountedApps.delete(app)) return;
+        unmount();
       };
       return app;
     }
@@ -303,18 +318,29 @@ function mountConversation({
   });
   const container = { children: [], parent: null, props: {}, type: "root" };
   const app = testRenderer().createApp(Root);
-  app.component("VAlert", passthroughComponent());
-  app.component("VBtn", passthroughComponent("button"));
-  app.component("VIcon", passthroughComponent("span"));
-  app.component("VSelect", passthroughComponent());
-  app.component("VCard", passthroughComponent());
-  app.component("VCardText", passthroughComponent());
-  app.component("VCardActions", passthroughComponent());
-  app.component("VSkeletonLoader", passthroughComponent());
-  app.provide(ssrContextKey, { modules: new Set() });
-  provideVoiceDouble(app);
+  registerSurfaceHost(app, { icon: "span" });
   app.mount(container);
   return { app, container, integrationChecks, integrationSkips, integrationResumes, integrationRequests, loadMoreRequests, state };
+}
+
+// The Vuetify components the conversation surfaces draw, as plain hosts, and the voice double they read.
+function registerSurfaceHost(app, { icon = "div" } = {}) {
+  app.component("VIcon", passthroughComponent(icon));
+  for (const name of ["VAlert", "VSelect", "VCard", "VCardText", "VCardActions", "VSkeletonLoader"]) {
+    app.component(name, passthroughComponent());
+  }
+  app.component("VBtn", passthroughComponent("button"));
+  app.provide(ssrContextKey, { modules: new Set() });
+  provideVoiceDouble(app);
+}
+
+// A surface (main, temporary or AI task chat) mounted from its render function.
+function mountSurface(render) {
+  const app = testRenderer().createApp({ render });
+  registerSurfaceHost(app);
+  const container = createHostElement("root");
+  app.mount(container);
+  return { app, container };
 }
 
 function conversationBody(container) {
@@ -382,6 +408,7 @@ describe("Vibe64 conversation scroll following", () => {
   });
 
   afterEach(() => {
+    for (const app of [...mountedApps]) app.unmount();
     if (originalWindowDescriptor) {
       Object.defineProperty(globalThis, "window", originalWindowDescriptor);
     } else {
@@ -485,7 +512,7 @@ describe("Vibe64 conversation scroll following", () => {
     const selection = { engineId: "codex", modelProviderId: "deepseek", modelId: "deepseek-flash", variantId: "max" };
     const messages = ref([{ messageId: "detail-1", role: "thinking", text: "Raw reasoning before the update." }]);
     const working = ref(true);
-    const app = testRenderer().createApp({ render: () => surface === "main"
+    const { app, container } = mountSurface(() => surface === "main"
       ? h(Vibe64ConversationLog, {
         visible: true,
         working: working.value,
@@ -496,16 +523,7 @@ describe("Vibe64 conversation scroll following", () => {
         adapter: { conversation: { turns: [{
           turnId: "turn-1", metadata: { assistantSelection: selection }, messages: messages.value
         }] } }
-      })
-    });
-    for (const name of ["VAlert", "VIcon", "VSelect", "VCard", "VCardText", "VCardActions", "VSkeletonLoader"]) {
-      app.component(name, passthroughComponent());
-    }
-    app.component("VBtn", passthroughComponent("button"));
-    app.provide(ssrContextKey, { modules: new Set() });
-    provideVoiceDouble(app);
-    const container = createHostElement("root");
-    app.mount(container);
+      }));
     try {
       await flushScrollWork();
       expect(nodeText(container)).not.toContain("Raw reasoning");
@@ -549,15 +567,9 @@ describe("Vibe64 conversation scroll following", () => {
     const reply = (id, minute) => ({ messageId: id, role: "assistant", text: id, at: at(minute) });
     const turns = ref([user("first-question", "29"), user("steering-question", "33"), user("last-question", "39"),
       { turnId: "native-turn", messages: [reply("first-reply", "32"), reply("second-reply", "38")] }]);
-    const app = testRenderer().createApp({ render: () => surface === "main"
+    const { app, container } = mountSurface(() => surface === "main"
       ? h(Vibe64ConversationLog, { visible: true, turns: turns.value })
-      : h(surface === "temporary" ? Vibe64EphemeralConversationMessages : AiTaskTranscript, { adapter: { conversation: { turns: turns.value } } }) });
-    for (const name of ["VAlert", "VIcon", "VCard", "VCardText", "VCardActions", "VSkeletonLoader"]) app.component(name, passthroughComponent());
-    app.component("VBtn", passthroughComponent("button"));
-    app.provide(ssrContextKey, { modules: new Set() });
-    provideVoiceDouble(app);
-    const container = createHostElement("root");
-    app.mount(container);
+      : h(surface === "temporary" ? Vibe64EphemeralConversationMessages : AiTaskTranscript, { adapter: { conversation: { turns: turns.value } } }));
     const order = () => {
       const rows = [];
       function visit(node) {
@@ -587,7 +599,7 @@ describe("Vibe64 conversation scroll following", () => {
     const messages = ref([]);
     const checks = [];
     const cancellations = [];
-    const app = testRenderer().createApp({ render: () => surface === "main"
+    const { app, container } = mountSurface(() => surface === "main"
       ? h(Vibe64ConversationLog, {
         visible: true, turns: chatTurnsWithRouting(delivery.turns(messages.value), route.value),
         onResendTurn: (id) => checks.push(id), onCancelTurn: id => cancellations.push(id)
@@ -596,16 +608,7 @@ describe("Vibe64 conversation scroll following", () => {
         adapter: { delivery, conversation: { turns: conversationTurnsFromMessages(messages.value) } },
         routingRequest: route.value,
         onResend: (id) => checks.push(id)
-      })
-    });
-    for (const name of ["VAlert", "VIcon", "VCard", "VCardText", "VCardActions", "VSkeletonLoader"]) {
-      app.component(name, passthroughComponent());
-    }
-    app.component("VBtn", passthroughComponent("button"));
-    app.provide(ssrContextKey, { modules: new Set() });
-    provideVoiceDouble(app);
-    const container = createHostElement("root");
-    app.mount(container);
+      }));
     await flushScrollWork();
     expect(nodeText(container)).not.toContain("Failed:");
     expect(nodeText(container)).toContain("Pending");

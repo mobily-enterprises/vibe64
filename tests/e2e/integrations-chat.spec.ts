@@ -197,27 +197,7 @@ for (const viewport of viewports) {
         conversation = null;
       }
     });
-    test("Analytics request shows configuration guidance without account actions", async ({ page }) => {
-      await routeApiEndpoint(page, `/vibe64/sessions/${directChatSessionId}/integrations`, (route) => fulfillJson(route, {
-        ok: true, baseHash: "b".repeat(64), configuration: {
-          schemaVersion: 1, registrations: {}, integrations: { "gmail-business": {
-            provider: "google-analytics", displayName: "Website Analytics", accountMode: "shared", scopes: [],
-            authentication: { method: "none" }, settings: { measurementId: "G-APP123" }
-          } }
-        }
-      }));
-      await page.goto(`${DASHBOARD_PATH}/integrations`);
-      const chat = page.locator(".assistant-transcript");
-      await expect(chat.getByText(/This integration uses public settings and has no account to connect/)).toBeVisible();
-      await expect(chat.getByRole("button", { name: "Connect", exact: true })).toHaveCount(0);
-      await expect(chat.getByRole("button", { name: "Configure", exact: true })).toBeVisible();
-      await expect(chat.getByText("Setup completed", { exact: true })).toHaveCount(0);
-      await page.reload();
-      await expect(chat.getByText(/This integration uses public settings and has no account to connect/)).toBeVisible();
-      expect(operations).toEqual([]);
-      expect(deliveryRequests).toBe(0);
-      expect(providerDeliveries).toBe(0);
-    });
+    // What each width changes is these tests': their pane switch, screenshots and reload in that width's layout.
     test("connects inline and recovers consent after reload before cancellation and completion", async ({ page }, testInfo) => {
       consentFlow = true;
       await page.goto(`${DASHBOARD_PATH}/integrations`);
@@ -264,35 +244,6 @@ for (const viewport of viewports) {
       expect(providerDeliveries).toBe(1);
       await page.screenshot({ path: testInfo.outputPath(`integration-completed-${viewport.name}.png`) });
     });
-    test("checks uncertain continuation directly from chat without another app command", async ({ page }) => {
-      confirmSetup = true;
-      deliveryUnavailable = true;
-      await page.goto(`${DASHBOARD_PATH}/env`);
-      const chat = page.locator(".assistant-transcript");
-      await expect(chat.getByText(/Assistant delivery is not yet confirmed/)).toBeVisible();
-      const setupCalls = operations.length;
-      const previousDeliveryRequests = deliveryRequests;
-      deliveryUnavailable = false;
-      await chat.getByRole("button", { name: "Check continuation", exact: true }).click();
-      await expect(chat.getByText("Assistant continuation accepted.", { exact: true })).toBeVisible();
-      expect(operations.length).toBe(setupCalls);
-      expect(deliveryRequests).toBe(previousDeliveryRequests + 1);
-      expect(providerDeliveries).toBe(1);
-    });
-    test("saves Skip and restores it after reload", async ({ page }, testInfo) => {
-      await page.goto(`${DASHBOARD_PATH}/integrations`);
-      const chat = page.locator(".assistant-transcript");
-      const skip = chat.getByRole("button", { name: "Skip", exact: true });
-      await expect(skip).toBeVisible();
-      await skip.click();
-      await expect(chat.getByRole("status").filter({ hasText: "Skipped" })).toBeVisible();
-      await expect(skip).toHaveCount(0);
-      await page.reload();
-      await expect(chat.getByRole("status").filter({ hasText: "Skipped" })).toBeVisible();
-      await expect(skip).toHaveCount(0);
-      await expect(chat.getByRole("button", { name: "Configure", exact: true })).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath(`integration-skip-${viewport.name}.png`) });
-    });
     test("opens its saved slot and survives reload", async ({ page }, testInfo) => {
       await page.goto(`${DASHBOARD_PATH}/integrations`);
       const chat = page.locator(".assistant-transcript");
@@ -332,40 +283,94 @@ for (const viewport of viewports) {
       await page.goBack();
       await expect(configure).toBeVisible();
     });
-    test("ignores a link for a different session", async ({ page }) => {
-      const panel = page.locator(".integrations-panel");
-      await page.goto(
-        `${DASHBOARD_PATH}/integrations?integration=gmail-business&integrationSession=another-session`,
-      );
-      if (viewport.name !== "expanded")
-        await page
-          .getByRole("button", { name: "Show project", exact: true })
-          .click();
-      await expect(
-        panel.getByRole("textbox", { name: "Display name", exact: true }),
-      ).toHaveCount(0);
-      await expect(panel.getByRole("heading", { name: "Add a service", exact: true })).toBeVisible();
-      await expect(panel.getByText(/The requested integration/)).toHaveCount(0);
-    });
-    for (const id of ["removed-slot", "constructor"]) {
-      test(`rejects unconfigured slot ${id}`, async ({ page }) => {
+    // The rest has no layout content: the same server state and requests at any width, so it runs once, at the compact
+    // width (the others' layout is checked above).
+    if (viewport.name === "compact") {
+      test("Analytics request shows configuration guidance without account actions", async ({ page }) => {
+        await routeApiEndpoint(page, `/vibe64/sessions/${directChatSessionId}/integrations`, (route) => fulfillJson(route, {
+          ok: true, baseHash: "b".repeat(64), configuration: {
+            schemaVersion: 1, registrations: {}, integrations: { "gmail-business": {
+              provider: "google-analytics", displayName: "Website Analytics", accountMode: "shared", scopes: [],
+              authentication: { method: "none" }, settings: { measurementId: "G-APP123" }
+            } }
+          }
+        }));
+        await page.goto(`${DASHBOARD_PATH}/integrations`);
+        const chat = page.locator(".assistant-transcript");
+        await expect(chat.getByText(/This integration uses public settings and has no account to connect/)).toBeVisible();
+        await expect(chat.getByRole("button", { name: "Connect", exact: true })).toHaveCount(0);
+        await expect(chat.getByRole("button", { name: "Configure", exact: true })).toBeVisible();
+        await expect(chat.getByText("Setup completed", { exact: true })).toHaveCount(0);
+        await page.reload();
+        await expect(chat.getByText(/This integration uses public settings and has no account to connect/)).toBeVisible();
+        expect(operations).toEqual([]);
+        expect(deliveryRequests).toBe(0);
+        expect(providerDeliveries).toBe(0);
+      });
+      test("checks uncertain continuation directly from chat without another app command", async ({ page }) => {
+        confirmSetup = true;
+        deliveryUnavailable = true;
+        await page.goto(`${DASHBOARD_PATH}/env`);
+        const chat = page.locator(".assistant-transcript");
+        await expect(chat.getByText(/Assistant delivery is not yet confirmed/)).toBeVisible();
+        const setupCalls = operations.length;
+        const previousDeliveryRequests = deliveryRequests;
+        deliveryUnavailable = false;
+        await chat.getByRole("button", { name: "Check continuation", exact: true }).click();
+        await expect(chat.getByText("Assistant continuation accepted.", { exact: true })).toBeVisible();
+        expect(operations.length).toBe(setupCalls);
+        expect(deliveryRequests).toBe(previousDeliveryRequests + 1);
+        expect(providerDeliveries).toBe(1);
+      });
+      test("saves Skip and restores it after reload", async ({ page }, testInfo) => {
+        await page.goto(`${DASHBOARD_PATH}/integrations`);
+        const chat = page.locator(".assistant-transcript");
+        const skip = chat.getByRole("button", { name: "Skip", exact: true });
+        await expect(skip).toBeVisible();
+        await skip.click();
+        await expect(chat.getByRole("status").filter({ hasText: "Skipped" })).toBeVisible();
+        await expect(skip).toHaveCount(0);
+        await page.reload();
+        await expect(chat.getByRole("status").filter({ hasText: "Skipped" })).toBeVisible();
+        await expect(skip).toHaveCount(0);
+        await expect(chat.getByRole("button", { name: "Configure", exact: true })).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath(`integration-skip-${viewport.name}.png`) });
+      });
+      test("ignores a link for a different session", async ({ page }) => {
         const panel = page.locator(".integrations-panel");
         await page.goto(
-          `${DASHBOARD_PATH}/integrations?integration=${id}&integrationSession=${directChatSessionId}`,
+          `${DASHBOARD_PATH}/integrations?integration=gmail-business&integrationSession=another-session`,
         );
         if (viewport.name !== "expanded")
           await page
             .getByRole("button", { name: "Show project", exact: true })
             .click();
         await expect(
-          panel.getByText(
-            `The requested integration ${id} is not configured in this session. Return to the conversation to finish its setup.`,
-          ),
-        ).toBeVisible();
-        await expect(
           panel.getByRole("textbox", { name: "Display name", exact: true }),
         ).toHaveCount(0);
+        await expect(panel.getByRole("heading", { name: "Add a service", exact: true })).toBeVisible();
+        await expect(panel.getByText(/The requested integration/)).toHaveCount(0);
       });
+      for (const id of ["removed-slot", "constructor"]) {
+        test(`rejects unconfigured slot ${id}`, async ({ page }) => {
+          const panel = page.locator(".integrations-panel");
+          await page.goto(
+            `${DASHBOARD_PATH}/integrations?integration=${id}&integrationSession=${directChatSessionId}`,
+          );
+          if (viewport.name !== "expanded")
+            await page
+              .getByRole("button", { name: "Show project", exact: true })
+              .click();
+          await expect(
+            panel.getByText(
+              `The requested integration ${id} is not configured in this session. Return to the conversation to finish its setup.`,
+            ),
+          ).toBeVisible();
+          await expect(
+            panel.getByRole("textbox", { name: "Display name", exact: true }),
+          ).toHaveCount(0);
+        });
+      }
     }
   });
 }

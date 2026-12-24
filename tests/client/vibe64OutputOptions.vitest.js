@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useVibe64OutputControls } from "../../src/composables/useVibe64OutputControls.js";
 import { useVibe64OutputOptions } from "../../src/composables/useVibe64OutputOptions.js";
 import { provideConversationFixture } from "./helpers/conversationRuntimeFixture.js";
+import { fakeStorage } from "./helpers/outputControlsFixtures.js";
 
 // Preview options: an output target's declared parameters, set in a dialog before it runs (or restarts it with them),
 // checked on submit, and remembered for the project in this browser only once a start is confirmed. The real output
@@ -18,15 +19,6 @@ const running = (outputParameters) => ({ id: "run-1", status: "running",
   metadata: { outputTargetId: "app", launchReady: true, ...(outputParameters ? { outputParameters } : {}) } });
 const idle = { ok: true, outputTargets: [target], activeTerminal: null, preview: { state: "idle" } };
 const ONE_LINE = "Enter one line of text, at most 4096 characters.";
-
-function fakeStorage() {
-  const values = new Map();
-  return {
-    getItem: (key) => values.has(key) ? values.get(key) : null,
-    removeItem: (key) => { values.delete(key); },
-    setItem: (key, value) => { values.set(key, String(value)); }
-  };
-}
 
 function sessionFor(sessionId) {
   const sourcePath = `/controlled/shop/sessions/active/${sessionId}/source`;

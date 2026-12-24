@@ -150,7 +150,7 @@ test("standalone execution remains usable but required managed accounting fails 
 // workflow groups, their limits and the `sudo -n` units, not how a host makes the account or the slice.
 const hostOwner = process.env.VIBE64_WORKFLOW_TEST_OWNER;
 test("real helper retains simultaneous workflow peak and refuses to finish populated descendants", {
-  skip: !hostOwner && "Needs root's systemd, sudo -n and a workspace account: tooling/proof/systemd-workflow/run.sh runs it in a disposable VM."
+  skip: !hostOwner && "Needs root's systemd, sudo -n and a workspace account, which no declared run has: nothing runs it automatically. Run tooling/proof/systemd-workflow/run.sh by hand, which runs it in a disposable VM."
 }, async (t) => {
   assert.match(hostOwner, /^v64d_[a-z][a-z0-9-]+$/u);
   const unique = randomUUID();

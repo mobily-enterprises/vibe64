@@ -303,10 +303,12 @@ test("the runner names the account's and the run home's Vibe64 state to the guar
 
 // Every test file the runner starts refuses the run home's default state: a test that names no state root would share
 // it with every other file of the run.
-test("this test's own process refuses the run home's default Vibe64 state", {
-  skip: !String(process.env.NODE_OPTIONS || "").includes("test-host-path-guard") &&
-    "runs where the tests load the host path guard (tooling/run-targeted-tests.mjs)"
-}, () => {
+// Every public runner (tooling/run-targeted-tests.mjs, run-server-tests.mjs) loads the guard, so a process without it
+// is a runner that stopped adding it: the test fails rather than skips. A bare `node --test` of this file is not a
+// supported run; use `npm test -- <file>` in public/.
+test("this test's own process refuses the run home's default Vibe64 state", () => {
+  assert.match(String(process.env.NODE_OPTIONS || ""), /test-host-path-guard/u,
+    "the runner loads the host path guard into every test process (run through tooling/run-targeted-tests.mjs)");
   const file = path.join(os.homedir(), ".local", "state", "vibe64", "vibe64-guard-proof-missing", "file");
   assert.throws(() => writeFileSync(file, ""), { message: new RegExp(`^test changed the account's own Vibe64 state: ${RegExp.escape(file)} `, "u") });
 });

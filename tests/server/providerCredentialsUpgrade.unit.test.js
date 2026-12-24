@@ -89,7 +89,13 @@ test("apply clears each targeted store/native route with private backups, retain
     assert.equal((await stat(backup)).mode & 0o777, 0o600);
     assert.equal((await stat(path.dirname(backup))).mode & 0o777, 0o700);
   }
+  // Applying again finds nothing left to clear: the manifest, the backups and every file it cleared stay as they are.
+  const kept = [path.join(f.options.backupRoot, "manifest.json"), ...f.native, f.store, ...[...f.targets, ...f.native, f.store].map(file =>
+    path.join(f.options.backupRoot, "before", path.relative(path.parse(file).root, file)))];
+  const afterFirst = await Promise.all(kept.map(file => readFile(file)));
   await upgradeIndependentProviderCredentials({ ...f.options, apply: true });
+  assert.deepEqual(await Promise.all(kept.map(file => readFile(file))), afterFirst, "a second apply rewrote a record, a backup or a cleared file");
+  for (const file of f.targets) await assert.rejects(stat(file), { code: "ENOENT" }, "a second apply restored a cleared credential");
 });
 
 test("interrupted publication retries exact original backups, rejects changed files and unowned manifests", async t => {

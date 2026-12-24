@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { BASE_URL, DEVELOPMENT_PATH, directChatSessionId } from "./support/base-shell-data";
 import { mockDirectChatSession } from "./support/base-shell-mocks";
 import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
+import { readySessionReads } from "./support/integration-shell-mocks";
 
 // An open session left alone keeps its Colleague avatar and pulses animating, but only on the compositor: the main
 // thread does no style recalculation, layout or other work for them frame after frame, so an idle Studio costs the
@@ -48,35 +49,13 @@ function recordIdleWork() {
 
 const owner = "idle-test-owner";
 const session = `/vibe64/sessions/${directChatSessionId}`;
-const idlePreview = { available: false, disabledReason: "Run an output target first.", href: "", kind: "url" };
-// The reads an open session's page makes beyond mockDirectChatSession's, each answered as a ready session with nothing
-// running, as the integration and problem-consent mocks answer them. Unanswered, they reached the test server, which
-// serves another project and answered 404, so the "idle" page retried and showed error snackbars while it was measured
+// The reads an open session's page makes beyond mockDirectChatSession's (readySessionReads, shared with the other session
+// specs), each answered as a ready session with nothing running. Unanswered, they reached the test server, which served
+// another project and answered 404, so the "idle" page retried and showed error snackbars while it was measured
 // (7 Dec 2026: 18 such requests in a run that had 18 style recalculations, and in a green one that had 12).
 const SESSION_READS = [
-  ["/vibe64/settings", { ok: true, promptHints: { enabled: false } }],
-  ["/vibe64/sessions/current", { ok: true, sessionId: directChatSessionId }],
-  ["/vibe64/onboarding", { ok: true, available: true, inspection: { state: "ready", diagnostics: [] }, templates: [],
-    environmentSetup: { missingKeys: [], warning: "" } }],
-  ["/vibe64/pages/stars", { ok: true, pages: [] }],
-  ["/vibe64/accounts/codex-providers", { ok: true, providers: [] }],
-  ["/vibe64/accounts/ai-connections", { ok: true, connections: [] }],
-  [`/vibe64/usage-recordings/sessions/${directChatSessionId}/current`, { recording: null, serverTime: new Date().toISOString() }],
-  [`${session}/agent-session`, { ok: true }],
-  [`${session}/assistant-access`, { ok: true, available: true, canUse: true, ownerOnly: false }],
-  [`${session}/work`, { ok: true, unsaved: false, operation: null, updateOperation: null }],
-  [`${session}/updates/check`, { ok: true, updateAvailable: false, status: "up-to-date" }],
-  [`${session}/renewal`, { ok: true, renewal: null, viewerScope: owner }],
-  [`${session}/source-editor/stars`, { ok: true, files: [] }],
-  [`${session}/work-plan`, { ok: true, sessionId: directChatSessionId, available: false, current: null, history: [] }],
-  [`${session}/passes`, { ok: true, sessionId: directChatSessionId, unavailable: null, passes: [], recommendation: "" }],
-  [`${session}/ai-tasks`, { ok: true, tasks: [], viewerId: owner }],
-  [`${session}/main-chat-approvals`, { ok: true, sessionId: directChatSessionId, owner: true, practice: false,
-    viewer: { id: owner, username: owner, displayName: owner }, ownerName: owner, entries: [] }],
-  [`${session}/outputs`, { ok: true, activeTerminal: null, outputRuns: [], outputTargets: [],
-    preview: { state: "idle", canStart: false, canRestart: false, canShowLog: false },
-    openTarget: { ...idlePreview, label: "Open browser", previewHref: "" },
-    previewTarget: { ...idlePreview, label: "Preview", targetHref: "" } }]
+  ...readySessionReads(owner),
+  [`${session}/work-plan`, { ok: true, sessionId: directChatSessionId, available: false, current: null, history: [] }]
 ] as const;
 
 /** The page's recorded idle work and its running animations, each with its target and the properties it animates. */

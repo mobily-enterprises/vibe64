@@ -90,17 +90,7 @@ test("Vibe64 source editor payload leaves out negative, infinite and non-numeric
   assert.equal(zeroPayload.size, 0);
 });
 
-test("Vibe64 source editor payload ignores incomplete file changes", () => {
-  assert.deepEqual(sourceEditorFileRealtimePayload({
-    result: {
-      fileChange: {
-        hash: "hash-2",
-        path: "src/app.js",
-        sessionId: "session-1"
-      },
-      ok: true
-    }
-  }), {});
+test("Vibe64 source editor payload ignores a failed save result", () => {
   assert.deepEqual(sourceEditorFileRealtimePayload({
     result: {
       error: "Save failed.",

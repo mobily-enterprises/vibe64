@@ -14,6 +14,7 @@ import { createPageRefreshTasks } from "../../packages/vibe64-ai-tasks/src/serve
 import { checkedSchedule, nextRefreshAt, scheduleText } from "../../packages/vibe64-pages/src/server/pageRefreshSchedule.js";
 import { createPagesService } from "../../packages/vibe64-pages/src/server/service.js";
 import { refreshFolder } from "../../packages/vibe64-pages/src/server/pageRefreshRecords.js";
+import { readSavedSource } from "../../packages/vibe64-pages/src/server/pageRefreshSource.js";
 
 const run = promisify(execFile);
 const SLUG = "refresh_project";
@@ -412,8 +413,9 @@ test("a schedule refreshes on time, and turns missed while Vibe64 was stopped co
   const set = await world.setCommand(page.id, TOTAL_SCRIPT, { every: "15m" });
   const scheduledAt = Date.parse(set.refresh.nextAt) - 15 * MINUTE;
   const due = Date.parse(set.refresh.nextAt);
-  // Vibe64's clock moves to just before the refresh is due, and the server picks its timer up again.
-  world.skew = due - Date.now() - 400;
+  // Vibe64's clock moves to just before the refresh is due, and the server picks its timer up again; a full second ahead,
+  // so a loaded machine's pause between this and the assertion below cannot let the run start first.
+  world.skew = due - Date.now() - 1000;
   await world.pages.resumeRefreshes();
   assert.equal((await world.runs(page.id)).length, 0, "not before its time");
   const onTime = await world.settled(page.id, 1);
@@ -423,7 +425,7 @@ test("a schedule refreshes on time, and turns missed while Vibe64 was stopped co
   assert.equal(onTime.refresh.nextAt, iso(scheduledAt + 30 * MINUTE), "the next turn keeps the rhythm from when it was set");
 
   // Vibe64 stops for three hours and starts again: one catch-up, not twelve.
-  world.pages.closeRefreshes();
+  await world.pages.closeRefreshes();
   world.skew += 3 * 60 * MINUTE;
   world.startPages();
   await world.pages.resumeRefreshes();
@@ -437,7 +439,7 @@ test("a schedule refreshes on time, and turns missed while Vibe64 was stopped co
   assert.ok(nextAt > world.clock() && nextAt - world.clock() <= 15 * MINUTE);
 
   // A script that was running when Vibe64 stopped has ended with it, and so has its checkout.
-  world.pages.closeRefreshes();
+  await world.pages.closeRefreshes();
   await mkdir(path.join(world.pagesRoot, ".refresh-runs", "run-left"), { recursive: true });
   const record = JSON.parse(await readFile(world.refreshFile(page.id), "utf8"));
   await writeFile(world.refreshFile(page.id), JSON.stringify({ ...record, running: { id: "stale-run", kind: "command", startedAt: iso(world.clock()), startVersion: 3 } }));
@@ -709,4 +711,72 @@ test("a page refresh task tells the AI what to find and the one command that wri
   assert.deepEqual(started, [["session-1", "page-refresh", member]], "the task starts as the user the pages host names");
   assert.deepEqual(state, { id: "task-1", ended: false, done: false, needsYou: true, unavailable: true, cancelled: false, message: "Sign in", log: [] });
   assert.equal(await refreshTasks.read("session-1", "task-1"), null, "a closed task reads as gone");
+});
+
+// The service checks a refresh again, whatever sent it: a request that skipped the agent command's own checks (an API
+// caller, a changed command) stores nothing unrunnable, oversized or empty, and nothing on an archived page.
+test("setting a refresh refuses an unrunnable or oversized script, a bad prompt, an unknown kind and an archived page, and stores nothing", async (t) => {
+  const world = await refreshWorld(t);
+  const page = await world.publish({ total: 0 });
+  const set = (input) => world.inProject(() => world.pages.setPageRefresh({ pageId: page.id, every: "30m", by: alice, sessionId: "session-1", ...input }));
+  const script = (name, content) => ({ kind: "command", script: { name, base64: Buffer.isBuffer(content) ? content.toString("base64") : base64(content) } });
+  const invalid = (message) => (error) => error.code === "vibe64_pages_refresh_invalid" && error.status === 400 && message.test(error.message);
+  const kindRefusal = /A refresh runs a --command script or a --prompt\./u;
+  const scriptRefusal = /A refresh script is a \.mjs, \.js, \.cjs, \.py or \.sh file\./u;
+  for (const [description, input, message] of [
+    ["a script that is no runnable file type", script("notes.txt", "x"), scriptRefusal],
+    ["a script name that holds a path", script("../refresh.mjs", "x"), scriptRefusal],
+    ["a script with no name", { kind: "command", script: { base64: base64("x") } }, scriptRefusal],
+    ["no script at all", { kind: "command" }, scriptRefusal],
+    ["an empty script", script("refresh.mjs", ""), /The refresh script is empty\./u],
+    ["a script over 256 KiB", script("refresh.mjs", Buffer.alloc(256 * 1024 + 1, "a")), /holds at most 256 KiB/u],
+    ["an empty prompt", { kind: "prompt", prompt: "   " }, /needs its prompt, at most 4000 characters/u],
+    ["a prompt of 4001 characters", { kind: "prompt", prompt: "a".repeat(4001) }, /needs its prompt, at most 4000 characters/u],
+    ["an unknown kind", { kind: "cron", prompt: "refresh it" }, kindRefusal]
+  ]) {
+    await assert.rejects(set(input), invalid(message), description);
+    assert.equal(await stat(world.refreshFile(page.id)).catch(() => null), null, `${description} stored no refresh`);
+  }
+  // The limits themselves pass: a script of exactly 256 KiB and a prompt of exactly 4000 characters.
+  const largest = await set(script("refresh.mjs", Buffer.alloc(256 * 1024, "a")));
+  assert.equal(largest.page.refresh.kind, "command");
+
+  await world.inProject(() => world.pages.removePageRefresh({ pageId: page.id }));
+  await world.inProject(() => world.pages.archivePage({ pageId: page.id }));
+  await assert.rejects(set(script("refresh.mjs", "x")), { code: "vibe64_pages_archived", status: 409 });
+  await assert.rejects(set({ kind: "prompt", prompt: "refresh it" }), { code: "vibe64_pages_archived", status: 409 });
+  assert.equal(await stat(world.refreshFile(page.id)).catch(() => null), null, "an archived page gets no refresh");
+});
+
+test("a refresh reads only a saved version: a project with no saved branch or no commit on it is refused, not cloned", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-saved-source-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const source = path.join(root, "source");
+  await mkdir(source);
+  await run("git", ["-C", source, "init", "--quiet", "--initial-branch=main"]);
+  const reading = (current) => readSavedSource({ readCurrentProject: async () => current });
+  const unavailable = (message) => (error) => error.code === "vibe64_pages_refresh_source_unavailable" && error.status === 409 && message.test(error.message);
+
+  await assert.rejects(reading({ slug: SLUG }), unavailable(/no saved version to refresh from yet/u));
+  await assert.rejects(reading({ repositoryMode: "local_source", sourceRoot: source, repository: {} }), unavailable(/no saved version/u), "no saved branch");
+  await assert.rejects(
+    reading({ repositoryMode: "local_source", sourceRoot: "relative/source", repository: { defaultBranch: "main" } }),
+    unavailable(/no saved version/u),
+    "a repository that is not an absolute path"
+  );
+  await assert.rejects(
+    reading({ repositoryMode: "local_source", sourceRoot: source, repository: { defaultBranch: "main" } }),
+    unavailable(/The project has no saved work on main yet\./u),
+    "a branch with no commit"
+  );
+
+  await writeFile(path.join(source, "notes.txt"), "saved\n");
+  const git = (...args) => run("git", ["-C", source, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args]);
+  await git("add", "notes.txt");
+  await git("commit", "--quiet", "-m", "Notes");
+  const commit = (await git("rev-parse", "HEAD")).stdout.trim();
+  assert.deepEqual(
+    await reading({ repositoryMode: "local_source", sourceRoot: source, repository: { defaultBranch: "main" } }),
+    { root: source, branch: "main", commit }
+  );
 });

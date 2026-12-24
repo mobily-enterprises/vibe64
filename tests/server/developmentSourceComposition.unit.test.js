@@ -21,7 +21,12 @@ const manifest = (root, value) => file(root, "package.json", JSON.stringify({ ty
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-source-composition-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // What still runs in the folder is stopped first (`stopFirst`), the folder removed only once nothing writes in it.
+  const stops = [];
+  t.after(async () => {
+    for (const stop of stops.reverse()) await stop();
+    await rm(root, { recursive: true, force: true });
+  });
   const publicRoot = path.join(root, "public");
   await manifest(publicRoot, { name: "vibe64", dependencies: { "@jskit-ai/kernel": "1.0.0", "@local/example": "file:packages/example" },
     devDependencies: { "@jskit-ai/jskit-catalog": "1.0.0" } });
@@ -59,7 +64,7 @@ async function fixture(t) {
     await file(catalog, "scripts/project-packages.mjs", "export const checkProject = async () => ({issues:[]}); export const checkInstalledGraph = checkProject;\n");
     return sourceRoot;
   }
-  return { root, publicRoot, source };
+  return { root, publicRoot, source, stopFirst: (stop) => stops.push(stop) };
 }
 
 test("laptop source development uses current source and one external runtime without changing the install or lock", async (t) => {
@@ -236,7 +241,7 @@ test("custom-only connections retain the normal npm graph and remain watched", a
   assert.equal(await readFile(path.join(f.publicRoot, "package-lock.json"), "utf8"), "untouched release lock\n");
 });
 
-for (const selection of ["legacy source", "connected library"]) test(`${selection} watching ignores dependency writes and drains the old app before restarting`, { timeout: 30_000 }, async (t) => {
+for (const selection of ["legacy source", "connected library"]) test(`${selection} watching ignores dependency writes and drains the old app before restarting`, async (t) => {
   const f = await fixture(t);
   const source = await f.source("one", "first");
   let changedSource = path.join(source, "packages/kernel/index.js");
@@ -280,7 +285,7 @@ process.exitCode = await runSourceDevelopment({
 });
 `], { timeout: 20_000 });
   running.catch(() => {});
-  t.after(async () => { running.child.kill("SIGTERM"); await running.catch(() => {}); });
+  f.stopFirst(async () => { running.child.kill("SIGTERM"); await running.catch(() => {}); });
   const deadline = Date.now() + 10_000;
   while (!(await readFile(events, "utf8")).includes("start:first")) {
     assert.ok(Date.now() < deadline, "development app did not start");
@@ -297,7 +302,7 @@ process.exitCode = await runSourceDevelopment({
 
 // A source edited while the app is composed (an agent's next edit, right after the one that restarted it) may miss the
 // copy: watching never pauses for a composition, so the app restarts with it.
-test("a source change made while the app is composed restarts it with that change", { timeout: 30_000 }, async (t) => {
+test("a source change made while the app is composed restarts it with that change", async (t) => {
   const f = await fixture(t);
   const source = await f.source("one", "first");
   const kernel = path.join(source, "packages/kernel/index.js");
@@ -331,7 +336,7 @@ process.exitCode = await runSourceDevelopment({
 });
 `], { timeout: 20_000 });
   running.catch(() => {});
-  t.after(async () => { running.child.kill("SIGTERM"); await running.catch(() => {}); });
+  f.stopFirst(async () => { running.child.kill("SIGTERM"); await running.catch(() => {}); });
   const until = async (text, message) => {
     const deadline = Date.now() + 10_000;
     while (!(await readFile(events, "utf8")).includes(text)) {

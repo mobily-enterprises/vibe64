@@ -129,10 +129,14 @@ async function existingDifferentUsername() {
   return "";
 }
 
+// How long a wait helper polls before it fails with its own message, inside the 10 s a test gets, so a fixture that
+// never starts is reported by name and not as a bare "test timed out".
+const HANG_BOUND_MS = 8_000;
+
 // Waits until the file holds what its writer wrote: writeFileSync creates it empty before its one write, so an empty
 // read waits on. Only a writer that never writes, or a fresh process that never starts, reaches the hang bound.
 async function waitForFile(filePath, message = "Timed out waiting for file.") {
-  const hangAt = Date.now() + 30_000;
+  const hangAt = Date.now() + HANG_BOUND_MS;
   while (Date.now() < hangAt) {
     const text = await readFile(filePath, "utf8").catch(() => "");
     if (text) return text;
@@ -159,7 +163,7 @@ const nodePty = createRequire(new URL("../../packages/vibe64-execution/src/serve
 
 // Waits until the terminal reads `status`, or is gone.
 async function waitForTerminalStatus(id, namespace, status) {
-  const hangAt = Date.now() + 30_000;
+  const hangAt = Date.now() + HANG_BOUND_MS;
   while (Date.now() < hangAt) {
     const snapshot = readTerminalSession(id, { namespace });
     if (!snapshot.ok || snapshot.status === status) return snapshot;
@@ -172,7 +176,7 @@ async function waitForTerminalStatus(id, namespace, status) {
 // one-second wait failed on a busy host, where the command (a login shell, say) had not printed yet.
 async function waitForTerminalOutput(id, namespace, expectedText = "") {
   // Only a command that hangs, neither printing nor ending, reaches it.
-  const hangAt = Date.now() + 30_000;
+  const hangAt = Date.now() + HANG_BOUND_MS;
   while (Date.now() < hangAt) {
     const snapshot = readTerminalSession(id, {
       namespace
@@ -2242,15 +2246,29 @@ test("execution gateway allows app credential homes inside the current actor hom
 
 test("execution gateway detached mode starts a long-running process and returns its pid", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-exec-detached-"));
+  let pid = 0;
+  // Registered first, so the process is gone before its folder is, whether the test passed or failed.
+  t.after(() => {
+    try { process.kill(pid, "SIGKILL"); } catch { /* it ended on its own, as a passing test has it do */ }
+  });
   t.after(() => rm(root, { recursive: true, force: true }));
   const markerPath = path.join(root, "marker.txt");
+  const releasePath = path.join(root, "release.txt");
+  const finishedPath = path.join(root, "finished.txt");
   const logPath = path.join(root, "detached.log");
+  // The process says it started, then runs until the test releases it, long after the call has returned.
+  const script = `
+    const fs = require("node:fs");
+    fs.writeFileSync(${JSON.stringify(markerPath)}, "started\\n");
+    const poll = setInterval(() => {
+      if (!fs.existsSync(${JSON.stringify(releasePath)})) return;
+      clearInterval(poll);
+      fs.writeFileSync(${JSON.stringify(finishedPath)}, "finished\\n");
+    }, 10);
+  `;
   const result = await runVibe64Command({
     command: process.execPath,
-    args: [
-      "-e",
-      `require("node:fs").writeFileSync(${JSON.stringify(markerPath)}, "started\\n");`
-    ],
+    args: ["-e", script],
     cwd: root,
     execution: {
       ownerId: "detached-test"
@@ -2262,7 +2280,13 @@ test("execution gateway detached mode starts a long-running process and returns 
 
   assert.equal(result.ok, true, result.output);
   assert.equal(Number.isSafeInteger(result.pid), true);
+  pid = result.pid;
   assert.equal(await waitForFile(markerPath), "started\n");
+  // The call has returned and the process is still running: it was not waited for, nor stopped with the call.
+  assert.doesNotThrow(() => process.kill(pid, 0), "the detached process is alive after the call returned");
+  assert.equal(await readFile(path.join(root, "finished.txt"), "utf8").catch(error => error.code), "ENOENT", "it is still waiting for its release");
+  await writeFile(releasePath, "go\n");
+  assert.equal(await waitForFile(finishedPath, "The detached process did not finish after its release."), "finished\n");
   assert.equal(await readFile(logPath, "utf8"), "");
 });
 

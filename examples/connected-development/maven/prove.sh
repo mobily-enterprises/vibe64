@@ -8,15 +8,19 @@
 # Requirements: a full JDK (17+), mvn (3.9.3+), node and git on PATH.
 # PROOF_CACHE_DIR  persistent cache: its home/.m2/repository is the developer's repository (the
 #                  "published" library 1.0.0 and Maven's plugins). The first run fills it online;
-#                  later runs are offline. Default: ${TMPDIR:-/tmp}/vibe64-connected-proof-cache/maven-adapter
+#                  later runs are offline. Default: a folder of the running user's own,
+#                  ${TMPDIR:-/tmp}/vibe64-connected-proof-cache-<uid>/maven-adapter (mode 700).
+#                  The first run needs Maven Central: on a host that cannot reach it, fill
+#                  a cache once where it can and name that folder here.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ADAPTER="$HERE/../vibe64-adapter.mjs"
-CACHE="${PROOF_CACHE_DIR:-${TMPDIR:-/tmp}/vibe64-connected-proof-cache/maven-adapter}"
+CACHE="${PROOF_CACHE_DIR:-${TMPDIR:-/tmp}/vibe64-connected-proof-cache-$(id -u)/maven-adapter}"
 # Java's (and so Maven's) user.home: the developer's repository is the cache's, never the real ~/.m2.
 export JAVA_TOOL_OPTIONS="-Duser.home=$CACHE/home"
 TAIL_REPO="$CACHE/home/.m2/repository"
+mkdir -p -m 700 "$(dirname "$CACHE")" 2>/dev/null || true
 mkdir -p "$TAIL_REPO"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/connected-maven-proof.XXXXXX")"
@@ -35,9 +39,11 @@ unset MAVEN_ARGS
 if [[ ! -f "$CACHE/.warm" ]]; then
   step "warm cache (online, once): publish the original library 1.0.0 and fetch the build plugins"
   WARM="$WORK/warm"; mkdir -p "$WARM"; cp -R "$HERE/library" "$HERE/app" "$WARM/"
-  mvn -B -q -f "$WARM/library/pom.xml" install
+  # A failure here is the host's network or Maven Central, not the adapter: say so, and how to go on.
+  warm_failed() { fail "the one-time warm-up needs Maven Central and could not finish; fill a cache where it is reachable and name it in PROOF_CACHE_DIR"; }
+  mvn -B -q -f "$WARM/library/pom.xml" install || warm_failed
   mvn -B -q -f "$WARM/app/pom.xml" package exec:java \
-    org.apache.maven.plugins:maven-dependency-plugin:3.11.0:build-classpath -Dmdep.outputFile="$WARM/cp.txt"
+    org.apache.maven.plugins:maven-dependency-plugin:3.11.0:build-classpath -Dmdep.outputFile="$WARM/cp.txt" || warm_failed
   touch "$CACHE/.warm"
 fi
 export MAVEN_ARGS="-B -o"   # from here on everything is offline

@@ -181,14 +181,17 @@ function mountDatabaseWorkspace({ active = true, initialState = null, saveLayout
   });
   app.provide(VIBE64_COLLEAGUE_DATABASE_KEY, colleagueDatabase);
   const container = { type: "root", children: [], props: {} };
+  let closed = false;
   app.mount(container);
   if (["overview", "erd", "data"].includes(view)) app._instance.subTree.component.setupState.activeView = view;
   return {
     container, props, state, runQuery, route, router, colleagueDatabase,
     workspace: app._instance.subTree.component.setupState,
     editor: () => findNode(container, (node) => node.props["data-sql-editor"] === true),
+    // A test may close it to look at what follows, and its finally closes it again.
     async close() {
-      app.unmount();
+      if (!closed) app.unmount();
+      closed = true;
       await flushWorkspace(runQuery);
     }
   };
@@ -597,11 +600,13 @@ describe("Database Workspace shared ERD hydration", () => {
   it("does not send queued layout writes after unmount", async () => {
     const saveLayout = vi.fn();
     const fixture = mountDatabaseWorkspace({ initialState: { ...firstState, layout: original }, saveLayout });
-    await flushWorkspace(fixture.runQuery);
-    const pending = fixture.workspace.saveDiagramLayout(remote);
-    await fixture.close();
-    await pending;
-    expect(saveLayout).not.toHaveBeenCalled();
+    try {
+      await flushWorkspace(fixture.runQuery);
+      const pending = fixture.workspace.saveDiagramLayout(remote);
+      await fixture.close();
+      await pending;
+      expect(saveLayout).not.toHaveBeenCalled();
+    } finally { await fixture.close(); }
   });
 });
 

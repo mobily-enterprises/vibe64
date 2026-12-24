@@ -1567,7 +1567,9 @@ test("an archived session whose old repair chat keeps its recovery fields still 
   const listed = await conversations.listTemporaryConversations(SESSION);
   assert.deepEqual(listed.conversations.map(chat => [chat.conversationId, chat.title, chat.draft]),
     [["old-repair", "Fix Update", "Leftover draft"]]);
-  assert.notEqual((await conversations.readTemporaryConversation(SESSION, { conversationId: "old-repair" })).ok, false);
+  const oldChat = await conversations.readTemporaryConversation(SESSION, { conversationId: "old-repair" });
+  assert.equal(oldChat.ok, true);
+  assert.equal(oldChat.conversationId, "old-repair");
 
   await f.store.writeStatus(SESSION, "archived");
   await f.store.publishSessionArchive(SESSION);

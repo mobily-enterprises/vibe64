@@ -427,12 +427,8 @@ fresh pinned instructions through the same native instruction boundary. Ordinary
 Working and scoped/Helper defaults remain unchanged.
 
 The original-file component proof covers supplied-owner ACK/tool custody,
-steering, tool-work drain, unchanged default argv and, while the now retired
-source-less scope existed, its Main question delivery/answer capture/Stop. The original Public file passes66/66
-through the normally installed local Core archive, with all234 installed package
-files matching its canonical source. Its new native MCP fixture uses the original
-search, exact-contract and execution protocol; final evidence matches the original
-published writer snapshot before later teaching checkpoint metadata promotion.
+steering, tool-work drain and unchanged default argv. Its new native MCP fixture
+uses the original search, exact-contract and execution protocol.
 This is component composition, not logged-in CLI acceptance. Actual narrated-cue,
 Helper grading, physical-practice and live account/native/browser acceptance
 remain required; no supported older owner is silently enabled.

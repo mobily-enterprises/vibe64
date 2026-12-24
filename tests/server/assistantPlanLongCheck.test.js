@@ -5,7 +5,7 @@ import { planRunState, planWaitingLine } from "../../packages/vibe64-terminals/s
 import { fixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { requestInFlight } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
-import { end, finish, fixedOnce, implement, tickItems, completePlan } from "../fixtures/assistantPlanFlow.js";
+import { ROUTER_TAIL, end, finish, fixedOnce, implement, message, tickItems, completePlan, until } from "../fixtures/assistantPlanFlow.js";
 
 // The incident of 7 Dec 2026, end to end on the simple plan machine (assistantPlanMachine.test.js has each rule on its
 // own). A plan's whole Verification ran for about two hours on the host; every message the person sent meanwhile was
@@ -70,19 +70,8 @@ const failAtLint = (runId) => ({ command: "npm run lint; npm test; npm run test:
 // What the plan's one automatic fix shows in the chat, as Vibe64's.
 const FIX = "Fix what failed in the plan's final check.";
 const fieldsOf = (record) => ({ on: record?.on, phase: record?.phase, waiting: record?.waiting, automaticFix: record?.automaticFix });
-const message = (messageId, text, extra = {}) => ({ messageId, message: text, submissionKind: "send", ...extra });
-const ROUTER_TAIL = async () => [{ user: { text: "Please propose validation." }, messages: [{ role: "assistant", text: "Add the agreed required-field rule." }] }];
 /** Where the plan's record leaves it: working, checking, waiting or paused (planRunState). */
 const runState = async (f) => planRunState(await readPlanState(f.context));
-/** Waits, briefly, for what the routing does after its lock (the part it records, a run it may start). */
-async function until(condition, what) {
-  for (let tries = 0; tries < 500; tries += 1) {
-    if (await condition()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.fail(`timed out waiting for ${what}`);
-}
-
 test("a slow final check that fails at lint: one check at a time, a message is answered beside it, Stop stops it, Resume starts nothing, an orderly restart reruns it once", async (t) => {
   const runner = slowRunner();
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });

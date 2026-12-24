@@ -88,21 +88,23 @@ describe("Architecture client resources", () => {
     const active = ref(false);
     const reloadVersion = ref(0);
     const scope = effectScope();
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
     inApp(() => scope.run(() => useVibe64SystemGraph({ active, reloadVersion, sessionId: "session-1" })));
+    // A whole reload starts with the status read at once; only turning the view on again asks for the refresh status.
+    const statusReads = () => endpointMocks.resources[0].reload.mock.calls.length;
     reloadVersion.value += 1;
     await nextTick();
-    await settle();
+    // A watcher's work runs on that tick, and a reload starts its reads at once: nothing was read while inactive.
     expect(endpointMocks.resources[1].reload).not.toHaveBeenCalled();
     active.value = true;
     await nextTick();
-    await settle();
-    expect(endpointMocks.resources[1].reload).toHaveBeenCalledOnce();
+    // The Architecture read follows the status reads, after they answer.
+    await vi.waitFor(() => expect(endpointMocks.resources[1].reload).toHaveBeenCalledOnce());
     active.value = false;
     await nextTick();
+    const before = statusReads();
     active.value = true;
     await nextTick();
-    await settle();
+    expect(statusReads()).toBe(before);
     expect(endpointMocks.resources[1].reload).toHaveBeenCalledOnce();
     scope.stop();
   });

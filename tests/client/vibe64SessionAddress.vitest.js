@@ -17,15 +17,29 @@ const nodeOps = {
 const unmounts = [];
 afterEach(() => { for (const unmount of unmounts.splice(0)) unmount(); });
 
+// What the router and the browser's history are doing: each navigation that starts or ends, and each Back still to arrive.
+const activity = { changes: 0, deferred: 0 };
+
+// Waits until the address has stopped moving: no navigation started or ended and no Back waiting, for two task rounds
+// running. It fails naming what it saw when the address never rests.
 const settle = async () => {
-  for (let round = 0; round < 10; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  const deadline = Date.now() + 5000;
+  for (let quiet = 0; quiet < 2;) {
+    const before = activity.changes;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    quiet = activity.changes === before && activity.deferred === 0 ? quiet + 1 : 0;
+    if (Date.now() > deadline) throw new Error(`The address never settled: ${JSON.stringify(activity)}`);
+  }
 };
 
 /** A browser's history: Back arrives as a later task, after the navigations the page starts in this one. */
 function browserLikeHistory() {
   const history = createMemoryHistory();
   const go = history.go.bind(history);
-  history.go = (delta, trigger) => { setTimeout(() => go(delta, trigger), 0); };
+  history.go = (delta, trigger) => {
+    activity.deferred += 1;
+    setTimeout(() => { activity.deferred -= 1; go(delta, trigger); }, 0);
+  };
   return history;
 }
 
@@ -55,6 +69,10 @@ async function mountPage(start, { before = "", sessions = ["s1", "s2"], conversa
       { path: "/:rest(.*)*", component: { render: () => null } }
     ]
   });
+  activity.changes = 0;
+  activity.deferred = 0;
+  router.beforeEach(() => { activity.changes += 1; });
+  router.afterEach(() => { activity.changes += 1; });
   if (before) await router.push(before);
   await router.push(start);
   const list = ref(sessions.map(sessionId => ({ sessionId })));

@@ -52,6 +52,23 @@ function secretsResource(bindings = BINDINGS, extra = {}) {
   };
 }
 
+/**
+ * What Production's needs hold for a vault whose link binds `bindings`: the kind's bindings, the resource as a vault with
+ * exactly those bindings, and no problem. Returns the needs.
+ */
+function productionVaultNeeds(bindings) {
+  assert.deepEqual(NEED_KINDS.secrets.bindings, [...SEMANTICS, "caCertificate"]);
+  const deployment = vibe64DeploymentInspection({
+    environment: { stackHash: "sha256:stack", resources: [...MEMOBOT_RESOURCES, secretsResource(bindings)] },
+    section: { status: "ready", stackHash: "sha256:stack", lines: [...MEMOBOT_DEPLOYMENT_LINES], components: [], source: "project" }
+  });
+  const { needs, problems } = needsOfStack(deployment, { preferredAlternative, resourceKindIsDatabase });
+  assert.deepEqual(problems ?? [], []);
+  assert.deepEqual(needs.resources.find((one) => one.id === "vault"), { id: "vault", kind: "secrets", bindings: { ...bindings } });
+  assert.equal(needsProblem(needs), "");
+  return needs;
+}
+
 test("a secrets resource binds url, mount, path, roleId, secretId, transitMount and transitKey, may bind caCertificate, and the refusal names what is wrong", () => {
   assert.equal(SECRETS_RESOURCE_KIND, "secrets");
   assert.deepEqual(resourceDeclarationDiagnostics([secretsResource()]), []);
@@ -112,14 +129,7 @@ test("a secrets resource may bind caCertificate, the store's private CA: not a s
 });
 
 test("Production takes a secrets store's caCertificate as its link's field of the same name, an outside store's as a setting that may stay empty, and the serve script keeps its lines", async () => {
-  assert.deepEqual(NEED_KINDS.secrets.bindings, [...SEMANTICS, "caCertificate"]);
-  const deployment = vibe64DeploymentInspection({
-    environment: { stackHash: "sha256:stack", resources: [...MEMOBOT_RESOURCES, secretsResource(CA_BINDINGS)] },
-    section: { status: "ready", stackHash: "sha256:stack", lines: [...MEMOBOT_DEPLOYMENT_LINES], components: [], source: "project" }
-  });
-  const { needs } = needsOfStack(deployment, { preferredAlternative, resourceKindIsDatabase });
-  assert.deepEqual(needs.resources.find((one) => one.id === "vault"), { id: "vault", kind: "secrets", bindings: { ...CA_BINDINGS } });
-  assert.equal(needsProblem(needs), "");
+  const needs = productionVaultNeeds(CA_BINDINGS);
   assert.equal(needFieldOf("secrets", "caCertificate"), "caCertificate");
   assert.deepEqual(declarationNeeds({ resources: [{ id: "vault", kind: "secrets", bindings: { ...CA_BINDINGS } }] })[0].settings, { ...CA_BINDINGS });
   // Kept outside, a store on a public CA's TLS gives none: the Deploy waits for every other setting, never for it.
@@ -139,15 +149,7 @@ test("Production takes a secrets store's caCertificate as its link's field of th
 });
 
 test("Production's needs take a secrets store as a resource it makes, its bindings the kind's seven semantics and its CA", () => {
-  assert.deepEqual(NEED_KINDS.secrets.bindings, [...SEMANTICS, "caCertificate"]);
-  const deployment = vibe64DeploymentInspection({
-    environment: { stackHash: "sha256:stack", resources: [...MEMOBOT_RESOURCES, secretsResource()] },
-    section: { status: "ready", stackHash: "sha256:stack", lines: [...MEMOBOT_DEPLOYMENT_LINES], components: [], source: "project" }
-  });
-  const { needs, problems } = needsOfStack(deployment, { preferredAlternative, resourceKindIsDatabase });
-  assert.deepEqual(problems ?? [], []);
-  assert.deepEqual(needs.resources.find((one) => one.id === "vault"), { id: "vault", kind: "secrets", bindings: { ...BINDINGS } });
-  assert.equal(needsProblem(needs), "");
+  const needs = productionVaultNeeds(BINDINGS);
   const wrong = { ...needs, resources: needs.resources.map((one) => (one.id === "vault" ? { ...one, bindings: { ...one.bindings, token: "X_TOKEN" } } : one)) };
   assert.equal(needsProblem(wrong), "needs.resources vault binds token, which a secrets resource has not, or a setting bound twice.");
 });

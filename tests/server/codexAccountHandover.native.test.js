@@ -18,7 +18,10 @@ import { describeProcessGroupMembers, processGroupMembersLeftRunning } from "../
 const version = spawnSync("codex", ["--version"], { encoding: "utf8", timeout: 5_000 });
 
 test("native account logout and credential restoration drain old processes and continue one thread", {
-  skip: version.status !== 0 ? "Codex CLI is not installed" : false,
+  skip: version.status !== 0
+    ? "Codex CLI is not installed: no declared run covers this native proof on a test machine (the test machines have no Codex); " +
+      "run it where `codex` is installed with `cd public && node tooling/run-server-tests.mjs tests/server/codexAccountHandover.native.test.js`"
+    : false,
   timeout: 60_000
 }, async (t) => {
   // The Codex runtime's names take the server's own namespace (codexAppServerRuntimeIdentityScope reads process.env),
@@ -52,6 +55,8 @@ test("native account logout and credential restoration drain old processes and c
   assert.equal(spawnSync("git", ["init", "--quiet", source]).status, 0);
   const credentialPath = path.join(codexHome, "auth.json");
   const nativeEnv = { PATH: process.env.PATH, HOME: toolHome, CODEX_HOME: codexHome, RUST_LOG: "error" };
+  // What the accounts service and runtime get as the server's environment: this test's own homes and names, never the shell's.
+  const accountsEnv = { ...nativeEnv, VIBE64_AGENT_RUNTIME_DIR: path.join(root, "agents"), VIBE64_RUNTIME_NAMESPACE: "native-handover" };
   const requests = [];
   const credentials = new Map();
   const providers = [];
@@ -146,12 +151,12 @@ test("native account logout and credential restoration drain old processes and c
     }
   });
   const accounts = createAccountsService({
-    env: process.env,
+    env: accountsEnv,
     // Each sign-in, logout or key change is logged once it settles (accountChangeLog.js).
     logger: silentLogger,
     publishAccountChanged: async () => null,
     publishAuthSessionChanged: async () => null,
-    accountRuntime: createAccountsRuntime({ env: process.env, daemonHome: toolHome, systemRoot }),
+    accountRuntime: createAccountsRuntime({ env: accountsEnv, daemonHome: toolHome, systemRoot }),
     project,
     invalidateAgentRuntimes: (input) => controller.invalidateAppServerRuntimes(input),
     runHostToolCommand: async (args) => {
@@ -205,21 +210,28 @@ test("native account logout and credential restoration drain old processes and c
     } else {
       assert.equal((await provider.resumeThread(threadId, { cwd: source })).id, threadId);
     }
+    let timer;
+    let unsubscribe = () => {};
     const completed = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { unsubscribe(); reject(new Error(`Turn timed out: ${stderr}`)); }, 10_000);
-      const unsubscribe = provider.subscribe((event) => {
-        if (event.method === "turn/completed" && event.params.threadId === threadId) {
-          clearTimeout(timer);
-          unsubscribe();
-          resolve(event.params.turn);
-        }
+      timer = setTimeout(() => reject(new Error(`Turn timed out: ${stderr}`)), 10_000);
+      unsubscribe = provider.subscribe((event) => {
+        if (event.method === "turn/completed" && event.params.threadId === threadId) resolve(event.params.turn);
       });
     });
-    const sent = await provider.sendTurn(threadId, [`Reply HANDOVER_OK_${index + 1}`], {
-      cwd: source, model: "gpt-5.6-luna", approvalPolicy: "never", sandboxPolicy: { type: "readOnly" },
-      clientUserMessageId: `handover-${index}`
-    });
-    const turn = await completed;
+    // Observed from here on, so a send that throws leaves no unhandled rejection; the timer and the subscription end on any exit.
+    completed.catch(() => {});
+    let sent;
+    let turn;
+    try {
+      sent = await provider.sendTurn(threadId, [`Reply HANDOVER_OK_${index + 1}`], {
+        cwd: source, model: "gpt-5.6-luna", approvalPolicy: "never", sandboxPolicy: { type: "readOnly" },
+        clientUserMessageId: `handover-${index}`
+      });
+      turn = await completed;
+    } finally {
+      clearTimeout(timer);
+      unsubscribe();
+    }
     assert.equal(turn.id, sent.id);
     assert.equal(turn.status, "completed", JSON.stringify(turn));
     submittedTurnIds.push(sent.id);

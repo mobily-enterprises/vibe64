@@ -65,7 +65,7 @@ function spawnFailureDetail(error, cwd) {
 
 function failurePrefix(failure) {
   const forceful = failure.forcefullyTerminated
-    ? ` and was forcefully terminated after ${FORCE_KILL_DELAY_MS} milliseconds`
+    ? ` and was forcefully terminated after ${failure.forceKillDelayMs} milliseconds`
     : "";
   if (failure.timedOut) return `Command timed out after ${failure.timeout} milliseconds${forceful}`;
   if (failure.maxBuffer) {
@@ -134,12 +134,14 @@ function capturedText(encoding, limit) {
  * @param {string} command
  * @param {string[]} args
  * @param {{ cwd?: string, env?: Record<string, string>, input?: string | Uint8Array | null,
- *   maxBuffer?: number, onOutput?: ((text: string) => void) | null, outputEncoding?: BufferEncoding,
- *   timeout?: number }} [options]
+ *   forceKillDelayMs?: number, maxBuffer?: number, onOutput?: ((text: string) => void) | null,
+ *   outputEncoding?: BufferEncoding, timeout?: number }} [options] forceKillDelayMs: how long a timed-out command
+ *   that ignores SIGTERM lives on before SIGKILL (default FORCE_KILL_DELAY_MS, 5 s; a test passes a small one)
  */
 function startCaptureProcess(command, args, {
   cwd = "",
   env = {},
+  forceKillDelayMs = FORCE_KILL_DELAY_MS,
   input = undefined,
   maxBuffer = DEFAULT_MAX_BUFFER,
   onOutput = null,
@@ -162,6 +164,7 @@ function startCaptureProcess(command, args, {
   const failure = {
     commandLine: escapedCommandLine(command, args),
     cwd: path.resolve(cwd || "."),
+    forceKillDelayMs,
     forcefullyTerminated: false,
     maxBuffer: null,
     spawnError: null,
@@ -180,7 +183,7 @@ function startCaptureProcess(command, args, {
     if (exited || !child.kill("SIGTERM") || forceKillTimer) return;
     forceKillTimer = setTimeout(() => {
       if (!exited && child.kill("SIGKILL")) failure.forcefullyTerminated = true;
-    }, FORCE_KILL_DELAY_MS);
+    }, forceKillDelayMs);
   };
   const capture = (name) => (chunk) => {
     output.all.write(chunk);

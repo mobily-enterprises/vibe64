@@ -170,12 +170,14 @@ shut down.
 
 Run `cad-godotnet-r2` on a test machine (Linux x86_64), offline apart from fetching the
 toolchain from nixpkgs: .NET SDK 10.0.404 (nixpkgs `dotnet-sdk_10`), git
-2.53.0, Node v26.5.0. The proof took 76 s. The run is from before
-`vibe64-adapter.mjs` ran Save's own step and the disconnection's restore: its
-lines after each proof and Save, which say what Staging and Production use,
-are shown as the current adapter prints them. No test machine has a .NET SDK
-10 yet to record the run again (the toolchain proof run skips the proof
-there). Excerpt:
+2.53.0, Node v26.5.0. The proof took 76 s. This is not a run of the current
+`prove.sh`: the run is from before `vibe64-adapter.mjs` ran Save's own step
+and the disconnection's restore, so the lines after each proof and Save, which
+say what Staging and Production use, and the Save, second-bump and restore
+steps are hand-adapted to what the current adapter prints, not recorded. No
+test machine has a .NET SDK 10 yet, so the toolchain proof run skips this
+proof and no run covers it: until one records it again, those steps are proved
+only by `vibe64ConnectedNugetAdapter.unit.test.js`. Excerpt:
 
 ```
 == apply (1st)

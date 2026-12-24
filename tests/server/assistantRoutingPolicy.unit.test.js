@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { createSessionAgentManager } from "../../packages/vibe64-terminals/src/server/agent/sessionAgentManager.js";
 import { savesAutomatically } from "../../packages/vibe64-terminals/src/server/assistantRoutingRequests.js";
 import { createService } from "@local/vibe64-accounts/server/service";
@@ -565,7 +566,7 @@ test("routing saves are atomic, revision-checked, private and preserve unreadabl
   await writeFile(file, JSON.stringify({ schemaVersion: 4, revision: 1, orchestrators: {} }));
   await assert.rejects(store.read(), (error) => error.code === "vibe64_assistant_routing_upgrade_required");
   await writeFile(file, "broken");
-  await assert.rejects(store.write({ owner: {}, nonOwner: {} }, 1));
+  await assert.rejects(store.write({ owner: {}, nonOwner: {} }, 1), /unreadable/);
   assert.equal(await readFile(file, "utf8"), "broken");
 });
 
@@ -578,12 +579,14 @@ test("Accounts reads and saves both setups for the owner only and refuses person
       { id: "opencode", transportId: "opencode_server", async capabilities() { return catalog(["deepseek"], "opencode"); } }],
     readAssistantAccess: async ({ modelProviderId }) => ({ available: true, ownerOnly: modelProviderId === "openai", connectionIdentity: `fixture-${modelProviderId}` })
   });
+  // A literal environment: nothing the shell exports changes where Accounts looks (its roots are this test's own).
+  const env = { APP_ENV: "test" };
   const service = createService({
-    env: process.env,
+    env,
     invalidateAgentRuntimes: async () => null,
     publishAccountChanged: async () => null,
     publishAuthSessionChanged: async () => null,
-    accountRuntime: createAccountsRuntime({ env: process.env, systemRoot: root, targetRoot: root,
+    accountRuntime: createAccountsRuntime({ env, systemRoot: root, targetRoot: root,
       requireAiManagement: ({ vibe64User } = {}) => vibe64User?.role === "owner" ? null : { ok: false, error: "Owner required" } }),
     inspectRoutingConfiguration: (configuration, options) => manager.inspectRoutingConfiguration(configuration, options) });
   assert.equal(service.readModelRoutingWorkflows, undefined, "the per-tool workflow read is gone");
@@ -1033,9 +1036,12 @@ test("a workspace Zen model is eligible for chat, Router and bounded Helpers in 
 });
 
 test("subscriptions run only in their own tool; key models list every tool that offers them", () => {
-  const sources = (code) => readdirSync(path.resolve("packages"), { recursive: true })
-    .filter((file) => /\/src\/.*\.js$/u.test(`/${file}`) && readFileSync(path.resolve("packages", file), "utf8").includes(`"${code}"`))
-    .filter((file) => !file.endsWith("shared/assistantRoutingAssignments.js"));
+  // The packages folder is found from this file, not the process's folder, and listed once for both codes.
+  const packages = fileURLToPath(new URL("../../packages", import.meta.url));
+  const sourceFiles = readdirSync(packages, { recursive: true })
+    .filter((file) => /\/src\/.*\.js$/u.test(`/${file}`) && !file.endsWith("shared/assistantRoutingAssignments.js"))
+    .map((file) => [file, readFileSync(path.join(packages, file), "utf8")]);
+  const sources = (code) => sourceFiles.filter(([, text]) => text.includes(`"${code}"`)).map(([file]) => file);
   assert.deepEqual(sources("claude_subscription"), ["vibe64-terminals/src/server/claudeConversationAccounts.js"]);
   assert.deepEqual(sources("codex_subscription"), ["vibe64-runtime/src/server/codexAppServerAgent.js"]);
   const choice = (engineId, modelProviderId, modelId, endpointCode) => ({ engineId, modelProviderId, modelId, endpointCode });

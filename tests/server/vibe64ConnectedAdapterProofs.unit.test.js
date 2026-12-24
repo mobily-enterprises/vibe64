@@ -82,7 +82,7 @@ for (const [type, tools] of Object.entries(NEEDS)) {
   const through = type === "custom-cmake" ? "its project-declared script" : "Vibe64's adapter";
   test(`${type}: the example proof puts a connected checkout in effect through ${through}`, { timeout: 1_200_000 }, async t => {
     if (process.env.VIBE64_CONNECTED_TOOLCHAIN_PROOFS !== "1") {
-      t.skip("runs in the toolchain proof run, which no suite run gives: npm run test:connected-proofs on a host with the toolchains");
+      t.skip("runs in the toolchain proof run, which no declared run (no workflow, no verification part) gives: run `npm run test:connected-proofs` in public/ on a machine with the toolchains");
       return;
     }
     const missing = [];

@@ -30,11 +30,17 @@ import { checkSessionUpdates, readSessionAuthorityHeads } from "../../packages/v
 const H0 = "0".repeat(40);
 const H1 = "1".repeat(40);
 
-async function settle() {
-  for (let round = 0; round < 5; round += 1) await new Promise((resolve) => setImmediate(resolve));
+// Lets the work under way finish: turns of the event loop until `idle()` says every probe has ended or waits on a held
+// answer, never a fixed count of turns, so a "nothing happened" assertion cannot pass because the work was not done yet.
+async function settle(idle) {
+  for (let turns = 0; turns < 10_000; turns += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+    if (idle()) return;
+  }
+  throw new Error("a probe neither ended nor waited on a held answer in 10,000 turns of the event loop");
 }
 
-function fakeClock() {
+function fakeClock(idle = () => true) {
   let time = 0;
   const timers = new Set();
   return {
@@ -51,7 +57,7 @@ function fakeClock() {
     async advance(ms) {
       const end = time + ms;
       for (;;) {
-        await settle();
+        await settle(idle);
         const next = [...timers].filter((timer) => timer.at <= end).sort((left, right) => left.at - right.at)[0];
         if (!next) break;
         timers.delete(next);
@@ -59,7 +65,7 @@ function fakeClock() {
         next.callback();
       }
       time = end;
-      await settle();
+      await settle(idle);
     }
   };
 }
@@ -78,7 +84,10 @@ function checkedMetadata(commit) {
 // clock and the ordinary update check (its fetch) faked at their boundaries.
 // connected holds each connected copy's main head, as the copies' own reads return it.
 function harness(t, projects = { alpha: 3 }, { connected = null } = {}) {
-  const clock = fakeClock();
+  // Probes under way, and those of them that wait on a held answer (a test's own `hold`), which only the test ends.
+  const probing = new Set();
+  let held = 0;
+  const clock = fakeClock(() => probing.size === held);
   const context = new AsyncLocalStorage();
   const state = new Map(Object.entries(projects).map(([slug, count]) => [slug, {
     branches: { main: H0 },
@@ -107,7 +116,10 @@ function harness(t, projects = { alpha: 3 }, { connected = null } = {}) {
     assert.equal(request.args[0], "ls-remote", "the probe itself only lists the authority's heads");
     assert.ok(request.timeout <= 20_000, "a hung head read cannot hold the probe past its cadence");
     project.lsRemote += 1;
-    if (project.hold) await project.hold.promise;
+    if (project.hold) {
+      held += 1;
+      try { await project.hold.promise; } finally { held -= 1; }
+    }
     if (project.failure) return { ok: false, code: "vibe64_git_failed", stderr: project.failure };
     const refs = request.args.slice(3);
     return { ok: true, stdout: refs.filter((ref) => project.branches[ref.slice("refs/heads/".length)])
@@ -163,7 +175,13 @@ function harness(t, projects = { alpha: 3 }, { connected = null } = {}) {
     clearTimeoutFn: clock.clearTimeoutFn,
     now: clock.now,
     onError: (error) => errors.push(error),
-    probe: (slug, options) => sessions.probeRepositoryUpdates(slug, options),
+    probe: (slug, options) => {
+      const running = sessions.probeRepositoryUpdates(slug, options);
+      probing.add(running);
+      const ended = () => probing.delete(running);
+      running.then(ended, ended);
+      return running;
+    },
     setTimeoutFn: clock.setTimeoutFn
   });
   t.after(() => probe.close());

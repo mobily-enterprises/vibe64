@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -18,7 +17,7 @@ import {
   runWithProjectRequestContext
 } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
-import { endChildInput } from "./childInputTestHelpers.js";
+import { runCollecting } from "./childInputTestHelpers.js";
 
 const {
   AGENT_DATABASE_COMMAND_NAME,
@@ -51,22 +50,9 @@ function project() {
   };
 }
 
-function run(command, args, env, input = "") {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      env,
-      stdio: ["pipe", "pipe", "pipe"]
-    });
-    let stderr = "";
-    let stdout = "";
-    child.stderr.setEncoding("utf8");
-    child.stdout.setEncoding("utf8");
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
-    child.once("error", reject);
-    child.once("close", (code) => resolve({ code, stderr, stdout }));
-    endChildInput(child, input);
-  });
+async function run(command, args, env, input = "") {
+  const { code, stderr, stdout } = await runCollecting(command, args, { env, input });
+  return { code, stderr, stdout };
 }
 
 test("agent database command refreshes only its bound session schema", async () => {

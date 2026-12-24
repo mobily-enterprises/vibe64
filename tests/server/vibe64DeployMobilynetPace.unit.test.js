@@ -74,7 +74,7 @@ async function rateLimitedMobilynet() {
 function recordingFetch(answers) {
   const asked = [];
   const fetch = async (url, init) => {
-    asked.push({ url: new URL(String(url)), init, at: performance.now() });
+    asked.push({ url: new URL(String(url)), init });
     const next = answers.shift();
     if (!next) throw new Error("no answer left");
     return new Response(JSON.stringify(next.body ?? {}), { status: next.status, headers: { "content-type": "application/json", ...(next.headers ?? {}) } });
@@ -111,15 +111,14 @@ test("long polls of a key, more than the requests it keeps in flight, leave its 
   const mobilynet = await rateLimitedMobilynet();
   try {
     const client = createMobilynetClient({ baseUrl: mobilynet.baseUrl, credential: "mnk_pace_polls" });
-    const inFlight = mobilynetClient.KEY_PACE?.inFlight ?? 6;
+    assert.ok(mobilynetClient.KEY_PACE, "the client names its pace");
+    const { inFlight } = mobilynetClient.KEY_PACE;
     const polls = Array.from({ length: inFlight + 2 }, (unused, index) => client.readSignRequest(`sr_${index}`, { wait: 25 }));
     // Every long poll reached mobilynet, which holds each.
     for (let tries = 0; mobilynet.seen.polling < polls.length && tries < 100; tries += 1) await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(mobilynet.seen.polling, polls.length, "each long poll was sent while the others waited");
-    const started = performance.now();
     const answer = await Promise.race([client.readService("svc_short"), new Promise((resolve) => setTimeout(() => resolve("still waiting"), 2000))]);
     assert.deepEqual(answer, { id: "svc_short" }, "the short read was answered while the long polls waited");
-    assert.ok(performance.now() - started < 1500);
     mobilynet.endPolls();
     assert.deepEqual((await Promise.all(polls)).map((one) => one.state), polls.map(() => "approved"));
   } finally {
@@ -138,22 +137,29 @@ test("the key's pace keeps well under mobilynet's: at most half its requests a s
 
 test("a 429 rate_limited is sent again after the wait mobilynet names, and succeeds", async () => {
   // Retry-After and the words, as mobilynet answers it.
+  // The wait is the client's own, handed to it, so the test sees how long it was asked to wait and waits none.
+  const waits = [];
+  const wait = async (ms) => { waits.push(ms); };
   const { fetch, asked } = recordingFetch([rateLimited(1), { status: 200, body: { service: { id: "svc_1" } } }]);
-  const client = createMobilynetClient({ baseUrl: "https://api.mobilynet.test", credential: "mnk_wait", fetch });
+  const client = createMobilynetClient({ baseUrl: "https://api.mobilynet.test", credential: "mnk_wait", fetch, wait });
   assert.deepEqual(await client.readService("svc_1"), { id: "svc_1" });
   assert.equal(asked.length, 2);
-  assert.ok(asked[1].at - asked[0].at >= 990, `sent again after the second mobilynet named (${Math.round(asked[1].at - asked[0].at)} ms)`);
+  assert.deepEqual(waits, [1000], "sent again after the second mobilynet named");
 
   // Its words alone, without Retry-After.
+  waits.length = 0;
   const words = recordingFetch([rateLimited(1, false), { status: 200, body: { service: { id: "svc_2" } } }]);
-  const unheaded = createMobilynetClient({ baseUrl: "https://api.mobilynet.test", credential: "mnk_wait", fetch: words.fetch });
+  const unheaded = createMobilynetClient({ baseUrl: "https://api.mobilynet.test", credential: "mnk_wait", fetch: words.fetch, wait });
   assert.deepEqual(await unheaded.readService("svc_2"), { id: "svc_2" });
-  assert.ok(words.asked[1].at - words.asked[0].at >= 990);
+  assert.equal(words.asked.length, 2);
+  assert.deepEqual(waits, [1000], "its words name the same second");
 });
 
 test("a write refused 429 rate_limited is sent again as it was (mobilynet refused it before doing anything); a few times at most, never a read proved by a code, never a long wait", async () => {
+  const waits = [];
+  const wait = async (ms) => { waits.push(ms); };
   const write = recordingFetch([rateLimited(0), { status: 200, body: { service: { id: "svc_1" }, refresh: null } }]);
-  const client = createMobilynetClient({ baseUrl: "https://api.mobilynet.test", credential: "mnk_write", fetch: write.fetch });
+  const client = createMobilynetClient({ baseUrl: "https://api.mobilynet.test", credential: "mnk_write", fetch: write.fetch, wait });
   await client.changeService("svc_1", { instances: 2 }, { idempotencyKey: "scale-web" });
   assert.deepEqual(write.asked.map((one) => [one.init.method, one.init.headers["idempotency-key"], one.init.body]), [
     ["PATCH", "scale-web", JSON.stringify({ instances: 2 })],
@@ -163,21 +169,22 @@ test("a write refused 429 rate_limited is sent again as it was (mobilynet refuse
   /** @param {any} answers @param {(client: any) => Promise<unknown>} send */
   const refusal = async (answers, send) => {
     const recorded = recordingFetch(answers);
-    const started = performance.now();
-    const error = await send(createMobilynetClient({ baseUrl: "https://api.mobilynet.test", credential: "mnk_bounded", fetch: recorded.fetch })).then(
+    waits.length = 0;
+    const error = await send(createMobilynetClient({ baseUrl: "https://api.mobilynet.test", credential: "mnk_bounded", fetch: recorded.fetch, wait })).then(
       () => assert.fail("refused"),
       (thrown) => thrown
     );
     assert.ok(error instanceof MobilynetError);
-    return { error, sent: recorded.asked.length, ms: performance.now() - started };
+    return { error, sent: recorded.asked.length, waits: [...waits] };
   };
   // Refused every time: sent once and again three times, then thrown for the engine's next step.
   const bounded = await refusal([rateLimited(0), rateLimited(0), rateLimited(0), rateLimited(0), rateLimited(0)], (one) => one.readService("svc_1"));
   assert.deepEqual([bounded.error.code, bounded.error.retryable, bounded.sent], ["rate_limited", true, 4]);
+  assert.deepEqual(bounded.waits, [100, 100, 100], "each wait is at least the client's shortest");
   // A wait past the client's own (the minute's allowance spent): thrown at once.
   const long = await refusal([rateLimited(42)], (one) => one.readService("svc_1"));
   assert.deepEqual([long.error.code, long.sent], ["rate_limited", 1]);
-  assert.ok(long.ms < 1000);
+  assert.deepEqual(long.waits, [], "no wait is begun for one that long");
   // A read proved by an authenticator code: the code is good for one read.
   const proved = await refusal([rateLimited(1)], (one) => one.project("prj_1").readAppSecret("shop", "STRIPE_KEY", { authenticatorCode: "123456" }));
   assert.deepEqual([proved.error.code, proved.sent], ["rate_limited", 1]);

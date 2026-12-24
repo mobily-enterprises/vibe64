@@ -695,8 +695,10 @@ async function closeHarness(context) {
 
 test.after(() => configureVibe64Host(null));
 
+// Measured on a test machine, run with its neighbours: about 6.6 s (the first real Git repo, clone and live terminals
+// of the file), against the 10 s default.
 test("completed renewal removes every predecessor process, command, attachment, and managed resource", {
-  timeout: 60_000
+  timeout: 20_000
 }, async (t) => {
   await withTemporaryRoot(async (targetRoot) => {
     const context = await renewalHarness(targetRoot);
@@ -751,8 +753,9 @@ test("completed renewal removes every predecessor process, command, attachment, 
   });
 });
 
+// Measured on a test machine, run with its neighbours: about 6.9 s, against the 10 s default.
 test("post-commit attachment release is idempotent when its first response is lost", {
-  timeout: 60_000
+  timeout: 20_000
 }, async (t) => {
   await withTemporaryRoot(async (targetRoot) => {
     const context = await renewalHarness(targetRoot, {
@@ -780,9 +783,7 @@ test("post-commit attachment release is idempotent when its first response is lo
   });
 });
 
-test("an injected pre-commit clone failure restores the predecessor, its attachment, and resource admission", {
-  timeout: 60_000
-}, async (t) => {
+test("an injected pre-commit clone failure restores the predecessor, its attachment, and resource admission", async (t) => {
   await withTemporaryRoot(async (targetRoot) => {
     const context = await renewalHarness(targetRoot, {
       failSuccessorCreation: true
@@ -825,9 +826,7 @@ test("an injected pre-commit clone failure restores the predecessor, its attachm
   });
 });
 
-test("a renewal that failed at seeding is cancelled, discarding its hidden successor, and its original session archives", {
-  timeout: 60_000
-}, async (t) => {
+test("a renewal that failed at seeding is cancelled, discarding its hidden successor, and its original session archives", async (t) => {
   await withTemporaryRoot(async (targetRoot) => {
     const context = await renewalHarness(targetRoot, {
       seedError: Object.assign(new Error("Vibe64 session is reserved for an in-progress renewal."), {

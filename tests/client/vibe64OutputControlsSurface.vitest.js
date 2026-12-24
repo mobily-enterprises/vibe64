@@ -49,6 +49,7 @@ import {
 } from "../../src/lib/vibe64PreviewStatusText.js";
 import { useVibe64OutputControlsSurface } from "../../src/composables/useVibe64OutputControlsSurface.js";
 import { provideShellContext } from "./helpers/shellContext.js";
+import { outputsFixture } from "./helpers/outputControlsFixtures.js";
 
 describe("Vibe64 launch controls surface", () => {
   it("keeps launch lifecycle text stable during background polling", () => {
@@ -815,19 +816,7 @@ function eventListeners() {
 }
 function mountPreviewSurface({ learning = idleLearning(), projectSlug = "project-a" } = {}) {
   // Supply the existing output owner's read state, not an alternate bridge.
-  const outputs = Object.fromEntries([
-    "launchButtonsDisabled", "loading", "loadError", "operationBusy", "launchError", "launchStarting", "launchWaiting",
-    "outputTargetsLoaded", "terminalDisplayed", "terminalDockVisible", "terminalExpanded", "terminalCanRestart",
-    "terminalCanRetry", "terminalCanStart", "terminalError", "terminalStatus", "terminalTitle", "terminalSubtitle",
-    "terminalCommandPreview", "terminalIndicatorLabel", "terminalIndicatorState", "terminalVisible", "terminalIsRunning",
-    "terminalPreviewRequiresProxy", "terminalWindowVisible", "terminalWindowStorageKey", "previewCanRestart", "previewCanShowLog",
-    "previewCanStart", "previewStoppedIntent", "previewMessage", "previewIdentity", "outputExecution", "outputResults", "outputRuns", "visible", "launchStatusAttempt"
-  ].map(name => [name, ref(false)]));
-  const target = { id: "app", presentation: { kind: "web" } };
-  Object.assign(outputs, { activeOutputTarget: ref(target), activeOutputTargetId: ref("app"), outputTargets: ref([target]), previewState: ref("ready"),
-    previewTestNotice: ref(null), resourceAdmissionId: ref(""), testApproval: ref(null), run: vi.fn(async () => ({ ok: true })),
-    terminal: { metadata: ref({ outputTargetId: "app" }) }, terminalSessionId: ref("terminal-a"),
-    launchActions: ref([{ href: "https://preview.example.test/" }]), requestPreviewIdentityGrant: vi.fn(), publishPreviewState: vi.fn(), publishPreviewDiagnostic: vi.fn(async () => true), refresh: vi.fn(async () => {}), restartTerminal: vi.fn(async () => ({ ok: true })) });
+  const outputs = outputsFixture({ launchActions: [{ href: "https://preview.example.test/" }] });
   surfaceHost.outputs = outputs;
   surfaceHost.projectSlug = ref(projectSlug);
   const windowListeners = eventListeners();
@@ -991,7 +980,7 @@ it("reload, service and session replacement fence old real ports while native di
   await portFlush();
   expect(owner.responses).toHaveLength(0);
   f.state.handlePreviewFrameLoad({ currentTarget: f.frame });
-  expect(f.state.previewFrameLoaded.value).toBe(false, "a stale native load cannot open the new generation");
+  expect(f.state.previewFrameLoaded.value, "a stale native load cannot open the new generation").toBe(false);
   f.replaceFrame();
   f.load(); f.announce();
   expect(f.posts.filter(post => post.data.type === "orientation-init")).toHaveLength(2);

@@ -642,11 +642,11 @@ test("signal shutdown kills a terminal child and forces exit while stop cleanup 
     }
   });
   let processIds = [];
-  for (let attempt = 0; attempt < 80 && processIds.length < 2; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
+  await waitUntil(() => {
     const match = readTerminalSession(session.id, { namespace }).output.match(/shell:(\d+) child:(\d+)/u);
     processIds = match ? match.slice(1).map(Number) : [];
-  }
+    return processIds.length === 2;
+  }, "the terminal's shell and child to print their process ids");
   assert.equal(processIds.length, 2);
   assert.equal(processIds.every((pid) => Number.isSafeInteger(pid) && pid > 1), true);
 
@@ -696,7 +696,7 @@ test("signal shutdown kills a terminal child and forces exit while stop cleanup 
   assert.deepEqual(events.filter((event) => event.startsWith("exit:")), ["exit:1"]);
 });
 
-test("signal shutdown stops runtime terminals before a stalled Fastify close", async () => {
+test("signal shutdown stops runtime terminals before a stalled Fastify close", async (t) => {
   const namespace = "server-shutdown-running-terminal-test";
   const session = startTerminalSession({
     args: [
@@ -707,12 +707,14 @@ test("signal shutdown stops runtime terminals before a stalled Fastify close", a
     commandPreview: "node shutdown fixture",
     namespace
   });
+  // The shutdown handler below closes this terminal; a test that fails before it runs must not leave it running.
+  t.after(() => closeTerminalSession(session.id, { namespace }).catch(() => null));
   let childPid = 0;
-  for (let attempt = 0; attempt < 80 && !childPid; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
+  await waitUntil(() => {
     const match = readTerminalSession(session.id, { namespace }).output.match(/child:(\d+)/u);
     childPid = Number(match?.[1] || 0);
-  }
+    return childPid > 0;
+  }, "the terminal's child to print its process id");
   assert.equal(Number.isSafeInteger(childPid) && childPid > 1, true);
 
   let closeStarted = false;
@@ -742,15 +744,11 @@ test("signal shutdown stops runtime terminals before a stalled Fastify close", a
   });
 
   void handler("SIGTERM");
-  for (let attempt = 0; attempt < 80 && !closeStarted; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+  await waitUntil(() => closeStarted, "the stalled Fastify close to start");
 
   assert.equal(closeStarted, true);
   await waitForProcessesToExit([childPid]);
-  for (let attempt = 0; attempt < 80 && readTerminalSession(session.id, { namespace }).ok; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+  await waitUntil(() => !readTerminalSession(session.id, { namespace }).ok, "the stopped terminal's session to be gone");
   assert.equal(processIsAlive(childPid), false);
   assert.equal(readTerminalSession(session.id, { namespace }).ok, false);
   timeoutCallback();
@@ -813,6 +811,15 @@ function processIsAlive(pid) {
       return false;
     }
     throw error;
+  }
+}
+
+// Waits for a condition on a machine of any load. The deadline (8 s, inside JSKIT's 10 s for a test) only ends a hang,
+// and fails naming what it waited for.
+async function waitUntil(check, label, timeoutMs = 8000) {
+  for (const deadline = Date.now() + timeoutMs; !check();) {
+    assert.ok(Date.now() < deadline, `Timed out waiting for ${label}.`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
 

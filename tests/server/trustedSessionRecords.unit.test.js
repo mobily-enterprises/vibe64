@@ -234,7 +234,6 @@ test("the upgrade moves every trusted record as it is, by rename, and leaves a l
   const published = readFileSync(new URL("../../packages/vibe64-core/src/server/stateUpgrades/20261203-trusted-records.js", import.meta.url), "utf8");
   const movedNames = [...published.matchAll(/^ {2}"([a-z_]+)",?$/gmu)].map((match) => match[1]);
   assert.deepEqual(movedNames, [...TRUSTED_SESSION_RECORDS].sort());
-  assert.deepEqual(movedNames.filter((name) => !TRUSTED_SESSION_RECORDS.includes(name)), []);
   const sessions = path.join(f.projectRuntimeRoot, "sessions");
   const put = async (relative, text) => {
     await mkdir(path.dirname(path.join(sessions, relative)), { recursive: true });

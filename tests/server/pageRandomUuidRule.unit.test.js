@@ -13,7 +13,23 @@ import { fileURLToPath } from "node:url";
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const OWNER = "packages/vibe64-core/src/shared/pageRandomUUID.js";
 const SOURCE_FILE = /\.(?:c?js|mjs|vue)$/u;
-const DIRECT_CALL = /\bcrypto\s*\.\s*randomUUID\s*\(/u;
+// Every way browser code reaches the platform's randomUUID: a member of crypto (called, passed on or read through
+// optional chaining or brackets, over one line or several), or randomUUID named in an import of crypto or taken out of
+// the global crypto by destructuring.
+const DIRECT_USES = [
+  /\bcrypto\s*\??\.\s*randomUUID\b/gu,
+  /\bcrypto\s*(?:\?\.)?\s*\[\s*["'`]randomUUID["'`]\s*\]/gu,
+  /\{[^{}]*\brandomUUID\b[^{}]*\}\s*(?:=\s*(?:(?:globalThis|window|self)\s*\.\s*)?crypto\b|from\s*["'](?:node:)?crypto["'])/gu
+];
+
+/** The 1-based lines of `text` where browser code takes a random UUID from the platform directly. */
+function directRandomUuidLines(text) {
+  const lines = new Set();
+  for (const pattern of DIRECT_USES) {
+    for (const match of text.matchAll(pattern)) lines.add(text.slice(0, match.index).split("\n").length);
+  }
+  return [...lines].sort((a, b) => a - b);
+}
 
 async function sourceFiles(folder) {
   const entries = await readdir(folder, { withFileTypes: true }).catch((error) => {
@@ -44,11 +60,27 @@ test("browser code takes a random UUID only through pageRandomUUID, which works 
     for (const file of await sourceFiles(folder)) {
       const relative = path.relative(REPO_ROOT, file).split(path.sep).join("/");
       if (relative === OWNER) continue;
-      (await readFile(file, "utf8")).split("\n").forEach((line, index) => {
-        if (DIRECT_CALL.test(line)) found.push(`${relative}:${index + 1}`);
-      });
+      for (const line of directRandomUuidLines(await readFile(file, "utf8"))) found.push(`${relative}:${line}`);
     }
   }
   assert.deepEqual(found, [], `crypto.randomUUID throws on a page served over plain HTTP to another machine; use ` +
     `pageRandomUUID from @local/vibe64-core/shared/pageRandomUUID`);
+});
+
+test("the rule sees each way around pageRandomUUID, and nothing else", () => {
+  const bypasses = {
+    call: "const id = crypto.randomUUID();",
+    "global call": "const id = globalThis.crypto.randomUUID();",
+    "optional chain": "const id = window.crypto?.randomUUID?.();",
+    "split over lines": "const id = crypto\n  .randomUUID(\n  );",
+    brackets: "const id = crypto[\"randomUUID\"]();",
+    "named import": "import { randomUUID } from \"node:crypto\";",
+    "aliased import": "import { randomUUID as uuid, webcrypto } from \"crypto\";",
+    destructured: "const { randomUUID } = crypto;",
+    "destructured from the window": "const { getRandomValues, randomUUID } = window.crypto;"
+  };
+  for (const [name, source] of Object.entries(bypasses)) {
+    assert.deepEqual(directRandomUuidLines(`// before\n${source}`), [2], name);
+  }
+  assert.deepEqual(directRandomUuidLines("import { pageRandomUUID } from \"@local/vibe64-core/shared/pageRandomUUID\";\nconst id = pageRandomUUID();\nconst bytes = crypto.getRandomValues(new Uint8Array(16));"), []);
 });

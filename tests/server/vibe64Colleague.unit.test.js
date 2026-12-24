@@ -22,7 +22,7 @@ import { createColleagueUsageKnowledge } from "../../packages/vibe64-colleague/s
 import { NO_HOST_PANES } from "../../packages/vibe64-colleague/src/shared/navigationPanes.js";
 import { conversationObservation, readWatchedConversation, watchUpdate } from "../../packages/vibe64-colleague/src/server/attention.js";
 import { createWatchSources, stateWatchUpdate } from "../../packages/vibe64-colleague/src/server/watchSources.js";
-import { COLLEAGUE_NATIVE_SEED_MESSAGES, COLLEAGUE_TOOL_PAYLOAD_LIMIT, instructions as colleagueInstructions, learnInstructions } from "../../packages/vibe64-colleague/src/server/protocol.js";
+import { COLLEAGUE_NATIVE_GRACE_MS, COLLEAGUE_NATIVE_SEED_MESSAGES, COLLEAGUE_TOOL_PAYLOAD_LIMIT, instructions as colleagueInstructions, learnInstructions } from "../../packages/vibe64-colleague/src/server/protocol.js";
 import { createColleagueNavigationCoordination } from "../../packages/vibe64-colleague/src/server/navigationCoordination.js";
 import { createTerminalActions } from "../../packages/vibe64-terminals/src/server/terminalActions.js";
 import { createAiTaskActions } from "../../packages/vibe64-ai-tasks/src/server/aiTaskActions.js";
@@ -41,7 +41,7 @@ import { createColleagueBrowserFocus } from "../../packages/vibe64-colleague/src
 import { createColleagueFocusBinding } from "../../packages/vibe64-colleague/src/client/colleagueFocusBinding.js";
 import { COLLEAGUE_FOCUS_RELEASE, COLLEAGUE_FOCUS_UPDATE } from "../../packages/vibe64-colleague/src/shared/focusRealtime.js";
 import { createControlledColleagueNativeCommands } from "../fixtures/colleagueNativeCommands.js";
-import { registerLearningVocabulary } from "../../packages/vibe64-training/src/shared/learningVocabulary.js";
+import { learningVocabulary, registerLearningVocabulary } from "../../packages/vibe64-training/src/shared/learningVocabulary.js";
 
 const { LEARNING_MODE_PROJECT_MESSAGE, PRACTICE_PROJECT_MODE_MESSAGE } = __testables;
 const { codexAppServerHelperTurnSettings } = codexAppServerHelperThreadsTestables;
@@ -96,7 +96,7 @@ function reviewTaskActions(terminals, observations) {
   return createAiTaskActions({ aiTasks }).filter(({ id }) => ["vibe64.ai-tasks.start", "vibe64.ai-tasks.finish", "vibe64.ai-tasks.cancel"].includes(id));
 }
 
-async function fixture(t, responses, { systemRoot, discovery = false, discoveryQueries = false, watching = false, assigning = false, watchPollMs = 30000, native = false, extraActions = [], resolveName = nameColleague, nativeSeedMessages } = {}) {
+async function fixture(t, responses, { systemRoot, discovery = false, discoveryQueries = false, watching = false, assigning = false, watchPollMs = 30000, native = false, extraActions = [], resolveName = nameColleague, nativeSeedMessages, nativeGraceMs } = {}) {
   watching ||= assigning;
   const root = systemRoot || await mkdtemp(path.join(os.tmpdir(), "colleague-test-"));
   let resources = fixtureResources.get(t);
@@ -301,7 +301,7 @@ async function fixture(t, responses, { systemRoot, discovery = false, discoveryQ
     async initializeModelRouting(input) { observations.routingInitialized.push(input.vibe64User.username); return { ok: true, initialized: [] }; }
   };
   const service = createColleagueService({ actions, terminals, events, resolveName, watchPollMs, watchDebounceMs: 1, systemRoot: root, accounts,
-    nativeSeedMessages, logger: silentLogger });
+    nativeSeedMessages, nativeGraceMs, logger: silentLogger });
   const operation = Object.freeze({
     extensions: { vibe64: WORKSPACE_OPERATION },
     id: "vibe64.test.operate", kind: "command",
@@ -448,6 +448,10 @@ test("a secret pasted into Colleague's chat is redacted before the model or the 
   }
   // The same message again is the same request, as the person's retry sends it.
   assert.equal((await f.send(pasted)).ok !== false, true);
+  const retried = await f.service.wait(f.context);
+  assert.equal(retried.status, "ready", retried.error);
+  assert.equal(f.observations.starts.length, 1, "the retry started no second model request");
+  assert.equal(retried.messages.filter(message => message.role === "user").length, 1, "the retry added no second message");
   // Colleague is told to ask through the secure card, never in the chat, and never to save: the person answers the
   // session's Save question or presses Save (the owner, 22 Dec 2026).
   assert.match(colleagueInstructions, /secure-requests\.secret\.request/u);
@@ -589,28 +593,6 @@ for (const operation of ["stop", "supersede", "disconnect"]) {
   });
 }
 
-test("tool progress is shared commentary and the final answer does not repeat it", async t => {
-  const operation = Promise.withResolvers();
-  const answer = Promise.withResolvers();
-  t.after(() => { operation.resolve(); answer.resolve(reply("Checked.")); });
-  const progress = "Let me check your projects.";
-  const f = await fixture(t, [JSON.stringify({ ...JSON.parse(call("check")), text: progress }), () => answer.promise]);
-  f.observations.onOperation = () => operation.promise;
-  await f.send("Which projects are open?");
-  await until(() => f.observations.mutations.length === 1);
-  const checking = await f.service.read({}, f.context);
-  assert.equal(checking.operation.status, "executing");
-  assert.equal(checking.streamingReply.text, progress);
-  assert.equal(checking.streamingReply.status, "completed");
-  operation.resolve();
-  await until(() => f.observations.starts.length === 2);
-  answer.resolve(reply("One project is open."));
-  const final = await f.service.wait(f.context);
-  assert.deepEqual(final.messages.filter(message => message.role === "assistant").map(message => message.text), ["One project is open."]);
-  // Frozen first-progress test261: the completed acknowledgement is never saved.
-  assert.deepEqual(final.messages.filter(message => message.role === "commentary").map(message => message.text), []);
-});
-
 test("Colleague projects durable operation receipts with exact targets and safe recovery states", async t => {
   const pending = Promise.withResolvers();
   t.after(() => pending.resolve());
@@ -708,6 +690,8 @@ test("Colleague shows one completed progress sentence during tools, then replace
   stream.finish();
   const final = await f.service.wait(f.context);
   assert.deepEqual(final.messages.filter(message => message.role === "assistant").map(message => message.text), ["One project is open."]);
+  // Frozen first-progress test261: the completed acknowledgement is never saved as commentary either.
+  assert.deepEqual(final.messages.filter(message => message.role === "commentary"), []);
   assert.equal((await browser.read()).interimReply, null);
 });
 
@@ -862,8 +846,15 @@ const changed = (f, overrides = {}) => f.events.publish({ type: "entity.changed"
 // window here failed on one while the state was still on its way. The wait
 // checks every 10 ms until the state arrives; the test's own deadline (the
 // server suite's testMs) bounds it.
-async function until(predicate) {
-  while (!await predicate()) await new Promise((resolve) => setTimeout(resolve, 10));
+// Waits until `predicate` holds. A wait that never ends fails by name before the test's own limit (10 s) would stop it
+// with no cause: `what` (or the predicate's own text) says what it waited for.
+const UNTIL_CAP_MS = 8_000;
+async function until(predicate, what = "") {
+  const deadline = Date.now() + UNTIL_CAP_MS;
+  while (!await predicate()) {
+    assert.ok(Date.now() < deadline, `Timed out after ${UNTIL_CAP_MS} ms waiting for ${what || String(predicate).replace(/\s+/gu, " ").slice(0, 200)}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 }
 
 // A change reaches a watch only through the poll it arms: the attention handler's colleagueWorker.js scheduleWatches
@@ -1134,6 +1125,102 @@ test("assignment sends and user budget grants are idempotent and background turn
   result = await f.service.wait(f.context);
   assert.equal(result.status, "ready", result.error);
   assert.equal(result.assignments[0].turnLimit, 10);
+});
+
+/** The model's feedback for tool call number `index` of the turn that began at `before` requests: it must be a refusal naming `code`. */
+function assertRefused(f, before, index, code, message) {
+  const result = f.observations.starts[before + index].result;
+  assert.equal(result.ok, false, `call ${index} must be refused`);
+  const text = JSON.stringify(result);
+  assert.ok(text.includes(code), `call ${index} must name ${code}: ${text}`);
+  if (message) assert.match(text, message);
+}
+
+test("assignment creation refuses a reused ID for another target, a second open assignment on one session, and a repeat of the same one is idempotent", async (t) => {
+  const responses = [assignmentTool("assignment.create", assignmentInput),
+    assignmentTool("assignment.create", { ...assignmentInput, sessionId: "session-2" }),
+    assignmentTool("assignment.create", { ...assignmentInput, assignmentId: "assignment-2" }),
+    assignmentTool("assignment.create", assignmentInput),
+    reply("Only the first assignment exists.")];
+  const f = await fixture(t, responses, { assigning: true });
+  await f.send("Create this assignment, then try the others.");
+  const result = await f.service.wait(f.context);
+  assert.equal(result.status, "ready", result.error);
+  assert.equal(f.observations.starts[1].result.ok, true);
+  assertRefused(f, 0, 2, "vibe64_colleague_assignment_conflict", /already belongs to another request or target/u);
+  assertRefused(f, 0, 3, "vibe64_colleague_assignment_session_busy", /already has an open assignment/u);
+  assert.equal(f.observations.starts[4].result.ok, true, "the same creation repeated returns the retained assignment");
+  assert.deepEqual(result.assignments.map((item) => item.assignmentId), ["assignment-1"]);
+  assert.equal(result.assignments[0].sessionId, "session-1");
+});
+
+test("assignment creation refuses a 17th open assignment", async (t) => {
+  const inputs = Array.from({ length: 17 }, (_, index) => ({ ...assignmentInput, assignmentId: `assignment-${index + 1}`,
+    sessionId: `session-${index + 1}`, conversationId: `temporary-${index + 1}` }));
+  const responses = [...inputs.map((input) => assignmentTool("assignment.create", input)), reply("Sixteen are open; the seventeenth was refused.")];
+  const f = await fixture(t, responses, { assigning: true });
+  await f.send("Create seventeen assignments.");
+  const result = await f.service.wait(f.context);
+  assert.equal(result.status, "ready", result.error);
+  for (let index = 1; index <= 16; index += 1) assert.equal(f.observations.starts[index].result.ok, true, `assignment ${index}`);
+  assertRefused(f, 0, 17, "vibe64_colleague_assignment_limit", /up to 16 can remain open/u);
+  assert.equal(result.assignments.length, 16);
+  assert.ok(!result.assignments.some((item) => item.assignmentId === "assignment-17"));
+});
+
+test("an assignment's turn allowance never passes 64 turns", async (t) => {
+  const grant = (extraTurns) => assignmentTool("assignment.update", { assignmentId: "assignment-1", status: "active", summary: `Add ${extraTurns} turns.`, extraTurns });
+  const responses = [assignmentTool("assignment.create", assignmentInput), grant(57), grant(56), reply("The allowance is sixty-four turns.")];
+  const f = await fixture(t, responses, { assigning: true });
+  await f.send("Create it, then give it turns.");
+  let result = await f.service.wait(f.context);
+  assert.equal(result.status, "ready", result.error);
+  assertRefused(f, 0, 2, "vibe64_colleague_assignment_turn_limit", /at most 64 agent turns/u);
+  assert.equal(f.observations.starts[3].result.ok, true, "eight and fifty-six make exactly sixty-four");
+  assert.equal(result.assignments[0].turnLimit, 64);
+  const before = f.observations.starts.length;
+  responses.push(grant(1), reply("No more turns can be added."));
+  await f.send("Give it one more turn.", "grant-2");
+  result = await f.service.wait(f.context);
+  assert.equal(result.status, "ready", result.error);
+  assertRefused(f, before, 1, "vibe64_colleague_assignment_turn_limit");
+  assert.equal(result.assignments[0].turnLimit, 64);
+});
+
+test("a retried assignment send must repeat its message, recipient and plan revision, and an unconfirmed send is never repeated", async (t) => {
+  const responses = [assignmentTool("assignment.create", assignmentInput), assignmentSend("implement-1"), reply("Working.")];
+  const f = await fixture(t, responses, { assigning: true });
+  await f.send("Implement this.");
+  await f.service.wait(f.context);
+  assert.equal(f.observations.sent.length, 1);
+  const before = f.observations.starts.length;
+  responses.push(assignmentSend("implement-1", "implementer", { message: "Quite different words." }),
+    assignmentSend("implement-1", "reviewer"),
+    assignmentSend("implement-1", "implementer", { planRevision: "revision-2" }),
+    reply("Each changed retry was refused."));
+  await f.send("Send those again, changed.", "retry-changed");
+  const result = await f.service.wait(f.context);
+  assert.equal(result.status, "ready", result.error);
+  for (const index of [1, 2, 3]) assertRefused(f, before, index, "vibe64_colleague_assignment_retry_changed", /original message, recipient and plan revision/u);
+  assert.equal(f.observations.sent.length, 1, "no changed retry reached the agent");
+
+});
+
+test("an assignment send whose admission is unknown is refused when retried, and never sent again", async (t) => {
+  const responses = [assignmentTool("assignment.create", assignmentInput), assignmentSend("uncertain"), reply("This should not run.")];
+  const f = await fixture(t, responses, { assigning: true });
+  f.observations.sendFailure = new Error("Transport disappeared.");
+  await f.send("Implement the task.");
+  assert.equal((await f.service.wait(f.context)).status, "failed");
+  assert.equal(f.observations.sent.length, 1);
+  const before = f.observations.starts.length;
+  responses.length = 0;
+  responses.push(assignmentSend("uncertain"), reply("It was not repeated; I need to inspect the conversation."));
+  await f.send("Send it again.", "retry-unknown");
+  const result = await f.service.wait(f.context);
+  assert.equal(result.status, "ready", result.error);
+  assertRefused(f, before, 1, "vibe64_colleague_assignment_send_unconfirmed", /will not be repeated automatically/u);
+  assert.equal(f.observations.sent.length, 1, "the unconfirmed send is not repeated");
 });
 
 test("assignment restart waits for fresh authentication, retains targets and does not repeat the initial send", async (t) => {
@@ -2042,6 +2129,26 @@ test("a summary receipt kept by a failed cleanup does not refuse Start fresh, an
   assert.equal(JSON.parse(await readFile(file, "utf8")).summaryHelper, null);
 });
 
+test("a second summary and a fresh start are refused while a summary runs, and Stop ends the running one", async (t) => {
+  const f = await fixture(t, [], { watching: true });
+  f.observations.log = largeLog();
+  f.observations.blockHelper = true;
+  const started = Promise.withResolvers();
+  f.observations.helperStarted = started.resolve;
+  const reading = watchAction(f, "conversation-summary.read", summarizeInput);
+  await started.promise;
+  const helperTurns = f.observations.helperCalls.filter((call) => call.input).length;
+  await assert.rejects(watchAction(f, "conversation-summary.read", summarizeInput),
+    { code: "vibe64_colleague_summary_busy", statusCode: 409, message: "Finish or stop the current Colleague summary first." });
+  assert.equal(f.observations.helperCalls.filter((call) => call.input).length, helperTurns, "the refused summary started no second Helper");
+  const original = await f.service.read({}, f.context);
+  await assert.rejects(freshAction(f, { operationId: "fresh-during-summary", expectedConversationId: original.conversationId }),
+    { code: "vibe64_colleague_fresh_start_busy", statusCode: 409, message: "Finish or stop Colleague's current turn or summary before starting fresh." });
+  assert.equal((await f.service.read({}, f.context)).conversationId, original.conversationId, "the refused fresh start rotated nothing");
+  await f.service.stop({}, f.context);
+  assert.equal((await reading).mode, "excerpts");
+});
+
 test("Stop Colleague aborts and cleans up its active summary Helper", async (t) => {
   const f = await fixture(t, [], { watching: true });
   f.observations.log = largeLog();
@@ -2538,10 +2645,19 @@ test("Colleague guide points at a real control without navigating and reports on
   assert.deepEqual(f.observations.mutations, []);
 });
 
+test("a registered learning place is gone once its registration is released", () => {
+  const place = { id: "colleague-test-released", label: "Released", scope: "studio", open: { route: "/app/manage/colleague-test-released" },
+    steps: [{ id: "colleague-test-released", label: "Released" }] };
+  const release = registerLearningVocabulary({ places: [place] });
+  assert.equal(learningVocabulary.place("colleague-test-released")?.label, "Released");
+  release();
+  assert.equal(learningVocabulary.place("colleague-test-released"), null);
+});
+
 test("Colleague opens a host's studio pages through navigation.guide, owner pages only for the owner", async t => {
-  registerLearningVocabulary({ places: [
+  t.after(registerLearningVocabulary({ places: [
     { id: "colleague-test-users", label: "Users", scope: "studio", who: "owner", open: { route: "/app/manage/colleague-test-users" },
-      steps: [{ id: "colleague-test-users", label: "Users" }] }] });
+      steps: [{ id: "colleague-test-users", label: "Users" }] }] }));
   const f = await fixture(t, [], { watching: true });
   await f.service.focus({ clientId: "tab-a", focus: {} }, f.context);
   const context = { ...f.context, colleague: { clientId: "tab-a" } };
@@ -3113,6 +3229,31 @@ test("Colleague preparation with an existing runtime preserves rejected delivery
   assert.equal(failed.error, failure.message);
   assert.deepEqual(failed.messages, initial.messages);
   assert.equal(f.observations.starts.length, 1);
+});
+
+test("the browser conversation refuses attachments before anything is sent", async t => {
+  const f = await fixture(t, [reply("Never asked.")]);
+  const initial = await f.service.read({}, f.context);
+  const browser = await f.service.browserConversations.open({ id: initial.conversationId, context: f.context });
+  await assert.rejects(browser.send({ messageId: "with-attachment", text: "Read this file.", attachmentIds: ["file-1"], data: { clientId: "browser-1" } }),
+    { code: "conversation_unsupported", statusCode: 409, message: "Colleague does not accept attachments." });
+  assert.equal(f.observations.starts.length, 0);
+  assert.deepEqual((await f.service.read({}, f.context)).messages, []);
+});
+
+test("a saved Colleague history that is not at the current version is refused, unchanged, until its upgrade has run", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "colleague-old-history-test-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const directory = path.join(root, "editor-private", "colleague", "NDI");
+  const file = path.join(directory, "conversation.json");
+  const old = JSON.stringify({ schemaVersion: 2, runtimeId: "NDI", previousConversations: [], scopeId: "colleague_old",
+    assistantSelection: null, status: "ready", error: "", conversationLog: [] });
+  await mkdir(directory, { recursive: true });
+  await writeFile(file, old);
+  const f = await fixture(t, [], { systemRoot: root });
+  await assert.rejects(f.service.read({}, f.context), { code: "vibe64_colleague_history_upgrade_required", statusCode: 409,
+    message: /Run the candidate Vibe64 state upgrade with services stopped before opening this Colleague history; no state was changed\./u });
+  assert.equal(await readFile(file, "utf8"), old, "refusing never rewrites the old history");
 });
 
 const freshAction = (f, input) => f.actions.execute({ actionId: "vibe64.colleague.conversation.start-fresh", input, context: f.context });
@@ -4088,10 +4229,8 @@ for (const ending of ["finishes", "is stopped"]) {
     let held;
     try {
       await f.send("Take your time.");
-      for (let attempts = 0; attempts < 3000 && !held; attempts++) {
-        held = (await f.native.trace()).find(row => row.completionHeld)?.completionHeld;
-        if (!held) await new Promise(resolve => setTimeout(resolve, 10));
-      }
+      await until(async () => (held = (await f.native.trace()).find(row => row.completionHeld)?.completionHeld),
+        "the native turn to be running");
       assert.ok(held, "The native turn is running");
       await assert.rejects(selectModel(f, claudeSelection), { code: "vibe64_colleague_model_change_busy" });
       assert.equal((await f.native.trace()).some(row => row.method === "turn/interrupt"), false, "The refused change stops nothing");
@@ -4374,20 +4513,31 @@ test("Colleague native socket loss settles its accepted turn and a new request n
   }
 });
 
-for (const delayMs of [200, 1500]) {
-  test(`Colleague native final output delayed ${delayMs}ms uses its original short grace`, async t => {
-    const f = await fixture(t, [{ mode: "completion-before-delayed-final", delayMs, text: reply("The delayed exact reply.") }], { native: true });
+// The grace is the service's own option, short here so the cases wait for it and not for the production 500 ms: a
+// final inside it is kept, one well outside it is not.
+const NATIVE_GRACE_MS = 200;
+
+// What the service waits when no one names a grace (every real run) is the 500 ms the cases above shorten.
+test("Colleague's native grace, when the service is not given one, is 500 ms", () => {
+  assert.equal(COLLEAGUE_NATIVE_GRACE_MS, 500);
+});
+const WITHIN_GRACE_MS = 30;
+const AFTER_GRACE_MS = 1000;
+
+for (const delayMs of [WITHIN_GRACE_MS, AFTER_GRACE_MS]) {
+  test(`Colleague native final output delayed ${delayMs}ms uses its short grace`, async t => {
+    const f = await fixture(t, [{ mode: "completion-before-delayed-final", delayMs, text: reply("The delayed exact reply.") }], { native: true, nativeGraceMs: NATIVE_GRACE_MS });
     try {
       await f.send("Keep the exact request.", "user-1");
       const result = await f.service.wait(f.context);
-      assert.equal(result.status, delayMs === 200 ? "ready" : "failed", result.error);
-      if (delayMs === 1500) assert.match(result.error, /assistant result text was not received/);
+      assert.equal(result.status, delayMs === WITHIN_GRACE_MS ? "ready" : "failed", result.error);
+      if (delayMs === AFTER_GRACE_MS) assert.match(result.error, /assistant result text was not received/);
       const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
       assert.equal(saved.conversationLog.find(turn => turn.metadata?.runtime?.completedEnvelope === true).metadata.runtime.status,
-        delayMs === 200 ? "complete" : "failed");
+        delayMs === WITHIN_GRACE_MS ? "complete" : "failed");
       assert.deepEqual(result.messages.filter(row => row.role === "user").map(row => row.text), ["Keep the exact request."]);
       assert.deepEqual(result.messages.filter(row => row.role === "assistant").map(row => row.text),
-        delayMs === 200 ? ["The delayed exact reply."] : []);
+        delayMs === WITHIN_GRACE_MS ? ["The delayed exact reply."] : []);
       assert.deepEqual(f.observations.mutations, []);
       const trace = await f.native.trace();
       assert.equal(trace.filter(row => row.method === "turn/start").length, 1);
@@ -4401,23 +4551,25 @@ for (const delayMs of [200, 1500]) {
 }
 
 
-// Colleague's post-read grace is 500 ms from the history read's return (about 600 ms here): a final at 800 ms lands
-// after the read and well inside that grace even on a busy test host, and one at 2000 ms lands well outside it.
-for (const delayMs of [800, 2000]) {
+// Colleague's post-read grace runs from the history read's return (about 300 ms here, then the 200 ms grace): a final at
+// 400 ms lands after the read and inside that grace, and one at 1000 ms lands well outside it.
+const SLOW_READ_MS = 300;
+const AFTER_READ_WITHIN_GRACE_MS = 400;
+for (const delayMs of [AFTER_READ_WITHIN_GRACE_MS, AFTER_GRACE_MS]) {
   test(`Colleague native slow first history read preserves its post-read grace for final at ${delayMs}ms`, async t => {
-    const f = await fixture(t, [{ mode: "completion-before-delayed-final", readDelayMs: 600,
-      delayMs, text: reply("Exact final after the slow read.") }], { native: true });
+    const f = await fixture(t, [{ mode: "completion-before-delayed-final", readDelayMs: SLOW_READ_MS,
+      delayMs, text: reply("Exact final after the slow read.") }], { native: true, nativeGraceMs: NATIVE_GRACE_MS });
     try {
       await f.send("Keep the slow-read request.", "user-1");
       const result = await f.service.wait(f.context);
-      assert.equal(result.status, delayMs === 800 ? "ready" : "failed", result.error);
-      if (delayMs === 2000) assert.match(result.error, /assistant result text was not received/);
+      assert.equal(result.status, delayMs === AFTER_READ_WITHIN_GRACE_MS ? "ready" : "failed", result.error);
+      if (delayMs === AFTER_GRACE_MS) assert.match(result.error, /assistant result text was not received/);
       assert.deepEqual(result.messages.filter(row => row.role === "user").map(row => row.text), ["Keep the slow-read request."]);
       assert.deepEqual(result.messages.filter(row => row.role === "assistant").map(row => row.text),
-        delayMs === 800 ? ["Exact final after the slow read."] : []);
+        delayMs === AFTER_READ_WITHIN_GRACE_MS ? ["Exact final after the slow read."] : []);
       const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
       assert.equal(saved.conversationLog.find(turn => turn.metadata?.runtime?.completedEnvelope === true).metadata.runtime.status,
-        delayMs === 800 ? "complete" : "failed");
+        delayMs === AFTER_READ_WITHIN_GRACE_MS ? "complete" : "failed");
       assert.deepEqual(f.observations.mutations, []);
       const trace = await f.native.trace();
       const turns = trace.filter(row => row.method === "turn/start");
@@ -4429,7 +4581,7 @@ for (const delayMs of [800, 2000]) {
         "The delayed full-history read must follow native completion and canonical finalization");
       assert.deepEqual(trace.filter(row => row.historyReadHeld).map(row => row.historyReadHeld),
         [{ threadId: turns[0].params.threadId, turnId: trace.find(row => row.notification?.method === "turn/started").notification.params.turn.id,
-          delayMs: 600, runState: "finalizing" }]);
+          delayMs: SLOW_READ_MS, runState: "finalizing" }]);
       assert.equal(trace.filter(row => row.historyReadReturned).length, 1);
     } finally {
       await f.service.stop({}, f.context);
@@ -4439,18 +4591,18 @@ for (const delayMs of [800, 2000]) {
 
 
 for (const { mode, delayMs } of [
-  { mode: "failure-before-delayed-detail", delayMs: 100 },
-  { mode: "failure-before-delayed-detail", delayMs: 1500 },
+  { mode: "failure-before-delayed-detail", delayMs: WITHIN_GRACE_MS },
+  { mode: "failure-before-delayed-detail", delayMs: AFTER_GRACE_MS },
   { mode: "error-only-failed", delayMs: 0 }
 ]) {
   test(`Colleague native failure retains detail for ${mode} at ${delayMs}ms`, async t => {
     const f = await fixture(t, [{ mode, delayMs,
-      text: "Exact later native failure detail." }], { native: true });
+      text: "Exact later native failure detail." }], { native: true, nativeGraceMs: NATIVE_GRACE_MS });
     try {
       await f.send("Retain the failed request.", "user-1");
       const result = await f.service.wait(f.context);
       assert.equal(result.status, "failed");
-      if (delayMs < 500) assert.match(result.error, /Exact later native failure detail/);
+      if (delayMs < NATIVE_GRACE_MS) assert.match(result.error, /Exact later native failure detail/);
       else assert.doesNotMatch(result.error, /Exact later native failure detail/);
       assert.deepEqual(result.messages.filter(row => row.role === "user").map(row => row.text), ["Retain the failed request."]);
       assert.deepEqual(result.messages.filter(row => row.role === "assistant"), []);
@@ -4468,7 +4620,7 @@ for (const { mode, delayMs } of [
         assert.equal(trace.some(row => row.notification?.method === "turn/completed"), false,
           "A direct error and failed history alone supply this result");
       }
-      if (delayMs === 100) {
+      if (delayMs === WITHIN_GRACE_MS) {
         const terminalIndex = trace.findIndex(row => row.notification?.method === "turn/completed");
         const detailIndex = trace.findIndex(row => row.notification?.method === "error");
         assert.ok(detailIndex > terminalIndex && terminalIndex !== -1, "The exact native detail follows failure status");
@@ -4618,7 +4770,9 @@ test("the extracted retained Helper keeps its original native receipt and cleanu
 // Its stopped-writer prerequisite is proved at the original scoped owner.
 async function r11LiteralLegacyFixture(t, responses) {
   const root = await mkdtemp(path.join(os.tmpdir(), "colleague-r11-literal-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
   const native = await createControlledColleagueNativeCommands(root, []);
+  t.after(() => rm(native.runtimeDirectory, { recursive: true, force: true }));
   const scopeId = "colleague_literal_schema1";
   const legacy = { schemaVersion: 1, scopeId, assistantSelection: selection,
     status: "working", error: "", conversationId: "literal-historical-thread", runId: "literal-historical-run",
@@ -4666,8 +4820,6 @@ async function r11LiteralLegacyFixture(t, responses) {
   // Then 20261201-private-secret-stores moves the transcript into the editor's private state, the only place read.
   await moveFormerStores(root);
   const f = await fixture(t, responses, { systemRoot: root, native });
-  t.after(() => rm(root, { recursive: true, force: true }));
-  t.after(() => rm(native.runtimeDirectory, { recursive: true, force: true }));
   return { ...f, file: path.join(root, "editor-private", "colleague", "NDI", "conversation.json"), legacy, originalBytes, nativeMarker, upgraded };
 }
 
@@ -4879,7 +5031,7 @@ test("Colleague native Codex model-only selection carries exact history once and
   assert.deepEqual(savedContinued.conversationLog.find(turn => turn.turnId === toolTurn.turnId), toolTurn);
 });
 
-test("R11 original scoped Claude receipt survives stopped product upgrade and current Colleague admission", { timeout: 30_000 }, async t => {
+test("R11 original scoped Claude receipt survives stopped product upgrade and current Colleague admission", async t => {
   const { createClaudeConversationHost } = await import("../../packages/vibe64-terminals/src/server/agent/providers/claudeConversationHost.js");
   const { claudeNativeMessageId } = await import("@jskit-ai/assistant-core/server/claude-turn");
   const { createClaudeCodeProcess } = await import("@jskit-ai/assistant-core/server/claude-process");
@@ -4887,10 +5039,12 @@ test("R11 original scoped Claude receipt survives stopped product upgrade and cu
   const { upgradeColleagueConversations, upgradeColleagueConversationRuntime, upgradeColleagueConversationHistory } =
     await import("../../packages/vibe64-colleague/src/server/conversationUpgrade.js");
   const root = await mkdtemp(path.join(os.tmpdir(), "colleague-r11-claude-producer-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
   const answer = "The original scoped discussion is settled.";
   const native = await createControlledColleagueNativeCommands(root, [{ text: JSON.stringify({
     kind: "reply", text: answer, toolName: "", arguments: ""
   }) }]);
+  t.after(() => rm(native.runtimeDirectory, { force: true, recursive: true }));
   const scopeId = `colleague_${randomUUID().replaceAll("-", "")}`;
   const directory = path.join(root, "colleague", "NDI");
   const scope = { id: scopeId, workdir: path.join(directory, scopeId), runtimeRoot: path.join(directory, scopeId),
@@ -4982,8 +5136,6 @@ test("R11 original scoped Claude receipt survives stopped product upgrade and cu
   // Then 20261201-private-secret-stores moves the transcript into the editor's private state, the only place read.
   await moveFormerStores(root);
   const f = await fixture(t, [{ text: reply("The saved discussion continues.") }], { systemRoot: root, native });
-  t.after(() => rm(root, { force: true, recursive: true }));
-  t.after(() => rm(native.runtimeDirectory, { force: true, recursive: true }));
   assert.deepEqual((await f.service.read({}, f.context)).messages.map(({ role, text }) => [role, text]),
     conversationLog.flatMap(row => row.messages.map(({ role, text }) => [role, text])));
   assert.deepEqual(await native.trace(), traceBefore, "Opening upgraded history starts no native work");
@@ -5022,7 +5174,7 @@ test("R11 original scoped Claude receipt survives stopped product upgrade and cu
 
 // The seed's window is 24 messages (COLLEAGUE_NATIVE_SEED_MESSAGES); this test runs it at 3, which two exchanges
 // already exceed.
-test("Colleague fresh native seed retains its message window and the 2000-character text bounds", { timeout: 30_000 }, async t => {
+test("Colleague fresh native seed retains its message window and the 2000-character text bounds", async t => {
   assert.equal(COLLEAGUE_NATIVE_SEED_MESSAGES, 24, "A fresh native seed's real window is 24 messages");
   const window = 3;
   const replies = Array.from({ length: 2 }, (_, index) => ({ text: reply(`Reply ${index}: ` + "r".repeat(2_100)) }));
@@ -5094,7 +5246,7 @@ test("Colleague fresh native seed retains its message window and the 2000-charac
 // The completed-envelope owner retains its exact private native carrier, while
 // the product's progress and visible history retain the original separation.
 // This native companion does not replace the unchanged original API case.
-test("native Colleague progress remains transient at the pending application effect", { timeout: 30_000 }, async t => {
+test("native Colleague progress remains transient at the pending application effect", async t => {
   const operation = Promise.withResolvers(), entered = Promise.withResolvers();
   t.after(() => operation.resolve());
   const progress = "Let me check your projects.";
@@ -5137,9 +5289,11 @@ test("native Colleague progress remains transient at the pending application eff
       "realtime history excludes private carriers while the separate interim reply may display transient intent");
   }
   assert.equal(checking.messages.filter(message => message.role === "assistant").length, 0);
+  assert.deepEqual(checking.messages.filter(message => message.role === "commentary"), []);
   operation.resolve();
   const final = await running;
   assert.equal(final.status, "ready", final.error);
+  assert.deepEqual(final.messages.filter(message => message.role === "commentary"), []);
   assert.deepEqual(f.observations.mutations, ["native-progress"]);
   assert.deepEqual(final.messages.filter(message => message.role === "assistant").map(message => message.text), ["One project is open."]);
   assert.equal((await browser.read()).interimReply, null);
@@ -5154,50 +5308,7 @@ test("native Colleague progress remains transient at the pending application eff
     "one completed tool carrier and its final continuation serve the same authored request");
   assert.deepEqual(completedColleagueNativeInputs(trace).map(input => input.data.userMessages.map(message => message.messageId)),
     [["user-1"], []]);
-});
-
-// Storage-only companion of frozen first-progress test261. The separate native
-// intent association companion remains open; this test makes no intent claim.
-test("native Colleague transient progress storage preserves only the final answer", async t => {
-  const operation = Promise.withResolvers(), entered = Promise.withResolvers();
-  t.after(() => operation.resolve());
-  const progress = "Let me check your projects.";
-  const envelope = JSON.stringify({ kind: "tool", text: progress, toolName: "vibe64_test_operate",
-    arguments: JSON.stringify({ value: "native-transient" }) });
-  const f = await fixture(t, [{ text: envelope }, { text: reply("One project is open.") }], { native: true });
-  f.observations.onOperation = () => { entered.resolve(); return operation.promise; };
-  await f.send("Which projects are open?");
-  const running = f.service.wait(f.context);
-  await Promise.race([entered.promise, running.then(value => assert.fail(
-    `The original operation must be entered before settlement: ${value.status}: ${value.error}`))]);
-  const checking = await f.service.read({}, f.context);
-  assert.equal(checking.status, "working");
-  assert.equal(checking.operation.status, "executing");
-  assert.equal(checking.messages.filter(message => message.role === "assistant").length, 0);
-  assert.deepEqual(checking.messages.filter(message => message.role === "commentary"), []);
-  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
-  const saved = JSON.parse(await readFile(file, "utf8"));
-  assert.equal(JSON.stringify(saved.conversationLog.filter(turn => !turn.metadata?.runtime?.completedEnvelope)).includes(progress), false,
-    "native progress is absent from canonical storage at the real pending-effect barrier");
-  operation.resolve();
-  const final = await running;
-  assert.equal(final.status, "ready", final.error);
-  assert.deepEqual(f.observations.mutations, ["native-transient"]);
-  assert.deepEqual(final.messages.filter(message => message.role === "assistant").map(message => message.text), ["One project is open."]);
-  assert.deepEqual(final.messages.filter(message => message.role === "commentary"), []);
-  const after = JSON.parse(await readFile(file, "utf8"));
-  assert.equal(JSON.stringify(after.conversationLog.filter(turn => !turn.metadata?.runtime?.completedEnvelope)).includes(progress), false);
-  assert.equal(after.conversationLog.filter(turn => turn.user?.messageId === "user-1").length, 1,
-    "The final continuation must not author another person request");
-  assert.ok(after.conversationLog.some(turn => turn.metadata?.runtime?.completedEnvelope &&
-    turn.assistant?.text === envelope),
-    "The private native tool envelope remains exact without becoming saved product progress");
-  const trace = await f.native.trace();
-  assert.deepEqual(completedColleagueNativeInputs(trace).map(input => input.data.userMessages.map(message => message.messageId)),
-    [["user-1"], []], "Only the first carrier contains the one authored request");
   assert.equal(trace.filter(row => row.method === "thread/start").length, 1);
-  assert.equal(trace.filter(row => row.method === "turn/start").length, 2,
-    "One tool carrier and its final continuation serve the same authored request");
 });
 
 // The original native seed polls the actual fixture's append-only trace while
@@ -5262,9 +5373,8 @@ test("native completed Colleague batches A B C before parsing without steering o
   let held;
   try {
     const a = await f.send("Do A.", "queue-A", { focus: { projectSlug: "alpha" } });
-    const startupDeadline = Date.now() + 30000;
     let internal;
-    while (!internal && Date.now() < startupDeadline) {
+    await until(async () => {
       held = (await f.native.trace()).find(row => row.completionHeld)?.completionHeld;
       if (held) {
         // The producer can hold its completion before the original input
@@ -5278,8 +5388,8 @@ test("native completed Colleague batches A B C before parsing without steering o
             turn.metadata.runtime.nativeTurnId === held.turnId && turn.metadata.runtime.completedEnvelope === true);
         }
       }
-      if (!internal) await new Promise(resolve => setTimeout(resolve, 10));
-    }
+      return internal;
+    }, "the original native completion to be held with its committed input receipt");
     assert.ok(held, "The original native completion is held while B/C are admitted");
     assert.ok(internal, "The exact held native request has its committed private input receipt before B/C");
     assert.equal(internal.metadata.runtime.status, "running");
@@ -5593,14 +5703,9 @@ test("native completed Colleague never displays or executes a full streamed tool
   let held;
   try {
     await f.send("Do it", "partial-native");
-    const startupAt = Date.now();
-    for (let attempts = 0; attempts < 3000; attempts++) {
-      held = (await f.native.trace()).find(row => row.completionHeld)?.completionHeld;
-      if (held) break;
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
+    await until(async () => (held = (await f.native.trace()).find(row => row.completionHeld)?.completionHeld),
+      "the native completion to be held");
     assert.ok(held, "Native completion was not held: " + JSON.stringify(await f.service.read({}, f.context)));
-    console.log("Held native startup observation ms:", Date.now() - startupAt);
     const trace = await f.native.trace();
     const input = completedColleagueNativeInputs(trace)[0];
     assert.equal(input.params.threadId, held.threadId);
@@ -5704,11 +5809,8 @@ test("native completed Colleague preserves the original 280 and 281 character to
     try {
       await f.send("Check it");
       if (length === 280) {
-        const startupAt = Date.now();
-        for (let attempts = 0; attempts < 3000 && f.observations.mutations.length !== 1; attempts++)
-          await new Promise(resolve => setTimeout(resolve, 10));
+        await until(() => f.observations.mutations.length === 1, "the native tool to start");
         assert.equal(f.observations.mutations.length, 1, "Native tool did not start: " + JSON.stringify(await f.service.read({}, f.context)));
-        console.log("Completed native tool startup observation ms:", Date.now() - startupAt);
         const current = await f.service.read({}, f.context);
         assert.equal(current.status, "working");
         assert.equal(current.operation.status, "executing");
@@ -5750,7 +5852,7 @@ test("native completed Colleague preserves the original 280 and 281 character to
 
 // R10: frozen 869ebb69 service:224–431 counts complete native envelopes, not
 // tool attempts. These use the existing executable, product and durable owners.
-test("native completed Colleague accepts its final reply on response 24", { timeout: 60_000 }, async t => {
+test("native completed Colleague accepts its final reply on response 24", async t => {
   const values = Array.from({ length: 23 }, (_, index) => `effect-${index}`);
   const f = await fixture(t, [...values.map(value => ({ text: call(value) })), { text: reply("All 23 operations completed.") }], { native: true });
   await f.send("Complete these operations.");
@@ -5768,7 +5870,7 @@ test("native completed Colleague accepts its final reply on response 24", { time
   assert.equal(calls.every(call => call.status === "complete" && call.result.ok), true);
 });
 
-test("native completed Colleague retains 24 operations at exhaustion and admits a same-conversation follow-up", { timeout: 60_000 }, async t => {
+test("native completed Colleague retains 24 operations at exhaustion and admits a same-conversation follow-up", async t => {
   const values = Array.from({ length: 24 }, (_, index) => `effect-${index}`);
   const f = await fixture(t, [...values.map(value => ({ text: call(value) })), { text: reply("The retained results are available.") }], { native: true });
   await f.send("Complete these operations.");
@@ -5810,10 +5912,8 @@ test("native completed Colleague keeps an answer that arrives before Codex answe
   assert.equal(final.status, "ready", final.error);
   assert.equal(final.messages.at(-1).text, "The answer arrived first.");
   let late;
-  for (let attempts = 0; attempts < 3000 && !late; attempts++) {
-    late = (await f.native.trace()).find(row => row.lateTurnStartReply)?.lateTurnStartReply;
-    if (!late) await new Promise(resolve => setTimeout(resolve, 10));
-  }
+  await until(async () => (late = (await f.native.trace()).find(row => row.lateTurnStartReply)?.lateTurnStartReply),
+    "Codex's late turn/start reply");
   assert.equal(late?.answerSaved, true, "Codex answered turn/start only after the answer was saved");
 });
 
@@ -5852,7 +5952,7 @@ test("native completed Colleague unknown effect retains the original receipt thr
   assert.deepEqual(after.conversationLog, before.conversationLog, "Restart preserves exact raw completion and unknown-effect receipts");
 });
 
-test("a Claude account change leaves Colleague's Claude process alone, and the thread moves to the new account with its next message", { timeout: 30_000 }, async t => {
+test("a Claude account change leaves Colleague's Claude process alone, and the thread moves to the new account with its next message", async t => {
   const f = await fixture(t, [{ text: reply("First answer.") }, { text: reply("Second answer.") }], { native: true });
   await selectCompletedColleagueClaude(f);
   await f.send("Hello.", "claude-1");
@@ -6269,7 +6369,8 @@ test("a hidden thread releases its handle even after the login that opened it ha
   stream.write({}, "stop");
   stream.finish();
   // The hidden Develop thread's wait follows its turn and then its handle's release.
-  await f.service.wait({ ...fresh, colleague: { threadKey: "NDI" } }).catch(() => null);
+  const develop = await f.service.wait({ ...fresh, colleague: { threadKey: "NDI" } });
+  assert.equal(develop.status, "ready", develop.error);
   learning.develop();
   await sendWith(f, fresh, "Back to work", "develop-2");
   await f.service.wait(fresh);

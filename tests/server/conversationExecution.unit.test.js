@@ -97,8 +97,24 @@ test("conversation execution preserves output and exit status after input EOF", 
 // that order every time.
 const bridgePath = fileURLToPath(new URL("../../packages/vibe64-execution/src/server/engines/stdioBridge.js", import.meta.url));
 
-/** A connection to a stream bridge's socket, made as the product makes it: as soon as the socket exists. */
-async function connectToBridge(socketPath) {
+/** What a spawned stream bridge has written to stderr, and how it ended: `exited` settles, `ended()` is null while it runs. */
+function watchBridge(bridge) {
+  let stderr = "";
+  let ended = null;
+  bridge.stderr.on("data", chunk => { stderr += chunk; });
+  const exited = new Promise(resolve => bridge.once("exit", (code, signal) => {
+    ended = { code, signal };
+    resolve(ended);
+  }));
+  return { exited, ended: () => ended, stderr: () => stderr };
+}
+
+/**
+ * A connection to a stream bridge's socket, made as the product makes it: as soon as the socket exists. A bridge that
+ * ends first, or a socket that never appears, fails the test naming what the bridge said.
+ */
+async function connectToBridge(socketPath, watched) {
+  const deadline = Date.now() + 10_000;
   for (;;) {
     const socket = await new Promise((resolve, reject) => {
       const connection = net.createConnection({ path: socketPath, allowHalfOpen: true });
@@ -109,6 +125,8 @@ async function connectToBridge(socketPath) {
       return null;
     });
     if (socket) return socket;
+    if (watched.ended()) assert.fail(`the stream bridge ended before its socket could be reached: ${JSON.stringify(watched.ended())} ${watched.stderr()}`);
+    if (Date.now() > deadline) assert.fail(`the stream bridge's socket did not appear in 10 s: ${watched.stderr()}`);
     await new Promise(resolve => setTimeout(resolve, 25));
   }
 }
@@ -123,15 +141,13 @@ test("the stream bridge keeps its client while its thread pool is busy", { timeo
     detached: true, env: { ...process.env, UV_THREADPOOL_SIZE: "1" }, stdio: ["ignore", "ignore", "pipe"]
   });
   t.after(() => { try { process.kill(-bridge.pid, "SIGKILL"); } catch { /* The bridge's group has ended. */ } });
-  let stderr = "";
-  bridge.stderr.on("data", chunk => { stderr += chunk; });
-  const exited = new Promise(resolve => bridge.once("exit", (code, signal) => resolve({ code, signal })));
-  const socket = await connectToBridge(socketPath);
+  const watched = watchBridge(bridge);
+  const socket = await connectToBridge(socketPath, watched);
   socket.end("ping\n");
   const chunks = [];
   for await (const chunk of socket) chunks.push(chunk);
-  assert.equal(Buffer.concat(chunks).toString(), "ping\n", stderr);
-  assert.deepEqual(await exited, { code: 0, signal: null }, stderr);
+  assert.equal(Buffer.concat(chunks).toString(), "ping\n", watched.stderr());
+  assert.deepEqual(await watched.exited, { code: 0, signal: null }, watched.stderr());
 });
 
 // A stop signals the bridge's whole process group, and the native process can take a moment to end, as Claude Code
@@ -146,16 +162,14 @@ test("a stopped stream bridge ends after its child, leaving nothing of its group
     detached: true, stdio: ["ignore", "ignore", "pipe"]
   });
   t.after(() => { try { process.kill(-bridge.pid, "SIGKILL"); } catch { /* The bridge's group has ended. */ } });
-  let stderr = "";
-  bridge.stderr.on("data", chunk => { stderr += chunk; });
-  const exited = new Promise(resolve => bridge.once("exit", (code, signal) => resolve({ code, signal })));
-  const socket = await connectToBridge(socketPath);
+  const watched = watchBridge(bridge);
+  const socket = await connectToBridge(socketPath, watched);
   socket.on("error", () => {});
   socket.resume();
   // The native process is running, with its own SIGTERM handling, once it writes.
   await new Promise(resolve => socket.once("data", resolve));
   process.kill(-bridge.pid, "SIGTERM");
-  assert.deepEqual(await exited, { code: null, signal: "SIGTERM" }, stderr);
+  assert.deepEqual(await watched.exited, { code: null, signal: "SIGTERM" }, watched.stderr());
   assert.throws(() => process.kill(-bridge.pid, 0), { code: "ESRCH" }, "nothing of the bridge's group outlives it");
   socket.destroy();
 });
@@ -172,14 +186,14 @@ test("a stream bridge signalled alone ends its child's input, so the child it ou
     detached: true, stdio: ["ignore", "ignore", "pipe"]
   });
   t.after(() => { try { process.kill(-bridge.pid, "SIGKILL"); } catch { /* The bridge's group has ended. */ } });
-  const exited = new Promise(resolve => bridge.once("exit", (code, signal) => resolve({ code, signal })));
-  const socket = await connectToBridge(socketPath);
+  const watched = watchBridge(bridge);
+  const socket = await connectToBridge(socketPath, watched);
   socket.on("error", () => {});
   socket.resume();
   await new Promise(resolve => socket.once("data", resolve));
   process.kill(bridge.pid, "SIGTERM");
   const late = new Promise(resolve => setTimeout(() => resolve("still running after 5 s"), 5_000).unref());
-  assert.deepEqual(await Promise.race([exited, late]), { code: null, signal: "SIGTERM" });
+  assert.deepEqual(await Promise.race([watched.exited, late]), { code: null, signal: "SIGTERM" }, watched.stderr());
   assert.throws(() => process.kill(-bridge.pid, 0), { code: "ESRCH" }, "nothing of the bridge's group outlives it");
   socket.destroy();
 });

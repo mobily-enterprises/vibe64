@@ -33,7 +33,14 @@ import { portBelowEphemeralRange } from "../fixtures/portBelowEphemeralRange.js"
 const APP_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SERVER = fileURLToPath(new URL("./fixtures/stopBudgetServer.mjs", import.meta.url));
 
-async function waitUntil(check, label, timeoutMs = 60_000) {
+// The server sees only what it needs to run (PATH, HOME, TMPDIR, locale), never the shell's VIBE64_*, token or host settings.
+const baseChildEnv = () => Object.fromEntries(["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TZ"]
+  .filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
+
+// Each wait ends a hang inside the test's own 25 s, which is inside the 30 s at which jskit test stops a file that has no
+// time-bound entry (twice the 15 s fileMs): a hang fails naming what it waited for. The file measured 6.8 s on a test
+// machine (24 Dec 2026).
+async function waitUntil(check, label, timeoutMs = 20_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const value = await check();
@@ -85,7 +92,7 @@ async function startBusyServer(t, env = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-stop-budget-"));
   const server = spawn(process.execPath, [SERVER], {
     cwd: APP_ROOT,
-    env: { ...process.env, ...env, HOST: "127.0.0.1", PORT: String(port), VIBE64_STOP_TEST_ROOT: root },
+    env: { ...baseChildEnv(), APP_ENV: "test", ...env, HOST: "127.0.0.1", PORT: String(port), VIBE64_STOP_TEST_ROOT: root },
     stdio: ["ignore", "pipe", "pipe"]
   });
   let output = "";
@@ -124,7 +131,7 @@ async function startBusyServer(t, env = {}) {
   await waitUntil(() => {
     const running = readEvents(root).filter(({ event }) => event === "child-running").map(({ detail }) => detail.split(" ")[0]);
     return running.includes("slow-request") && running.includes("background");
-  }, "the request's and the background job's long commands", 30_000);
+  }, "the request's and the background job's long commands");
   await waitUntil(() => readEvents(root).filter(({ event }) => event === "poll-ran").length >= 3, "the poller's commands");
   await waitUntil(() => terminalPids().length === 1, "the terminal that ignores SIGTERM and SIGHUP");
   return { root, server, exited, slow, output: () => output, childPids, terminalPids };
@@ -181,7 +188,7 @@ test("a command's line appended between the server's lines of one step leaves th
 
 test("a busy editor's stop closes its listener and gate at once, starts nothing new, gives its terminals and commands the drain, then kills them from the drain's own timer, leaves none running, and records a planned stop", {
   skip: process.platform !== "linux",
-  timeout: 90_000
+  timeout: 25_000
 }, async (t) => {
   const { root, server, exited, slow, output: serverOutput, childPids, terminalPids } = await startBusyServer(t);
 
@@ -258,7 +265,7 @@ test("a busy editor's stop closes its listener and gate at once, starts nothing 
 
 test("a stop that overruns its deadline, even one that comes with its drain, ends what still runs and exits 1, but records no crash: it is the stop that was asked for", {
   skip: process.platform !== "linux",
-  timeout: 90_000
+  timeout: 25_000
 }, async (t) => {
   // Its Fastify close never ends, as a hosted editor's did not end within the deadline on 26 Nov 2026. Its deadline is
   // the drain's own moment, the earliest a deadline can come, so the drain's kill must come first however the machine

@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { createRenderer, defineComponent, h, nextTick, ref, ssrContextKey } from "vue";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { compileClientRender } from "./helpers/compiledComponent.js";
+import PreviewAddressBar from "../../src/components/studio/Vibe64PreviewAddressBar.vue";
 import {
   SESSION_HEADER_ACTION_PRIORITY,
   splitVibe64SessionHeader,
@@ -12,6 +15,63 @@ import {
 const root = path.resolve(import.meta.dirname, "../..");
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 const ALL = ["prepare-workspace", "pull-request", "pin", "renew", "temporary-ai"];
+
+// The address bar compiled from its own file and drawn over a Preview surface that answers as the real one does.
+const addressBarFile = path.join(root, "src/components/studio/Vibe64PreviewAddressBar.vue");
+compileClientRender(PreviewAddressBar, addressBarFile, "vibe64-preview-address-bar-test");
+
+const mountedApps = [];
+afterEach(() => {
+  for (const app of mountedApps.splice(0)) app.unmount();
+});
+
+function mountAddressBar() {
+  const surface = {
+    copyPreviewUrl: vi.fn(), goPreviewBack: vi.fn(), openAction: vi.fn(), previewAddressBlur: vi.fn(), previewAddressFocus: vi.fn(),
+    reloadPreview: vi.fn(), resetPreviewAddressDraft: vi.fn(), resumePreview: vi.fn(), submitPreviewAddress: vi.fn(),
+    suspendPreview: vi.fn(), togglePreviewPick: vi.fn(),
+    launchActions: ref([{ id: "open-app", label: "Open in new tab", href: "http://127.0.0.1:3000/" }]),
+    previewAddressDraft: ref("/"), previewAddressError: ref(""), previewBackAvailable: ref(true), previewBaseUrl: ref("http://127.0.0.1:3000"),
+    previewDisplayedAddress: ref("/"), previewPickAvailable: ref(true), previewPickBusy: ref(false), previewPicking: ref(false),
+    previewSuspended: ref(false)
+  };
+  const element = (type) => ({ type, props: {}, children: [], parent: null, addEventListener() {}, removeEventListener() {} });
+  const renderer = createRenderer({
+    createComment: (text) => ({ ...element("comment"), text }),
+    createElement: element,
+    createText: (text) => ({ ...element("text"), text }),
+    insert(child, parent, anchor = null) {
+      child.parent = parent;
+      const index = anchor ? parent.children.indexOf(anchor) : -1;
+      parent.children.splice(index < 0 ? parent.children.length : index, 0, child);
+    },
+    nextSibling: (node) => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null,
+    parentNode: (node) => node.parent,
+    patchProp(node, key, _previous, value) { node.props[key] = value; },
+    remove(child) {
+      child.parent?.children.splice(child.parent.children.indexOf(child), 1);
+      child.parent = null;
+    },
+    setElementText(node, text) { node.children = [{ ...element("text"), text }]; },
+    setText(node, text) { node.text = text; }
+  });
+  const app = renderer.createApp({ render: () => h(PreviewAddressBar, { surface }) });
+  app.component("VBtn", defineComponent({ inheritAttrs: false, setup: (_props, { attrs }) => () => h("button", attrs) }));
+  app.provide(ssrContextKey, { modules: new Set() });
+  const host = element("root");
+  app.mount(host);
+  mountedApps.push(app);
+  const all = (node) => [node, ...node.children.flatMap(all)];
+  const buttons = () => all(host).filter((node) => node.type === "button");
+  return {
+    surface,
+    form: () => all(host).find((node) => node.type === "form"),
+    input: () => all(host).find((node) => node.type === "input"),
+    buttons: () => buttons().map((node) => [node.props["aria-label"] || node.props.title, node.props.icon]),
+    drawn: () => all(host).map((node) => JSON.stringify(node.props) + (node.text || "")).join(" "),
+    pressButton: (name) => buttons().find((node) => (node.props["aria-label"] || node.props.title) === name).props.onClick({ preventDefault() {} })
+  };
+}
 
 describe("session header priority overflow", () => {
   it("keeps Save out of the list so it never moves into Session actions", () => {
@@ -76,8 +136,11 @@ describe("session name strip room", () => {
   it("measures the whole strip and leaves Save its state colour", () => {
     const view = read("src/components/studio/vibe64-session/Vibe64AutopilotSessionHeader.vue");
     expect(view).toContain('vibe64SessionNameStripWidth(header.querySelector(".studio-ai-sessions__tabs")?.children');
-    expect(view).not.toContain(".studio-autopilot__save-work {\n  border-radius: 8px;\n  color:");
-    expect(view).toContain(".studio-autopilot__save-work:not(.text-error):not(.text-warning) {");
+    // Save's own rule sets no colour (whatever the stylesheet's spacing); its grey is the one that gives way to the state colours.
+    const saveRule = view.match(/^\.studio-autopilot__save-work\s*\{[^}]*\}/mu)?.[0] || "";
+    expect(saveRule).not.toBe("");
+    expect(saveRule).not.toMatch(/(?<![-\w])color\s*:/u);
+    expect(view).toMatch(/\.studio-autopilot__save-work:not\(\.text-error\):not\(\.text-warning\)\s*\{/u);
   });
 });
 
@@ -137,17 +200,30 @@ describe("Preview address bar groups", () => {
   const addressBar = read("src/components/studio/Vibe64PreviewAddressBar.vue");
   const toolbar = read("src/components/studio/Vibe64OutputToolbar.vue");
   const controls = `${addressBar}\n${toolbar}`;
-  const client = addressBar.slice(addressBar.indexOf('aria-label="Preview page"'), addressBar.indexOf("</form>"));
   const serverStart = toolbar.indexOf('aria-label="Preview server"');
   const server = toolbar.slice(serverStart, toolbar.indexOf("embeddedManualStartButtonVisible", serverStart));
 
-  it("keeps back, address, reload, pause, copy and open in a new tab in the client group", () => {
-    for (const marker of ["Go back in preview", 'aria-label="Preview URL"', "Reload preview", "Suspend preview", "Copy preview URL", "$openInNew"]) {
-      expect(client).toContain(marker);
-    }
+  it("keeps back, address, reload, pick, pause, copy and open in a new tab in the client group, as drawn", async () => {
+    const bar = mountAddressBar();
+    expect(bar.form().props["aria-label"]).toBe("Preview page");
+    expect(bar.input().props["aria-label"]).toBe("Preview URL");
+    expect(bar.buttons()).toEqual([
+      ["Go back in preview", "$arrowBack"], ["Reload preview", "$refresh"], ["Pick element", "$adsClick"],
+      ["Suspend preview", "$pause"], ["Copy preview URL", "$contentCopy"], ["Open in new tab", "$openInNew"]
+    ]);
+    // None of the server's controls sits in this group.
     for (const marker of ["status-dot", "Show run output", "Stop preview", "Restart"]) {
-      expect(client).not.toContain(marker);
+      expect(bar.drawn(), marker).not.toContain(marker);
     }
+    bar.surface.previewSuspended.value = true;
+    await nextTick();
+    expect(bar.buttons()[3]).toEqual(["Resume preview", "$play"]);
+    // Pressing a button reaches the Preview's own action.
+    bar.pressButton("Reload preview");
+    bar.pressButton("Copy preview URL");
+    bar.pressButton("Open in new tab");
+    expect([bar.surface.reloadPreview, bar.surface.copyPreviewUrl].map((action) => action.mock.calls.length)).toEqual([1, 1]);
+    expect(bar.surface.openAction).toHaveBeenCalledWith(bar.surface.launchActions.value[0]);
   });
 
   it("keeps the status dot, run output, stop and restart in the server group", () => {

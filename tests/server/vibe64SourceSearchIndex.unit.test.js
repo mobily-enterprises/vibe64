@@ -166,7 +166,7 @@ test("failed refreshes stop reporting progress and explicit refresh retries them
 });
 
 test("an unreadable folder or file in the source is skipped, and the rest is still searchable", async (t) => {
-  if (process.getuid?.() === 0) return t.skip("root reads a folder whatever its permissions");
+  if (process.getuid?.() === 0) return t.skip("this run is root, which reads a locked folder; a test machine's non-root public server run covers this test");
   const f = await fixture(t);
   await f.put("visible.txt", "needle");
   await f.put("volume/data.txt", "needle");

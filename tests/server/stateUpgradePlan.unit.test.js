@@ -38,14 +38,30 @@ function legacyDocument(turns) {
 
 // The upgrades before the two that read every session are done, as on a workspace that took the release before them: the runner's
 // own order, its upgrades list.
-async function upgradeIdsBefore(id) {
+async function registryIds(id) {
   const source = await readFile(new URL("../../packages/vibe64-core/src/server/stateUpgrades.js", import.meta.url), "utf8");
   const named = new Map([...source.matchAll(/^import (\w+) from "\.\/stateUpgrades\/(\d{8}-[a-z0-9-]+)\.js";$/gmu)]
     .map((match) => [match[1], match[2]]));
   const ids = /^const upgrades = \[([^\]]*)\];$/mu.exec(source)[1].split(",").map((name) => named.get(name.trim()));
   assert.ok(ids.length === named.size && ids.every(Boolean) && ids.includes(id), id);
+  return ids;
+}
+
+async function upgradeIdsBefore(id) {
+  const ids = await registryIds(id);
   return ids.slice(0, ids.indexOf(id));
 }
+
+// What the runner has still to do for a workspace that is done up to `id`: `id` and every upgrade after it, read from
+// the registry, so a newly added upgrade is not a literal to edit here.
+async function upgradeIdsFrom(id) {
+  const ids = await registryIds(id);
+  return ids.slice(ids.indexOf(id));
+}
+
+// The upgrades this file's workspace is known to run after `chatUpgradeId`, in order; an upgrade added after them is
+// read from the registry.
+const KNOWN_PENDING = [chatUpgradeId, "20261125-agent-run-history", "20261129-chat-history-segments", "20261130-chat-history-revisions", "20261201-private-secret-stores", "20261202-former-secret-stores-removed", "20261203-archived-learn-transcripts", "20261203-session-secret-values", "20261203-publishing-private-store", "20261203-trusted-records", "20261205-plan-review-only", "20261211-requests-never-wait", "20261215-plan-on-flag", "20261224-pass-ledgers"];
 
 /**
  * A workspace's state with `active` live sessions and `archived` archived ones in each of two projects, every chat
@@ -114,17 +130,19 @@ async function staged(folder) {
 test("an apply reads every chat once, at either size, and a start after it reads the same at both", IO_COUNTED, async t => {
   const measured = [];
   const temporary = await ownTemporaryFolder(t);
+  const expected = await upgradeIdsFrom(chatUpgradeId);
+  assert.deepEqual(expected.slice(0, KNOWN_PENDING.length), KNOWN_PENDING);
   for (const size of [{ active: 2, archived: 2 }, { active: 8, archived: 8 }]) {
     const f = await workspace(t, size);
     let started = await bytesRead();
     // A host's check before its apply (a standalone check) reads every chat once, and repacks no archive.
-    assert.deepEqual((await f.run(false)).pending, [chatUpgradeId, "20261125-agent-run-history", "20261129-chat-history-segments", "20261130-chat-history-revisions", "20261201-private-secret-stores", "20261202-former-secret-stores-removed", "20261203-archived-learn-transcripts", "20261203-session-secret-values", "20261203-publishing-private-store", "20261203-trusted-records", "20261205-plan-review-only", "20261211-requests-never-wait", "20261215-plan-on-flag", "20261224-pass-ledgers"]);
+    assert.deepEqual((await f.run(false)).pending, expected);
     assert.equal(f.preparations(), 2, "one read of each project's chats");
     const check = await bytesRead() - started;
     started = await bytesRead();
     // The apply reads them once more, in its check, and publishes what that check prepared: before, its apply read them
     // all a third time.
-    assert.deepEqual((await f.run(true)).applied, [chatUpgradeId, "20261125-agent-run-history", "20261129-chat-history-segments", "20261130-chat-history-revisions", "20261201-private-secret-stores", "20261202-former-secret-stores-removed", "20261203-archived-learn-transcripts", "20261203-session-secret-values", "20261203-publishing-private-store", "20261203-trusted-records", "20261205-plan-review-only", "20261211-requests-never-wait", "20261215-plan-on-flag", "20261224-pass-ledgers"]);
+    assert.deepEqual((await f.run(true)).applied, expected);
     assert.equal(f.preparations(), 2, "the apply reads each project's chats once");
     const apply = await bytesRead() - started;
     for (const store of f.stores) {

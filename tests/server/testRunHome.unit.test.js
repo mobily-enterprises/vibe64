@@ -66,7 +66,12 @@ test("a test run's Git reads no system settings and none the account's environme
   const env = withRunHome({ ...process.env, ...account, TMPDIR: tmp });
   assert.equal(env.GIT_CONFIG_NOSYSTEM, "1");
   for (const name of Object.keys(account)) assert.equal(env[name], undefined, name);
+  // In a repository of its own, so Git has settings to list (its own core.*): a Git that fails, or reads nothing, shows.
+  const made = spawnSync("git", ["init", "--quiet"], { cwd: tmp, encoding: "utf8", env });
+  assert.equal(made.status, 0, made.stderr);
   const listed = spawnSync("git", ["config", "--list"], { cwd: tmp, encoding: "utf8", env });
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.match(listed.stdout, /^core\./mu, "Git listed its own settings, so the absence below means something");
   assert.doesNotMatch(listed.stdout, /gpgsign|hookspath|templatedir/iu);
 });
 

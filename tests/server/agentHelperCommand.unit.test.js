@@ -9,7 +9,7 @@ import test from "node:test";
 import { VIBE64_HELPER_GROUP_NAMES, prepareAgentHelperCommand } from "../../packages/vibe64-terminals/src/server/agentHelperCommand.js";
 import { createAgentDatabaseCommandService, prepareAgentDatabaseCommand } from "../../packages/vibe64-terminals/src/server/agentDatabaseCommand.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
-import { endChildInput } from "./childInputTestHelpers.js";
+import { runCollecting } from "./childInputTestHelpers.js";
 
 // Every group vibe64-helper has, written out so that dropping one fails here. These run their own command beside it
 // (vibe64-<group>); the routed ones do not: staging is the Env command asked for staging, training and spec run
@@ -29,22 +29,9 @@ async function fixture(t) {
   return { root, helper: path.join(root, "vibe64-helper") };
 }
 
-function run(command, args, { env = process.env, cwd, input = Buffer.alloc(0) } = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { env, cwd, stdio: ["pipe", "pipe", "pipe"] });
-    const stdout = [];
-    const stderr = [];
-    child.stdout.on("data", (chunk) => stdout.push(chunk));
-    child.stderr.on("data", (chunk) => stderr.push(chunk));
-    child.once("error", reject);
-    child.once("close", (code, signal) => resolve({
-      code,
-      signal,
-      stdout: Buffer.concat(stdout),
-      stderr: Buffer.concat(stderr).toString()
-    }));
-    endChildInput(child, input);
-  });
+/** The command's end and output, its stdout as bytes (a helper's file answers are not text). */
+function run(command, args, options = {}) {
+  return runCollecting(command, args, { ...options, binary: true });
 }
 
 test("helper help lists its fixed groups and invalid groups cannot select another executable", async (t) => {

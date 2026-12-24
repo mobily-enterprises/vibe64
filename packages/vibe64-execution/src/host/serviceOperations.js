@@ -625,11 +625,12 @@ function stagingTemporaryFolder(folder, { empty = false, keep = () => false } = 
 // running. Like every application's code it runs only while its area, where it
 // works, is mounted nosuid: at every start, boot included, whatever systemd
 // started first.
-function runStagingUnit(environmentFile = "", startScript = "") {
+// `mountInfo` is the mount table it reads, /proc/self/mountinfo unless a test names its own.
+function runStagingUnit(environmentFile = "", startScript = "", { mountInfo } = {}) {
   if (process.argv.length !== 5 || !path.isAbsolute(environmentFile) || !path.isAbsolute(startScript)) {
     throw new Error("Usage: vibe64-exec-helper run-staging-unit <environment-file> <start-script>");
   }
-  assertStagingAreaNosuid(process.cwd());
+  assertStagingAreaNosuid(process.cwd(), mountInfo);
   const env = { ...process.env, ...readEnvironmentFile(environmentFile) };
   // The unit's own temporary folder, app/tmp/<its key>, beside the account's home in its area, made afresh as a private
   // /tmp is at each start: whatever the application left there goes, a link it planted removed, never followed. Only

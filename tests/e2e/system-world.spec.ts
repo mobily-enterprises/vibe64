@@ -65,7 +65,6 @@ const architecture = {
 };
 
 test("Architecture shows the Engine map, zooms into a subsystem and its Program, and re-scans", async ({ page }) => {
-  test.setTimeout(60_000);
   await mockDirectChatSession(page);
   await page.unroute(apiEndpointPattern("/vibe64/sessions"));
   await page.unroute(apiEndpointPattern(`/vibe64/sessions/${directChatSessionId}`));

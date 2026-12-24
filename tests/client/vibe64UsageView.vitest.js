@@ -7,7 +7,7 @@ import { renderToString } from "@vue/server-renderer";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createVuetify } from "vuetify";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMaterialVuetifyOptions } from "@jskit-ai/material-web/client";
 import { theme as vibe64Theme } from "../../src/theme/index.js";
 
@@ -339,19 +339,21 @@ describe("Recording states", () => {
     });
     app.provide(ssrContextKey, { modules: new Set() });
     app.mount({});
-    const handlers = app._instance.setupState.recordingHandlers;
-    handlers["update:interactionId"](click.id);
-    expect(states.at(-1)).toMatchObject({ mode: "recording", recording: recordingId, interaction: click.id, request: "", subsystem: "" });
-    handlers["update:requestId"]("r_000003");
-    expect(states.at(-1)).toMatchObject({ interaction: "", request: "r_000003" });
-    app.unmount();
+    try {
+      const handlers = app._instance.setupState.recordingHandlers;
+      handlers["update:interactionId"](click.id);
+      expect(states.at(-1)).toMatchObject({ mode: "recording", recording: recordingId, interaction: click.id, request: "", subsystem: "" });
+      handlers["update:requestId"]("r_000003");
+      expect(states.at(-1)).toMatchObject({ interaction: "", request: "r_000003" });
+    } finally { app.unmount(); }
 
     fake.usage = usageReads({ recordings, requests: read(requests), result: read(clickJoined) });
     const chosen = renderer.createApp({ ...Vibe64UsageView, render: () => null }, { sessionId: "s1", state: usageState({ mode: "recording", recording: recordingId, interaction: click.id }) });
     chosen.provide(ssrContextKey, { modules: new Set() });
     chosen.mount({});
-    expect(fake.usage.result.run).toHaveBeenCalledWith({ recordingId, interactionId: click.id });
-    chosen.unmount();
+    try {
+      expect(fake.usage.result.run).toHaveBeenCalledWith({ recordingId, interactionId: click.id });
+    } finally { chosen.unmount(); }
   });
 
   it("lights up everything the chosen click ran and says how many requests it probably started", async () => {
@@ -374,8 +376,10 @@ describe("Recording states", () => {
     const app = renderer.createApp({ ...Vibe64UsageView, render: () => null }, { sessionId: "s1", state: usageState({ mode: "recording", recording: recordingId, request: "r_000004" }) });
     app.provide(ssrContextKey, { modules: new Set() });
     app.mount({});
-    const { ran } = app._instance.setupState.panelBindings;
-    app.unmount();
+    let ran;
+    try {
+      ({ ran } = app._instance.setupState.panelBindings);
+    } finally { app.unmount(); }
     const caller = joined.join.joined[3].functionId;
     const detail = readFunction(index, calls, { functionId: caller });
     expect(detail.calls.some((row) => ran.has(row.target.id))).toBe(true);
@@ -429,14 +433,15 @@ describe("actions", () => {
     const app = renderer.createApp({ ...Vibe64UsageView, render: () => null }, { sessionId: "s1", state, "onOpen-source-file": opened });
     app.provide(ssrContextKey, { modules: new Set() });
     app.mount({});
-    const view = app._instance.setupState;
-    view.selectNode({ id: "fn:a", functionId: "fn:a", title: "a", file: "src/a.js", start: { line: 3, column: 1 } });
-    expect(fake.usage.detail.run).toHaveBeenCalledWith("fn:a");
-    view.openSource({ path: "src/a.js", line: 3, column: 1 });
-    expect(opened).toHaveBeenCalledWith({ path: "src/a.js", line: 3, column: 1, presentation: "code", origin: "system", systemContext: { usage: state } });
-    view.selectFunction({ id: "fn:b", name: "b", file: "src/b.js", start: { line: 9, column: 2 } });
-    expect(view.selected).toMatchObject({ functionId: "fn:b", title: "b", subtitle: "src/b.js:9" });
-    app.unmount();
+    try {
+      const view = app._instance.setupState;
+      view.selectNode({ id: "fn:a", functionId: "fn:a", title: "a", file: "src/a.js", start: { line: 3, column: 1 } });
+      expect(fake.usage.detail.run).toHaveBeenCalledWith("fn:a");
+      view.openSource({ path: "src/a.js", line: 3, column: 1 });
+      expect(opened).toHaveBeenCalledWith({ path: "src/a.js", line: 3, column: 1, presentation: "code", origin: "system", systemContext: { usage: state } });
+      view.selectFunction({ id: "fn:b", name: "b", file: "src/b.js", start: { line: 9, column: 2 } });
+      expect(view.selected).toMatchObject({ functionId: "fn:b", title: "b", subtitle: "src/b.js:9" });
+    } finally { app.unmount(); }
   });
 
   it("searches the list for an entry opened by Pick once its web names it", async () => {
@@ -447,16 +452,23 @@ describe("actions", () => {
     const app = renderer.createApp({ ...Vibe64UsageView, render: () => null }, { sessionId: "s1", state: usageState({ entry: PAGE }), findRequest: { entryId: PAGE } });
     app.provide(ssrContextKey, { modules: new Set() });
     app.mount({});
-    expect(app._instance.setupState.search).toBe("/sessions");
-    app.unmount();
+    try {
+      expect(app._instance.setupState.search).toBe("/sessions");
+    } finally { app.unmount(); }
   });
 });
 
 describe("Architecture keeps Usage in the address", () => {
   let app;
-  vi.stubGlobal("requestAnimationFrame", (callback) => setTimeout(callback, 0));
-  vi.stubGlobal("cancelAnimationFrame", (handle) => clearTimeout(handle));
-  afterEach(() => { app?.unmount(); app = null; });
+  beforeEach(() => {
+    vi.stubGlobal("requestAnimationFrame", (callback) => setTimeout(callback, 0));
+    vi.stubGlobal("cancelAnimationFrame", (handle) => clearTimeout(handle));
+  });
+  afterEach(() => {
+    app?.unmount();
+    app = null;
+    vi.unstubAllGlobals();
+  });
 
   async function mountArchitecture(path, props = {}) {
     fake.graph = { architecture: ref(null), error: ref(""), loading: ref(false), refreshing: ref(false), refreshProgress: ref(null), refreshOutput: ref(""), refresh: vi.fn(), reload: vi.fn(), cancelRefresh: vi.fn() };

@@ -8,8 +8,17 @@ import { createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapter
 import { createMobilynetClient } from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
 import { ENGINE_SCOPES } from "../../packages/vibe64-deploy/src/adapters/mobilynet/standIn.js";
 import { SIGNED_RELEASE_RECORD_FORMAT, manifestOf, signedRelease } from "../../packages/vibe64-deploy/src/signedRelease.js";
-import { MACHINE_SCOPES, OLD_VERSION, machineWorld, prebuiltRelease, releaseKey } from "./vibe64DeployPrebuiltHelpers.js";
+import { COMMIT, MACHINE_SCOPES, NEXT_COMMIT, OLD_VERSION, machineWorld, prebuiltRelease, refused, releaseKey, writes } from "./vibe64DeployPrebuiltHelpers.js";
 import { plainTarOf } from "./vibe64DeployStandInHelpers.js";
+import { refuseNetwork } from "./deployNoNetwork.js";
+
+// Every outbound connection of this process is refused and kept from here on: a client or adapter path that ignores the
+// stand-in it was given fails, and the file ends by proving it tried none.
+const network = refuseNetwork();
+test.after(() => {
+  network.restore();
+  assert.deepEqual(network.attempts, [], "nothing reached for the network");
+});
 
 // A Production the Stack releases as a signed release (`- Signed release `name`: `command`...`): the engine runs the
 // command at the saved commit through the host's runner, which leaves output.tar and manifest.json; checks them against
@@ -19,8 +28,6 @@ import { plainTarOf } from "./vibe64DeployStandInHelpers.js";
 // a signed release makes nothing else at the provider: no App Service, hosted service, link or setting.
 
 const SIGNED = Object.freeze({ name: "Control plane release", argv: ["sh", "release/signed-release.sh"] });
-const COMMIT = "0123456789abcdef0123456789abcdef01234567";
-const NEXT_COMMIT = "fedcba9876543210fedcba9876543210fedcba98";
 
 /** A folder of its own for the test's releases, removed when the test ends. */
 function folderFor(t) {
@@ -83,19 +90,6 @@ function signedWorld(t, { write, loseAnswer } = {}) {
   return { ...world, adapter, sent, builds, releases, kept, events, parts };
 }
 
-/** What the engine asked mobilynet to change: every request but a read. */
-const writes = (standIn) => standIn.requests().filter((one) => one.method !== "GET").map((one) => [one.method, one.path, one.status, one.body]);
-
-/** Awaits a call the engine must refuse, answering the refusal. */
-async function refused(promise) {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
-  return assert.fail("the engine went on where it should refuse");
-}
-
 test("a signed release is built at the saved commit, waits for its signature through a restart, and is handed to the chosen app as one prebuilt release, making nothing else", async (t) => {
   const { standIn, vps, key, sent, builds, releases, kept, events, parts } = signedWorld(t);
   const target = { vps, app: "shop" };
@@ -113,7 +107,7 @@ test("a signed release is built at the saved commit, waits for its signature thr
   assert.deepEqual(kept.record.releases.map(({ name, commit, target: where, key: chosen, state, version }) => ({ name, commit, target: where, key: chosen, state, version })), [
     { name: SIGNED.name, commit: COMMIT, target, key: key.fingerprint, state: "signature", version: null }
   ]);
-  assert.deepEqual(writes(standIn), [], "nothing is sent before the signature");
+  assert.deepEqual(writes(standIn, { body: true }), [], "nothing is sent before the signature");
   // The manifest the person downloads and signs where the key is.
   const manifest = await manifestOf(kept.record);
   assert.deepEqual(manifest, { fileName: `shop-${COMMIT.slice(0, 12)}.manifest.json`, bytes: made.manifest, sha256: made.manifestSha256 });
@@ -137,7 +131,7 @@ test("a signed release is built at the saved commit, waits for its signature thr
   assert.deepEqual([app.version, app.previousVersion, app.wantedVersion], [version, OLD_VERSION, null]);
 
   // Exactly one write: the prebuilt release of the named machine's app, carrying the manifest and the pasted signature.
-  assert.deepEqual(writes(standIn), [["POST", `/v1/vps/${vps}/apps/shop/releases`, 202, { upload: made.outputSha256, release: "prebuilt" }]]);
+  assert.deepEqual(writes(standIn, { body: true }), [["POST", `/v1/vps/${vps}/apps/shop/releases`, 202, { upload: made.outputSha256, release: "prebuilt" }]]);
   assert.deepEqual(sent, [{
     path: `/v1/vps/${vps}/apps/shop/releases`,
     body: plainTarOf({ "manifest.json": made.manifest, "manifest.sig": `${signature}\n`, "output.tar": made.output })
@@ -167,7 +161,7 @@ test("a signature mobilynet refuses fails the release in mobilynet's words, a si
     assert.match(error.message, /^The signature is one line of 88 base64 characters ending in ==, as signing the manifest with the release key prints it\./u);
   }
   assert.equal(kept.record.releases.at(-1).state, "signature");
-  assert.deepEqual(writes(standIn), []);
+  assert.deepEqual(writes(standIn, { body: true }), []);
 
   // Another key's signature: mobilynet refuses it under `signature`, and the release fails with its words.
   const stranger = releaseKey();
@@ -200,7 +194,7 @@ test("a release mobilynet doesn't answer is sent again until it does, the same o
   standIn.faults.down = false;
   const live = await signedRelease({ ...parts, record: kept.record });
   assert.equal(live.outcome, "live");
-  assert.equal(writes(standIn).length, 1);
+  assert.equal(writes(standIn, { body: true }).length, 1);
 });
 
 test("a release mobilynet took but whose answer was lost is sent again, and the same output answers the release it made", async (t) => {
@@ -214,7 +208,7 @@ test("a release mobilynet took but whose answer was lost is sent again, and the 
   assert.equal(live.outcome, "live");
   // Sent twice, the same output both times; mobilynet made one release of it, the one the app runs and the record keeps.
   const send = ["POST", `/v1/vps/${vps}/apps/shop/releases`, 202, { upload: made.outputSha256, release: "prebuilt" }];
-  assert.deepEqual(writes(standIn), [send, send]);
+  assert.deepEqual(writes(standIn, { body: true }), [send, send]);
   const atMobilynet = standIn.releases(projectId, "shop").filter((one) => one.source.upload?.sha256 === made.outputSha256);
   assert.equal(atMobilynet.length, 1, "one release of the output at mobilynet");
   const [{ version }] = atMobilynet;
@@ -231,7 +225,7 @@ test("a release to a machine whose host agent takes no prebuilt release yet is s
   assert.deepEqual([ended.outcome, ended.message], ["failed", words]);
   assert.deepEqual([kept.record.releases.at(-1).state, kept.record.releases.at(-1).message], ["failed", words]);
   // One upload of the output, never repeated while the machine's server can't take it.
-  assert.deepEqual(writes(standIn), [["POST", `/v1/vps/${vps}/apps/shop/releases`, 409, { upload: releases[0].outputSha256, release: "prebuilt" }]]);
+  assert.deepEqual(writes(standIn, { body: true }), [["POST", `/v1/vps/${vps}/apps/shop/releases`, 409, { upload: releases[0].outputSha256, release: "prebuilt" }]]);
   assert.equal(standIn.machines.app(vps, "shop").version, OLD_VERSION);
 });
 

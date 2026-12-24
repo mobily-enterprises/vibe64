@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { parse } from "@vue/compiler-sfc";
 import { ref } from "vue";
 
@@ -16,8 +17,11 @@ vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
 import { useVibe64DevelopmentDatabaseSettings } from "../../src/composables/useVibe64DevelopmentDatabaseSettings.js";
 import { DEVELOPMENT_DATABASE_ENDPOINT, VIBE64_DEVELOPMENT_DATABASE_API_SUFFIX } from "../../src/lib/studioGateApi.js";
 
+// Files are read from public's own root, whatever directory the run starts in.
+const publicFile = (file) => fileURLToPath(new URL(`../../${file}`, import.meta.url));
+
 function componentSource(file) {
-  const source = readFileSync(file, "utf8");
+  const source = readFileSync(publicFile(file), "utf8");
   const parsed = parse(source, { filename: file });
   expect(parsed.errors).toEqual([]);
   return source;
@@ -40,7 +44,7 @@ describe("Env panel", () => {
   });
 
   it("is the page its guide describes: Development Env, with no tab to select and Secret ticked from the start", () => {
-    const guide = readFileSync("docs/colleague-usage/development-env.md", "utf8").replace(/\s+/gu, " ");
+    const guide = readFileSync(publicFile("docs/colleague-usage/development-env.md"), "utf8").replace(/\s+/gu, " ");
 
     expect(guide).toContain("Open the project's **Development Env** (Dashboard > **Dev Env**). Enter the variable name and value");
     expect(guide).toContain("**Secret** is ticked from the start");
@@ -55,9 +59,7 @@ describe("Env panel", () => {
     expect(source).toContain('@remove-record="requestRemoveRecord"');
     expect(source).toContain("async function confirmRemoveRecord()");
     expect(source).toMatch(/\[record\.key\]:\s*\{\s*remove:\s*true/u);
-    // The dialog's Remove says Removing… while it runs and keeps its focus; Cancel waits.
-    expect(source).toMatch(/<v-btn\s+:disabled="saveBusy"\s+type="button"\s+variant="text"\s+@click="cancelRemoveRecord"/u);
-    expect(source).toMatch(/<v-btn\s+v-pending="saveBusy"\s+color="error"\s+type="button"\s+variant="flat"\s+@click="confirmRemoveRecord"\s+>\s+\{\{ saveBusy \? "Removing…" : "Remove" \}\}\s+<\/v-btn>/u);
+    // The dialog's Remove says Removing… while it runs and Cancel waits: envPanelRemoveConfirm.vitest.js renders that.
     expect(parse(source).descriptor.template.content).not.toMatch(/<v-btn[^>]*?:loading=/u);
   });
 

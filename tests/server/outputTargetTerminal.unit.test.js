@@ -36,7 +36,11 @@ import {
   launchReadinessMarkerLineSeen,
   repairLaunchReadinessFromOutput
 } from "../../packages/vibe64-terminals/src/server/launchPreviewReadiness.js";
-import { outputTargetExecutionDescriptor } from "../../packages/vibe64-terminals/src/server/outputTargetLaunchTerminals.js";
+import {
+  launchActionsChanged,
+  launchActionsFromOutput,
+  outputTargetExecutionDescriptor
+} from "../../packages/vibe64-terminals/src/server/outputTargetLaunchTerminals.js";
 import { previewIdentityCommandRunnerForLaunchTerminal } from "../../packages/vibe64-terminals/src/server/launchPreviewAuth.js";
 import {
   previewEditorOrigin,
@@ -143,6 +147,53 @@ test("explicit Preview Stop persists and refuses incidental startup before prepa
   assert.equal(incidental.code, "vibe64_preview_stopped");
   assert.equal(prepared, 0);
   assert.equal((await controller.stopTerminal(sessionId, "")).ok, true);
+});
+
+test("a Stop that names a run a newer one replaced is refused, changes nothing, and leaves the newer run running", async (t) => {
+  const sessionId = `session-stale-stop-${crypto.randomUUID()}`;
+  const namespace = outputTargetTerminalNamespace(sessionId);
+  const metadata = {};
+  let browsersClosed = 0;
+  const store = {
+    async mutateSession(_id, update) { return update(); },
+    async readMetadataValue(_id, key) { return metadata[key]; },
+    async writeMetadataValue(_id, key, value) { metadata[key] = value; }
+  };
+  const controller = createOutputTargetTerminalController({ env: process.env, ensureProjectServices: async () => {}, openProjectForStart: async () => ({ ok: true }), publishSessionChanged: async () => null, sessionAdmissionFailure: () => null,
+    ensureWorkspacePrepared() { throw new Error("Stop must not prepare a workspace."); },
+    project: { currentProjectSlug: () => "", async createRuntime() { return {
+      store,
+      async getSession() { return { sessionId, metadata }; },
+      getSessionWithoutSource(id) { return this.getSession(id); }
+    }; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
+    stopPreviewBrowsers() { browsersClosed += 1; return { ok: true }; }
+  });
+  t.after(() => controller.close());
+  const run = async () => {
+    const terminal = await startTerminalSession({ args: ["-e", "setInterval(() => {}, 1000)"], command: process.execPath, commandPreview: "preview app", namespace });
+    t.after(() => closeTerminalSession(terminal.id, { namespace }));
+    return terminal;
+  };
+  const older = await run();
+  // The newer run is the one created later: its clock must have moved past the older run's.
+  const deadline = Date.now() + 5000;
+  while (Date.now() <= Date.parse(older.createdAt)) {
+    if (Date.now() > deadline) assert.fail("the clock did not move past the older run's start");
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  const newer = await run();
+  assert.ok(Date.parse(newer.createdAt) > Date.parse(older.createdAt));
+
+  const refused = await controller.stopTerminal(sessionId, older.id);
+  assert.deepEqual([refused.ok, refused.code, refused.error], [false, "vibe64_preview_run_changed",
+    "A newer Preview run is active. Refresh its status before stopping it."]);
+  assert.equal(readTerminalSession(newer.id, { namespace }).status, "running", "the newer run still runs");
+  assert.equal(metadata.output_target_preview_stopped, undefined, "no Stop was recorded");
+  assert.equal(browsersClosed, 0, "no Preview browser was closed");
+
+  assert.equal((await controller.stopTerminal(sessionId, newer.id)).ok, true, "the Stop that names the newest run stops it");
+  assert.notEqual(readTerminalSession(newer.id, { namespace }).status, "running");
+  assert.equal(metadata.output_target_preview_stopped, "true");
 });
 
 test("a Stop ends the sleep idle cleanup left the Preview in, and stops it", async (t) => {
@@ -391,6 +442,34 @@ test("failed Preview browser cleanup retains Stop across controllers and retries
   assert.equal((await reopened.startTerminal(sessionId, { automatic: true })).code, "vibe64_preview_stopped");
 });
 
+test("a run's first ten lines of output name its action links, which are trimmed, de-duplicated and only real web addresses", () => {
+  const output = [
+    "starting the app",
+    "\u001b[32mready action:url:https://example.com/app).\u001b[0m",
+    "action:https://example.com/app",
+    "   action:url:http://localhost:4100/admin;   ",
+    "action:url:ftp://example.com/files",
+    "action:url:https://",
+    "action:url:https://[broken",
+    "not an action: https://example.com/not-an-action",
+    "",
+    "action:url:https://example.com/in-line-ten",
+    "action:url:https://example.com/line-eleven"
+  ].join("\n");
+  const actions = launchActionsFromOutput(output);
+  assert.deepEqual(actions.map(({ href, kind, label }) => ({ href, kind, label })), [
+    { href: "https://example.com/app", kind: "url", label: "example.com" },
+    { href: "http://localhost:4100/admin", kind: "url", label: "localhost:4100" },
+    { href: "https://example.com/in-line-ten", kind: "url", label: "example.com" }
+  ]);
+  assert.ok(actions.every(({ id }) => /^url-/u.test(id)));
+  assert.equal(new Set(actions.map(({ id }) => id)).size, 3, "each address has an id of its own");
+  assert.deepEqual(launchActionsFromOutput("no action here"), []);
+  assert.deepEqual(launchActionsFromOutput(""), []);
+  assert.equal(launchActionsChanged(actions, launchActionsFromOutput(output)), false);
+  assert.equal(launchActionsChanged(actions, actions.slice(1)), true);
+});
+
 test("output targets declare the managed workload kind independently of their PTY transport", () => {
   assert.deepEqual(outputTargetExecutionDescriptor({ label: "Build binary" }, {
     metadata: {
@@ -572,10 +651,6 @@ test("HTTP launch readiness stops immediately when the server exits, with its st
   const home = await mkdtemp(path.join(os.tmpdir(), "vibe64-launch-logout-"));
   t.after(() => rm(home, { force: true, recursive: true }));
   await writeFile(path.join(home, ".bash_logout"), "false\n");
-  let markLaunchStarted;
-  const launchStarted = new Promise((resolve) => {
-    markLaunchStarted = resolve;
-  });
   const command = commandWithHttpReadiness({
     command: "printf '[[LAUNCH-STARTED]]\\n'; exit 23",
     expectedStatus: 200,
@@ -584,32 +659,26 @@ test("HTTP launch readiness stops immediately when the server exits, with its st
     method: "GET",
     timeoutSeconds: 30
   });
-  const completion = new Promise((resolve, reject) => {
-    const child = execFile("bash", ["-lc", command], { env: { ...process.env, HOME: home } }, (error, stdout) => {
-      if (error) {
-        error.stdout = stdout;
-        reject(error);
-        return;
-      }
-      resolve({ stdout });
-    });
-    child.stdout.once("data", (chunk) => {
-      assert.match(String(chunk), /\[\[LAUNCH-STARTED\]\]/u);
-      markLaunchStarted();
-    });
-  });
-
-  await launchStarted;
-  const startedAt = Date.now();
+  // The launch exits with 23 at once (the test takes about 0.03 s on a test machine, 24 Dec 2026), so a wrapper that went on
+  // probing to its 30 s deadline would run on: the 9 s limit (inside the test's 10 s) stops it and fails the code
+  // check below, and no bound on the elapsed time is needed.
   await assert.rejects(
-    completion,
+    new Promise((resolve, reject) => {
+      execFile("bash", ["-lc", command], { env: { ...process.env, HOME: home }, timeout: 9_000 }, (error, stdout) => {
+        if (error) {
+          error.stdout = stdout;
+          reject(error);
+          return;
+        }
+        resolve({ stdout });
+      });
+    }),
     (error) => {
       assert.equal(error.code, 23);
       assert.match(error.stdout, /\[\[LAUNCH-STARTED\]\]/u);
       return true;
     }
   );
-  assert.ok(Date.now() - startedAt < 2_000);
 });
 
 // A host stops a target terminal by hanging it up: SIGHUP to the wrapper, then SIGTERM to its process group, SIGKILL
@@ -649,9 +718,13 @@ setInterval(() => {}, 1000);
   assert.ok(Number(await readFile(path.join(root, "cleaned"), "utf8")) <= exitedAt);
 });
 
+// The developer's own Git settings (a signing key, template hooks, a hooks path) never reach these repositories.
+const ISOLATED_GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+
 async function runGit(cwd, args) {
   await execFileAsync("git", args, {
-    cwd
+    cwd,
+    env: ISOLATED_GIT_ENV
   });
 }
 
@@ -1337,7 +1410,8 @@ test("web launch rejects preview identity executable symlinks", async () => {
     await installPreviewIdentityExecutable(fixture.targetRoot, {
       includeExecutable: false
     });
-    const executablePath = path.join(fixture.targetRoot, ".vibe64", "bin", "preview-identity");
+    // Where the launch looks: the declared command, tools/preview-identity, here a symlink to an executable file.
+    const executablePath = path.join(fixture.targetRoot, "tools", "preview-identity");
     const externalExecutable = path.join(path.dirname(fixture.targetRoot), "external-preview-identity");
     await mkdir(path.dirname(executablePath), {
       recursive: true

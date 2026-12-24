@@ -827,7 +827,6 @@ function createService({
     ensureAgentSession,
     prepareAgentSession: createHeldAgentSessionPreparation({ ensureAgentSession, putFirst, logger }),
     assertSessionRenewalIdle: agentConversations.assertSessionRenewalIdle,
-    sessionAiWorkRunning: agentConversations.sessionAiWorkRunning,
     invalidateAgentRuntimes: shutdown.invalidateAgentRuntimes,
     continueGoalAfterAccountChange: goals.continueGoalAfterAccountChange,
     recoverActiveGoals: goals.recoverActiveGoals,

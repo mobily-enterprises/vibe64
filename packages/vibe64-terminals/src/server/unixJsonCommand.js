@@ -258,6 +258,7 @@ async function listenUnixJsonCommandServer(server, socketPath = "") {
  * @param {(payload: object) => object} [dependencies.errorBody]
  * @param {number} dependencies.directoryMode
  * @param {number} [dependencies.healthTimeoutMs]
+ * @param {object} [dependencies.callerOptions] options for `admitSessionControlCaller` beyond the environment
  */
 function createSessionCommandServers({
   routePrefix,
@@ -272,7 +273,8 @@ function createSessionCommandServers({
   requestFailure,
   errorBody = (payload) => payload,
   directoryMode,
-  healthTimeoutMs = 2000
+  healthTimeoutMs = 2000,
+  callerOptions = {}
 }) {
   const healthPath = `${routePrefix}/health`;
   const servers = new Map();
@@ -326,7 +328,7 @@ function createSessionCommandServers({
   async function admitCaller(entry, socket) {
     let caller;
     try {
-      caller = await admitSessionControlCaller(socket, entry.sessionId, { env: process.env });
+      caller = await admitSessionControlCaller(socket, entry.sessionId, { ...callerOptions, env: process.env });
     } catch (cause) {
       throw new AppError(503, `Vibe64 could not tell which work sent this ${label} request, so it refused it: ${cause.message}`, {
         code: "vibe64_agent_control_peer_unverified"

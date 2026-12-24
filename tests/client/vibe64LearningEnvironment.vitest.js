@@ -1,14 +1,13 @@
 import path from "node:path";
 import { readFileSync } from "node:fs";
 import * as Vue from "vue";
-import { compileScript, compileTemplate, parse } from "@vue/compiler-sfc";
-import { transformSync } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as LearningLib from "../../src/lib/vibe64Learning.js";
 import { pageRandomUUID } from "../../packages/vibe64-core/src/shared/pageRandomUUID.js";
 import * as ProjectScope from "../../src/lib/vibe64ProjectScope.js";
 import { createPageActivity } from "../../src/lib/vibe64PageActivity.js";
 import { learningHostParts, learningLayout } from "./helpers/learningHostParts.js";
+import { allNodes, compiledUi, createTreeRenderer, textOf } from "./helpers/compiledComponent.js";
 import { watchColleagueLearningRequests } from "../../packages/vibe64-colleague/src/client/colleagueLearningRequests.js";
 import { applyLearningNavigation, learningPanelFocus, learningPanelMatches } from "../../packages/vibe64-colleague/src/shared/learningFocus.js";
 
@@ -36,18 +35,24 @@ const lessonResult = (overrides = {}) => ({
   results: [], ...overrides
 });
 
-// The page this file's controllers live in: visible and allowing motion, as
-// the step bar's player reads it. It stays for the whole file (a test's stub
-// restores it), because a controller's show-beat timer can outlive its test.
-Object.assign(globalThis, { document: { visibilityState: "visible" }, matchMedia: () => ({ matches: false }),
-  addEventListener() {}, removeEventListener() {} });
-
+// The page this file's controllers live in: visible and allowing motion, as the step bar's player reads it. It is
+// stubbed for each test and restored after it. A controller's reader-save timer can outlive its test, so each
+// controller a test makes is closed after it (no viewer: its timers and reads stop).
+const controllers = [];
+const created = learning => { controllers.push(learning); return learning; };
 let saved;
 beforeEach(() => {
   saved = new Map();
   vi.stubGlobal("window", { sessionStorage: { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) } });
+  vi.stubGlobal("document", { visibilityState: "visible" });
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.stubGlobal("addEventListener", () => {});
+  vi.stubGlobal("removeEventListener", () => {});
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  for (const learning of controllers.splice(0)) learning.setViewer("");
+  vi.useRealTimers(); vi.unstubAllGlobals();
+});
 
 // Mode, saved-progress and practice-list requests are answered apart; mode requests are recorded in modeCalls.
 const LEARN = Object.freeze({ on: true, currentAttemptId: ATTEMPT, lessonCode: "V64-START-01", lessonTitle: "Orientation", practiceSlug: "practice-one", lessonStage: "project" });
@@ -65,7 +70,7 @@ function controller({ reads = () => lessonResult(), posts = () => ({ ok: true })
     calls.push({ url, method, body });
     return method === "GET" ? reads(url, calls) : posts(url, body, calls);
   });
-  return { learning: createVibe64Learning({ ...learningHostParts(), request, ...options }), calls, modeCalls, request };
+  return { learning: created(createVibe64Learning({ ...learningHostParts(), request, ...options })), calls, modeCalls, request };
 }
 const flush = async () => { for (let i = 0; i < 4; i += 1) { await Promise.resolve(); await Vue.nextTick(); } };
 
@@ -84,7 +89,9 @@ describe("useVibe64Learning controller", () => {
     expect(learning.scroll).toBe(120);
     expect(focus).toEqual({ learningOpen: false, learningSurface: "courses", learningAttemptId: ATTEMPT, learningStepId: "quiz" });
     expect(learning.lesson.value.practiceProjectSlug).toBe("practice-one");
-    expect(learning.lesson.value.steps.every(step => !Object.hasOwn(step.check || {}, "answer"))).toBe(true);
+    // The controller shows each step's check as lesson.read gave it, which never carries a choice's answer (the
+    // server's lesson.read test owns that): it adds nothing to it.
+    expect(learning.lesson.value.steps.find(step => step.id === "quiz").check).toEqual({ kind: "choice", question: "Which?", options: ["A", "B", "C"] });
   });
 
   it("shows a step lesson.read names as passed as passed", async () => {
@@ -200,7 +207,7 @@ describe("useVibe64Learning controller", () => {
     learning.setViewer("someone-else");
     expect([learning.learnMode, learning.mode]).toEqual([false, null]);
 
-    const failing = createVibe64Learning({ ...learningHostParts(), request: async () => { throw new Error("offline"); } });
+    const failing = created(createVibe64Learning({ ...learningHostParts(), request: async () => { throw new Error("offline"); } }));
     failing.setViewer("member");
     await flush();
     expect([failing.learnMode, failing.state.modeRead]).toEqual([false, true]);
@@ -456,7 +463,7 @@ describe("useVibe64Learning controller", () => {
       if (url === VIBE64_LEARNING_ROUTES.practice) return { ok: true, current: null, archived: [] };
       return lessonResult();
     });
-    const learning = createVibe64Learning({ ...learningHostParts(), request, router });
+    const learning = created(createVibe64Learning({ ...learningHostParts(), request, router }));
     learning.setViewer("member");
     await flush();
     await learning.show();
@@ -962,7 +969,9 @@ describe("useVibe64Learning controller", () => {
       expect(learning.colleagueRequest.value).toMatchObject({ actorKey: "member" });
     } finally { stop(); }
     const colleagueSource = readFileSync(path.resolve("packages/vibe64-colleague/src/client/Vibe64Colleague.vue"), "utf8");
-    // One injection of the L controller feeds both the step card (E) and Teach me (D).
+    // One injection of the L controller feeds both the step card (E) and Teach me (D). Vibe64Colleague is mounted by
+    // no client test (its voice, conversation and drawer parts need a real browser), so this one-injection rule is
+    // checked in its source; Teach me's behavior is the watchColleagueLearningRequests run above.
     expect(colleagueSource).toContain("const learning = inject(VIBE64_LEARNING_KEY);");
     expect(colleagueSource).toContain("const learningController = computed(() => learning);");
     expect(colleagueSource).toContain("watchColleagueLearningRequests({ learning: learningController.value");
@@ -1040,41 +1049,9 @@ describe("useVibe64Learning controller", () => {
   });
 });
 
-// The actual reader template and setup with bounded widgets.
-function compiledUi(filename, imports) {
-  const descriptor = parse(readFileSync(filename, "utf8"), { filename }).descriptor;
-  const script = compileScript(descriptor, { id: "learning-env" });
-  const compiled = compileTemplate({ source: descriptor.template.content, filename, id: "learning-env",
-    compilerOptions: { bindingMetadata: script.bindings } });
-  expect(compiled.errors).toEqual([]);
-  const module = { exports: {} };
-  new Function("require", "module", "exports", transformSync(script.content, { format: "cjs" }).code)(name => {
-    expect(imports[name], name).toBeTruthy();
-    return imports[name].default ? { __esModule: true, ...imports[name] } : imports[name];
-  }, module, module.exports);
-  const template = { exports: {} };
-  new Function("require", "module", "exports", transformSync(compiled.code, { format: "cjs" }).code)(() => Vue, template, template.exports);
-  module.exports.default.render = template.exports.render;
-  return module.exports.default;
-}
-function uiRenderer() {
-  return Vue.createRenderer({
-    // An element finds nothing in its rendered children; a test gives one its own querySelector.
-    createElement: tag => ({ tag, props: {}, style: {}, children: [], querySelector: () => null, contains: () => false, focus() {} }),
-    createText: text => ({ text, children: [] }), createComment: text => ({ comment: text, children: [] }),
-    insert(node, parent, anchor) { if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1);
-      node.parent = parent; const at = anchor ? parent.children.indexOf(anchor) : -1;
-      parent.children.splice(at < 0 ? parent.children.length : at, 0, node); },
-    remove(node) { node.parent?.children.splice(node.parent.children.indexOf(node), 1); node.parent = null; },
-    parentNode: node => node.parent, nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1],
-    patchProp(node, key, _old, value) { node.props[key] = value; },
-    setElementText(node, text) { node.text = text; node.children = []; }, setText(node, text) { node.text = text; }
-  });
-}
+// The actual reader template and setup with bounded widgets (compiledUi, createTreeRenderer, allNodes and textOf: helpers/compiledComponent.js).
 const widget = { inheritAttrs: false, setup: (_props, { attrs, slots }) => () => Vue.h("div", attrs, slots.default?.()) };
-const nodes = root => [root, ...root.children.flatMap(nodes)];
-const byTest = (root, id) => nodes(root).find(node => node.props?.["data-test"] === id);
-const textOf = node => [node.text || "", ...node.children.map(textOf)].join("");
+const byTest = (root, id) => allNodes(root).find(node => node.props?.["data-test"] === id);
 
 // The shared step view (the lesson reader) with a bounded diagram player.
 function stepUi(players, readVisual) {
@@ -1108,7 +1085,7 @@ async function mountReader(learning, extraProps = {}) {
     "./Vibe64LearningMarkdown.vue": { default: { props: ["text"], setup: props => () => Vue.h("section", { "data-markdown": props.text }) } }
   });
   const root = { children: [] };
-  const app = uiRenderer().createApp({ render: () => Vue.h(reader, { learning, learningRevision: 3, ...extraProps }) });
+  const app = createTreeRenderer().createApp({ render: () => Vue.h(reader, { learning, learningRevision: 3, ...extraProps }) });
   for (const tag of WIDGETS) app.component(tag, widget);
   app.mount(root);
   await flush();
@@ -1122,12 +1099,12 @@ describe("Learning reader", () => {
     await learning.show({ attemptId: ATTEMPT, stepId: "quiz" });
     const view = await mountReader(learning);
     try {
-      const stepButtons = nodes(view.root).filter(node => node.props?.["data-step-id"]);
+      const stepButtons = allNodes(view.root).filter(node => node.props?.["data-step-id"]);
       expect(stepButtons.map(node => node.props["data-step-id"])).toEqual(["read", "quiz", "preview", "tick"]);
       expect(stepButtons[1].props["aria-current"]).toBe("step");
-      expect(nodes(view.root).some(node => node.props?.["data-markdown"] === "Pick.")).toBe(true);
+      expect(allNodes(view.root).some(node => node.props?.["data-markdown"] === "Pick.")).toBe(true);
       expect(byTest(view.root, "learning-answer").props.disabled).toBe(true);
-      const options = nodes(view.root).filter(node => node.tag === "div" && node.props?.label);
+      const options = allNodes(view.root).filter(node => node.tag === "div" && node.props?.label);
       expect(options.map(node => node.props.label)).toEqual(["A", "B", "C"]);
       options[1].props["onUpdate:modelValue"](true);
       await flush();
@@ -1155,8 +1132,8 @@ describe("Learning reader", () => {
     try {
       // The rendered row has no layout here: give it a phone's overflowing
       // geometry and resolve the current circle from the rendered buttons.
-      const row = nodes(view.root).find(node => node.tag === "ol");
-      const stepButtons = nodes(view.root).filter(node => node.props?.["data-step-id"]);
+      const row = allNodes(view.root).find(node => node.tag === "ol");
+      const stepButtons = allNodes(view.root).filter(node => node.props?.["data-step-id"]);
       const revealed = [];
       Object.assign(row, { scrollLeft: 0, scrollWidth: 464, clientWidth: 366, getBoundingClientRect: () => ({ left: 12, right: 378 }),
         querySelector: selector => {
@@ -1209,7 +1186,7 @@ describe("Learning reader", () => {
     await learning.show({ attemptId: ATTEMPT, stepId: "quiz" });
     const view = await mountReader(learning);
     try {
-      nodes(view.root).filter(node => node.tag === "div" && node.props?.label)[0].props["onUpdate:modelValue"](true);
+      allNodes(view.root).filter(node => node.tag === "div" && node.props?.label)[0].props["onUpdate:modelValue"](true);
       await flush();
       byTest(view.root, "learning-answer").props.onClick();
       await flush(); await flush();
@@ -1233,7 +1210,7 @@ describe("Learning reader", () => {
     learning.setViewer("member");
     await learning.show({ attemptId: ATTEMPT, stepId: "preview" });
     const view = await mountReader(learning);
-    const checkText = () => textOf(nodes(view.root).find(node => node.props?.["aria-label"] === "Automatic check"));
+    const checkText = () => textOf(allNodes(view.root).find(node => node.props?.["aria-label"] === "Automatic check"));
     try {
       expect(checkText()).toContain("checked automatically when you do it in your practice project");
       learning.selectStep("code");
@@ -1263,7 +1240,7 @@ describe("Learning reader", () => {
       expect(new Set(view.players[0].commands.map(command => command.commandId)).size).toBe(2);
       // A realtime reread of the same step (the reader's own scroll save emits
       // one) neither remounts the playing diagram nor jumps the scroll back.
-      const article = nodes(view.root).find(node => node.tag === "article");
+      const article = allNodes(view.root).find(node => node.tag === "article");
       article.scrollTop = 500;
       await learning.learnerChanged({ attemptId: ATTEMPT });
       await flush(); await flush();
@@ -1289,7 +1266,7 @@ describe("Learning reader", () => {
     const view = await mountReader(learning);
     try {
       expect(textOf(byTest(view.root, "learning-answer-kept"))).toContain("You already passed this question");
-      const options = nodes(view.root).filter(node => node.tag === "div" && node.props?.label);
+      const options = allNodes(view.root).filter(node => node.tag === "div" && node.props?.label);
       options[0].props["onUpdate:modelValue"](true);
       await flush();
       expect(byTest(view.root, "learning-answer").props.disabled).toBe(true);
@@ -1304,7 +1281,7 @@ describe("Learning reader", () => {
     learning.setViewer("member");
     await learning.show({ attemptId: ATTEMPT, stepId: "read" });
     const view = await mountReader(learning);
-    const checked = () => nodes(view.root).filter(node => node.tag === "div" && node.props?.label).map(node => node.props["model-value"] ?? node.props.modelValue);
+    const checked = () => allNodes(view.root).filter(node => node.tag === "div" && node.props?.label).map(node => node.props["model-value"] ?? node.props.modelValue);
     try {
       learning.selectStep("quiz");
       await flush();
@@ -1327,7 +1304,7 @@ describe("Learning reader", () => {
     learning.setViewer("member");
     await learning.show({ attemptId: ATTEMPT, stepId: "tick" });
     const view = await mountReader(learning);
-    const selfText = () => textOf(nodes(view.root).find(node => node.props?.["aria-label"] === "Self check"));
+    const selfText = () => textOf(allNodes(view.root).find(node => node.props?.["aria-label"] === "Self check"));
     try {
       expect(selfText()).not.toContain("mark it done");
       expect(byTest(view.root, "learning-done-kept")).toBeUndefined();
@@ -1349,7 +1326,7 @@ describe("Learning reader", () => {
     learning.setViewer("member");
     await learning.show({ attemptId: ATTEMPT, stepId: "read" });
     const view = await mountReader(learning);
-    const listStatus = root => nodes(root).filter(node => node.props?.class === "vibe64-learning-reader__step-status").map(textOf);
+    const listStatus = root => allNodes(root).filter(node => node.props?.class === "vibe64-learning-reader__step-status").map(textOf);
     try {
       expect(listStatus(view.root)[0]).toBe("Optional");
       expect(byTest(view.root, "learning-mark-read-kept")).toBeUndefined();
@@ -1436,7 +1413,7 @@ describe("Courses overlay", () => {
       remove: name => bodyClasses.delete(name) } } });
     const viewer = Vue.ref({ actorKey: "member" });
     const root = { children: [] };
-    const app = uiRenderer().createApp({ render: () => Vue.h(overlay) });
+    const app = createTreeRenderer().createApp({ render: () => Vue.h(overlay) });
     app.provide(HostKeys.VIBE64_ASSISTANT_VIEWER_KEY, viewer);
     for (const tag of ["v-btn", "v-snackbar", ...WIDGETS]) app.component(tag, widget);
     app.mount(root);
@@ -1448,7 +1425,7 @@ describe("Courses overlay", () => {
       expect(learning.notice).toBe(LearningLib.VIBE64_LEARNING_MODE_NOTE);
       learning.clearNotice();
       expect(bodyClasses.has("vibe64-learn-mode"), "Learn mode's app bar is yellow").toBe(true);
-      expect(nodes(root).filter(node => node.props?.["data-guide-overlay"])).toHaveLength(1);
+      expect(allNodes(root).filter(node => node.props?.["data-guide-overlay"])).toHaveLength(1);
       expect(realtime[0].event).toBe("vibe64.training.learner.changed");
       // An address the learner opens in Learn mode gets the note.
       Object.assign(route, { path: "/app/project/my-shop", fullPath: "/app/project/my-shop", params: { slug: "my-shop" } });
@@ -1471,10 +1448,10 @@ describe("Courses overlay", () => {
       await learning.openCourses();
       await flush();
       expect(coursesOptions[0].active.value).toBe(true);
-      const layer = nodes(root).find(node => node.props?.role === "dialog" && node.props["aria-label"] === "Courses");
+      const layer = allNodes(root).find(node => node.props?.role === "dialog" && node.props["aria-label"] === "Courses");
       expect(byTest(root, "courses").props.own, "the Courses surface reads its own courses adapter").toBe(true);
       expect(byTest(root, "teacher-notes").props.own).toBe(true);
-      expect(nodes(root).filter(node => /^learning-.*-tab$/u.test(node.props?.["data-test"] || "")).map(node => textOf(node).trim()))
+      expect(allNodes(root).filter(node => /^learning-.*-tab$/u.test(node.props?.["data-test"] || "")).map(node => textOf(node).trim()))
         .toEqual(["Courses", "In progress", "Archived"], "the lesson itself is read in the Lesson pane, not in Courses");
       byTest(root, "learning-progress-tab").props.onClick();
       await flush();
@@ -1565,7 +1542,7 @@ describe("Courses → In progress and Archived", () => {
     const panel = compiledUi(path.resolve("src/components/learning/Vibe64LearningAttempts.vue"), {
       vue: Vue });
     const root = { children: [] };
-    const app = uiRenderer().createApp({ render: () => Vue.h(panel, { learning, archived }) });
+    const app = createTreeRenderer().createApp({ render: () => Vue.h(panel, { learning, archived }) });
     for (const tag of ["v-btn", "v-alert", "v-progress-circular"]) app.component(tag, widget);
     app.mount(root);
     await flush();
@@ -1645,14 +1622,14 @@ describe("What my teacher knows about me", () => {
       "./Vibe64LearningMarkdown.vue": { default: { props: ["text"], setup: props => () => Vue.h("section", { "data-markdown": props.text }) } }
     });
     const root = { children: [] };
-    const app = uiRenderer().createApp({ render: () => Vue.h(panel, { learning }) });
+    const app = createTreeRenderer().createApp({ render: () => Vue.h(panel, { learning }) });
     for (const tag of ["v-btn", "v-alert", "v-textarea"]) app.component(tag, widget);
     app.mount(root);
     try {
       await flush();
       expect(textOf(root)).toContain("What my teacher knows about me");
       expect(textOf(root)).toContain("Only you can see it");
-      expect(nodes(root).find(node => node.props?.["data-markdown"])?.props["data-markdown"]).toBe("Prefers **short** steps.");
+      expect(allNodes(root).find(node => node.props?.["data-markdown"])?.props["data-markdown"]).toBe("Prefers **short** steps.");
       expect(textOf(root)).toContain("Updated by Colleague");
       byTest(root, "teacher-notes-edit").props.onClick();
       await flush();
@@ -1772,7 +1749,7 @@ describe("The current lesson's linear flow", () => {
       "@/composables/useVibe64LearningCourses.js": { useVibe64LearningCourses: () => ({}) },
       "@/composables/useVibe64Learning.js": { useVibe64Learning: () => host } });
     const root = { children: [] };
-    const app = uiRenderer().createApp({ render: () => Vue.h(pane) });
+    const app = createTreeRenderer().createApp({ render: () => Vue.h(pane) });
     for (const tag of WIDGETS) app.component(tag, widget);
     app.mount(root);
     await flush();
@@ -1790,7 +1767,7 @@ describe("The current lesson's linear flow", () => {
     const view = await mountPane(learning, host);
     try {
       expect(byTest(view.root, "learning-lesson-pane")).toBeTruthy();
-      expect(nodes(view.root).some(node => node.props?.["data-step-id"]), "the real reader, with its step list").toBe(true);
+      expect(allNodes(view.root).some(node => node.props?.["data-step-id"]), "the real reader, with its step list").toBe(true);
       await byTest(view.root, "learning-show-me").props.onClick();
       await flush();
       expect(runGuide).toHaveBeenCalledOnce();
@@ -1817,7 +1794,7 @@ describe("Lesson finished screen", () => {
       "@local/vibe64-training/client/course-progress": await import("../../packages/vibe64-training/src/client/courseProgress.js")
     });
     const root = { children: [] };
-    const app = uiRenderer().createApp({ render: () => Vue.h(finished, { learning, courses }) });
+    const app = createTreeRenderer().createApp({ render: () => Vue.h(finished, { learning, courses }) });
     for (const tag of WIDGETS) app.component(tag, widget);
     app.mount(root);
     await flush(); await flush();
@@ -1929,7 +1906,7 @@ function mountStepBar(learning, accounts = { aiOnboardingAvailable: Vue.ref(true
     "@/composables/useVibe64Learning.js": learningImport, "@/lib/vibe64Learning.js": LearningLib,
     "@local/vibe64-accounts/client": accounts });
   const root = { children: [] };
-  const app = uiRenderer().createApp({ render: () => Vue.h(bar) });
+  const app = createTreeRenderer().createApp({ render: () => Vue.h(bar) });
   for (const tag of WIDGETS) app.component(tag, widget);
   app.component("VTooltip", tooltip);
   app.mount(root);
@@ -2110,14 +2087,14 @@ describe("Lesson step bar", () => {
       await flush();
       const lesson = () => byTest(root, "lesson-toggle");
       expect([lesson().props["aria-label"], lesson().props["aria-pressed"], lesson().props["data-vibe64-guide"]]).toEqual(["Lesson", "false", "lesson"]);
-      expect(nodes(root).find(node => node.props?.["data-tooltip"])?.props["data-tooltip"]).toBe("Show lesson");
+      expect(allNodes(root).find(node => node.props?.["data-tooltip"])?.props["data-tooltip"]).toBe("Show lesson");
       await lesson().props.onClick();
       await flush();
       expect(router.push, "the toggle shows the lesson over this studio page").toHaveBeenLastCalledWith("/app/manage/projects?lesson=1");
       layout.value = { ...layout.value, lessonShown: true };
       await flush();
       expect(lesson().props["aria-pressed"], "pressed while the lesson shows").toBe("true");
-      expect(nodes(root).find(node => node.props?.["data-tooltip"])?.props["data-tooltip"]).toBe("Hide lesson");
+      expect(allNodes(root).find(node => node.props?.["data-tooltip"])?.props["data-tooltip"]).toBe("Hide lesson");
       await lesson().props.onClick();
       expect(hideLesson, "pressing it again hides the lesson").toHaveBeenCalledOnce();
       // Away from the practice project the bar offers the way back to it.
@@ -2278,7 +2255,7 @@ describe("Learning route hold", () => {
     queryClient.setQueryData(otherKey, { sessions: ["other"] });
     const viewer = Vue.ref({ actorKey: "member" });
     const root = { children: [] };
-    const app = uiRenderer().createApp({ render: () => Vue.h(hold, null, { default: () => Vue.h("main", { "data-test": "page" }) }) });
+    const app = createTreeRenderer().createApp({ render: () => Vue.h(hold, null, { default: () => Vue.h("main", { "data-test": "page" }) }) });
     app.provide(HostKeys.VIBE64_ASSISTANT_VIEWER_KEY, viewer);
     app.mount(root);
     try {

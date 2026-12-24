@@ -10,7 +10,9 @@ import { fileURLToPath } from "node:url";
 // values.env: not found", and a file it found could set NODE_OPTIONS for the script itself. A generated script starts
 // Node with "--" before itself, so every argument stays the command's.
 const PACKAGES_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../packages");
-const PLAIN_NODE_SHEBANG = /#!\/usr\/bin\/env node\s/u;
+// Anything after "env node" but a longer word or option (`env node` then a newline, an escaped "\n", a quote, a comma):
+// a generator written as a string literal or a joined list is caught, as one written as a template literal is.
+const PLAIN_NODE_SHEBANG = /#!\/usr\/bin\/env node(?![\w-])/u;
 
 function sourceFiles(folder) {
   return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
@@ -26,4 +28,17 @@ test("every Node script Vibe64 generates starts Node with -- before itself, so N
     .filter((file) => PLAIN_NODE_SHEBANG.test(readFileSync(file, "utf8").split("\n").slice(1).join("\n")))
     .map((file) => path.relative(PACKAGES_ROOT, file));
   assert.deepEqual(plain, [], "Start each generated script with #!/usr/bin/env -S node -- (codexGitCommandWrappers.js says why).");
+});
+
+test("the rule finds a plain Node shebang however a generator writes it, and passes the one that starts Node with --", () => {
+  const plain = [
+    "const script = `#!/usr/bin/env node\nconsole.log(1);`;",
+    'const script = "#!/usr/bin/env node\\nconsole.log(1);";',
+    "const script = ['#!/usr/bin/env node', 'console.log(1);'].join('\\n');",
+    'const script = "#!/usr/bin/env node";'
+  ];
+  for (const source of plain) assert.match(`first line\n${source}`, PLAIN_NODE_SHEBANG, source);
+  for (const source of ["const script = `#!/usr/bin/env -S node --\nconsole.log(1);`;", "#!/usr/bin/env node-gyp-build"]) {
+    assert.doesNotMatch(`first line\n${source}`, PLAIN_NODE_SHEBANG, source);
+  }
 });

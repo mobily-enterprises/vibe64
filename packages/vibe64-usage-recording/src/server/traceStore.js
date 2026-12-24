@@ -35,7 +35,6 @@ const HITS_FILE_PATTERN = /^hits-(nodejs|python|php)-[0-9]+(?:-[0-9]+)?\.ndjson$
 const MAX_HITS_FILES = 256;
 const READ_CHUNK_BYTES = 1024 * 1024;
 const LINE_LIMIT = USAGE_RECORDING_LIMITS.traceLineBytes;
-const FILE_LIMIT = USAGE_RECORDING_LIMITS.hitsBytesPerProcess + LINE_LIMIT;
 // The request and interaction logs are capped by lines when written; a read
 // stops here whatever a file holds.
 const LOG_BYTES = 8 * 1024 * 1024;
@@ -158,10 +157,13 @@ function unionFunctions(lists) {
 
 /**
  * An incremental reader of a recording's hits files. poll() reads only bytes
- * added since the last poll, so a live recording is followed cheaply.
+ * added since the last poll, so a live recording is followed cheaply. `limits` are the contract's
+ * `hitsBytesPerProcess` and `hitsBytesPerRecording`; a caller that proves the caps cheaply gives smaller ones.
  */
-function createTraceReader(directory) {
+function createTraceReader(directory, { limits = USAGE_RECORDING_LIMITS } = {}) {
   const [root, id] = recordingFolder(directory);
+  const hitsBytesPerRecording = limits.hitsBytesPerRecording;
+  const fileLimit = limits.hitsBytesPerProcess + LINE_LIMIT;
   const files = new Map();
   const scopes = new Map();
   const functions = new Map();
@@ -273,7 +275,7 @@ function createTraceReader(directory) {
     try {
       const info = await handle.stat();
       if (!info.isFile()) return;
-      const end = Math.min(info.size, FILE_LIMIT, file.offset + USAGE_RECORDING_LIMITS.hitsBytesPerRecording - hitsBytes);
+      const end = Math.min(info.size, fileLimit, file.offset + hitsBytesPerRecording - hitsBytes);
       while (file.offset < end) {
         const length = Math.min(READ_CHUNK_BYTES, end - file.offset);
         const buffer = Buffer.alloc(length);
@@ -315,7 +317,7 @@ function createTraceReader(directory) {
           truncated: false
         });
       }
-      if (hitsBytes >= USAGE_RECORDING_LIMITS.hitsBytesPerRecording) break;
+      if (hitsBytes >= hitsBytesPerRecording) break;
       await readNewBytes(name, files.get(name));
     }
   }

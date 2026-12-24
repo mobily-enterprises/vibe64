@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createRenderer,
   h,
@@ -114,8 +114,13 @@ function visiblePreviewRect() {
   });
 }
 
+// Every app a test mounts is unmounted after it, so a failed assertion leaves no watcher or observer to run in the
+// next test. A test's own unmount (to assert what unmounting does) is its own; the app is then no longer live.
+const liveApps = new Set();
+afterEach(() => { for (const app of [...liveApps]) app.unmount(); });
+
 function testRenderer() {
-  return createRenderer({
+  const renderer = createRenderer({
     createComment: (text) => ({ text, type: "comment" }),
     createElement: (type) => ({ children: [], parent: null, type }),
     createText: (text) => ({ text, type: "text" }),
@@ -139,6 +144,19 @@ function testRenderer() {
       node.text = text;
     }
   });
+  return {
+    ...renderer,
+    createApp: (...args) => {
+      const app = renderer.createApp(...args);
+      const unmount = app.unmount.bind(app);
+      app.unmount = () => {
+        liveApps.delete(app);
+        unmount();
+      };
+      liveApps.add(app);
+      return app;
+    }
+  };
 }
 
 describe("Vibe64 visible preview capture", () => {
@@ -405,6 +423,7 @@ describe("Vibe64 visible preview capture", () => {
 
     app.unmount();
     expect(captureSession.stop).toHaveBeenCalledTimes(2);
+    expect(observerInstances.length, "the composable watches the preview with an observer").toBeGreaterThan(0);
     expect(observerInstances.every((observer) => observer.disconnect.mock.calls.length > 0)).toBe(true);
   });
 

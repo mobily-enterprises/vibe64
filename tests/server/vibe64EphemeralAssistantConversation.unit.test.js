@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { vibe64AgentExecutionProfileAuditSnapshot } from "@local/vibe64-runtime/shared";
 import { createConversationRuntime } from "@jskit-ai/assistant-core/server/conversation";
 
 import {
@@ -15,6 +19,9 @@ import {
 import {
   defineEphemeralAssistantScope
 } from "../../packages/vibe64-terminals/src/server/agent/sessionAgentRules.js";
+import {
+  createCodexScopedConversationPreparation
+} from "../../packages/vibe64-terminals/src/server/codexScopedConversationPreparation.js";
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
 
 const catalogRevision = `sha256:${"a".repeat(64)}`;
@@ -54,6 +61,33 @@ test("generic ephemeral assistant scope is exact, bounded, and independent of pr
     scope: "ephemeral",
     stableContext: "No hosted kinds in public Genesis."
   }), /unsupported fields: conversationKind/u);
+});
+
+test("an ephemeral assistant scope is refused for each boundary it must keep", () => {
+  const scope = { environment: { SAFE_NAME: "value" }, id: "repair_123", runtimeRoot: "/tmp/vibe64-ephemeral-runtime",
+    stableContext: "Trusted host context", workdir: "/tmp/vibe64-ephemeral-workdir" };
+  assert.deepEqual(defineEphemeralAssistantScope({ ...scope, id: "a".repeat(128), stableContext: `  ${"x".repeat(64 * 1024)}  ` }).environment,
+    { SAFE_NAME: "value" }, "the largest id and context are accepted");
+  const refused = [
+    ["a scope that is not an object", null, /must be an object/u],
+    ["an array scope", [], /must be an object/u],
+    ["an id with a capital", { id: "Repair_1" }, /stable lowercase scope id/u],
+    ["an id that starts with a digit", { id: "1repair" }, /stable lowercase scope id/u],
+    ["an id with a path separator", { id: "repair/../x" }, /stable lowercase scope id/u],
+    ["an id longer than 128 characters", { id: "a".repeat(129) }, /stable lowercase scope id/u],
+    ["a relative workdir", { workdir: "work/dir" }, /roots must be absolute paths/u],
+    ["a relative runtime root", { runtimeRoot: "../runtime" }, /roots must be absolute paths/u],
+    ["a blank stable context", { stableContext: "   " }, /bounded stable context/u],
+    ["a stable context over 64 KiB", { stableContext: "x".repeat((64 * 1024) + 1) }, /bounded stable context/u],
+    ["an environment that is an array", { environment: [] }, /environment must be an object/u],
+    ["an environment that is null", { environment: null }, /environment must be an object/u],
+    ["a lowercase environment name", { environment: { path: "x" } }, /must contain string environment values/u],
+    ["an environment name that starts with a digit", { environment: { "1PATH": "x" } }, /must contain string environment values/u],
+    ["a non-string environment value", { environment: { SAFE_NAME: 1 } }, /must contain string environment values/u]
+  ];
+  for (const [name, change, message] of refused) {
+    assert.throws(() => defineEphemeralAssistantScope(change && !Array.isArray(change) ? { ...scope, ...change } : change), message, name);
+  }
 });
 
 for (const engineId of ["codex", "opencode"]) {
@@ -424,4 +458,68 @@ test("an aborted empty helper scope closes its provider resources and releases i
   assert.equal(calls[0].session, null);
   assert.equal(calls[0].runtime, null);
   assert.equal(manager.binding(scope.id), "");
+});
+
+// The Codex driver's own guards for a scoped helper: the scope must be the one its provider binding was made for, its
+// working folder must exist, a bounded helper needs an ephemeral conversation, and a helper's profile cannot change.
+function scopedPreparation(toolHome = { ok: true, toolHomeSource: "" }) {
+  return createCodexScopedConversationPreparation({
+    conversationPreparation: {},
+    helperPreparation: { restoration() {}, ownershipError: (message) => new Error(message) },
+    runtimeHost: { codexAppServerRuntimeOptions: (options) => options },
+    sessionRuntimeHost: {},
+    accountPreparation: { codexToolHomeResult: async () => toolHome },
+    sessionEnvironment: { vibe64SessionContextInput: () => ({}) },
+    actorMetadata: async () => ({})
+  });
+}
+
+test("a Codex scoped helper is prepared only for its own scope id and an existing absolute working folder", async (t) => {
+  const workdir = await mkdtemp(path.join(os.tmpdir(), "vibe64-scoped-preparation-"));
+  t.after(() => rm(workdir, { force: true, recursive: true }));
+  const scope = { id: "helper_1", workdir, environment: { SAFE_NAME: "value" }, stableContext: "Supplied text only." };
+  const preparation = scopedPreparation();
+  await assert.rejects(preparation.scope("another_helper", {}, scope), { name: "TypeError",
+    message: "Codex ephemeral conversation scope does not match its provider binding." });
+  await assert.rejects(preparation.scope("helper_1", {}, { ...scope, workdir: "relative/folder" }), { name: "TypeError",
+    message: "Codex ephemeral conversation workdir must be absolute." });
+  await assert.rejects(preparation.scope("helper_1", {}, { ...scope, workdir: path.join(workdir, "missing") }), { name: "TypeError",
+    message: "Codex ephemeral conversation workdir is unavailable." });
+  const prepared = await preparation.scope("helper_1", { agentSettings: { modelProviderId: "deepseek" } }, scope);
+  assert.equal(prepared.providerOptions.assistantScope, scope);
+  assert.equal(prepared.providerOptions.routingModelProviderId, "deepseek");
+  assert.equal(prepared.providerOptions.workdir, workdir);
+  const unavailable = { ok: false, error: "Connect Codex first." };
+  assert.deepEqual(await scopedPreparation(unavailable).scope("helper_1", {}, scope), { result: unavailable },
+    "a helper whose account home is refused is answered with that refusal");
+});
+
+test("a Codex scoped helper's create needs an ephemeral conversation, and a resumed one keeps its execution profile", () => {
+  const profile = (revision) => ({
+    limits: { maxInputCharacters: 10_000, maxOutputCharacters: 1_000, timeoutMs: 30_000 },
+    model: "provider-owned-model",
+    policy: { environmentAccess: false, networkAccess: false, repositoryWrite: false, tools: "none" },
+    profileId: "helper",
+    providerId: "codex",
+    request: { allowProviderModelFallback: false, reasoning: true, summary: false },
+    revision,
+    thinking: "low",
+    workloadId: "source_explanation"
+  });
+  const preparation = scopedPreparation();
+  const context = { assistantScope: { id: "helper_1", stableContext: "Supplied text only." }, workdir: "/tmp/helper" };
+  assert.throws(() => preparation.execution("helper_1", { executionProfile: profile("v1") }, {}, context, null, "create"),
+    { message: "Scoped helpers require an ephemeral conversation." });
+  assert.equal(preparation.execution("helper_1", { executionProfile: profile("v1"), ephemeral: true }, {}, context, null, "create")
+    .executionProfile.revision, "v1");
+
+  const identity = { conversationId: "conversation_1", prompt: "Explain." };
+  const state = { executionProfile: vibe64AgentExecutionProfileAuditSnapshot(profile("v1")) };
+  const resumed = (input, conversationState = state) => () => preparation.execution("helper_1", input, {}, context, conversationState, "turn", identity);
+  assert.equal(resumed({ executionProfile: profile("v1") })().executionProfile.revision, "v1");
+  assert.throws(resumed({ executionProfile: profile("v2") }), { message: "The scoped helper execution profile changed. Start a new helper." });
+  assert.throws(resumed({}), { message: "The scoped helper execution profile changed. Start a new helper." },
+    "a turn that names no profile is not the helper's");
+  assert.throws(resumed({ executionProfile: profile("v1") }, {}), { message: "The scoped helper execution profile changed. Start a new helper." },
+    "a helper that started without a profile does not gain one");
 });

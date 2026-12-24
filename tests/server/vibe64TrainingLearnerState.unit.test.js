@@ -11,7 +11,7 @@ import test from "node:test";
 import { tryAcquireExclusiveFileLock } from "@jskit-ai/kernel/server/support";
 import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { readProjectRecordMetadata, updateProjectRecordMetadata } from "@local/vibe64-core/server/projectRecordMetadata";
-import { failCleanupAfterRename, fixture, recoveryProcedure, treeState } from "./vibe64TrainingLearnerStateTestHelpers.js";
+import { failCleanupAfterRename, fixture, recoveryProcedure, refusedInSetup, treeState } from "./vibe64TrainingLearnerStateTestHelpers.js";
 
 test("readState requires identity and reads absent state without filesystem writes or a local fallback", async t => {
   const f = await fixture(t);
@@ -226,9 +226,17 @@ test("persistent per-user lock excludes competing writes and retry identities st
   const f = await fixture(t);
   const first = await f.reserve();
   const inode = (await fs.lstat(f.paths.lock)).ino;
-  const release = await tryAcquireExclusiveFileLock(f.paths.lock);
-  assert.equal(typeof release, "function");
-  t.after(() => release());
+  const acquired = await tryAcquireExclusiveFileLock(f.paths.lock);
+  assert.equal(typeof acquired, "function");
+  // One release: the test's own, or the teardown's when an assertion failed before it.
+  let held = true;
+  const release = async () => {
+    if (held) {
+      held = false;
+      await acquired();
+    }
+  };
+  t.after(release);
   const before = await treeState(f.paths.root);
   await assert.rejects(() => f.reserve(), error => error.code === "VIBE64_TRAINING_STATE_BUSY" && error.statusCode === 409);
   await assert.rejects(() => f.state.resumeAttempt({ actor: f.actor, attemptId: first.attempt.attemptId }), error => error.code === "VIBE64_TRAINING_STATE_BUSY");
@@ -401,7 +409,7 @@ test("documented restore accepts lost users without fake progress and refuses al
         await fs.writeFile(users, "Unexplained non-directory evidence");
       }
       const before = await treeState(f.systemRoot);
-      await assert.rejects(() => procedure.restore(checkpoint));
+      await assert.rejects(() => procedure.restore(checkpoint), refusedInSetup, alias ? "an alias of the users folder" : "a file in place of the users folder");
       assert.deepEqual(await treeState(f.systemRoot), before);
     } finally {
       await fs.rm(users);
@@ -427,8 +435,8 @@ test("documented maintenance refuses actual user lock contention on every learne
     const release = await tryAcquireExclusiveFileLock(path.join(f.paths.root, name));
     assert.equal(typeof release, "function");
     try {
-      await assert.rejects(() => procedure.copy(), Error, `a held ${name} stops the backup`);
-      await assert.rejects(() => procedure.restore(checkpoint), Error, `a held ${name} stops the restore`);
+      await assert.rejects(() => procedure.copy(), refusedInSetup, `a held ${name} stops the backup`);
+      await assert.rejects(() => procedure.restore(checkpoint), refusedInSetup, `a held ${name} stops the restore`);
       assert.deepEqual(await treeState(f.systemRoot), before);
       assert.deepEqual(await treeState(procedure.backupRoot), backupsBefore);
     } finally {

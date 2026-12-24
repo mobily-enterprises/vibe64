@@ -15,7 +15,7 @@ import { configureStudioProjectContext } from "@local/vibe64-core/server/studioP
 // The server configures the Studio project context before any feature reads it.
 configureStudioProjectContext({ env: process.env });
 
-test("native output tools inspect, launch, restart, stop and close a real declared preview", { timeout: 20_000 }, async (t) => {
+test("native output tools inspect, launch, restart, stop and close a real declared preview", async (t) => {
   const fixture = await createPreviewPreparationFixture();
   let projectContext = {};
   t.after(() => runWithProjectRequestContext(projectContext, () => fixture.close()));

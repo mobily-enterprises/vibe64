@@ -2347,15 +2347,15 @@ test("window focus and clicks never refresh Colleague while explicit refresh sti
 });
 
 
-// The local host and its shared navigation composable, compiled from source.
+// The local host and its shared navigation composable, compiled from source once for the file; each mount loads them.
+const hostKeys = await import("../../src/lib/vibe64AssistantHost.js");
+const hostFilename = new URL("../../src/components/Vibe64LocalColleagueHost.vue", import.meta.url);
+const { descriptor: hostDescriptor } = parse(await readFile(hostFilename, "utf8"), { filename: String(hostFilename) });
+const { code: hostCode } = await transform(compileScript(hostDescriptor, { id: "local-colleague-host", inlineTemplate: true }).content, { format: "cjs" });
+const navigationCode = (await transform(await readFile(new URL("../../src/composables/useVibe64ColleagueNavigation.js", import.meta.url), "utf8"), { format: "cjs" })).code;
+
 async function mountLocalColleagueHost(t, { route, push = async target => { Object.assign(route, typeof target === "string" ? { path: target } : target); },
   projectSlugFromRoute = () => "demo", provide = () => {} } = {}) {
-  const hostKeys = await import("../../src/lib/vibe64AssistantHost.js");
-  const hostFilename = new URL("../../src/components/Vibe64LocalColleagueHost.vue", import.meta.url);
-  const { descriptor } = parse(await readFile(hostFilename, "utf8"), { filename: String(hostFilename) });
-  const { code } = await transform(compileScript(descriptor, { id: "local-colleague-host", inlineTemplate: true }).content, { format: "cjs" });
-  const navigationSource = await readFile(new URL("../../src/composables/useVibe64ColleagueNavigation.js", import.meta.url), "utf8");
-  const navigationCode = (await transform(navigationSource, { format: "cjs" })).code;
   let received = null;
   const imports = {
     vue, "vue-router": { useRoute: () => route, useRouter: () => ({ push, replace: push }),
@@ -2380,7 +2380,7 @@ async function mountLocalColleagueHost(t, { route, push = async target => { Obje
     return module.exports;
   };
   imports["@/composables/useVibe64ColleagueNavigation.js"] = load(navigationCode);
-  const component = load(code).default;
+  const component = load(hostCode).default;
   const renderer = vue.createRenderer({ createElement: () => ({}), createText: () => ({}), createComment: () => ({}),
     setText() {}, setElementText() {}, patchProp() {}, insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
   const navigation = vue.shallowRef(null);
@@ -2398,10 +2398,14 @@ async function mountLocalColleagueHost(t, { route, push = async target => { Obje
 
 test("the local Colleague host hands Colleague its own browser navigator", async t => {
   const route = vue.reactive({ path: "/app/project/demo", query: {} });
-  const { navigation, received } = await mountLocalColleagueHost(t, { route });
+  const pushed = [];
+  const { navigation, received } = await mountLocalColleagueHost(t, { route,
+    push: async target => { pushed.push(target); Object.assign(route, typeof target === "string" ? { path: target } : target); } });
   assert.equal(typeof received()?.navigate, "function", "Colleague must receive a callable navigator");
   assert.equal(received().navigate, navigation.value);
-  assert.ok(Object.keys(await received().navigate({ route: "/app/manage/accounts" })).includes("route"));
+  const focus = await received().navigate({ route: "/app/manage/accounts" });
+  assert.deepEqual(pushed, ["/app/manage/accounts"], "the router was pushed to the studio place");
+  assert.equal(focus.route, "/app/manage/accounts", "and the focus it returns reports that place");
 });
 
 test("the local Colleague host never carries this project's session to another project, and a newer navigation supersedes an older one", async t => {

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { compile } from "@vue/compiler-dom";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import * as VueRuntime from "vue";
-import { createRenderer, defineComponent, h, markRaw, ref, ssrContextKey } from "vue";
+import { createRenderer, defineComponent, h, markRaw, nextTick, ref, ssrContextKey } from "vue";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { configureHttpWebClient, getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -87,7 +87,8 @@ afterEach(() => {
   configureHttpWebClient(originalClient);
 });
 
-const flush = async () => { for (let pass = 0; pass < 4; pass += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
+/** Waits for what a press leads to, failing with the assertion's own message, then for Vue to draw it. */
+const until = async (condition) => { await vi.waitFor(condition); await nextTick(); };
 
 async function mountSummary(recording) {
   const shown = ref(recording);
@@ -105,7 +106,7 @@ async function mountSummary(recording) {
   app.provide(ssrContextKey, { modules: new Set() });
   app.config.warnHandler = () => {};
   app.mount(host);
-  await flush();
+  await nextTick();
   const nodes = (predicate) => collect(host).filter(predicate);
   const view = {
     events,
@@ -114,9 +115,11 @@ async function mountSummary(recording) {
     ended: () => textOf(nodes((node) => node.props?.class === "usage-recording-summary__ended")[0]),
     dialogOpen: () => nodes((node) => node.props?.["data-kind"] === "dialog")[0].children.length > 0,
     buttons: (name) => nodes((node) => node.type === "button" && textOf(node).trim() === name),
-    async click(name, index = 0) {
+    // A press that asks the server is answered by it: `answered` is what shows once it has; the others Vue draws at once.
+    async click(name, index = 0, answered = null) {
       view.buttons(name)[index].props.onClick();
-      await flush();
+      if (answered) await until(answered);
+      else await nextTick();
     }
   };
   return view;
@@ -148,7 +151,7 @@ it("says why a recording failed and says nothing while one runs", async () => {
     tracers: [{ runtime: "go", state: "unavailable", reason: "Recording not available for `go`" }] });
   expect(failed.ended()).toBe("Failed: Recording not available for `go`");
   failed.shown.value = { ...STOPPED, state: "recording", stoppedAt: null, stopReason: null };
-  await flush();
+  await nextTick();
   expect(failed.ended()).toBe("");
 });
 
@@ -165,7 +168,7 @@ it("deletes the recording only after the confirmation, through the server's dele
   expect(server.requests).not.toContain(`DELETE /${STOPPED.id}`);
 
   await view.click("Delete");
-  await view.click("Delete", 1);
+  await view.click("Delete", 1, () => expect(view.events).toHaveLength(1));
   expect(server.requests).toContain(`DELETE /${STOPPED.id}`);
   expect(view.events).toEqual([["deleted", { recordingId: STOPPED.id }]]);
   expect(view.dialogOpen()).toBe(false);
@@ -176,8 +179,7 @@ it("warns that a running recording stops first, and keeps the dialog open with a
   const view = await mountSummary({ ...STOPPED, state: "recording", stoppedAt: null, stopReason: null });
   await view.click("Delete");
   expect(view.text()).toContain("It stops first. Its requests and results are deleted.");
-  await view.click("Delete", 1);
+  await view.click("Delete", 1, () => expect(view.text()).toContain("Only people who control this session can delete recordings."));
   expect(view.dialogOpen()).toBe(true);
-  expect(view.text()).toContain("Only people who control this session can delete recordings.");
   expect(view.events).toEqual([]);
 });

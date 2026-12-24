@@ -16,6 +16,7 @@ import {
   directChatSessionPayload
 } from "./support/base-shell-data";
 import { mockDirectChatSession } from "./support/base-shell-mocks";
+import { SMALLEST_PHONE, atOtherWidths, sidewaysScroll } from "./support/other-widths";
 import {
   apiEndpointPattern,
   fulfillJson,
@@ -248,16 +249,17 @@ async function openPreview(page: Page, phone: boolean, { controls = false } = {}
   return app;
 }
 
+// At each capture a phone's screen is also checked at SMALLEST_PHONE, in place, for sideways scroll.
 async function capture(page: Page, name: string) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  expect(await sidewaysScroll(page)).toBe(0);
   if (screenshots) await page.screenshot({ path: `${screenshots}/${name}.png` });
+  if (page.viewportSize()!.width <= 600) await atOtherWidths(page, SMALLEST_PHONE, async () => expect(await sidewaysScroll(page)).toBe(0));
 }
 
-for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 360, height: 780 }]) {
+for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
   const phone = viewport.width <= 600;
 
   test(`Pick opens Usage › Calls at the clicked element's component at ${viewport.width}px`, async ({ page }) => {
-    test.setTimeout(90_000);
     await page.setViewportSize(viewport);
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -302,7 +304,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
   });
 
   test(`a recorded click groups the requests it started at ${viewport.width}px`, async ({ page }) => {
-    test.setTimeout(90_000);
     await page.setViewportSize(viewport);
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -314,6 +315,10 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       // keeps its room for Preview's controls.
       expect(await page.locator(".studio-home-shell-heading").evaluate((heading) => heading.scrollWidth - heading.clientWidth)).toBe(0);
       await expect(page.locator("#studio-home-shell-usage-recording-strip").getByRole("button", { name: "Stop recording" })).toBeInViewport();
+      await atOtherWidths(page, SMALLEST_PHONE, async () => {
+        expect(await page.locator(".studio-home-shell-heading").evaluate((heading) => heading.scrollWidth - heading.clientWidth)).toBe(0);
+        await expect(page.locator("#studio-home-shell-usage-recording-strip").getByRole("button", { name: "Stop recording" })).toBeInViewport();
+      });
       await page.getByRole("button", { name: "Show preview controls", exact: true }).click();
       await expect(page.getByRole("button", { name: "Pick element", exact: true })).toBeVisible();
       await capture(page, `${viewport.width}-recording-preview-controls`);

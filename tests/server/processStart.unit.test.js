@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 
@@ -8,6 +8,17 @@ import {
   processStartIdentityPlatform,
   readProcessStart
 } from "@local/vibe64-execution/server";
+
+// The two tests of the ps-based identity run the machine's own `ps` (procps, with lstart): where there is none they skip,
+// saying so, and the test machines (public's server tests, `npm --prefix online run verify:public`) prove them.
+const NO_PS = (() => {
+  try {
+    execFileSync("ps", ["-o", "pgid=,stat=,lstart=", "-p", String(process.pid)], { stdio: "ignore" });
+    return false;
+  } catch {
+    return "this machine has no `ps` that gives a start time (procps); the test machines' public server tests cover it";
+  }
+})();
 
 const LINUX_STAT = "4242 (node (worker)) S 4200 4242 4242 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 987654 0 0";
 
@@ -91,7 +102,7 @@ test("macOS start identity comes from ps lstart as epoch seconds", async () => {
   assert.equal((await readProcessStart(4242, { platform: "win32" })).status, "ambiguous");
 });
 
-test("ps-based identity tracks this real process and its process group", async () => {
+test("ps-based identity tracks this real process and its process group", { skip: NO_PS }, async () => {
   const observed = await readProcessStart(process.pid, { platform: "darwin" });
   assert.equal(observed.status, "exact");
   assert.match(observed.startTimeTicks, /^\d+$/u);
@@ -105,7 +116,7 @@ test("ps-based identity tracks this real process and its process group", async (
   }
 });
 
-test("a finished process group has no live member", async () => {
+test("a finished process group has no live member", { skip: NO_PS }, async () => {
   const child = spawn(process.execPath, ["-e", ""], { detached: true, stdio: "ignore" });
   await new Promise((resolve) => child.once("exit", resolve));
   assert.equal(await processGroupHasLiveMember(child.pid, { platform: "darwin" }), false);

@@ -6,7 +6,6 @@ import test from "node:test";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
 import {
-  COMMAND_REPEAT_LIMITS,
   createAgentCommandRepeats
 } from "../../packages/vibe64-terminals/src/server/agentCommandRepeats.js";
 import { createAgentSessionCommandService } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
@@ -22,7 +21,26 @@ const SESSION = "2026-11-26_20-00-00";
 const TEST_COMMAND = "npm test -- tests/server/shop.test.js 2>&1 | tail -40";
 
 test("the line is clearly broken, not a target: five runs of one text with five minutes in all, or fifteen minutes of repeats", () => {
-  assert.deepEqual({ ...COMMAND_REPEAT_LIMITS }, { runs: 5, runsMs: 5 * MINUTE, repeatedMs: 15 * MINUTE });
+  // Five runs of one text: the line is five minutes in all, to the millisecond.
+  const near = createAgentCommandRepeats();
+  for (let run = 0; run < 5; run += 1) assert.equal(near.record(SESSION, "turn-1", TEST_COMMAND, MINUTE - 1), "", "four seconds short of five minutes");
+  const exact = createAgentCommandRepeats();
+  const exactNotices = [];
+  for (let run = 0; run < 5; run += 1) exactNotices.push(exact.record(SESSION, "turn-1", TEST_COMMAND, MINUTE));
+  assert.deepEqual(exactNotices.map(Boolean), [false, false, false, false, true], "the fifth run to make five minutes crosses it");
+  // Every command run more than once, together: fifteen minutes in all, with no one command at five runs.
+  const spread = createAgentCommandRepeats();
+  const spreadNotices = [];
+  for (const command of ["npm run a", "npm run b", "npm run c"]) {
+    for (let run = 0; run < 2; run += 1) spreadNotices.push(spread.record(SESSION, "turn-1", command, 150_000));
+  }
+  assert.deepEqual(spreadNotices.map(Boolean), [false, false, false, false, false, true], "fifteen minutes of repeats cross it");
+  const shy = createAgentCommandRepeats();
+  const shyNotices = [];
+  for (const command of ["npm run a", "npm run b", "npm run c"]) {
+    for (let run = 0; run < 2; run += 1) shyNotices.push(shy.record(SESSION, "turn-1", command, command === "npm run c" ? 149_999 : 150_000));
+  }
+  assert.deepEqual(shyNotices.filter(Boolean), [], "a millisecond short of fifteen minutes is not the line");
 });
 
 test("a turn that reruns one command five times gets exactly one notice, with the command, its runs and its minutes", () => {
@@ -104,7 +122,8 @@ test("the person's summary at the turn's end gives the turn's final numbers, the
 
 test("a command shows only as a short excerpt, its secrets and token-looking strings masked", () => {
   const repeats = createAgentCommandRepeats();
-  const secretCommand = "GITHUB_TOKEN=ghp_0123456789abcdefghijklmnopqrstuvwxyz curl -H 'Authorization: Bearer abc.def.ghi' " +
+  // The GitHub-token-looking value is joined here, so that no line of this file is itself a token.
+  const secretCommand = "GITHUB_TOKEN=ghp_" + "0123456789abcdefghijklmnopqrstuvwxyz curl -H 'Authorization: Bearer abc.def.ghi' " +
     "https://deploy:hunter2@example.test/x --with-token=sk0123456789abcdefghijklmnopqrstu9 tok_9f8e7d6c5b4a39281706f5e4d3c2b1a0 " +
     `&& npm test ${"-- tests/server/long.test.js ".repeat(20)}`;
   let notice = "";
@@ -164,7 +183,7 @@ test("Main turn ends ask for the turn's command summary; a temporary chat's turn
 });
 
 /** The command service with one bound session whose Main turn is `routing`, its commands taking `minutes` each. */
-async function sessionCommands(t, { routing, minutes, runCommand, noteAgent }) {
+async function sessionCommands(t, { routing, minutes, runCommand, noteAgent, logger = silentLogger }) {
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-command-repeats-"));
   t.after(() => rm(temporaryRoot, { recursive: true, force: true }));
   // A short TMPDIR of its own holds the session's temporary folder, as the other session command tests keep it.
@@ -187,7 +206,7 @@ async function sessionCommands(t, { routing, minutes, runCommand, noteAgent }) {
   const published = [];
   const commandRepeats = createAgentCommandRepeats();
   const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null,
-    logger: silentLogger,
+    logger,
     now: () => clock,
     commandRepeats,
     noteAgent,
@@ -219,6 +238,17 @@ async function sessionCommands(t, { routing, minutes, runCommand, noteAgent }) {
   await service.bindSession(SESSION, { wrapperHostDir: path.join(temporaryRoot, "wrappers") });
   const run = (command) => service.run({ commandBase64: Buffer.from(command, "utf8").toString("base64url"), cwd: sourceRoot, sessionId: SESSION });
   return { commandRepeats, published, run, service, systemRows };
+}
+
+/** A logger that keeps the warnings about a failed count or note (a failed command warns as well, as it always did). */
+function recordingLogger() {
+  const warnings = [];
+  return {
+    logger: { ...silentLogger, warn: (fields, message) => {
+      if (fields.event === "vibe64.agent_session_command.repeats_failed") warnings.push({ ...fields, message });
+    } },
+    warnings
+  };
 }
 
 async function eventually(check, message) {
@@ -298,7 +328,9 @@ test("through run(): a normal turn gets no notice, and commands outside a routed
 
 test("through run(): a note that fails is only logged, and every command still answers as it ran", async (t) => {
   const notes = [];
+  const { logger, warnings } = recordingLogger();
   const slow = await sessionCommands(t, {
+    logger,
     routing: () => ({ status: "working", turnId: "turn-c" }),
     minutes: 4,
     runCommand: async () => 0,
@@ -309,11 +341,17 @@ test("through run(): a note that fails is only logged, and every command still a
     assert.deepEqual([result.ok, result.exitCode, result.stdout], [true, 0, "ok\n"]);
   }
   await eventually(() => notes.length === 1, "the crossing run tries its note once");
+  await eventually(() => warnings.length === 1, "the failed note is logged");
+  assert.deepEqual(warnings.map(({ component, error, event, sessionId }) => ({ component, error, event, sessionId })), [{
+    component: "vibe64.agent_session_command", error: "the turn ended", event: "vibe64.agent_session_command.repeats_failed", sessionId: SESSION
+  }]);
 });
 
 test("through run(): a tally that fails is only logged, and every command still answers as it ran", async (t) => {
   let reads = 0;
+  const { logger, warnings } = recordingLogger();
   const { commandRepeats, run } = await sessionCommands(t, {
+    logger,
     routing: () => {
       reads += 1;
       throw new Error("the routing request is unreadable");
@@ -327,5 +365,8 @@ test("through run(): a tally that fails is only logged, and every command still 
     assert.deepEqual([result.ok, result.exitCode, result.stderr], [false, 3, "ok\n"]);
   }
   await eventually(() => reads === 5, "each finished command tried its tally");
+  await eventually(() => warnings.length === 5, "each failed tally is logged");
+  assert.deepEqual(new Set(warnings.map(({ error, event, sessionId }) => `${event} ${sessionId} ${error}`)),
+    new Set([`vibe64.agent_session_command.repeats_failed ${SESSION} the routing request is unreadable`]));
   assert.equal(commandRepeats.read(SESSION), null);
 });

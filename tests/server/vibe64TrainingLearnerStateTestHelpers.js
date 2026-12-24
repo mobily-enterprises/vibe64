@@ -16,6 +16,15 @@ import { createTrainingContentInstaller } from "../../packages/vibe64-training/s
 import { createTrainingLearnerState } from "../../packages/vibe64-training/src/server/learnerState.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
+/**
+ * The env a fixture's project contexts and child processes run under: a test's own, never the shell's (only PATH, to
+ * find programs). A fresh object each time, since a server may name roots in the env it is given.
+ * @param {Record<string, string>} [extra]
+ */
+export function isolatedEnv(extra = {}) {
+  return { APP_ENV: "test", PATH: process.env.PATH, ...extra };
+}
+
 export async function fixture(t, { published = true, noExercise = false, secondLesson = false, preparationBusyWaitMs } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "vibe64-learner-state-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
@@ -102,6 +111,19 @@ export function failCleanupAfterRename(t, target, message) {
   return { restore() { renameSpy.mock.restore(); removeMock.mock.restore(); syncBuiltinESMExports(); } };
 }
 
+/**
+ * What a refused maintenance block looks like: the guide's setup block stops (`set -e`, exit 1) at a failed check or a
+ * held lock, before any stage folder exists. Every such run is compared with one of the same block that succeeds, so a
+ * failure here is that check or lock and not a broken script.
+ * @param {Error & { code?: number, stdout?: string }} error the rejection of `run`, `copy` or `restore`
+ */
+export function refusedInSetup(error) {
+  assert.equal(error.code, 1, `the setup block refuses with exit 1: ${error.stderr || error.message}`);
+  assert.match(error.stdout, /^Fixture stage=$/mu, "the refusal came before any stage folder was made");
+  assert.doesNotMatch(error.stdout, /Copy completed/u);
+  return true;
+}
+
 export async function recoveryProcedure(f) {
   const guide = await fs.readFile(new URL("../../docs/training-state-recovery.md", import.meta.url), "utf8");
   const blocks = [...guide.matchAll(/^```bash\n([\s\S]*?)^```/gmu)].map(match => match[1]);
@@ -116,8 +138,12 @@ export async function recoveryProcedure(f) {
       ...snippets
     ].join("\n")],
     {
+      // Only what the guide's blocks need, so the shell's own settings (VIBE64_*, APP_ENV, a shadowing PATH entry
+      // aside) never change the procedure under test.
       env: {
-        ...process.env,
+        APP_ENV: "test",
+        HOME: f.root,
+        PATH: process.env.PATH,
         system_root: f.systemRoot,
         application_root: fileURLToPath(new URL("../../", import.meta.url)),
         backup_root: backupRoot,

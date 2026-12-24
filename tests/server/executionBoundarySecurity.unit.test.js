@@ -16,6 +16,12 @@ import { assertExpectedId, workspaceTempRoot } from "../../packages/vibe64-execu
 import { canonicalPath } from "../../packages/vibe64-execution/src/host/hostFiles.js";
 import { runVibe64Command } from "../../packages/vibe64-execution/src/server/runVibe64Command.js";
 
+// What each refusal says, so a path refused for any other reason (a crash, a missing folder of the test's own) fails the
+// test. A machine with no /var/lib/vibe64 at all cannot resolve the owner's project root, which refuses every path that
+// reaches that last rule just the same: there the message names that folder.
+const OUTSIDE_PROJECT_ROOT = /outside the owner project root|lstat '\/var\/lib\/vibe64'/u;
+const NOT_A_SCRATCH_DIRECTORY = /requires an owned workspace scratch directory/u;
+
 test("expected execution identities fail closed for missing, malformed and mismatched ids", () => {
   for (const name of ["uid", "gid"]) {
     assert.doesNotThrow(() => assertExpectedId(name, 1001, 1001));
@@ -110,7 +116,7 @@ test("a host's settings put the agent providers' runtimes on disk, and OpenCode'
   assert.equal(resolveAllowedCwd(workdir, user.username, { operation: "opencode-app-server", settings, targetUser: user }), workdir);
   assert.equal(resolveAllowedCwd(codexRoot, user.username, { operation: "codex-app-server", settings, targetUser: user }), codexRoot);
   assert.throws(() => resolveAllowedCwd(path.join(root, "workspace"), user.username,
-    { operation: "opencode-app-server", settings, targetUser: user }));
+    { operation: "opencode-app-server", settings, targetUser: user }), OUTSIDE_PROJECT_ROOT);
 });
 
 test("gateway cwd permits in-root symlinks and a selected symlink root but rejects escaping links", async (t) => {
@@ -155,7 +161,7 @@ test("host path checks reject home and state symlinks outside their allowed root
   assert.throws(() => resolveAllowedUserHomePath(path.join(home, "escape"), owner), /outside the target user home/u);
   assert.equal(resolveAllowedCwd(release, owner.username, { operation: "vibe64-command", targetUser: owner }), release);
   assert.throws(() => resolveAllowedCwd(path.join(state, "escape"), owner.username,
-    { operation: "vibe64-command", targetUser: owner }));
+    { operation: "vibe64-command", targetUser: owner }), OUTSIDE_PROJECT_ROOT);
   assert.equal(canonicalPath(path.join(release, "new.pid"), { allowMissingLeaf: true }), path.join(release, "new.pid"));
   await symlink(path.join(outside, "missing"), path.join(release, "dangling.pid"));
   assert.throws(() => canonicalPath(path.join(release, "dangling.pid"), { allowMissingLeaf: true }), { code: "ENOENT" });
@@ -187,10 +193,10 @@ test("the daemon's generic commands admit only exact private Colleague workspace
   assert.equal(resolveAllowedCwd(workspace, owner.username, options), workspace);
   for (const refused of [home, colleague, path.dirname(workspace), nested, sibling,
     malformedUser, malformedScope, escapingScope, path.join(escapingUser, scopeId)]) {
-    assert.throws(() => resolveAllowedCwd(refused, owner.username, options), undefined, refused);
+    assert.throws(() => resolveAllowedCwd(refused, owner.username, options), OUTSIDE_PROJECT_ROOT, refused);
   }
-  assert.throws(() => resolveAllowedCwd(workspace, "v64d_another", options));
-  assert.throws(() => resolveAllowedCwd(workspace, owner.username, { ...options, operation: "github-workflow-command" }));
+  assert.throws(() => resolveAllowedCwd(workspace, "v64d_another", options), OUTSIDE_PROJECT_ROOT);
+  assert.throws(() => resolveAllowedCwd(workspace, owner.username, { ...options, operation: "github-workflow-command" }), OUTSIDE_PROJECT_ROOT);
 });
 
 test("the daemon's generic commands admit exact private Learn-mode Colleague workspaces", async (t) => {
@@ -219,9 +225,9 @@ test("the daemon's generic commands admit exact private Learn-mode Colleague wor
   assert.equal(resolveAllowedCwd(attempt, owner.username, options), attempt);
   assert.equal(resolveAllowedCwd(lobby, owner.username, options), lobby);
   for (const candidate of [...refused, path.dirname(attempt), learn, path.join(escapingAttempt, scopeId)]) {
-    assert.throws(() => resolveAllowedCwd(candidate, owner.username, options), undefined, candidate);
+    assert.throws(() => resolveAllowedCwd(candidate, owner.username, options), OUTSIDE_PROJECT_ROOT, candidate);
   }
-  assert.throws(() => resolveAllowedCwd(attempt, owner.username, { ...options, operation: "github-workflow-command" }));
+  assert.throws(() => resolveAllowedCwd(attempt, owner.username, { ...options, operation: "github-workflow-command" }), OUTSIDE_PROJECT_ROOT);
 });
 
 
@@ -244,10 +250,10 @@ test("the daemon's generic commands admit only exact Learning source scratch dir
   assert.equal(resolveAllowedCwd(scratch, owner.username, options), scratch);
   assert.equal(resolveAllowedCwd(catalogue, owner.username, options), catalogue);
   for (const refused of [sources, nested, malformed, sibling, escaping]) {
-    assert.throws(() => resolveAllowedCwd(refused, owner.username, options), undefined, refused);
+    assert.throws(() => resolveAllowedCwd(refused, owner.username, options), OUTSIDE_PROJECT_ROOT, refused);
   }
-  assert.throws(() => resolveAllowedCwd(scratch, "v64d_another", options));
-  assert.throws(() => resolveAllowedCwd(scratch, owner.username, { ...options, operation: "github-workflow-command" }));
+  assert.throws(() => resolveAllowedCwd(scratch, "v64d_another", options), OUTSIDE_PROJECT_ROOT);
+  assert.throws(() => resolveAllowedCwd(scratch, owner.username, { ...options, operation: "github-workflow-command" }), OUTSIDE_PROJECT_ROOT);
 });
 
 // Learning v2 retired the source-less teacher: its former agent directory is
@@ -275,7 +281,7 @@ test("the daemon's generic commands no longer admit retired Learning session age
   const owner = { home, username: "v64d_workspace" };
   const options = { operation: "vibe64-command", targetUser: owner };
   for (const refused of [native, users, session, nested, mismatched, malformedLearner, otherNamespace, escaping]) {
-    assert.throws(() => resolveAllowedCwd(refused, owner.username, options), undefined, refused);
+    assert.throws(() => resolveAllowedCwd(refused, owner.username, options), OUTSIDE_PROJECT_ROOT, refused);
   }
 });
 
@@ -320,8 +326,8 @@ test("the owner's catalogue project state admits only the daemon's own generic c
   assert.equal(resolveAllowedCwd(project, owner.username, { operation: "vibe64-command", targetUser: owner }), project);
   // A person's command, even one whose home holds the same folder, never reaches the daemon's project state.
   const person = { home, username: "v64u_kim" };
-  assert.throws(() => resolveAllowedCwd(project, owner.username, { operation: "vibe64-command", targetUser: person }));
-  assert.throws(() => resolveAllowedCwd(project, owner.username, { operation: "github-workflow-command", targetUser: owner }));
+  assert.throws(() => resolveAllowedCwd(project, owner.username, { operation: "vibe64-command", targetUser: person }), OUTSIDE_PROJECT_ROOT);
+  assert.throws(() => resolveAllowedCwd(project, owner.username, { operation: "github-workflow-command", targetUser: owner }), OUTSIDE_PROJECT_ROOT);
 });
 
 test("workspace cache jobs use an exact daemon scratch directory without opening other private state", async (t) => {
@@ -334,9 +340,9 @@ test("workspace cache jobs use an exact daemon scratch directory without opening
   const options = { operation: "workspace-cache-command", targetUser: owner };
   assert.equal(resolveAllowedCwd(cwd, owner.username, options), cwd);
   for (const refused of [home, root, path.dirname(root)]) {
-    assert.throws(() => resolveAllowedCwd(refused, owner.username, options));
+    assert.throws(() => resolveAllowedCwd(refused, owner.username, options), NOT_A_SCRATCH_DIRECTORY);
   }
-  assert.throws(() => resolveAllowedCwd(cwd, "v64d_other", options));
+  assert.throws(() => resolveAllowedCwd(cwd, "v64d_other", options), NOT_A_SCRATCH_DIRECTORY);
   await symlink(home, path.join(root, "npm-abcdef"));
-  assert.throws(() => resolveAllowedCwd(path.join(root, "npm-abcdef"), owner.username, options));
+  assert.throws(() => resolveAllowedCwd(path.join(root, "npm-abcdef"), owner.username, options), NOT_A_SCRATCH_DIRECTORY);
 });

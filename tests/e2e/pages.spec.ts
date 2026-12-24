@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -68,6 +68,23 @@ function nodeReply(response: ServerResponse) {
 // it through.
 async function pagesWorld(frontend: string) {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-pages-browser-"));
+  // What setup has started so far: a step that throws releases it all, and the folder, before the error leaves.
+  const started: { pages?: { closeRefreshes(): void }; commandService?: { closeAllForSession(id: string): Promise<unknown> }; server?: Server } = {};
+  try {
+    return await startPagesWorld(frontend, root, started);
+  } catch (error) {
+    started.pages?.closeRefreshes();
+    await started.commandService?.closeAllForSession(SESSION_ID);
+    started.server?.closeAllConnections();
+    started.server?.close();
+    await rm(root, { force: true, recursive: true });
+    throw error;
+  }
+}
+
+async function startPagesWorld(frontend: string, root: string, started: {
+  pages?: { closeRefreshes(): void }; commandService?: { closeAllForSession(id: string): Promise<unknown> }; server?: Server;
+}) {
   const projectRuntimeRoot = path.join(root, "state", "projects", WORKSPACE_SLUG);
   const projectsRoot = path.join(root, "projects");
   const projectRoot = path.join(projectsRoot, WORKSPACE_SLUG);
@@ -94,6 +111,7 @@ async function pagesWorld(frontend: string) {
     })
   };
   const pages = createPagesService({ now: () => new Date().toISOString(), clock: Date.now, project, logger: quietLogger, publishPagesChanged: async () => null });
+  started.pages = pages;
   const inProject = <T>(operation: () => Promise<T>) => runWithProjectRequestContext({ projectRuntimeRoot, slug: WORKSPACE_SLUG }, operation);
   const member = { username: "alice", displayName: "Alice Example", role: "owner" };
   const projectContext = {
@@ -156,12 +174,14 @@ async function pagesWorld(frontend: string) {
       }
     }
   });
+  started.server = server;
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 
   // The agent's own command, as a session's AI runs it.
   const commandService = createAgentPagesCommandService({ logger: quietLogger, project, readPages: () => pages });
+  started.commandService = commandService;
   const prepared = await prepareAgentPagesCommand({ commandService, sessionId: SESSION_ID, wrapperHostDir });
   await prepareAgentHelperCommand({ wrapperHostDir, env: process.env });
   async function pagesCommand(...args: string[]) {
@@ -274,16 +294,19 @@ process.exit(1);
 };
 
 test.describe("Vibe64 pages", () => {
-  test.describe.configure({ timeout: 120_000 });
   let world: Awaited<ReturnType<typeof pagesWorld>>;
   let conversation: Awaited<ReturnType<typeof assistantStatusServer>> | null = null;
   let errors: string[];
+  // True while `world` is this test's own open world: a setup that failed must not close the previous test's.
+  let worldOpen = false;
 
   test.beforeEach(async ({ page }) => {
+    worldOpen = false;
     await page.setViewportSize({ width: 1280, height: 900 });
     errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     world = await pagesWorld(BASE_URL);
+    worldOpen = true;
     conversation = await openSessionShell(page);
   });
 
@@ -293,7 +316,8 @@ test.describe("Vibe64 pages", () => {
     } finally {
       await conversation?.close();
       conversation = null;
-      await world.close();
+      if (worldOpen) await world.close();
+      worldOpen = false;
     }
   });
 

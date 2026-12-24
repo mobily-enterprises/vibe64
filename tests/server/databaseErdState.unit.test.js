@@ -119,7 +119,7 @@ test("shared saves serialize and assign revisions in persisted order", async () 
   assert.deepEqual(await readErdLayout(store, "session"), layouts[2]);
 });
 
-test("agent ERD moves retain exact routed paths, reject stale batches and preserve unrelated state", async () => {
+test("agent ERD moves retain exact routed paths, reject stale batches and preserve unrelated state", async (t) => {
   const store = stateStore();
   const schema = dataOverviewSchema();
   await store.writeJsonArtifact("session", "database/schema.json", schema);
@@ -141,6 +141,7 @@ test("agent ERD moves retain exact routed paths, reject stale batches and preser
     withKnex: () => assert.fail("Layout inspection and movement cannot query records"),
     publishLayoutChanged: async (id) => published.push(id)
   });
+  t.after(() => service.close());
   const saved = await saveErdLayout(store, "session", {
     nodes: schema.tables.map((table, i) => ({ table: table.qualifiedName, x: i * 600, y: i * 100, pinned: i === 0 })),
     groups: [{ id: "bookkeeping", name: "Bookkeeping" }],
@@ -198,7 +199,7 @@ test("revision checks happen inside the serialized layout write", async () => {
 
 // 7 Dec 2026: a viewer's save based on revision 1 was accepted after an agent's move had made it 2, and the move vanished.
 // A save carrying the revision it was based on is refused once that is no longer the stored one; the stored layout stays.
-test("a browser save based on a revision since replaced is refused, keeping the newer layout", async () => {
+test("a browser save based on a revision since replaced is refused, keeping the newer layout", async (t) => {
   const store = stateStore();
   store.readSession = async (sessionId) => ({ sessionId, projectSlug: "project" });
   const service = createService({
@@ -217,6 +218,7 @@ test("a browser save based on a revision since replaced is refused, keeping the 
     withKnex: () => assert.fail("ERD persistence must not execute SQL"),
     publishLayoutChanged: async () => {}
   });
+  t.after(() => service.close());
   const owner = { username: "alice", role: "owner" };
   const save = (layout) => runWithProjectRequestContext({ slug: "project" }, () => service.saveLayout({ sessionId: "session", vibe64User: owner, layout }));
   const first = await save({ nodes: [{ table: "orders", x: 450, y: 50 }], revision: 0 });
@@ -232,7 +234,7 @@ test("a browser save based on a revision since replaced is refused, keeping the 
   assert.equal(current.layout.revision, 3);
 });
 
-test("service publishes a scoped hint only after a successful shared save, without executing SQL", async () => {
+test("service publishes a scoped hint only after a successful shared save, without executing SQL", async (t) => {
   const store = stateStore();
   store.readSession = async (sessionId) => ({ sessionId, projectSlug: "ignored-session-slug" });
   const events = [];
@@ -255,6 +257,7 @@ test("service publishes a scoped hint only after a successful shared save, witho
       events.push(event);
     } })
   });
+  t.after(() => service.close());
   const layout = { nodes: [{ table: "orders", x: 100, y: 200 }] };
   const result = await runWithProjectRequestContext({ slug: "project" }, () => service.saveLayout({
     sessionId: "session", vibe64User: { username: "alice", role: "owner" }, layout

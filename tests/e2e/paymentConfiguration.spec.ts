@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { connectorDefinitions } from "@jskit-ai/connectors-catalog/shared";
 import { createService } from "../../packages/vibe64-source-editor/src/server/service.js";
 import { withIntegrationAdded } from "../../src/lib/integrationConfigurationEdits.js";
@@ -13,6 +14,8 @@ import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
 import { expandPanel } from "./support/settled-ui";
 
 const viewport = { name: "expanded", width: 1440, height: 2400 };
+// A guide of the source editor package, found from this file and not from the runner's working folder.
+const sourceEditorDoc = (name: string) => fileURLToPath(new URL(`../../packages/vibe64-source-editor/docs/${name}`, import.meta.url));
 const provider = (id: string) => connectorDefinitions.find((entry) => entry.id === id)!;
 
 // The configuration each flow below starts from, as Integrations saves it: Stripe saved with its sandbox account and
@@ -132,7 +135,6 @@ async function paymentWorld(page: Page, { seed = null as object | null, implemen
 async function openIntegrations(page: Page, selected = "") {
   await page.goto(`${DASHBOARD_PATH}/integrations${selected ? `?integration=${selected}&integrationSession=${directChatSessionId}` : ""}`);
   const showProject = page.getByRole("button", { name: "Show project", exact: true });
-  if (viewport.name !== "expanded") await showProject.click();
   const panel = page.locator(".integrations-panel");
   await expect(panel.getByRole("heading", { name: "Integrations", exact: true })).toBeVisible({ timeout: 30000 });
   return { panel, payment: panel.getByRole('region', { name: 'Application payments', exact: true }), showProject };
@@ -223,8 +225,8 @@ test('Stripe payment configuration persists and catalogue publication requires r
     expect(draft).toContain(stripePayments.url);
     expect(draft).toContain('extensions.payments');
     expect(draft).toContain('payments-publish');
-    expect(draft).toContain(await readFile(path.join(process.cwd(), 'packages/vibe64-source-editor/docs/application-integration-setup.md'), 'utf8'));
-    expect(draft).toContain(await readFile(path.join(process.cwd(), 'packages/vibe64-source-editor/docs/application-payments-laravel.md'), 'utf8'));
+    expect(draft).toContain(await readFile(sourceEditorDoc('application-integration-setup.md'), 'utf8'));
+    expect(draft).toContain(await readFile(sourceEditorDoc('application-payments-laravel.md'), 'utf8'));
     const require = createRequire(import.meta.url);
     for (const document of ['configuration.schema.json', 'conformance.json']) {
       const contents = JSON.parse(await readFile(require.resolve(`@jskit-ai/payments-core/${document}`), 'utf8'));

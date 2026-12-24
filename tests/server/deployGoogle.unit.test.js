@@ -7,15 +7,21 @@ import { createGoogleClient } from "../../packages/vibe64-deploy/src/adapters/go
 import { createGoogleFrontends } from "../../packages/vibe64-deploy/src/adapters/google/frontends.js";
 import { createGoogleStandIn } from "../../packages/vibe64-deploy/src/adapters/google/standIn.js";
 import { setInstances } from "../../packages/vibe64-deploy/src/instances.js";
+import { NETWORK } from "../../packages/vibe64-deploy/src/adapters/google/names.js";
 import { LABEL, labelsFor } from "../../packages/vibe64-deploy/src/record.js";
 import { deleteResource, takeOffline } from "../../packages/vibe64-deploy/src/offline.js";
 import { WORKERS_RESOURCES, workersStack } from "../fixtures/deployWorkersApp.js";
 import { DOMAIN, googleWorld, releaseOf } from "./deployGoogleHelpers.js";
+import { refuseNetwork } from "./deployNoNetwork.js";
 
 // The two-service app deployed to Google Cloud through the engine alone, against Google's stand-in: web on Cloud Run
 // behind the external load balancer, workers (gVisor and FUSE sandboxes, reached at each instance) as a managed
 // instance group of whole machines behind an internal load balancer, PostgreSQL as Cloud SQL and the bucket as Cloud
 // Storage. The stand-in's request log is what Google was asked.
+
+// Every outbound connection of this process is refused and kept from here on: a path that ignores the stand-in it was
+// given fails, and the file ends by proving it tried none.
+const network = refuseNetwork();
 
 const LB_NAMES = ["shop-web-https", "shop-web-http"];
 const isWrite = (request) => request.method !== "GET" && !/listManagedInstances|:getIamPolicy|operations\/[^/]+\/wait$/u.test(request.path);
@@ -381,4 +387,156 @@ test("reading one service's rollout, or linking and unlinking one resource, read
     await client.call("sqladmin", "POST", `v1/projects/${standIn.project}/instances`, { body: { name: `other-${one}`, region: standIn.region, databaseVersion: "MYSQL_8_4", settings: { tier: "db-custom-1-3840", edition: "ENTERPRISE" } } });
   }
   assert.deepEqual(await counts(), alone);
+});
+
+// Google's long-running operations, answered as the test scripts them: each wait is one request, and `answers` gives
+// the body of the next one (the last repeats).
+function scriptedBase({ answers, waitTries = 2 }) {
+  const asked = [];
+  const pauses = [];
+  const fetch = async (url) => {
+    asked.push(String(url));
+    const body = answers[Math.min(asked.length - 1, answers.length - 1)];
+    return Response.json(body);
+  };
+  const client = createGoogleClient({ credential: "token", fetch });
+  const base = createGoogleBase({ client, project: "p", region: "r", waitTries, pause: async (ms) => { pauses.push(ms); } });
+  return { asked, base, pauses };
+}
+
+const refusal = (error) => ({ name: error?.name, code: error?.code, retryable: error?.retryable, status: error?.status });
+
+test("a Compute Engine operation still running after the step's patience is a retryable slow refusal, naming what it is at", async () => {
+  const running = { name: "op-1", status: "RUNNING", operationType: "insert", zone: "https://compute/zones/z1", targetLink: "https://compute/projects/p/zones/z1/instances/web-1" };
+  const { asked, base } = scriptedBase({ answers: [running], waitTries: 2 });
+  await assert.rejects(base.computeDone(running), (error) => {
+    assert.deepEqual(refusal(error), { name: "GoogleError", code: "operation_slow", retryable: true, status: null });
+    assert.equal(error.message, "Google is still at insert on web-1; the next step goes on.");
+    return true;
+  });
+  assert.equal(asked.length, 2, "it waited exactly as many times as the step's patience allows");
+  assert.ok(asked.every((url) => url.endsWith("/zones/z1/operations/op-1/wait")), asked.join(", "));
+});
+
+test("a Compute Engine operation that ends with an error is a refusal carrying Google's messages, never retried", async () => {
+  const running = { name: "op-2", status: "RUNNING", operationType: "insert", targetLink: "https://compute/projects/p/global/networks/n" };
+  const failure = { ...running, status: "DONE", error: { errors: [{ code: "QUOTA_EXCEEDED", message: "Quota 'CPUS' exceeded." }, { message: "Limit is 8." }] } };
+  const { base } = scriptedBase({ answers: [failure] });
+  await assert.rejects(base.computeDone(running), (error) => {
+    assert.deepEqual(refusal(error), { name: "GoogleError", code: "QUOTA_EXCEEDED", retryable: false, status: 400 });
+    assert.equal(error.message, "Quota 'CPUS' exceeded. Limit is 8.");
+    return true;
+  });
+  const unnamed = scriptedBase({ answers: [failure] });
+  await assert.rejects(unnamed.base.computeDone({ ...failure, error: { errors: [{ message: "Nothing more is said." }] } }), (error) => {
+    assert.deepEqual([error.code, error.retryable, error.message], ["operation_failed", false, "Nothing more is said."]);
+    return true;
+  });
+  assert.equal(unnamed.asked.length, 0, "an operation already done is not waited for");
+  const succeeded = scriptedBase({ answers: [{ ...running, status: "DONE" }] });
+  assert.equal((await succeeded.base.computeDone(running)).status, "DONE");
+});
+
+test("a newer API's operation still running after the step's patience is a retryable slow refusal; one that ends with an error is a refusal", async () => {
+  const running = { name: "projects/p/locations/r/operations/o-1", done: false };
+  const slow = scriptedBase({ answers: [running], waitTries: 2 });
+  await assert.rejects(slow.base.operationDone("run", "v2", running), (error) => {
+    assert.deepEqual(refusal(error), { name: "GoogleError", code: "operation_slow", retryable: true, status: null });
+    assert.equal(error.message, "Google is still at projects/p/locations/r/operations/o-1; the next step goes on.");
+    return true;
+  });
+  assert.deepEqual([slow.asked.length, slow.pauses], [2, [2000, 2000]]);
+  assert.ok(slow.asked.every((url) => url === "https://run.googleapis.com/v2/projects/p/locations/r/operations/o-1"), slow.asked.join(", "));
+
+  const failing = scriptedBase({ answers: [{ ...running, done: true, error: { code: 7, message: "Permission denied on the registry." } }] });
+  await assert.rejects(failing.base.operationDone("run", "v2", running), (error) => {
+    assert.deepEqual(refusal(error), { name: "GoogleError", code: "operation_failed", retryable: false, status: 400 });
+    assert.equal(error.message, "Permission denied on the registry.");
+    return true;
+  });
+  const silent = scriptedBase({ answers: [{ ...running, done: true, error: {} }] });
+  await assert.rejects(silent.base.operationDone("run", "v2", running), { code: "operation_failed", message: "Google's operation failed." });
+  const finished = scriptedBase({ answers: [{ ...running, done: true, response: {} }] });
+  assert.equal((await finished.base.operationDone("run", "v2", running)).done, true);
+});
+
+test("a Cloud SQL operation still running after the step's patience is a retryable slow refusal; one that ends with an error is a refusal", async () => {
+  const running = { name: "op-3", status: "RUNNING", operationType: "CREATE", targetId: "shop-database" };
+  const slow = scriptedBase({ answers: [running], waitTries: 2 });
+  await assert.rejects(slow.base.sqlDone(running), (error) => {
+    assert.deepEqual(refusal(error), { name: "GoogleError", code: "operation_slow", retryable: true, status: null });
+    assert.equal(error.message, "Google is still at CREATE on shop-database; the next step goes on.");
+    return true;
+  });
+  assert.deepEqual([slow.asked.length, slow.pauses], [2, [2000, 2000]]);
+  assert.ok(slow.asked.every((url) => url === "https://sqladmin.googleapis.com/v1/projects/p/operations/op-3"), slow.asked.join(", "));
+
+  const failing = scriptedBase({ answers: [{ ...running, status: "DONE", error: { errors: [{ code: "invalidFlagValue", message: "The flag is not supported." }] } }] });
+  await assert.rejects(failing.base.sqlDone(running), (error) => {
+    assert.deepEqual(refusal(error), { name: "GoogleError", code: "invalidFlagValue", retryable: false, status: 400 });
+    assert.equal(error.message, "The flag is not supported.");
+    return true;
+  });
+});
+
+test("a region's subnets are refused, saying the network is full, when the network's ranges leave no /20 of the space free", async () => {
+  const standIn = createGoogleStandIn({ regions: ["us-central1", "europe-west1"] });
+  const client = createGoogleClient({ credential: standIn.token(), fetch: standIn.fetch });
+  const compute = `compute/v1/projects/${standIn.project}`;
+  await client.call("compute", "POST", `${compute}/global/networks`, { body: { name: NETWORK, autoCreateSubnetworks: false } });
+  // One subnet of another region holds the whole space the adapter draws its /20s from.
+  await client.call("compute", "POST", `${compute}/regions/europe-west1/subnetworks`, {
+    body: { name: "taken-everything", network: `projects/${standIn.project}/global/networks/${NETWORK}`, ipCidrRange: "10.64.0.0/12" }
+  });
+  const base = createGoogleBase({ client, project: standIn.project, region: "us-central1", pause: async () => standIn.advance() });
+  await assert.rejects(base.network(), (error) => {
+    assert.deepEqual(refusal(error), { name: "GoogleError", code: "network_full", retryable: false, status: 400 });
+    assert.equal(error.message, `The network ${NETWORK} has no /20 left in 10.64.0.0/12 for us-central1's subnets.`);
+    return true;
+  });
+  assert.deepEqual(standIn.compute.parts("subnetworks").map((one) => one.name), ["taken-everything"], "no overlapping subnet was made");
+});
+
+test("a service is never resized across Cloud Run and whole machines in place, and Google is asked to change nothing", async () => {
+  const { standIn, adapter, run, record } = googleWorld();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const { items } = first.record;
+  const before = standIn.requests().length;
+  await assert.rejects(adapter.changeService(items["service.web"].id, { size: "e2-standard-4" }), (error) => {
+    assert.deepEqual(refusal(error), { name: "GoogleError", code: "service_runs_elsewhere", retryable: false, status: 400 });
+    assert.match(error.message, /^shop-web now needs whole machines of its own, so it can't be resized in place: take the app offline, then deploy to production\.$/u);
+    return true;
+  });
+  await assert.rejects(adapter.changeService(items["service.workers"].id, { size: "run-1-2" }), (error) => {
+    assert.equal(error.code, "service_runs_elsewhere");
+    assert.match(error.message, /^shop-workers now needs no machine of its own, so it can't be resized in place/u);
+    return true;
+  });
+  assert.deepEqual(standIn.requests().slice(before).filter(isWrite), []);
+  assert.equal(standIn.compute.group("shop-workers").targetSize, 2);
+});
+
+test("deleting a bucket of more than 1000 files empties 1000 and asks to be run again, and removes the bucket only once it is empty", async () => {
+  const { standIn, adapter, run, record } = googleWorld();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const id = first.record.items["resource.files"].id;
+  const name = id.split("/").pop();
+  for (let one = 0; one < 1001; one += 1) standIn.storage.putObject(name, `file-${String(one).padStart(4, "0")}`, "x");
+  const filesOf = () => standIn.storage.buckets().find((bucket) => bucket.name === name)?.objects;
+
+  await assert.rejects(adapter.deleteResource(id), (error) => {
+    assert.deepEqual(refusal(error), { name: "GoogleError", code: "bucket_emptying", retryable: true, status: 409 });
+    assert.match(error.message, /still holds files after 1000 were deleted: delete it again to go on\.$/u);
+    return true;
+  });
+  assert.deepEqual(filesOf(), ["file-1000"], "the bucket is kept with the file that did not fit the page");
+
+  assert.deepEqual(await adapter.deleteResource(id), { removed: true });
+  assert.equal(filesOf(), undefined, "the bucket went once it was empty");
+});
+
+test("nothing here reached for the network", () => {
+  assert.deepEqual(network.attempts, []);
 });

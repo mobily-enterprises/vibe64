@@ -26,8 +26,11 @@ const { VIBE64_ASSISTANT_VIEWER_KEY, VIBE64_COLLEAGUE_PLAN_KEY } = await import(
 const { default: WorkPlan } = await import("../../src/components/studio/vibe64-session/Vibe64WorkPlan.vue");
 
 let unmount = () => {};
+// What a test must stop however it ends: observers and the clients that hold them.
+const cleanups = [];
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
   unmount();
   unmount = () => {};
   vi.useRealTimers();
@@ -62,6 +65,7 @@ it("leaves plan allowance to its own poll on reconnect", async () => {
     queryKey, staleTime: 60_000, retry: false,
     queryFn: () => { sent.push("usage"); return { windows: [] }; }
   }).subscribe(() => {});
+  cleanups.push(stop, () => queryClient.clear());
   await vi.advanceTimersByTimeAsync(0);
   sent.length = 0;
 
@@ -70,8 +74,6 @@ it("leaves plan allowance to its own poll on reconnect", async () => {
   expect(sent).toEqual([]);
   expect(queryClient.getQueryState(queryKey).isInvalidated).toBe(false);
   for (const resource of OWN_POLL_READS) expect(refetchOnBrowserReconnect({ queryKey: [resource] }), resource).toBe(true);
-  stop();
-  queryClient.clear();
 });
 
 // The command resources ("vibe64.sessions.create", "vibe64.issueEditor"…) share the prefix: they are disabled queries,
@@ -84,12 +86,11 @@ it("reads the Vibe64 reads on screen again and sends no command resource", async
     queryFn: () => { sent.push(resource); return { ok: true }; }
   }).subscribe(() => {});
   const stops = [observe("vibe64.issues", true), observe("vibe64.sessions.create", false), observe("users", true)];
+  cleanups.push(...stops, () => queryClient.clear());
   await vi.advanceTimersByTimeAsync(0);
   sent.length = 0;
   await invalidateVibe64LiveQueries(queryClient);
   expect(sent).toEqual(["vibe64.issues"]);
-  for (const stop of stops) stop();
-  queryClient.clear();
 });
 
 function sourceFiles(directory) {

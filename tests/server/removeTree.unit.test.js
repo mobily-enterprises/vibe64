@@ -13,6 +13,9 @@ import { removeTree } from "@local/vibe64-execution/server/removeTree";
 const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 // readable-check: allow method-probe - platform object: process.getuid() exists only on POSIX
 const RUNS_AS_ROOT = typeof process.getuid === "function" && process.getuid() === 0;
+// Root opens every folder, so these tests prove nothing there. The runs that cover them are not root: a CI runner's
+// account and a test machine's session account.
+const ROOT_SKIP_REASON = "root removes read-only folders anyway; covered by the non-root runs (a CI runner's account, a test machine's session account)";
 
 async function withScratch(run) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-remove-tree-"));
@@ -33,7 +36,7 @@ async function chmodTree(folder) {
 }
 
 test("a tree a tool left read-only is removed: 0550 and 2500 folders, 0440 files, a folder no one may enter", {
-  skip: RUNS_AS_ROOT && "root removes read-only folders anyway"
+  skip: RUNS_AS_ROOT && ROOT_SKIP_REASON
 }, async () => {
   await withScratch(async (root) => {
     // The incident's shape: a composition's .jskit folder 0550 with 0440 files, as a test run left it.
@@ -63,7 +66,7 @@ test("a tree a tool left read-only is removed: 0550 and 2500 folders, 0440 files
 });
 
 test("a link in the tree is removed, never followed: what it leads to keeps its files and its mode", {
-  skip: RUNS_AS_ROOT && "root removes read-only folders anyway"
+  skip: RUNS_AS_ROOT && ROOT_SKIP_REASON
 }, async () => {
   await withScratch(async (root) => {
     const outside = path.join(root, "outside");
@@ -85,7 +88,7 @@ test("a link in the tree is removed, never followed: what it leads to keeps its 
 // A session's process can change its source while the editor removes it: a folder swapped for a link to a folder of the
 // editor's own between the repair's look at it and its change must not have the link's target opened up.
 test("linux: a folder swapped for a link during the permission repair leaves what the link leads to as it was", {
-  skip: (RUNS_AS_ROOT && "root removes read-only folders anyway") || (process.platform !== "linux" && "Linux opens each folder held")
+  skip: (RUNS_AS_ROOT && ROOT_SKIP_REASON) || (process.platform !== "linux" && "Linux opens each folder held")
 }, async (t) => {
   await withScratch(async (root) => {
     const outside = path.join(root, "outside");

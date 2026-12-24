@@ -130,33 +130,9 @@ test("remaining Vibe64 features use named capabilities and register direct route
       !["vibe64.source-editor.integrations.read", "vibe64.source-editor.integrations.providers.read", "vibe64.source-editor.integrations.save", "vibe64.source-editor.integrations.setup"].includes(action.id),
       "Only integration product controls are exposed; source tools belong to coding sessions.");
   }
-  // 66 project routes (Health's tool check, its 3 crash routes and its planned restart, the 13 project-shared Files
-  // routes, a session's Files locate and Usage's 5 included). Learning v2: a practice project uses these ordinary project routes, so none is
-  // mirrored under /api/learning/:learningAttemptId.
-  assert.equal(routes.length, 66);
+  // Learning v2: a practice project uses these ordinary project routes, so none is mirrored under
+  // /api/learning/:learningAttemptId. Which routes exist is vibe64RouteTableSnapshot.unit.test.js's to record.
   assert.equal(routes.filter((route) => String(route.path || route.url || "").startsWith("/api/learning/")).length, 0);
-  for (const [method, suffix] of [
-    ["GET", "/source-editor/download"],
-    ["GET", "/source-editor/stars"],
-    ["POST", "/source-editor/stars"],
-    ["GET", "/sessions/:sessionId/files/:area/archive"],
-    ["POST", "/sessions/:sessionId/files/:area/transfer"],
-    ["POST", "/project-files/:area/transfer"],
-    ["POST", "/sessions/:sessionId/integrations/:integrationId/setup"],
-    ["GET", "/sessions/:sessionId/integrations/providers"],
-    ["GET", "/system-graph/sessions/:sessionId/architecture"],
-    ["POST", "/system-graph/sessions/:sessionId/refresh/cancel"],
-    ["GET", "/system-graph/sessions/:sessionId/refresh/status"],
-    ["GET", "/system-graph/sessions/:sessionId/usage/web"],
-    ["POST", "/system-graph/sessions/:sessionId/usage/join"],
-    ["POST", "/system-graph/sessions/:sessionId/usage/routes"]
-  ]) {
-    assert.equal(
-      routes.filter((route) => route.method === method && !route.path.startsWith("/api/learning/") && route.path.endsWith(suffix)).length,
-      1,
-      `${method} ${suffix} must be registered exactly once`
-    );
-  }
   assert.equal(routes.every((route) => typeof route.handler === "function"), true);
   assert.equal(runtime.diagnostics().capabilityIds.includes("vibe64.current-app"), true);
   assert.equal(runtime.diagnostics().capabilityIds.includes("vibe64.source-editor"), true);

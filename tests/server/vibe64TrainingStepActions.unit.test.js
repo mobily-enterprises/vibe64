@@ -70,17 +70,22 @@ async function fixture(t, { contentWrapper = value => value, practice = true, ed
   let outcome = "passed";
   // A check that runs until the test lets it finish.
   let checkWait = null;
+  // What the check runner answers instead of the confirming answer, given the check's input; and what the App's
+  // outputs read answers instead of an App run that is ready.
+  let checkAnswer = null;
+  let outputsRead = { ok: true, activeTerminal: { id: "terminal-1" } };
   const checks = {
     async runOrientationCheck(input) {
       checkCalls.push(input);
       if (checkWait) await checkWait;
+      if (checkAnswer) return checkAnswer(input);
       return { checkResult: { check: "app-response", observationId: input.observationId, outcome } };
     },
     async runCodeCheck() { throw new Error("no code check in these tests"); }
   };
   const inner = { async execute({ actionId, input, context }) {
     innerCalls.push({ actionId, input, context });
-    return actionId === "vibe64.terminals.outputs.read" ? { ok: true, activeTerminal: { id: "terminal-1" } } : { ok: true };
+    return actionId === "vibe64.terminals.outputs.read" ? outputsRead : { ok: true };
   } };
   const authorship = createTrainingCodeAuthorship({ learners, content, project: { runInProjectContext() { throw new Error("no code step in these tests"); } } });
   const steps = createTrainingStepChecks({ learners, content, checks, authorship, actions: inner, facts });
@@ -118,7 +123,8 @@ async function fixture(t, { contentWrapper = value => value, practice = true, ed
     return tools.executeToolCall({ toolName: definition.name, toolSet, context: toolContext, argumentsText: JSON.stringify(input) });
   };
   return { root, pin, auth, learners, content, definitions, toolSet, execute, tool, start, checkCalls, innerCalls, published, nextPublication, removed, practiceCalls,
-    set outcome(value) { outcome = value; }, set checkWait(value) { checkWait = value; } };
+    set outcome(value) { outcome = value; }, set checkWait(value) { checkWait = value; },
+    set checkAnswer(value) { checkAnswer = value; }, set outputsRead(value) { outputsRead = value; } };
 }
 
 const observation = (attempt) => ({ control: "exercise-response",
@@ -268,6 +274,49 @@ test("Colleague's step check is a diagnostic only; the learner's App press and o
   const read = await f.execute("lesson.read", { attemptId: attempt.attemptId });
   assert.deepEqual(read.passedStepIds, ["open-preview"]);
   assert.ok(read.results.every(value => value.origin === "check"));
+});
+
+test("an App press records nothing unless it is the ready practice project's own, in its visible Preview, and its check confirms it", async t => {
+  const f = await fixture(t);
+  const attempt = await f.start();
+  const base = { attemptId: attempt.attemptId, stepId: "open-preview" };
+  const workspace = change => ({ ...observation(attempt), workspace: { ...observation(attempt).workspace, ...change } });
+  const results = async () => (await f.execute("lesson.read", { attemptId: attempt.attemptId })).results;
+  const refuse = (input, code, message) => assert.rejects(f.execute("step.observe", { ...base, ...input }),
+    error => error.code === code && error.statusCode === 409 && message.test(error.message), code);
+
+  // A step that checks code is checked with Check, never by an App interaction.
+  await refuse({ stepId: "require-title", observation: observation(attempt) }, "VIBE64_TRAINING_CHECK_IS_CODE", /checks code; use Check/u);
+  // Another project, another session, or a workspace that is not ready, is not this lesson's practice project.
+  for (const change of [{ projectSlug: "another-project" }, { sessionId: "another-session" }, { ready: false }]) {
+    await refuse({ observation: workspace(change) }, "VIBE64_TRAINING_STEP_PRACTICE_MISMATCH", /ready exercise project and session reserved/u);
+  }
+  // The press counts only in the visible Preview of the practice project.
+  for (const change of [{ projectVisible: false }, { pane: "files" }]) {
+    await refuse({ observation: workspace(change) }, "VIBE64_TRAINING_STEP_PREVIEW_REQUIRED", /visible Preview/u);
+  }
+  assert.deepEqual(f.checkCalls, [], "no check ran for a press that was refused first");
+
+  // The App must be running for the press to be checked.
+  f.outputsRead = { ok: true, activeTerminal: null };
+  await refuse({ observation: observation(attempt) }, "VIBE64_TRAINING_STEP_INVALID", /exact ready App run/u);
+  f.outputsRead = { ok: true, activeTerminal: { id: "terminal-1" } };
+  assert.deepEqual(f.checkCalls, []);
+
+  // The check's answer must be for this check and this exact observation, with an outcome it can give.
+  const answers = {
+    "another check": input => ({ checkResult: { check: "other-check", observationId: input.observationId, outcome: "passed" } }),
+    "another observation": () => ({ checkResult: { check: "app-response", observationId: randomUUID(), outcome: "passed" } }),
+    "an outcome it cannot give": input => ({ checkResult: { check: "app-response", observationId: input.observationId, outcome: "maybe" } }),
+    "no answer": () => ({})
+  };
+  for (const [name, answer] of Object.entries(answers)) {
+    f.checkAnswer = answer;
+    await refuse({ observation: observation(attempt) }, "VIBE64_TRAINING_STEP_OBSERVATION_UNCONFIRMED", /did not confirm this exact native observation/u);
+    assert.deepEqual(await results(), [], name);
+  }
+  assert.equal(f.checkCalls.length, Object.keys(answers).length);
+  assert.deepEqual(f.published, [], "a refused press notifies nobody");
 });
 
 // A declared check can run for longer than the hosted edge lets a request wait (about a minute).
@@ -479,11 +528,15 @@ test("a stepped lesson passes start, resume, learning.read, completion, finish a
   const run = (name, input = {}) => actions.execute({ actionId: `vibe64.training.${name}`, input, context: { channel: "api", surface: "app" } });
   // Over the API a lesson's start and resume answer "preparing" after two seconds while the preparation goes on; the
   // page repeats the same request, which joins it, until its outcome, and so does this test on a busy machine.
+  // It gives up inside the test's own 10 s limit, naming the last answer, instead of spinning on until the file is stopped.
   const prepared = async (name, input) => {
-    for (;;) {
-      const answer = await run(name, input);
+    const deadline = Date.now() + 9_000;
+    let answer;
+    do {
+      answer = await run(name, input);
       if (answer.preparing !== true) return answer;
-    }
+    } while (Date.now() < deadline);
+    assert.fail(`${name} still answered "preparing" after 9 s: ${JSON.stringify(answer)}`);
   };
 
   const started = await prepared("lesson.start", { ...f.pin.course, lessonCode: f.pin.lesson.code, requestId: "start-v2", expectedRevision: 0 });

@@ -78,7 +78,7 @@ it("one Create sends one request with its own id, which its repeats keep; then i
   dialog.body = "Lets people keep items.";
   dialog.draft = false;
   await Promise.all([dialog.submit(), dialog.submit()]);
-  expect(mocks.save, "a second press while it is creating sends nothing").toHaveBeenCalledTimes(2);
+  expect(mocks.save, "the held answer is repeated once, with the same requestId and repeat: true").toHaveBeenCalledTimes(2);
   const [[first, options], [repeat]] = mocks.save.mock.calls;
   expect(first).toEqual({ title: "Add the cart", body: "Lets people keep items.", draft: false,
     destinationReview: destination("feature/cart"), requestId: expect.stringMatching(/^[0-9a-f-]{36}$/u) });

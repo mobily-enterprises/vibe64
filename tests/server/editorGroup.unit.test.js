@@ -123,7 +123,10 @@ test("a person's own computer checks no group", async () => {
   });
 });
 
-test("the editor checks its group as it starts, before anything else it does", async () => {
+// A source guard, named as one: createServer has no seam to stub the group check, so what it does first is read from
+// server.js. That the check refuses is proved above, by behavior; this only keeps it the next step after the command
+// spawner's check, ahead of everything else the start does (a listen, a state write).
+test("source guard: server.js checks the editor's group right after the command spawner runs, before anything else it does", async () => {
   const server = await readFile(new URL("../../server.js", import.meta.url), "utf8");
   assert.match(server, /await assertCommandSpawnerRuns\(\);\n(?:\s*\/\/.*\n)*\s*await assertManagedEditorGroup\(\);/u);
 });

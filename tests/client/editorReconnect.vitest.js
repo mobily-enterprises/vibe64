@@ -357,18 +357,20 @@ describe("the page through an editor restart", () => {
     const invalidateQueries = vi.fn(async () => null);
     const refetchQueries = vi.fn(async () => null);
     const detach = attachVibe64RealtimeQueryRecovery({ queryClient: { invalidateQueries, refetchQueries }, realtime: { socket } });
+    try {
+      editor.set("refused");
+      const read = client.request("/api/sessions/status");
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(socket.connect).not.toHaveBeenCalled();
+      editor.set("up");
+      await vi.advanceTimersByTimeAsync(4_000);
+      await read;
 
-    editor.set("refused");
-    const read = client.request("/api/sessions/status");
-    await vi.advanceTimersByTimeAsync(8_000);
-    expect(socket.connect).not.toHaveBeenCalled();
-    editor.set("up");
-    await vi.advanceTimersByTimeAsync(4_000);
-    await read;
-
-    expect(socket.connect).toHaveBeenCalledTimes(1);
-    expect(invalidateQueries).toHaveBeenCalledTimes(1);
-    expect(refetchQueries).toHaveBeenCalledTimes(1);
-    detach();
+      expect(socket.connect).toHaveBeenCalledTimes(1);
+      expect(invalidateQueries).toHaveBeenCalledTimes(1);
+      expect(refetchQueries).toHaveBeenCalledTimes(1);
+    } finally {
+      detach();
+    }
   });
 });

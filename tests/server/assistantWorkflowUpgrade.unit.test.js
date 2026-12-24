@@ -90,7 +90,11 @@ test("workflow retry refuses changed product or verified backup bytes", async t 
     const entry = manifest.files.find(item => !item.path.endsWith(".tar")) || manifest.files[0];
     const filename = path.join(target === "product" ? f.systemRoot : path.join(f.backupRoot, target), entry.path);
     await writeFile(filename, "changed bytes");
-    const before = await snapshot(f.systemRoot); await assert.rejects(f.run(true), /changed|differs|verified|match/iu);
+    // Each tampered place is refused by its own check, naming the file.
+    const refusal = { product: `Application state differs from both upgrade copies: ${entry.path}. Inspect it before retrying.`,
+      before: `State upgrade before copy is missing or changed: ${entry.path}. Restore the backup before retrying.`,
+      after: `State upgrade after copy is missing or changed: ${entry.path}. Restore the backup before retrying.` }[target];
+    const before = await snapshot(f.systemRoot); await assert.rejects(f.run(true), { message: refusal });
     assert.deepEqual(await snapshot(f.systemRoot), before);
   }
 });
@@ -103,6 +107,19 @@ for (const [oldStatus, expected] of [["review_pending", "pending"], ["review_sen
     assert.equal(state.followup.messageId, legacy.reviewMessageId);
   });
 }
+
+test("offline conversion preserves identities and temporary records without granting automatic execution, and converts nothing twice", () => {
+  const old = { ...legacy, assignments: { senior: {} }, turnId: "turn", threadId: "thread", reviewMessageId: "review-message",
+    reviewMessage: "Review", submittedBy: { username: "member" } };
+  const record = { conversationId: "temporary-1", history: ["preserved"], nativeBindings: { codex: "native" }, routingMetadata: { unrelated: "keep", assistant_routing_request: JSON.stringify(old) } };
+  const result = assistantWorkflowUpgradeChanges({ metadata: { assistant_routing_request: JSON.stringify(old) }, conversations: [record] });
+  const converted = JSON.parse(result.metadata.assistant_routing_request);
+  assert.equal(converted.attemptedMessageId, "review-message"); assert.deepEqual(converted.submittedBy, old.submittedBy);
+  assert.deepEqual(result.conversations[0].history, record.history); assert.deepEqual(result.conversations[0].nativeBindings, record.nativeBindings);
+  assert.equal(result.conversations[0].routingMetadata.unrelated, "keep");
+  assert.deepEqual(assistantWorkflowUpgradeChanges(result), result);
+  assert.throws(() => assistantWorkflowUpgradeChanges({ metadata: { assistant_routing_request: "{" } }), /unreadable/);
+});
 
 for (const attempted of [false, true]) test(`cancelled legacy delivery with attempted ${attempted} retains truthful receipt uncertainty`, () => {
   const old = { ...legacy, status: "cancelled", reviewStatus: "cancelled", ...(attempted ? {} : { attemptedMessageId: undefined }) };

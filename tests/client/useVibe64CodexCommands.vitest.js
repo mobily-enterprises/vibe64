@@ -151,6 +151,10 @@ describe("useVibe64CodexCommands attachment uploads", () => {
     vi.stubGlobal("XMLHttpRequest", FakeXmlHttpRequest);
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("uploads one file as authenticated same-origin multipart data", async () => {
     const commands = useVibe64CodexCommands();
     const file = attachmentFile();

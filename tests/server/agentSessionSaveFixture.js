@@ -39,11 +39,12 @@ const short = commit => commit.slice(0, 12);
  * Settles with `work`, or fails naming `waitingFor` once the bound passes.
  * @param {Promise<unknown>} work
  * @param {string} waitingFor
+ * @param {number} [boundMs] the bound, when a test's work is known to take far less than Save's and Update's
  */
-async function bounded(work, waitingFor) {
+async function bounded(work, waitingFor, boundMs = BOUND_MS) {
   let timer;
   const bound = new Promise((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(`Still waiting after ${BOUND_MS} ms: ${waitingFor}`)), BOUND_MS);
+    timer = setTimeout(() => reject(new Error(`Still waiting after ${boundMs} ms: ${waitingFor}`)), boundMs);
   });
   try {
     return await Promise.race([work, bound]);

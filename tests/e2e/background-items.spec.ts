@@ -1,6 +1,4 @@
-import { mkdirSync } from "node:fs";
-import path from "node:path";
-import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { expect, test as base, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { icons } from "../../src/theme/icons.js";
 import { DASHBOARD_PATH } from "./support/base-shell-data";
 import { assistantStatusServer, json } from "./support/assistant-status-server";
@@ -12,7 +10,6 @@ import { touchTarget } from "./support/touch-target";
 // among the message box's icons), opens a sheet over the chat just above the message box that lists them, each with
 // how long it has run and its own Stop; the icon's place is kept, unseen, while the turn works. The server is the status fixture's real conversation owner; the turn's
 // backgroundItems are the scenario's, as the engine would report them.
-const SHOTS = process.env.BACKGROUND_ITEMS_SHOTS || path.resolve("test-results/background-items");
 const WIDTHS = [360, 600, 1024, 1440] as const;
 const THEMES = ["light", "dark"] as const;
 const REFUSAL = "The AI did not confirm it stopped that command. Try Stop again.";
@@ -376,7 +373,7 @@ async function layout(page: Page) {
 }
 
 /** The chat column, from the panel (or the working line) to the message box. */
-async function shoot(page: Page, state: string, width: number, theme: string) {
+async function shoot(page: Page, info: TestInfo, state: string, width: number, theme: string) {
   const clip = await page.evaluate(() => {
     const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect() || null;
     const column = box(".studio-autopilot__conversation");
@@ -392,7 +389,7 @@ async function shoot(page: Page, state: string, width: number, theme: string) {
     return { x, y: top, width: Math.min(innerWidth - x, column?.width ?? innerWidth),
       height: Math.min(innerHeight, Math.max(...bottoms) + 8) - top };
   });
-  await page.screenshot({ path: path.join(SHOTS, `${state}-${width}-${theme}.png`), clip, animations: "disabled" });
+  await page.screenshot({ path: info.outputPath(`${state}-${width}-${theme}.png`), clip, animations: "disabled" });
 }
 
 /** A plan whose work-plan read the page makes: building while the turn runs once `shown()`, else none. */
@@ -443,10 +440,13 @@ function longConversation(count: number) {
   }));
 }
 
-test("lists a background command with its ticking time and Stop, stops it, and the turn finishes normally", async ({ chat: page }) => {
+test("lists a background command with its ticking time and Stop, stops it, and the turn finishes normally", async ({ fresh: page }) => {
   const label = "npm run build";
   waitOn([item("bg-1", label)], { publish: false });
   await openChat(page);
+  // Its own page, so the page clock can be moved without leaving the shared chat's clock ahead: from here the page's
+  // new timers (the announcer's clearing among them) run on the page clock, which still ticks in real time.
+  await page.clock.install();
   await expect(workingLine(page, 1)).toBeVisible();
   // The icon says how many run; the panel stays closed until it is pressed.
   await expect(icon(page)).toHaveAccessibleName("Background tasks, 1 running");
@@ -488,8 +488,9 @@ test("lists a background command with its ticking time and Stop, stops it, and t
   await expect(icon(page)).toHaveCount(0);
   await expect(line(page, "Still working · waiting on background tasks…")).toBeVisible();
   await expect(announced(page)).toHaveText(`Stopped ${label}. All background tasks finished.`);
-  // Emptied a few seconds later, so no old result waits there.
-  await expect(announced(page)).toHaveText("", { timeout: 10_000 });
+  // Emptied a few seconds later, so no old result waits there: the page clock moves past that delay (5 s).
+  await page.clock.runFor(5_000);
+  await expect(announced(page)).toHaveText("");
 
   // The turn then finishes as any turn does, never as one stopped: the message box's Stop gives way to Send, and no
   // line says the turn stopped.
@@ -1077,8 +1078,7 @@ for (const theme of THEMES) {
 
       // One page, loaded once in its appearance, stepping through every state: the behaviour is the tests' above; here
       // only what depends on the width and the theme is checked (that it fits), and each state is pictured.
-      test(`every state of the icon and the panel fits and is pictured, ${width}px ${theme}`, async ({ fresh: page }) => {
-        mkdirSync(SHOTS, { recursive: true });
+      test(`every state of the icon and the panel fits and is pictured, ${width}px ${theme}`, async ({ fresh: page }, info) => {
         let planShown = false;
         await routePlan(page, () => planShown);
         waitOn([item("one", "npm run build"), item("two", "npx vitest run", { ranFor: 12 }),
@@ -1086,14 +1086,14 @@ for (const theme of THEMES) {
         await openChat(page, theme);
         await expect(icon(page)).toHaveAccessibleName("Background tasks, 3 running");
         await expectFits(page, width);
-        await shoot(page, "icon-closed", width, theme);
+        await shoot(page, info, "icon-closed", width, theme);
 
         // Opened: one task.
         waitOn([item("one", "npm run build")]);
         await openPanel(page);
         await settlePointer(page);
         await expectFits(page, width);
-        await shoot(page, "open-one", width, theme);
+        await shoot(page, info, "open-one", width, theme);
 
         // Several, with times of every width: times and Stops line up down the list.
         waitOn([item("m1", "npm run build", { ranFor: 3724 }), item("m2", "npx vitest run", { ranFor: 7 }),
@@ -1110,7 +1110,7 @@ for (const theme of THEMES) {
           new Set(columns.map((column) => column.timeLeft)).size === 1, "times in one column").toBe(true);
         if (width === 360) await expectTimesWithLabels(page);
         await expectFits(page, width);
-        await shoot(page, "open-several", width, theme);
+        await shoot(page, info, "open-several", width, theme);
 
         // Keyboard focus on Stop: its 2px focus ring.
         await stop(page, "npm run build").focus();
@@ -1121,24 +1121,24 @@ for (const theme of THEMES) {
           const style = getComputedStyle(element);
           return [element.matches(":focus-visible"), style.outlineStyle, style.outlineWidth];
         })).toEqual([true, "solid", "2px"]);
-        await shoot(page, "stop-focus", width, theme);
+        await shoot(page, info, "stop-focus", width, theme);
         await settlePointer(page);
 
         waitOn(many(10));
         await expect(rows(page)).toHaveCount(10);
         await expectFits(page, width);
-        await shoot(page, "open-ten", width, theme);
+        await shoot(page, info, "open-ten", width, theme);
 
         waitOn(many(14));
         await expect(rows(page)).toHaveCount(14);
         await panel(page).locator(".vibe64-background-tasks-panel__scroll").evaluate((element) => { element.scrollTop = 60; });
         await expectFits(page, width);
-        await shoot(page, "open-eleven-plus-scrolling", width, theme);
+        await shoot(page, info, "open-eleven-plus-scrolling", width, theme);
 
         waitOn([item("long", LONG_LABEL, { kind: "local_agent", ranFor: 3725 })]);
         await expect(stop(page, LONG_LABEL)).toBeVisible();
         await expectFits(page, width);
-        await shoot(page, "long-label", width, theme);
+        await shoot(page, info, "long-label", width, theme);
 
         // Each stop's states, from the panel as it is.
         waitOn([item("pending", "npm run test:full"), item("other", "npm run lint", { ranFor: 30 })]);
@@ -1154,11 +1154,11 @@ for (const theme of THEMES) {
         await expect(page.getByRole("button", { name: "Stopping npm run test:full", exact: true })).toHaveAttribute("aria-disabled", "true");
         await settlePointer(page);
         await expectFits(page, width);
-        await shoot(page, "stop-pending", width, theme);
+        await shoot(page, info, "stop-pending", width, theme);
         answer.resolve();
         await expect(row(page, "npm run test:full")).toHaveAttribute("data-state", "stopping");
         await expectFits(page, width);
-        await shoot(page, "stopping", width, theme);
+        await shoot(page, info, "stopping", width, theme);
 
         server.state.stopBackgroundItem = async (response) =>
           json(response, { ok: false, code: "vibe64_background_item_stop_unconfirmed", error: REFUSAL });
@@ -1172,7 +1172,7 @@ for (const theme of THEMES) {
           getComputedStyle(element.querySelector(".v-btn__overlay")!).opacity)).toBe("0");
         await settlePointer(page);
         await expectFits(page, width);
-        await shoot(page, "stop-refused", width, theme);
+        await shoot(page, info, "stop-refused", width, theme);
 
         // The last one ending: Stopping…, then the panel and the icon gone, the message box focused.
         server.state.stopBackgroundItem = async (response) => json(response, { ok: true, stopped: true });
@@ -1181,13 +1181,13 @@ for (const theme of THEMES) {
         await page.keyboard.press("Enter");
         await expect(row(page, "npm run preview")).toHaveAttribute("data-state", "stopping");
         await expectFits(page, width);
-        await shoot(page, "last-ending", width, theme);
+        await shoot(page, info, "last-ending", width, theme);
         waitOn([], { count: 0 });
         await expect(panel(page)).toHaveCount(0);
         await expect(icon(page)).toHaveCount(0);
         await expect(messageBox(page)).toBeFocused();
         await expectFits(page, width);
-        await shoot(page, "last-ended", width, theme);
+        await shoot(page, info, "last-ended", width, theme);
 
         waitOn(null, { count: 2 });
         await expect(icon(page)).toHaveAccessibleName("Background tasks, 2 running");
@@ -1195,7 +1195,7 @@ for (const theme of THEMES) {
         await expect(panel(page).getByText("This AI doesn't list its background tasks.", { exact: true })).toBeVisible();
         await settlePointer(page);
         await expectFits(page, width);
-        await shoot(page, "cant-list", width, theme);
+        await shoot(page, info, "cant-list", width, theme);
 
         // The icon beside the host's tests icon: among the message box's icons, then on the plan line.
         await closeButton(page).click();
@@ -1209,7 +1209,7 @@ for (const theme of THEMES) {
         expect(tests.x + tests.width, "right of the tests icon").toBeLessThanOrEqual(ours.x + 0.5);
         await settlePointer(page);
         await expectFits(page, width);
-        await shoot(page, "composer-tests-icon", width, theme);
+        await shoot(page, info, "composer-tests-icon", width, theme);
         await removeTestsIconStandIn(page);
 
         // A plan line comes: the icon moves to it, beside its actions.
@@ -1220,14 +1220,14 @@ for (const theme of THEMES) {
         await addTestsIconStandIn(page);
         await settlePointer(page);
         await expectFits(page, width);
-        await shoot(page, "plan-line", width, theme);
+        await shoot(page, info, "plan-line", width, theme);
         await removeTestsIconStandIn(page);
         await openPanel(page);
         // Open, beside the host's tests icon too (Vue's update as it opened took the earlier stand-in's place).
         await addTestsIconStandIn(page);
         await settlePointer(page);
         await expectFits(page, width);
-        await shoot(page, "plan-line-open", width, theme);
+        await shoot(page, info, "plan-line-open", width, theme);
       });
     });
   }

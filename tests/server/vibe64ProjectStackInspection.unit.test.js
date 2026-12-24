@@ -9,12 +9,14 @@ import { inspectCanonicalProjectStack } from "../../packages/vibe64-terminals/sr
 import { withTemporaryRoot } from "./vibe64TestHelpers.js";
 
 const exec = promisify(execFile);
+// The machine's own Git configuration (signing, hooks, template folders) takes no part in these tests.
+const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 async function git(cwd, args) {
-  return (await exec("git", args, { cwd, maxBuffer: 2 * 1024 ** 2 })).stdout.trim();
+  return (await exec("git", args, { cwd, env: GIT_ENV, maxBuffer: 2 * 1024 ** 2 })).stdout.trim();
 }
 async function runCommand(request) {
   try {
-    const result = await exec(request.command, request.args, { cwd: request.cwd, maxBuffer: request.maxBuffer || 2 * 1024 ** 2, signal: request.signal });
+    const result = await exec(request.command, request.args, { cwd: request.cwd, env: { ...GIT_ENV, ...request.env }, maxBuffer: request.maxBuffer || 2 * 1024 ** 2, signal: request.signal });
     return { ok: true, ...result };
   } catch (error) { return { ok: false, stderr: error.stderr, stdout: error.stdout }; }
 }
@@ -34,7 +36,7 @@ async function fixture(root, mode = "managed_git") {
   const project = { repositoryMode: mode, repository: { mode, defaultBranch: "stable" },
     canonicalRepositoryPath: repository, githubRepository: { cloneUrl: repository },
     githubMirrorPath: path.join(root, "runtime/github-mirror/repository.git") };
-  return { source, repository, project, temporaryRoot, runCommand, env: process.env };
+  return { source, repository, project, temporaryRoot, runCommand, env: GIT_ENV };
 }
 
 test("saved Stack uses the configured canonical branch with no session and removes inspection files", async () => {

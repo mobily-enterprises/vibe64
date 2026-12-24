@@ -329,6 +329,7 @@ async function acquireSessionLock(sessionPaths, lockName, {
 }
 
 export {
+  SESSION_LOCK_OWNER_GRACE_MS,
   acquireSessionLock,
   sessionLockIsAbandoned,
   sessionLockPath

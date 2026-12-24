@@ -37,9 +37,10 @@ async function untouched(outside) {
 test("a source file is not written through a folder that links out of the source", async (t) => {
   const { outside, sourceRoot } = await withSource(t);
   await symlink(outside, path.join(sourceRoot, "linked"));
-  await writeSourceFileAtomic(sourceRoot, path.join(sourceRoot, "linked", "editor.key"), "FORGED").catch((error) => {
-    assert.equal(error.code, "vibe64_path_outside_root");
-  });
+  await assert.rejects(
+    writeSourceFileAtomic(sourceRoot, path.join(sourceRoot, "linked", "editor.key"), "FORGED"),
+    { code: "vibe64_path_outside_root" }
+  );
   await untouched(outside);
 });
 

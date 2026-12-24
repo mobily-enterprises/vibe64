@@ -232,3 +232,135 @@ test("closing writes the store only when a last use waits to be written", async 
   const saved = JSON.parse(await readFile(used.file, "utf8"));
   assert.equal(saved.tokens[0].lastUsedAt, new Date(clock).toISOString(), "closing writes the last use that waited");
 });
+
+test("registration takes the authorization code and refresh token grants only", async () => {
+  for (const grantTypes of [["implicit"], ["refresh_token"], ["authorization_code", "password"], ["client_credentials"]]) {
+    const refused = await fetch(`${origin}/oauth/register`, json({ client_name: "Tester", redirect_uris: [REDIRECT], grant_types: grantTypes }));
+    assert.equal(refused.status, 400, grantTypes.join());
+    const body = await refused.json();
+    assert.equal(body.error, "invalid_client_metadata");
+    assert.match(body.error_description, /authorization_code and refresh_token grants only/u);
+  }
+  for (const grantTypes of [["authorization_code"], ["authorization_code", "refresh_token"]]) {
+    const accepted = await fetch(`${origin}/oauth/register`, json({ client_name: "Tester", redirect_uris: [REDIRECT], grant_types: grantTypes }));
+    assert.equal(accepted.status, 201, grantTypes.join());
+  }
+});
+
+test("authorize answers an unsupported response type or another server's resource to the client's redirect", async () => {
+  const { client_id: clientId } = await (await register()).json();
+  const authorize = async (changes) => {
+    const query = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, state: "s-3",
+      code_challenge: challenge(verifier()), code_challenge_method: "S256", ...changes });
+    return fetch(`${origin}/oauth/authorize?${query}`, { redirect: "manual" });
+  };
+  const sentBack = response => {
+    assert.equal(response.status, 302);
+    const back = new URL(response.headers.get("location"));
+    assert.equal(`${back.origin}${back.pathname}`, REDIRECT);
+    assert.equal(back.searchParams.get("state"), "s-3");
+    assert.equal(back.searchParams.get("iss"), origin);
+    return back.searchParams.get("error");
+  };
+  assert.equal(sentBack(await authorize({ response_type: "token" })), "unsupported_response_type");
+  assert.equal(sentBack(await authorize({ response_type: "" })), "unsupported_response_type");
+  for (const resource of ["https://other.example/mcp", `${origin}/other`, `${origin}/mcp/extra`, `${origin}x`]) {
+    assert.equal(sentBack(await authorize({ resource })), "invalid_target", resource);
+  }
+  for (const resource of [`${origin}/mcp`, origin, `${origin}/`]) {
+    const accepted = await authorize({ resource });
+    assert.equal(accepted.status, 302, resource);
+    assert.match(accepted.headers.get("location"), /\?request=/u, `${resource} is this server's own`);
+  }
+});
+
+test("the token endpoint refuses an unknown client and a grant type it does not issue", async () => {
+  const { client_id: clientId } = await (await register()).json();
+  for (const grantType of ["password", "client_credentials", "implicit", ""]) {
+    const refused = await fetch(`${origin}/oauth/token`, form({ grant_type: grantType, client_id: clientId }));
+    assert.equal(refused.status, 400, grantType);
+    assert.equal((await refused.json()).error, "unsupported_grant_type");
+  }
+  for (const body of [{ grant_type: "authorization_code", client_id: "v64c_nobody", code: "x" }, { grant_type: "refresh_token" }]) {
+    const unknown = await fetch(`${origin}/oauth/token`, form(body));
+    assert.equal(unknown.status, 401);
+    assert.equal((await unknown.json()).error, "invalid_client");
+  }
+});
+
+/** An MCP door of its own, so a test of its connection limits counts only its own connections. */
+async function ownDoor(t) {
+  const ownRoot = await mkdtemp(path.join(os.tmpdir(), "colleague-mcp-door-"));
+  const actions = createActionCatalogue();
+  const door = createColleagueMcp({
+    actions,
+    watchReading: createWatchReading({ actions, watchSources: createWatchSources() }),
+    watchSources: { list: () => [] },
+    events: createEventRuntime(),
+    personActionContext: async () => ({ surface: "app", channel: "internal" }),
+    resolvePerson: async () => null,
+    systemRoot: ownRoot,
+    projectsListAction: "vibe64.project.projects.list",
+    projectsListScope: () => "",
+    secureRequests: Object.freeze({}),
+    logger: silentLogger
+  });
+  const doorApp = Fastify();
+  registerMcpOAuthRoutes(doorApp, { store: door.store, endAccess: door.endAccess, handleMcp: door.handleMcp });
+  const doorOrigin = await doorApp.listen({ host: "127.0.0.1", port: 0 });
+  t.after(async () => {
+    try {
+      await door.close();
+      await doorApp.close();
+    } finally {
+      await rm(ownRoot, { recursive: true, force: true });
+    }
+  });
+  const headers = (accessToken, extra = {}) => ({ authorization: `Bearer ${accessToken}`, "content-type": "application/json",
+    accept: "application/json, text/event-stream", ...extra });
+  return {
+    store: door.store,
+    /** Opens an MCP session with a bearer token; its ID. */
+    async open(accessToken) {
+      const response = await fetch(`${doorOrigin}/mcp`, { method: "POST", headers: headers(accessToken),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize",
+          params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "t", version: "1" } } }) });
+      assert.equal(response.status, 200);
+      await response.body?.cancel();
+      return response.headers.get("mcp-session-id");
+    },
+    /** The status the endpoint answers a ping on a session with: 404 when that session is not open. */
+    async status(accessToken, sessionId) {
+      const response = await fetch(`${doorOrigin}/mcp`, { method: "POST", headers: headers(accessToken, { "mcp-session-id": sessionId }),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" }) });
+      await response.body?.cancel();
+      return response.status;
+    }
+  };
+}
+
+test("one grant or token keeps at most 8 open MCP connections: the oldest is closed for a ninth", async t => {
+  const door = await ownDoor(t);
+  const { token } = await door.store.createToken({ key: "user:eve", username: "eve", displayName: "Eve" }, "Eight at most");
+  const sessions = [];
+  for (let index = 0; index < 8; index += 1) sessions.push(await door.open(token));
+  for (const sessionId of sessions) assert.equal(await door.status(token, sessionId), 200);
+  sessions.push(await door.open(token));
+  assert.equal(await door.status(token, sessions[0]), 404, "the oldest connection was closed");
+  for (const sessionId of sessions.slice(1)) assert.equal(await door.status(token, sessionId), 200);
+});
+
+test("the editor keeps at most 200 open MCP connections: the oldest is closed for another", async t => {
+  const door = await ownDoor(t);
+  // Eight each for 25 people, then a 26th person's first connection.
+  const people = Array.from({ length: 26 }, (_, index) => ({ key: `user:p${index}`, username: `p${index}`, displayName: `P${index}` }));
+  const tokens = [];
+  for (const person of people) tokens.push((await door.store.createToken(person, "Many")).token);
+  const sessions = [];
+  for (const token of tokens.slice(0, 25)) for (let index = 0; index < 8; index += 1) sessions.push(await door.open(token));
+  assert.equal(await door.status(tokens[0], sessions[0]), 200, "all 200 are open");
+  sessions.push(await door.open(tokens[25]));
+  assert.equal(await door.status(tokens[0], sessions[0]), 404, "the oldest connection of the editor was closed");
+  assert.equal(await door.status(tokens[0], sessions[1]), 200);
+  assert.equal(await door.status(tokens[25], sessions.at(-1)), 200);
+});

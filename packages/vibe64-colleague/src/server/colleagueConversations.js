@@ -28,6 +28,7 @@ import { ACTION_COLLEAGUE_CONTEXT_READ } from "./colleagueActions.js";
  * @param {ColleagueRecords} dependencies.records
  * @param {ColleagueThreads} dependencies.threads
  * @param {number} dependencies.nativeSeedMessages
+ * @param {number} dependencies.nativeGraceMs
  * @param {RuntimeLogger} dependencies.logger says why a chat subscription ended, among other runtime warnings
  */
 function createColleagueConversations({
@@ -38,7 +39,8 @@ function createColleagueConversations({
   serviceState,
   records,
   threads,
-  nativeSeedMessages
+  nativeSeedMessages,
+  nativeGraceMs
 }) {
   const runtimeOptions = {
     logger,
@@ -53,9 +55,9 @@ function createColleagueConversations({
       maxApiToolProgressCharacters: 280,
       maxInitialNativeHistoryMessages: nativeSeedMessages,
       maxInitialNativeHistoryMessageCharacters: 2_000,
-      codexFinalizingGraceMs: 500,
+      codexFinalizingGraceMs: nativeGraceMs,
       codexFinalizingGraceAfterHistoryRead: true,
-      codexFailureDetailGraceMs: 500
+      codexFailureDetailGraceMs: nativeGraceMs
     },
     async authorize({ context, conversationId, operation }) {
       // Stopping and releasing a handle need neither a live login nor a live

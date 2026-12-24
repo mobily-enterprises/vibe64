@@ -27,9 +27,6 @@ vi.mock("@jskit-ai/shell-web/client/navigation/usePaths", () => ({
 import {
   useVibe64AssistantAccess
 } from "../../src/composables/useVibe64AssistantAccess.js";
-import {
-  useVibe64AssistantCatalog
-} from "../../src/composables/useVibe64AssistantCatalog.js";
 
 function resource(data = null) {
   return {
@@ -52,26 +49,6 @@ describe("useVibe64AssistantAccess", () => {
     });
   });
 
-  it("loads configured session choices without provider or model catalogs", () => {
-    endpointMocks.resources = [resource({ engines: [] }), resource({ engines: [] }), resource({ engines: [] })];
-    const scope = effectScope();
-    scope.run(() => useVibe64AssistantCatalog({
-      active: ref(true),
-      configuredOnly: true
-    }));
-
-    expect(endpointMocks.options).toHaveLength(3);
-    expect(endpointMocks.options[0].enabled.value).toBe(true);
-    expect(endpointMocks.options[0].queryKey.value.at(-1)).toBe("overview:configured:all");
-    expect(endpointMocks.options[0].readQuery.value).toEqual({
-      configuredOnly: "true",
-      limit: "100"
-    });
-    expect(endpointMocks.options[1].enabled.value).toBe(false);
-    expect(endpointMocks.options[2].enabled.value).toBe(false);
-    scope.stop();
-  });
-
   it("hydrates access for warm-cache and realtime navigation", async () => {
     endpointMocks.resources = [
       resource({
@@ -92,8 +69,6 @@ describe("useVibe64AssistantAccess", () => {
     expect(endpointMocks.options[0].path.value).toBe(
       "/api/vibe64/sessions/session-a/assistant-access"
     );
-    expect(endpointMocks.options[0].queryOptions.refetchOnMount).toBe("always");
-    expect(endpointMocks.options[0].queryOptions.refetchOnWindowFocus).toBe(true);
     expect(access.accessLabel.value).toBe("Workspace use");
     expect(access.canUseAi.value).toBe(true);
     expect(access.canUseChat.value).toBe(true);

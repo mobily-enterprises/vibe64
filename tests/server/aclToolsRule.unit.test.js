@@ -14,14 +14,19 @@ import { linuxAclToolsPresent } from "./linuxAclTestHelpers.js";
 const TESTS_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const OWNER = "server/linuxAclTestHelpers.js";
 const SELF = "server/aclToolsRule.unit.test.js";
-const ACL_COMMAND = /["'`](?:get|set)facl["'`]/u;
+// A tool named as a command inside any string literal of one line: the whole literal (`"getfacl"`), or the command word of
+// a command line (`getfacl -R ${dir}`, `sh -c "setfacl -m ..."`), which an option, a path or a variable follows. A message
+// that only names the tool ("setfacl was cut off") runs nothing.
+const ACL_COMMAND = /(["'`])(?:(?!\1)[^\n])*?(?<![\w-])(?:get|set)facl(?![\w-])(?=\s+[-$/.~"'`]|\s*\1)/u;
+// Comments, which name the tools in prose: whole-line `//` comments and `/* */` blocks.
+const COMMENTS = /^[ \t]*\/\/.*$|\/\*[\s\S]*?\*\//gmu;
 // The helper is imported, from whichever folder the test is in, and called: importing only ACL_TOOLS asks nothing.
 const IMPORTS_OWNER = /from\s+["'](?:\.{1,2}\/)+(?:[\w.-]+\/)*linuxAclTestHelpers\.js["']/u;
 const CALLS_OWNER = /\blinuxAclToolsPresent\s*\(/u;
 
 // True when a test file's text runs getfacl or setfacl without asking linuxAclToolsPresent first.
 function runsAclToolUnasked(text = "") {
-  return ACL_COMMAND.test(text) && !(IMPORTS_OWNER.test(text) && CALLS_OWNER.test(text));
+  return ACL_COMMAND.test(text.replace(COMMENTS, "")) && !(IMPORTS_OWNER.test(text) && CALLS_OWNER.test(text));
 }
 
 async function testFiles(folder) {
@@ -71,4 +76,13 @@ test("the rule refuses a file that only imports from the helper, and accepts the
   assert.equal(runsAclToolUnasked('if (await linuxAclToolsPresent()) await run("getfacl", [folder]);'), true,
     "a linuxAclToolsPresent of the file's own is not the helper");
   assert.equal(runsAclToolUnasked('await run("ls", [folder]);'), false, "a file that runs no ACL tool is not the rule's");
+});
+
+test("the rule finds a tool named inside a longer command string, and not a message or a comment that only names it", () => {
+  assert.equal(runsAclToolUnasked("execSync(`getfacl -R ${dir}`);"), true, "a command line in a template literal");
+  assert.equal(runsAclToolUnasked('await run("sh", ["-c", "cd x && setfacl -m u:kim:rwx y"]);'), true, "a command line run through a shell");
+  assert.equal(runsAclToolUnasked("await run('sudo setfacl -b /srv');"), true, "a tool after a word of the command line");
+  assert.equal(runsAclToolUnasked('throw new Error("setfacl was cut off");'), false, "a message names the tool and runs nothing");
+  assert.equal(runsAclToolUnasked("// Run getfacl -R on it, and 'setfacl -m' too.\nawait run(\"ls\", [folder]);"), false, "a comment");
+  assert.equal(runsAclToolUnasked("/* the `setfacl` tool\n   getfacl */\nawait run(\"ls\", [folder]);"), false, "a block comment");
 });

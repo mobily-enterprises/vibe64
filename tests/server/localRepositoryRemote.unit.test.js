@@ -11,7 +11,10 @@ import { checkSessionUpdatesDirect, updateSessionWork } from "../../packages/vib
 import { runCaptureCommand } from "../../packages/vibe64-execution/src/server/engines/capture.js";
 
 const exec = promisify(execFile);
-const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
+// Git sees only what it needs to run (PATH, HOME, TMPDIR), never the shell's GIT_DIR, GIT_WORK_TREE or GIT_SSH_COMMAND.
+const baseEnv = Object.fromEntries(["PATH", "HOME", "TMPDIR"].filter((name) => process.env[name] !== undefined)
+  .map((name) => [name, process.env[name]]));
+const env = { ...baseEnv, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
   GIT_AUTHOR_NAME: "Remote Test", GIT_AUTHOR_EMAIL: "remote@example.test",
   GIT_COMMITTER_NAME: "Remote Test", GIT_COMMITTER_EMAIL: "remote@example.test" };
 async function git(cwd, ...args) { return (await exec("git", args, { cwd, env })).stdout.trim(); }
@@ -361,4 +364,37 @@ test("missing Git and failed commit signing read as plain sentences", async (t) 
   await assert.rejects(localRepositoryRemote(f.project, { action: "pull", merge: true, review: state.review }, { runCommand: signing, logger: console }),
     (error) => error.code === "vibe64_git_signing_failed" && /sign every commit/u.test(error.message));
   assert.equal(await git(f.source, "status", "--porcelain"), "");
+});
+
+test("configure refuses a remote with wildcard push mappings and leaves the person's Git configuration as it was", async (t) => {
+  const f = await fixture(t);
+  await git(f.source, "config", "--add", "remote.company.push", "refs/heads/*:refs/heads/*");
+  const settings = { remote: "company", branch: "trunk", pushRemote: "company", pushBranch: "feature/demo" };
+  const state = await f.call();
+  const before = await git(f.source, "config", "--local", "--list");
+  await assert.rejects(
+    f.call({ action: "configure", review: state.review, settings }),
+    (error) => error.code === "vibe64_remote_wildcard_push" && /wildcard push mappings/u.test(error.message)
+  );
+  assert.equal(await git(f.source, "config", "--local", "--list"), before, "no setting was changed");
+  assert.equal(await git(f.source, "config", "--get-all", "remote.company.push"), "refs/heads/*:refs/heads/*");
+  // The same refusal for the mapping that pushes every branch: ":" (matching branches).
+  await git(f.source, "config", "--unset-all", "remote.company.push");
+  await git(f.source, "config", "--add", "remote.company.push", ":");
+  const matching = await f.call();
+  await assert.rejects(f.call({ action: "configure", review: matching.review, settings }), { code: "vibe64_remote_wildcard_push" });
+});
+
+test("a deleted upstream branch is reported on fetch and refuses a pull, never an opaque Git failure", async (t) => {
+  const f = await fixture(t);
+  const state = await f.call({ action: "fetch" });
+  assert.equal(state.error, "");
+  await git(f.root, "--git-dir", f.remote, "update-ref", "-d", "refs/heads/trunk");
+  const fetched = await f.call({ action: "fetch" });
+  assert.equal(fetched.error, "The upstream branch company/trunk no longer exists. Choose an upstream in Remote settings.");
+  assert.equal(fetched.incoming, null);
+  await assert.rejects(
+    f.call({ action: "pull", review: state.review }),
+    (error) => error.code === "vibe64_remote_upstream_missing" && error.params?.remote === "company" && error.params?.branch === "trunk"
+  );
 });

@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { goalHarness } from "./claudeGoalTestHelpers.js";
 
+// Each test starts the real terminals service and synthetic Claude processes. Measured on a 2-CPU test machine on 24 Dec 2026:
+// 0.9 to 4.7 s each, and up to 9.1 s when other checks shared the machine, so a test that hangs fails at 20 s, not 60 or 90.
+const GOAL_TEST_MS = 20_000;
+
 // A goal whose turn its AI account stopped is marked, on the goal's own interruption record, as stopped by the account,
 // and setting an account its person can use continues it once, through the sweep that continues every goal so marked
 // (serviceGoalsAfterAccountSet.js), as the person's Continue would. A goal its person stopped or paused never is.
@@ -10,7 +14,7 @@ const goalNotices = async h => (await h.store.readConversationLog("test"))
   .filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:goal:"));
 const OWNER = { loggedIn: true, authMethod: "claude.ai", email: "owner@example.test" };
 
-test("a Claude goal whose turn a sign-out ended continues once, by itself, when an account its person can use is set", { timeout: 60_000 }, async t => {
+test("a Claude goal whose turn a sign-out ended continues once, by itself, when an account its person can use is set", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.startRunningGoal("All checks pass");
@@ -51,7 +55,7 @@ test("a Claude goal whose turn a sign-out ended continues once, by itself, when 
   });
 });
 
-test("a Claude goal whose turn the AI ends as signed out while AI Accounts shows its account connected continues once at once, then waits saying so, never looping", { timeout: 60_000 }, async t => {
+test("a Claude goal whose turn the AI ends as signed out while AI Accounts shows its account connected continues once at once, then waits saying so, never looping", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.startRunningGoal("All checks pass");
@@ -88,7 +92,7 @@ test("a Claude goal whose turn the AI ends as signed out while AI Accounts shows
   });
 });
 
-test("a Claude goal its person stopped is not continued when an account is set, even after a sign-out", { timeout: 60_000 }, async t => {
+test("a Claude goal its person stopped is not continued when an account is set, even after a sign-out", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.startRunningGoal("All checks pass");
@@ -107,7 +111,7 @@ test("a Claude goal its person stopped is not continued when an account is set, 
   });
 });
 
-test("a Claude goal its person paused while it waited for an account stays paused when one is set", { timeout: 60_000 }, async t => {
+test("a Claude goal its person paused while it waited for an account stays paused when one is set", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.startRunningGoal("All checks pass");
@@ -128,7 +132,7 @@ test("a Claude goal its person paused while it waited for an account stays pause
   });
 });
 
-test("a Claude goal a restart found signed out waits for an account, through later restarts, and continues once when one is set", { timeout: 60_000 }, async t => {
+test("a Claude goal a restart found signed out waits for an account, through later restarts, and continues once when one is set", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.startRunningGoal("All checks pass");

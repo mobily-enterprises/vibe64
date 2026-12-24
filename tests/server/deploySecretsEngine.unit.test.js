@@ -67,12 +67,12 @@ function releaseOf(commit, { deployment, needs }, { env, records }) {
 }
 
 /** The stand-in, the adapter over a client whose onRequest entries are kept, every report kept, and a Deploy helper. */
-function setup() {
+function setup({ wrap = (made) => made } = {}) {
   const parts = world();
   parts.standIn.setQuota(parts.projectId, { vcpus: 96, memoryGib: 192 });
   const entries = [];
   const client = createMobilynetClient({ baseUrl: parts.standIn.baseUrl, credential: parts.standIn.key, fetch: parts.standIn.fetch, onRequest: (entry) => entries.push(entry) });
-  const adapter = createMobilynetAdapter({ client, project: parts.projectId, leases: true });
+  const adapter = wrap(createMobilynetAdapter({ client, project: parts.projectId, leases: true }));
   const reports = [];
   const run = async ({ record, commit, secrets, env = PLAIN_ENV, records = PLAIN_RECORDS, stack = stackOf(), pause = () => parts.standIn.advance() }) => {
     const plan = planOf({ needs: stack.needs, record, observed: await adapter.inventory(), offer: await adapter.offer(), choices: {}, decisions: {} });
@@ -141,6 +141,7 @@ test("a Deploy makes each generated secret and the setup code it lacks once at t
     assert.deepEqual(ownSecrets(parts, first.record, service), []);
     assert.deepEqual(first.record.items[`service.${service}`].settingNames.filter((name) => Object.hasOwn(held, name)), []);
   }
+  // The stand-in masks values in its own request log (its fidelity); the reports, the record and onRequest's entries are the engine's and client's proof.
   const seen = JSON.stringify([parts.reports, first.record, parts.standIn.requests(), parts.entries]);
   for (const [name, one] of Object.entries(held)) assert.ok(!seen.includes(one.value), `${name}'s value is in no report, record or log`);
 
@@ -150,6 +151,28 @@ test("a Deploy makes each generated secret and the setup code it lacks once at t
   assert.equal(again.outcome, "live", again.message);
   assert.deepEqual(writesAfter(parts, before), []);
   assert.deepEqual(parts.standIn.secrets.app(parts.projectId, "memobot"), held);
+});
+
+test("a provider that fails to let go of the secrets' old versions once the Deploy is live is told in the report, and the Deploy still ends live", async () => {
+  const asked = [];
+  // The provider's own secrets, answering as they do but for `deployed`, which keeping the versions in use fails at.
+  const failing = (adapter) => ({
+    ...adapter,
+    secretsOf: (...args) => ({ ...adapter.secretsOf(...args), deployed: async (refs) => {
+      asked.push(refs);
+      throw new Error("The provider refused to destroy version 1.");
+    } })
+  });
+  const parts = setup({ wrap: failing });
+  await parts.secrets.set("STRIPE_SECRET_KEY", STRIPE, { idempotencyKey: "stripe" });
+  const live = await parts.run({ record: parts.record, commit: "c1", secrets: {} });
+  assert.equal(live.outcome, "live", live.message);
+  assert.equal(asked.length, 1, "the provider was told once, when the Deploy was live");
+  assert.deepEqual(asked[0].map((ref) => ref.name).sort(), [...GENERATED, "STRIPE_SECRET_KEY"].sort(), "with the versions the services run");
+  const said = parts.reports.filter((event) => event.kind === "secrets" && /^Letting go of secrets' versions no service runs failed/u.test(event.words ?? ""));
+  assert.equal(said.length, 1, JSON.stringify(parts.reports.map((event) => event.words)));
+  assert.equal(said[0].words, "Letting go of secrets' versions no service runs failed: the next live Deploy tries again");
+  assert.equal(liveOf(parts, live.record, "web").length > 0, true, "the services run");
 });
 
 test("a Set between Deploys reaches no running instance; the next Deploy rolls the services it goes to onto it, and the one after changes nothing", async () => {

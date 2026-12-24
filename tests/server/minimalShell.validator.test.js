@@ -221,6 +221,8 @@ test("every link in the docs site's navigation opens one of its pages", async ()
 test("every component the docs site's theme registers is used by one of its pages", async () => {
   const theme = await readFile(path.join(DOCS_SITE, ".vitepress", "theme", "index.js"), "utf8");
   const registered = [...theme.matchAll(/\.component\("([A-Za-z]+)"/gu)].map(([, name]) => name);
+  // The theme registers none today (an empty list is right), but a registration this pattern cannot read must not pass as none.
+  assert.equal(registered.length, (theme.match(/\.component\(/gu) ?? []).length, "every component registration in the theme is read by the pattern");
   const pages = await Promise.all((await docsSitePages()).map((file) => readFile(file, "utf8")));
   assert.deepEqual(registered.filter((name) => !pages.some((page) => page.includes(`<${name}`))), []);
   const components = path.join(DOCS_SITE, ".vitepress", "theme", "components");

@@ -18,6 +18,21 @@ async function finish(f, decision, options = {}) {
     assistant: { text: "Actual final explanation." }, messages: [{ role: "assistant", text: "Actual final explanation." }] }];
   await f.service.afterTurn("session-1", end(state), f.context);
 }
+/** A message the person sends. */
+const message = (messageId, text, extra = {}) => ({ messageId, message: text, submissionKind: "send", ...extra });
+/** What Router reads of the chat: the agreed rule it checks for (the fixture's own conversation). */
+const ROUTER_TAIL = async () => [{ user: { text: "Please propose validation." }, messages: [{ role: "assistant", text: "Add the agreed required-field rule." }] }];
+/**
+ * Waits for what the routing does after its lock (the part it records, a run it may start), and fails naming it if
+ * that has not happened within `ms`: never an unbounded wait, and never a pass that falls through to a later assertion.
+ */
+async function until(condition, what, { ms = 5000 } = {}) {
+  const deadline = Date.now() + ms;
+  while (!await condition()) {
+    if (Date.now() > deadline) assert.fail(`timed out after ${ms} ms waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
 const planHistory = async (f) => (await manageWorkPlan(f.context, { operation: "history" }, "user")).history;
 const noticeTexts = (f) => [...f.notices.values()].map((turn) => turn.system.text);
 // The request a turn sends: its message's last paragraph, after the role's instructions, where Genesis reads it.
@@ -89,6 +104,7 @@ async function fixedOnce(f) {
 }
 
 export {
+  ROUTER_TAIL,
   completePlan,
   startPlan,
   end,
@@ -96,11 +112,13 @@ export {
   fixedOnce,
   implement,
   implementAndReview,
+  message,
   noticeTexts,
   planHistory,
   planWith,
   request,
   requestOf,
   tickItems,
+  until,
   writePlan
 };

@@ -44,6 +44,7 @@ function fakePage({ narrow = true } = {}) {
   return { page, opener, header, main, banner, toggle, close, root };
 }
 
+const mountedApps = new Set();
 function mountTakeover(dom, { collapsible = true } = {}) {
   const expanded = ref(false);
   let takeover;
@@ -62,6 +63,10 @@ function mountTakeover(dom, { collapsible = true } = {}) {
   });
   const app = renderer.createApp(Host);
   app.mount({ children: [] });
+  // A test that failed before its own unmount is still released by afterEach.
+  const unmount = app.unmount.bind(app);
+  app.unmount = () => { mountedApps.delete(app); unmount(); };
+  mountedApps.add(app);
   return { app, expanded, takeover };
 }
 
@@ -70,7 +75,10 @@ function keydown(key, shiftKey = false) {
 }
 
 describe("the terminal's mobile full-screen takeover", () => {
-  afterEach(() => { vi.unstubAllGlobals(); });
+  afterEach(() => {
+    for (const app of [...mountedApps]) app.unmount();
+    vi.unstubAllGlobals();
+  });
 
   it("makes the page behind inert and still, then restores it and focus on leaving", async () => {
     const dom = fakePage();

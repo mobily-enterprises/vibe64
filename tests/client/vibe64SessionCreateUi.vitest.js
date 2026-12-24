@@ -1,7 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { compile } from "@vue/compiler-dom";
-import { compileScript, parse } from "@vue/compiler-sfc";
 import * as VueRuntime from "vue";
 import { createSSRApp, defineComponent, h } from "vue";
 import { renderToString } from "@vue/server-renderer";
@@ -39,44 +37,14 @@ import {
 } from "../../src/lib/vibe64SessionTooltip.js";
 import { sessionRepositoryWorkState } from "../../src/lib/vibe64SessionRepositoryWorkState.js";
 import { focusCreatedVibe64SessionTab } from "../../src/lib/vibe64SessionFocus.js";
+import { compileClientRender } from "./helpers/compiledComponent.js";
 
-const buttonPath = path.resolve(
-  "src/components/studio/vibe64-session/Vibe64CreateSessionButton.vue"
-);
+const buttonPath = path.resolve("src/components/studio/vibe64-session/Vibe64CreateSessionButton.vue");
 const buttonSource = fs.readFileSync(buttonPath, "utf8");
-const { descriptor } = parse(buttonSource, { filename: buttonPath });
-const componentScript = compileScript(descriptor, {
-  id: "vibe64-session-create-ui-test"
-});
-const componentTemplate = compile(descriptor.template.content, {
-  bindingMetadata: componentScript.bindings,
-  mode: "function",
-  prefixIdentifiers: true
-});
-Vibe64CreateSessionButton.render = new Function(
-  "Vue",
-  componentTemplate.code
-)(VueRuntime);
-
-const toolbarPath = path.resolve(
-  "src/components/studio/vibe64-session/Vibe64SessionToolbar.vue"
-);
-const { descriptor: toolbarDescriptor } = parse(
-  fs.readFileSync(toolbarPath, "utf8"),
-  { filename: toolbarPath }
-);
-const toolbarScript = compileScript(toolbarDescriptor, {
-  id: "vibe64-session-toolbar-create-ui-test"
-});
-const toolbarTemplate = compile(toolbarDescriptor.template.content, {
-  bindingMetadata: toolbarScript.bindings,
-  mode: "function",
-  prefixIdentifiers: true
-});
-Vibe64SessionToolbar.render = new Function(
-  "Vue",
-  toolbarTemplate.code
-)(VueRuntime);
+compileClientRender(Vibe64CreateSessionButton, buttonPath, "vibe64-session-create-ui-test");
+const toolbarPath = path.resolve("src/components/studio/vibe64-session/Vibe64SessionToolbar.vue");
+const toolbarSource = fs.readFileSync(toolbarPath, "utf8");
+compileClientRender(Vibe64SessionToolbar, toolbarPath, "vibe64-session-toolbar-create-ui-test");
 
 function passthroughComponent(element) {
   return defineComponent({
@@ -512,6 +480,7 @@ describe("session creation controls", () => {
     expect(toolbar).not.toContain("This project shares one development database.");
   });
 
+  // The panel and the header are not rendered in this file, nor is the button's CSS: their sources are read.
   it("uses the authoritative visibility projection at every create-session entry point", () => {
     const panelSource = fs.readFileSync(path.resolve(
       "src/components/studio/Vibe64SessionPanel.vue"
@@ -604,8 +573,7 @@ describe("session toolbar archive and repository controls", () => {
     expect(icon(unsaved)).not.toContain("--provisional");
 
     // The grey is the theme's disabled colour, which Vuetify sets per light and dark theme.
-    const styles = toolbarDescriptor.styles.map((style) => style.content).join("\n");
-    expect(styles).toMatch(/\.studio-ai-sessions__repository-state--saved\.studio-ai-sessions__repository-state--provisional\s*\{\s*color: rgba\(var\(--v-theme-on-surface\), var\(--v-disabled-opacity\)\);/u);
+    expect(toolbarSource).toMatch(/\.studio-ai-sessions__repository-state--saved\.studio-ai-sessions__repository-state--provisional\s*\{\s*color: rgba\(var\(--v-theme-on-surface\), var\(--v-disabled-opacity\)\);/u);
   });
 
   it("says why the repository needs help and what to do next, on the icon, the tab name and its info", async () => {
@@ -670,24 +638,23 @@ describe("session toolbar Save target", () => {
     expect(styles).toMatch(/\.vibe64-save-target--off-main \.vibe64-save-target__branch\s*\{\s*background: rgb\(var\(--v-theme-warning\)\);\s*border-color: transparent;\s*color: rgb\(var\(--v-theme-on-warning\)\);/u);
   });
 
-  it("shows a local project folder as the project's own repository, never its path", async () => {
-    const html = await renderTarget(
+  // What a repository is called is the lib's rule (vibe64SessionSaveTarget.vitest.js); the tab's details must not print
+  // a folder's path or a URL's credentials anywhere.
+  it("never prints a local folder's path or a URL's credentials in the tab's details", async () => {
+    const local = await renderTarget(
       { branch: "main", mode: "local_source", repository: "/home/example/projects/example-app", sessionId: "work" },
       { repository: { defaultBranch: "main", mode: "local_source" }, repositoryMode: "local_source" }
     );
-    expect(savesTo(html)).toBe("Project repository · main");
-    expect(html).not.toContain("/home/example/projects");
-  });
-
-  it("names a URL's repository in short form without its credentials", async () => {
-    const html = await renderTarget({
+    expect(local).toMatch(fact("Saves to"));
+    expect(local).not.toContain("/home/example/projects");
+    const remote = await renderTarget({
       branch: "main", mode: "github", sessionId: "work",
       repository: "https://x-access-token:example-secret@github.com/example-owner/example-app.git?token=example-hidden"
     });
-    expect(savesTo(html)).toBe("example-owner/example-app · main");
-    expect(html).not.toContain("example-secret");
-    expect(html).not.toContain("example-hidden");
-    expect(html).not.toContain("x-access-token");
+    expect(remote).toMatch(fact("Saves to"));
+    expect(remote).not.toContain("example-secret");
+    expect(remote).not.toContain("example-hidden");
+    expect(remote).not.toContain("x-access-token");
   });
 
   it("keeps the row while the server has not resolved the destination yet", async () => {

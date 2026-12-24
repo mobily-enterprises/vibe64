@@ -14,6 +14,7 @@ import {
   readLaunchAutoStartAttemptCooldown,
   shouldScheduleLaunchAutoStart
 } from "../../src/lib/vibe64LaunchAutoStart.js";
+import { fakeStorage, previewStatusSurface } from "./helpers/outputControlsFixtures.js";
 import {
   createLaunchBrowserOpener,
   launchBrowserTargetHref,
@@ -88,14 +89,7 @@ function closedPreviewSurface(reason) {
   parts.outputs = refs({ previewMessage: "Project is closed.", previewReason: reason, previewState: "project_closed" });
   parts.props = { embeddedPreview: true, session: null };
   const presentation = useVibe64PreviewPresentation(parts);
-  const surface = { ...presentation };
-  for (const name of ["acceptResourceRetry", "embeddedManualStartButtonDisabled", "embeddedManualStartButtonVisible",
-    "forceStartEmbeddedPreview", "loading", "operationBusy", "previewCanShowLog", "previewState", "previewSuspended",
-    "previewUrl", "recheckResourceAdmission", "recoverEmbeddedPreview", "resourceAdmissionId", "resumePreview",
-    "retryLaunchStatus", "retryPreviewWorkspaceSetup", "showLaunchLog"]) {
-    if (!(name in surface)) surface[name] = parts.outputs[name];
-  }
-  return surface;
+  return previewStatusSurface(presentation, parts.outputs);
 }
 
 function renderClosedPreview(reason, projectReopen) {
@@ -1061,19 +1055,6 @@ function fakeBrowserWindow({
       },
       opener: {}
     }))
-  };
-}
-
-function fakeStorage() {
-  const values = new Map();
-  return {
-    getItem: vi.fn((key) => values.has(key) ? values.get(key) : null),
-    removeItem: vi.fn((key) => {
-      values.delete(key);
-    }),
-    setItem: vi.fn((key, value) => {
-      values.set(key, String(value));
-    })
   };
 }
 

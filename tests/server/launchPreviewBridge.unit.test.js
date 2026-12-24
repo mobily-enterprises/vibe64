@@ -589,3 +589,15 @@ test("network entries are updated in place without serializing the log", async (
   assert.match(network.entries.at(-1).url, /\/api\/notes\/last$/u);
   assert.equal(network.entries.at(-1).status, 200);
 });
+
+test("the network log is also held to a size, dropping the oldest entries once its characters pass the cap", async () => {
+  const page = bridgePage();
+  // 60 entries of about 10,000 characters each: far under the 250-entry cap, over the 350,000-character one.
+  for (let index = 0; index < 60; index += 1) await page.fetch(`/api/notes/${index}/${"x".repeat(10_000)}`);
+  const { network } = page.diagnostics();
+  assert.ok(network.entries.length < 60, `the oldest entries were dropped for size (kept ${network.entries.length})`);
+  assert.ok(network.entries.length >= 30, `a size cap keeps what fits (kept ${network.entries.length})`);
+  assert.equal(network.droppedEntryCount, 60 - network.entries.length);
+  assert.match(network.entries.at(-1).url, /\/api\/notes\/59\//u, "the newest entry is kept");
+  assert.doesNotMatch(network.entries[0].url, /\/api\/notes\/0\//u, "the oldest is the one dropped");
+});

@@ -55,15 +55,15 @@ async function downloadSourceFile(request, reply) {
   return sendFileDownload(reply, result, inline === "1");
 }
 
-function uploadAreaFile(request) {
-  return request.executeAction({
+function uploadAreaFile(uploadMaxBytes) {
+  return (request) => request.executeAction({
     actionId: ACTION_UPLOAD_AREA_FILE,
     input: areaQueryInput(request),
     context: {
       sourceEditorUpload: {
         readUpload: () => request.parts({
           throwFileSizeLimit: true,
-          limits: { files: 1, fields: 0, parts: 1, fileSize: VIBE64_UPLOAD_MAX_BYTES }
+          limits: { files: 1, fields: 0, parts: 1, fileSize: uploadMaxBytes }
         })
       }
     }
@@ -73,8 +73,12 @@ function uploadAreaFile(request) {
 /**
  * Binary and multipart framing stays at HTTP; the file operations are actions.
  * @param {ActionRouteScope} routes
+ * @param {object} [options]
+ * @param {number} [options.uploadMaxBytes] the largest upload taken; the product's upload policy unless a test sets a small one
  */
-function registerFileTransferRoutes(routes) {
+function registerFileTransferRoutes(routes, { uploadMaxBytes = VIBE64_UPLOAD_MAX_BYTES } = {}) {
+  const bodyLimit = uploadMaxBytes + (VIBE64_UPLOAD_BODY_LIMIT_BYTES - VIBE64_UPLOAD_MAX_BYTES);
+  const uploadRoute = uploadAreaFile(uploadMaxBytes);
   routes.serviceRoute("GET", "/sessions/:sessionId/files/:area/download", {
     summary: "Download original bytes, or show an image in place, from an authorized file area."
   }, downloadAreaFile);
@@ -82,9 +86,9 @@ function registerFileTransferRoutes(routes) {
     summary: "Download original bytes, or show an image in place, from an authorized file area."
   }, downloadAreaArchive);
   routes.serviceRoute("POST", "/sessions/:sessionId/files/:area/upload", {
-    bodyLimit: VIBE64_UPLOAD_BODY_LIMIT_BYTES,
+    bodyLimit,
     summary: "Upload one file into an authorized writable file area."
-  }, uploadAreaFile);
+  }, uploadRoute);
   routes.serviceRoute("GET", "/project-files/:area/download", {
     summary: "Download original bytes, or show an image in place, from an authorized file area."
   }, downloadAreaFile);
@@ -92,9 +96,9 @@ function registerFileTransferRoutes(routes) {
     summary: "Download original bytes, or show an image in place, from an authorized file area."
   }, downloadAreaArchive);
   routes.serviceRoute("POST", "/project-files/:area/upload", {
-    bodyLimit: VIBE64_UPLOAD_BODY_LIMIT_BYTES,
+    bodyLimit,
     summary: "Upload one file into an authorized writable file area."
-  }, uploadAreaFile);
+  }, uploadRoute);
   routes.serviceRoute("GET", "/sessions/:sessionId/source-editor/download", {
     summary: "Download an original source file."
   }, downloadSourceFile);

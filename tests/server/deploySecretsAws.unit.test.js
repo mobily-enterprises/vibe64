@@ -99,7 +99,8 @@ test("AWS: each secret is a Secrets Manager secret of its own, tagged as the dep
   // Its revision is the version AWSCURRENT names, which the request's token made: a UUID of the engine's key.
   const create = standIn.requests().find((one) => one.action === "CreateSecret");
   assert.match(create.params.ClientRequestToken, UUID);
-  assert.equal(create.params.SecretString, "[secret]");
+  // The stand-in masks the value in its own log (its fidelity to the provider's, not the client's doing), so this only reads the request.
+  assert.equal(create.params.SecretString, "[secret]", "stand-in fidelity: the stand-in's log masks a secret's value");
   assert.equal(made.revision, create.params.ClientRequestToken);
   assert.deepEqual((await describe("STRIPE_KEY")).VersionIdsToStages, { [made.revision]: ["AWSCURRENT"] });
 
@@ -485,7 +486,7 @@ test("AWS's stand-in moves a staging label only from where it is, and replays a 
   assert.deepEqual(page.SecretList[0].SecretVersionsToStages, { [first.VersionId]: ["AWSPREVIOUS"], [second.VersionId]: ["AWSCURRENT", "MINE"] });
 });
 
-test("AWS: no secret's value reaches the stand-in's request log, the client's onRequest or a refusal", async () => {
+test("AWS: no secret's value reaches the client's onRequest or a refusal (and the stand-in's own log masks it, as the provider's does)", async () => {
   const { standIn, heard, secrets } = secretsWorld();
   await secrets.set("STRIPE_KEY", `sk_${SECRET}`, { idempotencyKey: "quiet-1" });
   await secrets.set("STRIPE_KEY", `sk2_${SECRET}`, { idempotencyKey: "quiet-2" });
@@ -496,8 +497,10 @@ test("AWS: no secret's value reaches the stand-in's request log, the client's on
   standIn.faults.down = true;
   const down = await refusal(secrets.set("STRIPE_KEY", `sk5_${SECRET}`, { idempotencyKey: "quiet-5" }));
   standIn.faults.down = false;
+  // Stand-in fidelity, not the client's proof: the stand-in masks the value in its own request log.
   assert.deepEqual(standIn.requests().filter((one) => ["CreateSecret", "PutSecretValue"].includes(one.action)).map((one) => one.params.SecretString), Array(4).fill("[secret]"));
-  for (const [what, seen] of [["the request log", standIn.requests()], ["onRequest", heard], ["a refusal", [refused, down].map((error) => ({ message: error.message, stack: error.stack, details: error.details ?? null }))]]) {
+  // The client's proof: what it told onRequest and what a refusal carries.
+  for (const [what, seen] of [["the stand-in's masked request log (fidelity)", standIn.requests()], ["onRequest", heard], ["a refusal", [refused, down].map((error) => ({ message: error.message, stack: error.stack, details: error.details ?? null }))]]) {
     assert.ok(!JSON.stringify(seen).includes(SECRET), what);
   }
 });

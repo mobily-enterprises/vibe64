@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { appendFile, chmod, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -21,27 +21,35 @@ function createStore(root) {
 
 // An archived session whose publish failed stays archived but unpublished, so
 // each archived listing tries to publish it again.
-async function archivedUnpublished(store, sessionId, { unreadable = false } = {}) {
+async function archivedUnpublished(store, sessionId) {
   await store.createSession({ sessionId, runtimeKind: "genesis" });
   await store.writeArtifact(sessionId, "notes.txt", "Keep this");
-  if (unreadable) {
-    const blocked = path.join(store.paths(sessionId).sessionRoot, "unreadable");
-    await mkdir(blocked, { recursive: true });
-    await writeFile(path.join(blocked, "file.txt"), "tar cannot read this");
-    await chmod(path.join(blocked, "file.txt"), 0o000);
-  }
   await store.writeStatus(sessionId, "archived");
 }
 
-test("one archived session that cannot be published hides neither the others nor itself from recovery, and History lists it as unavailable", {
-  skip: process.getuid?.() === 0 ? "root reads every file" : false
-}, async () => {
+// The write of `sessionId`'s archive fails as tar fails on a file it cannot read, whoever runs the test (a file mode
+// would not stop root); every other command runs.
+function installArchiveWriteFailure(sessionId) {
+  return installVibe64ManagedExecutionProvider({
+    async runCommand(request, context) {
+      if (request.command === "tar" && request.args[0] === "-czf" && request.args.at(-1) === sessionId) {
+        const output = `tar: ${sessionId}/unreadable/file.txt: Cannot open: Permission denied`;
+        return { ok: false, exitCode: 2, output, stderr: output, stdout: "" };
+      }
+      return context.runLocal();
+    },
+    async stopExecution() { return { ok: true, scopeEmpty: true }; }
+  });
+}
+
+test("one archived session that cannot be published hides neither the others nor itself from recovery, and History lists it as unavailable", async (t) => {
   await withTemporaryRoot(async (root) => {
+    t.after(installArchiveWriteFailure("a-broken"));
     const store = createStore(root);
     await store.createSession({ sessionId: "c-published", runtimeKind: "genesis" });
     await store.writeStatus("c-published", "archived");
     await store.publishSessionArchive("c-published");
-    await archivedUnpublished(store, "a-broken", { unreadable: true });
+    await archivedUnpublished(store, "a-broken");
     await archivedUnpublished(store, "b-healthy");
 
     const listed = await store.listSessionSummaries({ statusGroup: "archived" });

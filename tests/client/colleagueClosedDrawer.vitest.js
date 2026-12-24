@@ -1,4 +1,3 @@
-import path from "node:path";
 import { readFileSync } from "node:fs";
 import { parse } from "@vue/compiler-sfc";
 import { describe, expect, it } from "vitest";
@@ -10,7 +9,7 @@ import { describe, expect, it } from "vitest";
 // focused, clicked or read until it opens.
 describe("the Colleague's closed side drawer", () => {
   it("is inert exactly while it is not the open Colleague", () => {
-    const source = readFileSync(path.resolve("packages/vibe64-colleague/src/client/Vibe64Colleague.vue"), "utf8");
+    const source = readFileSync(new URL("../../packages/vibe64-colleague/src/client/Vibe64Colleague.vue", import.meta.url), "utf8");
     const template = parse(source).descriptor.template.content;
     const drawer = /<VNavigationDrawer\b[^>]*>/su.exec(template)?.[0] || "";
     expect(drawer).toContain(':model-value="drawerOpen"');

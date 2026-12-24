@@ -16,6 +16,7 @@ import { PHP_USAGE_INI_NAME, phpUsageScanDirectory } from "../../packages/vibe64
 import python from "../../packages/vibe64-usage-recording/src/server/tracers/python.js";
 import { admitUsageRecording } from "../../packages/vibe64-usage-recording/src/server/admission.js";
 import { createService } from "../../packages/vibe64-usage-recording/src/server/service.js";
+import { USAGE_RECORDING_LIMITS } from "@local/vibe64-usage-recording/shared/contract";
 import { matchRoutes } from "../../packages/vibe64-system-graph/src/server/usageWeb.js";
 
 const HASH = `sha256:${"b".repeat(64)}`;
@@ -42,7 +43,7 @@ async function waitFor(read, predicate, label, timeoutMs = 5000) {
   return value;
 }
 
-async function recorder(t, { status = "active", startResult = null, admission, timing = {}, targets = TARGETS } = {}) {
+async function recorder(t, { status = "active", startResult = null, admission, timing = {}, limits, targets = TARGETS } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-usage-service-"));
   const sourceRoot = path.join(root, "state/sessions/active", SESSION_ID, "source");
   const sessionRoot = path.join(root, "state/roots", SESSION_ID);
@@ -67,6 +68,7 @@ async function recorder(t, { status = "active", startResult = null, admission, t
         return startResult ? startResult(input) : { ok: true };
       }
     },
+    limits,
     timing: { durationMs: 60_000, eventMs: 0, pollMs: 10, readyMs: 5000, stopIdleMs: 150, ...timing }
   });
   // The service stops what it still records and waits until each recording has finished writing, so nothing writes
@@ -539,18 +541,19 @@ test("recordings stop at their duration, request and size limits, and on a read 
     assert.equal(stopped.counts.requests, 2000);
   });
   await t.test("size-limit", async (t2) => {
-    const { call, current } = await recorder(t2);
+    // The service's cap, lowered through its `limits` option so the test writes kilobytes.
+    const { call, current } = await recorder(t2, { limits: { ...USAGE_RECORDING_LIMITS, hitsBytesPerRecording: 256 * 1024 } });
     await call("start", { targetId: "preview" });
     const directory = launchOf({ web: true }).environment.VIBE64_USAGE_RECORDING_DIR;
     const diagnostic = `${JSON.stringify({ type: "diagnostic", code: "PARSE_FAILED", path: `lib/${"x".repeat(60 * 1024)}.mjs` })}\n`;
     for (const pid of [11, 12, 13]) {
       const trace = tracer(directory, pid);
       await trace.ready();
-      await appendFile(trace.file, diagnostic.repeat(260));
+      await appendFile(trace.file, diagnostic.repeat(2));
     }
     assert.equal((await waitFor(current, (value) => value?.state === "stopped", "size limit", 15_000)).stopReason, "size-limit");
   });
-  await t.test("error", { skip: process.getuid?.() === 0 }, async (t2) => {
+  await t.test("error", { skip: process.getuid?.() === 0 ? "a root process reads any file, so chmod 0 cannot make a read fail: run this file as a user other than root (no declared run does, so one that runs as root has no proof of the error stop)" : false }, async (t2) => {
     const { call, current } = await recorder(t2);
     await call("start", { targetId: "preview" });
     const trace = tracer(launchOf({ web: true }).environment.VIBE64_USAGE_RECORDING_DIR);

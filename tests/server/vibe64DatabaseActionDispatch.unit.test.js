@@ -88,7 +88,8 @@ test("all ordinary database HTTP operations execute their authorized action and 
       { projectSlug: slug, sessionId: "session-1", queryId: "query-1", sql: "select 1", readOnly: true, vibe64User: { role: "owner" } }
     ]) await assert.rejects(actions.execute({ actionId: "vibe64.database.query.run", input,
       context: { channel: "automation", surface: "app" } }), { code: "ACTION_VALIDATION_FAILED" });
-    assert.equal(calls.length, 27);
+    // Each case reached its service twice (its route, then the automation channel), and the one conflict was replayed once.
+    assert.equal(calls.length, cases.length * 2 + 1);
   });
 });
 

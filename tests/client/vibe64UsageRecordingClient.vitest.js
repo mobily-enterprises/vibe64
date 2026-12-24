@@ -32,19 +32,24 @@ describe("usage recording client entry", () => {
   it("returns the session recording state and operations", async () => {
     const originalClient = getHttpWebClient();
     configureHttpWebClient({ request: () => new Promise(() => {}) });
-    const app = createApp({}).use(VueQueryPlugin, { queryClient: new QueryClient() });
+    const queryClient = new QueryClient();
+    const app = createApp({}).use(VueQueryPlugin, { queryClient });
     const scope = effectScope();
-    const state = app.runWithContext(() => scope.run(() => useVibe64UsageRecording({ sessionId: () => "session-1" })));
-    expect(Object.keys(state).sort()).toEqual([
-      "active", "dismiss", "elapsedMs", "error", "loading", "readTargets", "recordInteraction", "recording", "refresh", "remove", "start", "stop"
-    ]);
-    for (const name of ["recording", "active", "elapsedMs", "loading", "error"]) expect(isRef(state[name])).toBe(true);
-    for (const name of ["refresh", "readTargets", "start", "stop", "dismiss", "remove", "recordInteraction"]) {
-      expect(state[name]).toBeTypeOf("function");
+    try {
+      const state = app.runWithContext(() => scope.run(() => useVibe64UsageRecording({ sessionId: () => "session-1" })));
+      expect(Object.keys(state).sort()).toEqual([
+        "active", "clockOffsetMs", "dismiss", "elapsedMs", "error", "loading", "readTargets", "recordInteraction", "recording", "refresh", "remove", "start", "stop"
+      ]);
+      for (const name of ["recording", "active", "elapsedMs", "clockOffsetMs", "loading", "error"]) expect(isRef(state[name])).toBe(true);
+      for (const name of ["refresh", "readTargets", "start", "stop", "dismiss", "remove", "recordInteraction"]) {
+        expect(state[name]).toBeTypeOf("function");
+      }
+      expect(state.recording.value).toBe(null);
+      expect(state.active.value).toBe(false);
+    } finally {
+      scope.stop();
+      queryClient.clear();
+      configureHttpWebClient(originalClient);
     }
-    expect(state.recording.value).toBe(null);
-    expect(state.active.value).toBe(false);
-    scope.stop();
-    configureHttpWebClient(originalClient);
   });
 });

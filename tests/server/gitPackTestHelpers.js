@@ -47,4 +47,16 @@ async function packCount(gitDir) {
   return (await readdir(path.join(gitDir, "objects", "pack"))).filter(name => name.endsWith(".pack")).length;
 }
 
-export { MANY_PACKS, addPacks, packCount };
+/**
+ * Turns Git's automatic maintenance off in a test's own repository (a work tree or a bare one), as Vibe64 does in the
+ * repositories it owns (gitUpkeep.js), with gc.auto too. From Git 2.54 every `git commit` starts a detached
+ * `git maintenance run --auto`, which packs the repository behind a test while its next commits write: on 23 Dec 2026
+ * two of three runs on the test machines lost a commit object mid-test. Call it before the repository's first commit.
+ * @param {string} repositoryPath
+ */
+async function withoutGitMaintenance(repositoryPath) {
+  await execFileAsync("git", ["config", "gc.auto", "0"], { cwd: repositoryPath });
+  await execFileAsync("git", ["config", "maintenance.auto", "false"], { cwd: repositoryPath });
+}
+
+export { MANY_PACKS, addPacks, packCount, withoutGitMaintenance };

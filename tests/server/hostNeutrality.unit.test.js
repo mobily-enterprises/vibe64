@@ -43,7 +43,22 @@ const ALLOWED_FILES = new Set([
   "tooling/proof/session-escapes/run.sh"
 ]);
 
+// Every test and the import walk below read the same tree, so each read of it is made once for the run.
+let trackedFilesCache;
+const textCache = new Map();
+const referencesCache = new Map();
+const exportsCache = new Map();
+const memoized = (cache, file, compute) => {
+  if (!cache.has(file)) cache.set(file, compute());
+  return cache.get(file);
+};
+
 function trackedFiles() {
+  trackedFilesCache ??= listTrackedFiles();
+  return trackedFilesCache;
+}
+
+function listTrackedFiles() {
   return execFileSync("git", ["ls-files", "-z"], { cwd: REPO_ROOT, encoding: "utf8" })
     .split("\0")
     // Genesis cities are generated from the sources scanned here.
@@ -52,8 +67,10 @@ function trackedFiles() {
 }
 
 function readText(file) {
-  const content = readFileSync(path.join(REPO_ROOT, file));
-  return content.includes(0) ? "" : content.toString("utf8");
+  return memoized(textCache, file, () => {
+    const content = readFileSync(path.join(REPO_ROOT, file));
+    return content.includes(0) ? "" : content.toString("utf8");
+  });
 }
 
 /** The folders of its own in system locations that a line names. */
@@ -213,22 +230,26 @@ function bindingNames(clause, kind) {
 }
 
 function moduleReferences(file) {
-  const references = [];
-  for (const match of readText(file).matchAll(IMPORT_PATTERN)) {
-    const target = resolveSpecifier(file, match[4] || match[5] || match[6]);
-    const names = match[4] ? bindingNames(match[3], match[1]) : "*";
-    references.push({ kind: match[4] ? match[1] : "import", names, target });
-  }
-  return references;
+  return memoized(referencesCache, file, () => {
+    const references = [];
+    for (const match of readText(file).matchAll(IMPORT_PATTERN)) {
+      const target = resolveSpecifier(file, match[4] || match[5] || match[6]);
+      const names = match[4] ? bindingNames(match[3], match[1]) : "*";
+      references.push({ kind: match[4] ? match[1] : "import", names, target });
+    }
+    return references;
+  });
 }
 
 function declaredExports(file) {
-  const names = new Set();
-  for (const match of readText(file).matchAll(/export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+([\w$]+)/gu)) names.add(match[1]);
-  for (const match of readText(file).matchAll(/export\s*\{([^}]*)\}(?!\s*from)/gu)) {
-    for (const part of match[1].split(",")) names.add(part.trim().split(/\s+as\s+/u).pop());
-  }
-  return names;
+  return memoized(exportsCache, file, () => {
+    const names = new Set();
+    for (const match of readText(file).matchAll(/export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+([\w$]+)/gu)) names.add(match[1]);
+    for (const match of readText(file).matchAll(/export\s*\{([^}]*)\}(?!\s*from)/gu)) {
+      for (const part of match[1].split(",")) names.add(part.trim().split(/\s+as\s+/u).pop());
+    }
+    return names;
+  });
 }
 
 // A module requested for some names reaches everything it imports, and only

@@ -143,9 +143,10 @@ async function settlesSoon(promise) {
   return outcome === "settled";
 }
 
-for (const { name, chmodFails } of [
-  { name: "whose directory cannot take its mode", chmodFails: true },
-  { name: "that ran", chmodFails: false }
+// What each run answers: one whose directory fails its mode never starts; one that ran has no browser worker here.
+for (const { name, chmodFails, code } of [
+  { name: "whose directory cannot take its mode", chmodFails: true, code: "vibe64_managed_playwright_run_failed" },
+  { name: "that ran", chmodFails: false, code: "vibe64_managed_browser_not_registered" }
 ]) {
   test(`a browser test ${name} still ends when its directory cannot be removed: logged, unlisted, and the next run starts`, async (t) => {
     const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-browser-tests-"));
@@ -169,7 +170,9 @@ for (const { name, chmodFails } of [
     const cancelled = browserTests.cancelPlaywrightRun("session-1", run.id);
     const failed = await running;
     assert.equal(failed.ok, false, "the run answers its own failure, never the removal's");
-    assert.notEqual(failed.code, undefined);
+    assert.equal(failed.code, code);
+    if (chmodFails) assert.match(failed.error, /could not make the browser test's own directory: operation not permitted/u);
+    else assert.doesNotMatch(String(failed.error), /resource busy or locked/u, "never the removal's error");
     assert.equal(await settlesSoon(cancelled), true, "a cancel waiting for the run settles");
     assert.equal(browserTests.playwrightStatus("session-1").run, null, "the run leaves the list");
     const [[fields]] = logger.said.warn;
@@ -177,6 +180,8 @@ for (const { name, chmodFails } of [
     assert.match(String(fields.error), /resource busy or locked/u);
 
     const next = await startRun(browserTests, temporary);
-    assert.notEqual(next.code, "vibe64_test_approval_busy", "the session's next browser test is not refused as busy");
+    assert.equal(next.ok, false, "the next run starts, and fails on its own (this test starts no worker)");
+    assert.equal(next.code, code, "the session's next browser test is not refused as busy");
+    assert.doesNotMatch(String(next.error), /still owns this session|resource busy or locked/u);
   });
 }

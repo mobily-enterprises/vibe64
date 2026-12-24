@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick, ref } from "vue";
-// Each test imports a fresh editor after resetModules. Loading it once with the file transforms its module graph here,
-// which takes seconds on a busy machine, instead of inside the first test's 5 s, whose body then outlived its timeout
-// and polled into the next test.
-import "../../src/composables/useVibe64SourceEditor.js";
+// Imported once with the file: its module graph is transformed here, which takes seconds on a busy machine, instead of
+// inside the first test's 5 s. Each test builds its own editor from it; the shared state is the `mocks` below.
+import { SOURCE_EDITOR_REMOTE_CHANGE_MESSAGE, useVibe64SourceEditor } from "../../src/composables/useVibe64SourceEditor.js";
 
 const mocks = vi.hoisted(() => ({
   beforeUnmount: [],
@@ -152,9 +151,6 @@ async function createLoadedEditor({
   projectSlug = "shop",
   sessionId = "session-1"
 } = {}) {
-  const {
-    useVibe64SourceEditor
-  } = await import("../../src/composables/useVibe64SourceEditor.js");
   mocks.requestResults.push(treeResponse());
   const editor = useVibe64SourceEditor({
     active,
@@ -191,7 +187,6 @@ describe("useVibe64SourceEditor", () => {
   afterEach(() => {
     vi.clearAllTimers();
     vi.useRealTimers();
-    vi.resetModules();
   });
 
   it("polls during indexing, keeps partial results and stops when ready", async () => {
@@ -922,7 +917,6 @@ describe("useVibe64SourceEditor", () => {
     const active = ref(true);
     const sessionId = ref("session-1");
     const sessionsApiPath = ref("/api/app/vibe64/sessions");
-    const { useVibe64SourceEditor } = await import("../../src/composables/useVibe64SourceEditor.js");
     mocks.requestResults.push(treeResponse());
     const editor = useVibe64SourceEditor({
       active,
@@ -1002,9 +996,6 @@ describe("useVibe64SourceEditor", () => {
 
   it("requests abandoned explanation cleanup after startup", async () => {
     const currentText = ref("");
-    const {
-      useVibe64SourceEditor
-    } = await import("../../src/composables/useVibe64SourceEditor.js");
     mocks.requestResults.push(treeResponse());
 
     useVibe64SourceEditor({
@@ -1753,9 +1744,6 @@ describe("useVibe64SourceEditor", () => {
     });
     const requestCount = mocks.requestCalls.length;
     const realtime = realtimeForEvent("vibe64.source-editor.file.changed");
-    const {
-      SOURCE_EDITOR_REMOTE_CHANGE_MESSAGE
-    } = await import("../../src/composables/useVibe64SourceEditor.js");
 
     currentText.value = "console.log('local');\n";
     editor.updateText();
@@ -1909,9 +1897,6 @@ describe("useVibe64SourceEditor", () => {
     const editor = await createLoadedEditor({
       currentText
     });
-    const {
-      SOURCE_EDITOR_REMOTE_CHANGE_MESSAGE
-    } = await import("../../src/composables/useVibe64SourceEditor.js");
     const fileSync = mocks.fileSyncOptions[0];
     let resolveRefresh;
     mocks.requestResults.push(new Promise((resolve) => {

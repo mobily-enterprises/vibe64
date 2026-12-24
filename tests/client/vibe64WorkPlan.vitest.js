@@ -290,10 +290,11 @@ it("reads a 200 KB plan whole in one request and targets the selected archive", 
   f.state().archiveId = "a".repeat(64);
   const text = "- [ ] Keep part of the ledger in order\n".repeat(5500);
   expect(text.length).toBeGreaterThan(200 * 1024);
-  mocks.request.mockResolvedValueOnce({ available: true, revision: "b".repeat(64), text, progressText: "# Progress\n", hasMore: false });
+  // The server answers without a Progress document: the view still gets both texts, the missing one empty.
+  mocks.request.mockResolvedValueOnce({ available: true, revision: "b".repeat(64), text, hasMore: false });
   const result = await mocks.options.queryOptions.queryFn({ signal: new AbortController().signal });
   expect(mocks.request).toHaveBeenCalledOnce();
-  expect([result.text, result.progressText]).toEqual([text, "# Progress\n"]);
+  expect(result.progressText).toBe("");
   const query = new URLSearchParams(mocks.request.mock.calls[0][0].split("?")[1]);
   expect(Object.fromEntries(query)).toEqual({ all: "true", archiveId: "a".repeat(64) });
   mocks.request.mockRejectedValueOnce(new Error("The plan changed"));
@@ -387,11 +388,12 @@ it("Plan and Progress select the same artifact and read the pair whole in one re
   await nextTick();
   expect(f.state().sections.flatMap(section => section.blocks)).not.toEqual([]);
   expect(f.state().archiveId).toBe("");
-  mocks.request.mockResolvedValueOnce({ ...active, revision: "b".repeat(64), progressRevision: "e".repeat(64), progressText: "Actual complete companion", hasMore: false });
+  // One request asks for the whole pair (`all=true`, no second read for Progress), and each text the server leaves out reads empty.
+  mocks.request.mockResolvedValueOnce({ ...active, text: undefined, revision: "b".repeat(64), progressRevision: "e".repeat(64), hasMore: false });
   const result = await mocks.options.queryOptions.queryFn({ signal: new AbortController().signal });
   expect(mocks.request).toHaveBeenCalledOnce();
-  expect(result.text).toBe(active.text);
-  expect(result.progressText).toBe("Actual complete companion");
+  expect(Object.fromEntries(new URLSearchParams(mocks.request.mock.calls[0][0].split("?")[1]))).toEqual({ all: "true" });
+  expect([result.text, result.progressText]).toEqual(["", ""]);
   expect(result.progressRevision).toBe("e".repeat(64));
 });
 

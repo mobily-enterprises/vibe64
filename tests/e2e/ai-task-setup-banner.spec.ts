@@ -38,7 +38,10 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       page.on("pageerror", error => shared.pageErrors.push(error.message));
     });
     test.afterEach(async ({ page }, testInfo) => {
-      if (!page.isClosed()) await page.screenshot({ path: testInfo.outputPath("final.png") }).catch(() => {});
+      // Where a failed test ended, beside its trace; a passing test's last screen is read by no one.
+      if (testInfo.status !== testInfo.expectedStatus && !page.isClosed()) {
+        await page.screenshot({ path: testInfo.outputPath("final.png") }).catch(() => {});
+      }
       await shared.server.close();
       expect(shared.pageErrors).toEqual([]);
     });

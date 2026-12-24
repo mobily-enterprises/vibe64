@@ -10,6 +10,7 @@ import { createStudioProjectContext } from "../../packages/vibe64-core/src/serve
 import { __testables as serverCheckTestables, checkDatabaseServer } from "../../packages/vibe64-database-tools/src/server/serverCheck.js";
 import { __testables as serverGuideTestables, databaseServerGuide, isAdminUser } from "../../packages/vibe64-database-tools/src/shared/serverGuide.js";
 import { sourceMetadata, sourcePath, withTemporaryRoot, projectServiceCollaborators } from "./vibe64TestHelpers.js";
+import { portBelowEphemeralRange } from "../fixtures/portBelowEphemeralRange.js";
 
 const { describeFailure } = serverCheckTestables;
 const { copyGrantNames, testDatabaseNames } = serverGuideTestables;
@@ -134,10 +135,8 @@ test("driver failures read as one plain sentence each", () => {
 });
 
 test("a port nobody listens on is reported as not running, quickly", async () => {
-  const server = net.createServer();
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
+  // Below the ephemeral range, where no other process's listen(0) or outgoing connection is given it meanwhile.
+  const port = await portBelowEphemeralRange();
   for (const kind of ["mysql", "postgresql"]) {
     // "Quickly" means the refusal answers, not the check's timeout: a check that waited out its timeout would answer
     // "unreachable" a minute later. The state proves which one answered, however busy the machine is.

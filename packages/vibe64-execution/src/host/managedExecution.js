@@ -92,6 +92,51 @@ const MANAGED_EXECUTION_LEFTOVER_READ_MS = 200;
 // What starts an interactive execution's command in a session of its own, whose controlling terminal is its unit's.
 const TERMINAL_SESSION_COMMAND = Object.freeze(["/usr/bin/setsid", "--ctty", "--"]);
 
+// The start refusals that need nothing of the host, each a function of what the request names, so each is tried alone.
+function assertManagedExecutionLifecycle(mode, lifecycle) {
+  const expectedLifecycle = mode === "capture"
+    ? "finite"
+    : mode === "pty"
+      ? "interactive"
+      : "service";
+  if (lifecycle !== expectedLifecycle) {
+    throw new Error("Vibe64 exec helper rejected a managed execution lifecycle mismatch.");
+  }
+}
+
+function assertManagedExecutionRealUserCommand(command, { owner, stagingAccount, targetUser }) {
+  if (!stagingAccount && targetUser.username !== owner.username && !ALLOWED_COMMANDS.has(path.basename(command))) {
+    throw new Error("Vibe64 exec helper rejected an unsupported real-user managed command.");
+  }
+}
+
+function assertManagedExecutionUsageRecorder(stagingAccount) {
+  if (stagingAccount) {
+    throw new Error("A staging account does not run the usage recorder.");
+  }
+}
+
+function assertManagedExecutionServiceFolderScope(serviceFolder, { owner, stagingAccount, targetUser }) {
+  if (serviceFolder && (stagingAccount || targetUser.username !== owner.username)) {
+    throw new Error("A managed service's folder is seen only by the workspace daemon's own executions.");
+  }
+}
+
+function assertManagedExecutionWithinWorkSlice({ memoryMaxBytes, tasksMax }, { workMemoryMaxBytes, workTasksMax }) {
+  if (memoryMaxBytes > workMemoryMaxBytes || tasksMax > workTasksMax) {
+    throw new Error("Vibe64 exec helper rejected an execution limit above its work-slice limit.");
+  }
+}
+
+function assertManagedExecutionWithinWorkflow(state, { memoryMaxBytes, tasksMax }) {
+  if (state.activeState !== "active" || !state.controlGroup || state.finishedAt) {
+    throw new Error("Vibe64 exec helper rejected an execution without its active workflow group.");
+  }
+  if (memoryMaxBytes > state.memoryMaxBytes || tasksMax > state.tasksMax) {
+    throw new Error("Vibe64 exec helper rejected an execution limit above its workflow limit.");
+  }
+}
+
 function handleManagedExecutionOperation(payload = {}) {
   const owner = resolveOwnerUser();
   const groupId = ensureGroup(VIBE64_GROUP);
@@ -145,14 +190,7 @@ function handleManagedExecutionOperation(payload = {}) {
   const kind = managedExecutionKind(payload.kind);
   const description = managedExecutionDescription(kind, payload.aiPurpose);
   const lifecycle = String(payload.lifecycle || "").trim();
-  const expectedLifecycle = mode === "capture"
-    ? "finite"
-    : mode === "pty"
-      ? "interactive"
-      : "service";
-  if (lifecycle !== expectedLifecycle) {
-    throw new Error("Vibe64 exec helper rejected a managed execution lifecycle mismatch.");
-  }
+  assertManagedExecutionLifecycle(mode, lifecycle);
   const controllerLeaseName = managedExecutionControllerLeaseName(
     payload.controllerLeaseName,
     lifecycle,
@@ -176,15 +214,11 @@ function handleManagedExecutionOperation(payload = {}) {
   if (!command || /[\r\n]/u.test(command)) {
     throw new Error("Vibe64 exec helper rejected an invalid managed execution command.");
   }
-  if (!stagingAccount && targetUser.username !== owner.username && !ALLOWED_COMMANDS.has(path.basename(command))) {
-    throw new Error("Vibe64 exec helper rejected an unsupported real-user managed command.");
-  }
+  assertManagedExecutionRealUserCommand(command, { owner, stagingAccount, targetUser });
   const args = Array.isArray(payload.args) ? payload.args.map((arg) => String(arg)) : [];
   const env = helperChildEnv(payload.env || {}, targetUser, owner.username, commandOperation);
   if (payload.usageRecordingPreload) {
-    if (stagingAccount) {
-      throw new Error("A staging account does not run the usage recorder.");
-    }
+    assertManagedExecutionUsageRecorder(stagingAccount);
     env.NODE_OPTIONS = usageRecordingNodeOptions(payload.usageRecordingPreload);
   }
   let stagingEnvironmentFile = "";
@@ -210,9 +244,7 @@ function handleManagedExecutionOperation(payload = {}) {
   const settings = helperSettings();
   const sessionFolders = stagingAccount ? [] : sessionServiceFolders(settings);
   const serviceFolder = payload.serviceFolder === undefined || payload.serviceFolder === "" ? "" : payload.serviceFolder;
-  if (serviceFolder && (stagingAccount || targetUser.username !== owner.username)) {
-    throw new Error("A managed service's folder is seen only by the workspace daemon's own executions.");
-  }
+  assertManagedExecutionServiceFolderScope(serviceFolder, { owner, stagingAccount, targetUser });
   if (serviceFolder) assertManagedServiceFolder(owner, serviceFolder, managedServiceFolders(settings));
   const memoryMaxBytes = managedExecutionInteger(
     payload.memoryMaxBytes,
@@ -238,19 +270,12 @@ function handleManagedExecutionOperation(payload = {}) {
     MANAGED_EXECUTION_TASKS_MAX,
     "work-slice task limit"
   );
-  if (memoryMaxBytes > workMemoryMaxBytes || tasksMax > workTasksMax) {
-    throw new Error("Vibe64 exec helper rejected an execution limit above its work-slice limit.");
-  }
+  assertManagedExecutionWithinWorkSlice({ memoryMaxBytes, tasksMax }, { workMemoryMaxBytes, workTasksMax });
   let executionSlice = managedExecutionSliceName(owner);
   if (payload.workflow) {
     const workflow = managedWorkflowIdentity(payload.workflow, owner);
     const state = managedWorkflowState(workflow);
-    if (state.activeState !== "active" || !state.controlGroup || state.finishedAt) {
-      throw new Error("Vibe64 exec helper rejected an execution without its active workflow group.");
-    }
-    if (memoryMaxBytes > state.memoryMaxBytes || tasksMax > state.tasksMax) {
-      throw new Error("Vibe64 exec helper rejected an execution limit above its workflow limit.");
-    }
+    assertManagedExecutionWithinWorkflow(state, { memoryMaxBytes, tasksMax });
     executionSlice = workflow.unitName;
   } else {
     configureManagedExecutionWorkSlice(owner, {
@@ -720,6 +745,12 @@ function signalManagedExecutionChild(child = null, signal = "SIGTERM") {
 }
 
 export {
+  assertManagedExecutionLifecycle,
+  assertManagedExecutionRealUserCommand,
+  assertManagedExecutionServiceFolderScope,
+  assertManagedExecutionUsageRecorder,
+  assertManagedExecutionWithinWorkflow,
+  assertManagedExecutionWithinWorkSlice,
   awaitManagedExecutionGroupExit,
   handleManagedExecutionOperation,
   managedExecutionControllerLeaseName,

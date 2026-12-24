@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { goalHarness } from "./claudeGoalTestHelpers.js";
 
+// Each test starts the real terminals service and synthetic Claude processes. Measured on a 2-CPU test machine on 24 Dec 2026:
+// 0.9 to 4.7 s each, and up to 9.1 s when other checks shared the machine, so a test that hangs fails at 20 s, not 60 or 90.
+const GOAL_TEST_MS = 20_000;
+
 // Across a server restart, a Main chat Claude goal whose continuation fails
 // is tried again, one whose AI account changed continues on the account
 // connected now, one no attempt could continue stops once, paused, saying why,
@@ -11,7 +15,7 @@ import { goalHarness } from "./claudeGoalTestHelpers.js";
 const goalNotices = async h => (await h.store.readConversationLog("test"))
   .filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:goal:"));
 
-test("a goal whose continuation fails right after a restart is tried again and continues once", { timeout: 60_000 }, async t => {
+test("a goal whose continuation fails right after a restart is tried again and continues once", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.startRunningGoal("All checks pass");
@@ -32,7 +36,7 @@ test("a goal whose continuation fails right after a restart is tried again and c
   });
 });
 
-test("a goal whose AI account changed while it ran continues after a restart on the account connected now, and says so", { timeout: 60_000 }, async t => {
+test("a goal whose AI account changed while it ran continues after a restart on the account connected now, and says so", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.startRunningGoal("All checks pass");
@@ -60,7 +64,7 @@ test("a goal whose AI account changed while it ran continues after a restart on 
   });
 });
 
-test("a goal no attempt after a restart could continue stops once, saying why in red, and no later restart tries it again", { timeout: 60_000 }, async t => {
+test("a goal no attempt after a restart could continue stops once, saying why in red, and no later restart tries it again", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.startRunningGoal("All checks pass");
@@ -97,7 +101,7 @@ test("a goal no attempt after a restart could continue stops once, saying why in
   });
 });
 
-test("Resume of a paused Claude goal after a restart answers within seconds", { timeout: 60_000 }, async t => {
+test("Resume of a paused Claude goal after a restart answers within seconds", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     const running = await h.startRunningGoal("All checks pass");
@@ -110,12 +114,10 @@ test("Resume of a paused Claude goal after a restart answers within seconds", { 
     const read = await h.service.readCanonicalAgentGoal("test", h.options);
     assert.equal(read.goal.status, "paused");
     const commandsBefore = await h.goalCommands();
-    const startedAt = Date.now();
     const resumed = await h.service.updateCanonicalAgentGoal("test", { ...h.options, action: "resume",
       expectedSegmentId: read.target.segmentId, expectedGoalId: read.goal.id, messageId: "resume-after-restart" });
-    const elapsedMs = Date.now() - startedAt;
     assert.equal(resumed.status, "accepted", JSON.stringify(resumed));
-    assert.ok(elapsedMs < 10_000, `Resume answered in ${elapsedMs} ms`);
+    // "Within seconds" is this test's own limit (GOAL_TEST_MS): a Resume that waited on a retry delay would not finish.
     assert.equal(await h.goalCommands(), commandsBefore + 1);
     assert.equal((await h.service.readCanonicalAgentGoal("test", h.options)).goal.status, "active");
   });
@@ -124,7 +126,7 @@ test("Resume of a paused Claude goal after a restart answers within seconds", { 
 // The owner, 1 Dec 2026: "if I STOP a pass, it should only be started if I PRESS a button." A goal the person stopped
 // is theirs to start again: Stop pauses it, as Pause goal does, so neither their next message (an ordinary one is
 // answered as its own turn), nor Claude's own goal checker, nor a restart continues it; only Continue does.
-test("Stop pauses a Claude goal: the person's next message is answered as its own turn, a restart leaves it alone, and only Continue resumes it", { timeout: 60_000 }, async t => {
+test("Stop pauses a Claude goal: the person's next message is answered as its own turn, a restart leaves it alone, and only Continue resumes it", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.startRunningGoal("All checks pass");

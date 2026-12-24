@@ -473,21 +473,27 @@ describe("visible PTY consumer behavior", () => {
     registerTestComponents(app);
     app.provide(ssrContextKey, { modules: new Set() });
     app.mount(container);
+    // The unmount below is what this test does; an assertion failing before it still lets the app go.
+    let unmounted = false;
+    try {
+      await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+      const socket = FakeWebSocket.instances[0];
+      socket.dispatch("open");
+      await flushAsyncWork();
+      expect(socket.readyState).toBe(FakeWebSocket.OPEN);
 
-    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
-    const socket = FakeWebSocket.instances[0];
-    socket.dispatch("open");
-    await flushAsyncWork();
-    expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+      app.unmount();
+      unmounted = true;
+      await flushAsyncWork();
+      await flushAsyncWork();
 
-    app.unmount();
-    await flushAsyncWork();
-    await flushAsyncWork();
-
-    expect(socket.readyState, "the stream is let go").toBe(FakeWebSocket.CLOSED);
-    expect(terminalMocks.closeAgentTerminal, "the terminal's process is not stopped").not.toHaveBeenCalled();
-    expect(socket.sentMessages().every((message) => ["input", "resize"].includes(message.type))).toBe(true);
-    expect(FakeWebSocket.instances, "nothing reconnects once unmounted").toHaveLength(1);
+      expect(socket.readyState, "the stream is let go").toBe(FakeWebSocket.CLOSED);
+      expect(terminalMocks.closeAgentTerminal, "the terminal's process is not stopped").not.toHaveBeenCalled();
+      expect(socket.sentMessages().every((message) => ["input", "resize"].includes(message.type))).toBe(true);
+      expect(FakeWebSocket.instances, "nothing reconnects once unmounted").toHaveLength(1);
+    } finally {
+      if (!unmounted) app.unmount();
+    }
   });
 
   it("does not render attachment actions for session-less or read-only terminals", async () => {
@@ -509,13 +515,13 @@ describe("visible PTY consumer behavior", () => {
       registerTestComponents(app);
       app.provide(ssrContextKey, { modules: new Set() });
       app.mount(container);
+      terminalMocks.mountedApps.push(app);
       await flushAsyncWork();
 
       expect(findNode(container, (node) => (
         node.type === "button" &&
         String(node.props?.["aria-label"] || "").includes("Codex terminal")
       ))).toBeNull();
-      app.unmount();
     }
   });
 

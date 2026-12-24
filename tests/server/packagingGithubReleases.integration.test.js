@@ -44,7 +44,7 @@ const STACK = `# Stack
 const manifest = (version) => `${JSON.stringify({ name: "vibe64-canary-sdk", version, license: "MIT", files: ["index.js"] }, null, 2)}\n`;
 
 test("a canary is released to a throwaway private repository's GitHub Releases", {
-  skip: ENABLED ? false : "set VIBE64_TEST_GITHUB_RELEASES=1 to create and delete a private vibe64-dev repository",
+  skip: ENABLED ? false : "set VIBE64_TEST_GITHUB_RELEASES=1 to create and delete a private vibe64-dev repository; no automatic run covers it, an operator runs it by hand (docs/testing.md, Tests an operator opts into)",
   timeout: 600_000
 }, async (t) => {
   const repository = `${ORGANISATION}/vibe64-publish-canary-${randomBytes(4).toString("hex")}`;

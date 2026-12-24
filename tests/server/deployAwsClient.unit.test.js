@@ -3,12 +3,21 @@ import test from "node:test";
 
 import { AwsError, createAwsClient } from "../../packages/vibe64-deploy/src/adapters/aws/client.js";
 import { STANDIN_KEYS, createAwsStandIn } from "../../packages/vibe64-deploy/src/adapters/aws/standIn.js";
+import { refuseNetwork } from "./deployNoNetwork.js";
 
 // The AWS client against AWS's stand-in: each request signed with Signature Version 4 for its service's host, or sent
 // through a gateway that signs with a token of its own; AWS's refusals in its three protocols read into one error; a
 // credential that expired refreshed once; nothing secret handed to the logger.
 
 const GATEWAY = "https://gateway.example/aws";
+
+// Every outbound connection of this process is refused and kept from here on: a client or adapter path that ignores the
+// stand-in it was given fails, and the file ends by proving it tried none.
+const network = refuseNetwork();
+test.after(() => {
+  network.restore();
+  assert.deepEqual(network.attempts, [], "nothing reached for the network");
+});
 
 /** The stand-in, and a fetch that keeps what each request was sent to and with. */
 function world(options = {}) {

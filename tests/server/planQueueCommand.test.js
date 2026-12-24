@@ -179,6 +179,65 @@ for (const [name, turnMetadata, code] of [
   });
 }
 
+// Only the running request's own native turn queues a plan: a stopped, finished or unsent request, another message's or
+// turn's id and a native turn that is not running are each refused, and the queue stays as it was.
+test("a turn that is not the running request's own native turn queues no plan, and the queue stays empty", async (t) => {
+  const { f, queue } = await runningTurn(t, { planState: BUILDING });
+  const state = f.state();
+  const saved = f.metadata.assistant_routing_request;
+  const inactive = { code: "vibe64_assistant_plan_queue_turn_inactive", message: "Only the running request's turn queues a plan: nothing changed." };
+  const direct = (ids = {}) => f.service.queuePlan("session-1", { messageId: state.messageId, turnId: state.turnId,
+    text: queuedText("Registers, part 2"), ...ids }, f.context);
+  for (const [name, change] of [["stopped", { stopped: true }], ["ended", { status: "complete" }], ["not accepted", { delivery: "uncertain" }]]) {
+    f.metadata.assistant_routing_request = JSON.stringify({ ...state, ...change });
+    await assert.rejects(queue("Registers, part 2"), inactive, `a request that is ${name}`);
+  }
+  f.metadata.assistant_routing_request = saved;
+  f.turnRuns();
+  await assert.rejects(direct({ messageId: "another-message" }), inactive, "another message's id");
+  await assert.rejects(direct({ turnId: "another-turn" }), inactive, "another turn's id");
+  f.turnIdle();
+  await assert.rejects(direct(), inactive, "a native turn that is not running");
+  f.agent.sessionState = async () => ({ turn: { active: true, id: "another-turn" } });
+  await assert.rejects(direct(), inactive, "a native turn that is another one");
+  assert.deepEqual((await queueList(f.context)).entries, []);
+  assert.ok(!noticeTexts(f).some((line) => line.startsWith("Queued")));
+  f.turnRuns();
+  assert.equal((await direct()).ok, true, "the running turn itself still queues it");
+});
+
+for (const [name, change] of [
+  ["Deslop the person typed on its own", { task: "deslop" }],
+  ["the UI pass the person typed on its own", { task: "ui-pass" }],
+  ["the plan's Review and Deslop", { stage: "review", planReview: true }],
+  ["a repair chat", { mode: "fix", resolvedMode: "fix" }]
+]) {
+  test(`a turn that runs ${name} queues no plan`, async (t) => {
+    const { f, queue } = await runningTurn(t, { planState: BUILDING });
+    f.metadata.assistant_routing_request = JSON.stringify({ ...f.state(), ...change });
+    await assert.rejects(queue("Registers, part 2"), (error) => {
+      assert.equal(error.code, "vibe64_assistant_plan_queue_task");
+      assert.match(error.message, /queue no plan: nothing changed\.$/u);
+      return true;
+    });
+    assert.deepEqual((await queueList(f.context)).entries, []);
+    assert.ok(!noticeTexts(f).some((line) => line.startsWith("Queued")));
+  });
+}
+
+test("Resume queue in a temporary chat is refused, saying only Main chat's queue is resumed, and the queue is not changed", async (t) => {
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false, allowAuto: false });
+  await queueAdd(f.context, { text: queuedText("Registers, part 2"), queuedBy: KATIA });
+  await assert.rejects(f.service.resumeQueue("session-1", f.context), (error) => {
+    assert.equal(error.code, "vibe64_assistant_plan_queue_resume_main_chat_only");
+    assert.match(error.message, /^Only Main chat's queue is resumed: nothing changed\. /u);
+    return true;
+  });
+  const { entries, paused } = await queueList(f.context);
+  assert.deepEqual([entries.map((entry) => entry.title), paused], [["Registers, part 2"], false]);
+  assert.equal(await readWorkPlan(f.context), null, "nothing started");
+});
+
 test("plan queue refuses a field it does not read and a missing text, changing nothing", async (t) => {
   const { f, plan } = await runningTurn(t, { planState: BUILDING });
   await assert.rejects(plan({ operation: "queue", text: queuedText("Registers, part 2"), archiveCurrent: true }), {

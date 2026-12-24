@@ -102,7 +102,7 @@ async function bundlerFixture(t, { gemspec = "acme_library.gemspec", version = "
   await writeFile(path.join(app, "Gemfile"), `source "https://rubygems.org"\n\n${gemfile}`);
   if (lock) await writeFile(path.join(app, "Gemfile.lock"), trackedLock);
   await writeFile(path.join(app, ".gitignore"), "/.bundle/\n");
-  await git(app, "init", "-q");
+  await git(app, "init", "-q", "--initial-branch=main");
   await git(app, "add", "-A");
   await git(app, "-c", "user.name=proof", "-c", "user.email=proof@example.com", "commit", "-qm", "baseline");
   const repositories = [{
@@ -429,6 +429,9 @@ test("bundler: once no Bundler connection remains, no setting is removed through
   await writeFile(path.join(outside, "config"), config);
   await rm(path.join(fixture.app, ".bundle"), { recursive: true, force: true });
   await symlink(outside, path.join(fixture.app, ".bundle"));
-  await restoreDisconnected({ repositories: [], sessionSourceRoot: fixture.app }).catch(() => null);
+  // Restoring goes on without error: the derived files go, and the setting behind the link is left alone.
+  assert.deepEqual(await restoreDisconnected({ repositories: [], sessionSourceRoot: fixture.app }), [
+    "[Connected] bundler: removed Gemfile.connected, Gemfile.connected.lock."
+  ]);
   assert.equal(await readFile(path.join(outside, "config"), "utf8").catch(error => error.code), config);
 });

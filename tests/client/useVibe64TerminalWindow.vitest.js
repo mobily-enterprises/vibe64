@@ -31,6 +31,7 @@ function fakeWindow(saved = {}) {
   return browser;
 }
 
+const mountedApps = new Set();
 function mountWindow({ active = true, storageKey = "terminal-window" } = {}) {
   const activeRef = ref(active);
   let floating;
@@ -43,6 +44,10 @@ function mountWindow({ active = true, storageKey = "terminal-window" } = {}) {
   });
   const app = renderer.createApp(Host);
   app.mount({ children: [] });
+  // A test that failed before its own unmount is still released by afterEach.
+  const unmount = app.unmount.bind(app);
+  app.unmount = () => { mountedApps.delete(app); unmount(); };
+  mountedApps.add(app);
   return { active: activeRef, app, floating };
 }
 
@@ -51,7 +56,10 @@ function pointer(pointerId, clientX, clientY, extra = {}) {
 }
 
 describe("the floating terminal window", () => {
-  afterEach(() => { vi.unstubAllGlobals(); });
+  afterEach(() => {
+    for (const app of [...mountedApps]) app.unmount();
+    vi.unstubAllGlobals();
+  });
 
   it("centres itself when it first opens and remembers the place, but only while it shows", async () => {
     const browser = fakeWindow();

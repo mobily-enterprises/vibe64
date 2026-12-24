@@ -1,6 +1,6 @@
 // A pass's ledger: the files a pass reads, kept beside the session's plan (its plan folder, `plans/` of the session or
 // conversation) in `passes/<pass>/`, outside the plan, so a tick is one appended line and never a rewrite of the plan
-// (the owner's design, 24 Dec 2026: compas's 103 KB plan was rewritten whole on every tick, so plan commands took 80 s
+// (the owner's design, 24 Dec 2026: a project's 103 KB plan was rewritten whole on every tick, so plan commands took 80 s
 // and more). Three files:
 // - `pass.json`: the run, `{ schemaVersion, pass, request, run: "first"|"since", base, since, start }`, written last
 //   when the ledger is made, so a folder with it holds a whole ledger.

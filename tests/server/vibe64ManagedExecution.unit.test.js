@@ -720,7 +720,7 @@ async function waitWithPoolHeld(t, wait) {
 }
 
 test("a detached stop counts its group's exited members as ended, though their parent has yet to reap them", {
-  skip: process.platform !== "linux", timeout: 20_000
+  skip: process.platform !== "linux"
 }, async (t) => {
   const groupId = await unreapedGroup(t);
   const stop = await waitWithPoolHeld(t, () => drainProcessGroup(groupId));
@@ -732,7 +732,7 @@ test("a detached stop counts its group's exited members as ended, though their p
 });
 
 test("a managed runner's stop counts its group's exited members as ended too", {
-  skip: process.platform !== "linux", timeout: 20_000
+  skip: process.platform !== "linux"
 }, async (t) => {
   const groupId = await unreapedGroup(t);
   process.kill(-groupId, "SIGTERM");
@@ -744,12 +744,13 @@ test("a managed runner's stop counts its group's exited members as ended too", {
 });
 
 test("a stopped group whose members have exited, though unreaped, has none left running; a running group names each member", {
-  skip: process.platform !== "linux", timeout: 20_000
+  skip: process.platform !== "linux"
 }, async (t) => {
   const stopped = await unreapedGroup(t);
   process.kill(-stopped, "SIGTERM");
   let left = liveProcessGroupMembers(stopped);
-  for (const deadline = Date.now() + 10_000; left.length > 0 && Date.now() < deadline; left = liveProcessGroupMembers(stopped)) {
+  // Both members exit within a few ticks of the signal; the deadline is inside the test's own 10 s and ends only a hang.
+  for (const deadline = Date.now() + 5_000; left.length > 0 && Date.now() < deadline; left = liveProcessGroupMembers(stopped)) {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   assert.deepEqual(left, [], "both members have exited");
@@ -972,6 +973,9 @@ test("a managed service's controller lease is its daemon's runtime socket, never
   assert.throws(() => managedExecutionControllerLeaseName(lease, "finite", owner), /controller lease on a finite execution/u);
 });
 
+// A grandchild that ignores SIGTERM is killed after the runner's 5 s grace (MANAGED_EXECUTION_STOP_GRACE_MS): that case
+// takes 5.2 s (measured), so its start deadline (3 s) and its stop deadline (6.5 s) together stay inside JSKIT's default
+// 10 s limit, and a hang ends at one of them with its own message.
 // The runner reports the stop only once its whole tree is gone, so the grandchild is gone the moment
 // the runner closes: one takes a moment to exit on SIGTERM, and one ignores SIGTERM until SIGKILL.
 for (const [grandchildCase, onTerm] of [
@@ -1029,7 +1033,7 @@ for (const [grandchildCase, onTerm] of [
     });
 
     // Two Node processes start in turn before the grandchild names them; the deadline only ends a hang.
-    for (const deadline = Date.now() + 15_000; Date.now() < deadline;) {
+    for (const deadline = Date.now() + 3_000; Date.now() < deadline;) {
       try {
         managedPids = String(await readFile(pidPath, "utf8"))
           .trim()
@@ -1049,7 +1053,7 @@ for (const [grandchildCase, onTerm] of [
     }
 
     const exit = await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error("Managed runner did not stop after lease loss.")), 8000);
+      const timeout = setTimeout(() => reject(new Error("Managed runner did not stop after lease loss.")), 6500);
       runner.once("close", (code, signal) => {
         clearTimeout(timeout);
         resolve({ code, signal });
@@ -1073,10 +1077,11 @@ for (const [grandchildCase, onTerm] of [
     }
     await new Promise((resolve) => server.close(() => resolve()));
     for (const pid of managedPids) {
+      // Cleanup never replaces the test's own failure: a process that is already gone is the usual answer.
       try {
         process.kill(pid, "SIGKILL");
-      } catch (error) {
-        assert.equal(error?.code, "ESRCH");
+      } catch {
+        // gone
       }
     }
     await rm(root, { force: true, recursive: true });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -1614,6 +1614,7 @@ test("Update leaves HEAD, index, and worktree untouched when newer work conflict
     await git(canonicalWriter, ["add", "shared.txt", "remote-only.txt"]);
     await git(canonicalWriter, ["commit", "-m", "remote conflict"]);
     await git(canonicalWriter, ["push", "origin", "main"]);
+    const canonicalCommit = await git(canonicalWriter, ["rev-parse", "HEAD"]);
     await writeFile(path.join(session.sourcePath, "shared.txt"), "local\n", "utf8");
     await writeFile(path.join(session.sourcePath, "local-only.txt"), "local only\n", "utf8");
     const beforeHead = await git(session.sourcePath, ["rev-parse", "HEAD"]);
@@ -1637,6 +1638,8 @@ test("Update leaves HEAD, index, and worktree untouched when newer work conflict
     assert.equal(await git(session.sourcePath, ["write-tree"]), beforeIndex);
     assert.equal(await git(session.sourcePath, ["status", "--porcelain=v1", "-z"]), beforeStatus);
     assert.equal(await readFile(path.join(session.sourcePath, "shared.txt"), "utf8"), "local\n");
+    // A conflicting Update never changes the canonical repository.
+    assert.equal(await git(fixture.remote, ["rev-parse", "refs/heads/main"]), canonicalCommit);
 
     await assert.rejects(updateSessionWork({
       conflictRecovery,
@@ -2402,11 +2405,7 @@ test("GitHub Saves never refresh the mirror before a publish is accepted and ver
         false,
         name
       );
-      await assert.rejects(
-        () => git(caseRoot, ["--git-dir", project.githubMirrorPath, "rev-parse", "refs/heads/main"]),
-        undefined,
-        name
-      );
+      await assert.rejects(access(project.githubMirrorPath), { code: "ENOENT" }, `${name}: no mirror was made`);
     };
 
     await runCase("no-changes", async ({ project, runCommand, session }) => {
@@ -2703,7 +2702,7 @@ test("Save advances the session baseline while preserving work added during publ
     assert.equal(await git(fixture.remote, ["rev-parse", "refs/heads/main"]), result.saveCommit);
     // The published Save holds the work captured before publication, and not the file written during it.
     assert.equal(await git(fixture.remote, ["show", "main:saved.txt"]), "saved");
-    await assert.rejects(git(fixture.remote, ["show", "main:late.txt"]));
+    await assert.rejects(git(fixture.remote, ["show", "main:late.txt"]), /path 'late\.txt' does not exist in 'main'/u);
     assert.equal(await git(session.sourcePath, ["rev-parse", "HEAD"]), result.saveCommit);
     assert.equal(await readFile(path.join(session.sourcePath, "late.txt"), "utf8"), "late\n");
     assert.match(await git(session.sourcePath, ["status", "--porcelain"]), /late\.txt/u);
@@ -2931,36 +2930,6 @@ test("managed-Git Update reads the guarded canonical authority without publishin
   }
 });
 
-test("explicit Update reports a real three-way conflict without changing canonical authority", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-save-"));
-  try {
-    const fixture = await createRemoteFixture(root);
-    const session = await sessionForRemote(root, fixture);
-    const canonicalWriter = path.join(root, "canonical-writer");
-    await git(root, ["clone", "--branch", "main", fixture.remote, canonicalWriter]);
-    await writeFile(path.join(canonicalWriter, "shared.txt"), "canonical\n", "utf8");
-    await git(canonicalWriter, ["add", "shared.txt"]);
-    await git(canonicalWriter, ["commit", "-m", "canonical change"]);
-    await git(canonicalWriter, ["push", "origin", "main"]);
-    const canonicalCommit = await git(canonicalWriter, ["rev-parse", "HEAD"]);
-    await writeFile(path.join(session.sourcePath, "shared.txt"), "session\n", "utf8");
-
-    await assert.rejects(
-      updateSessionWork({
-        operationId: "update-conflict",
-        project: githubProject(root, fixture.remote),
-        runCommand: commandRunner,
-        session
-      }),
-      (error) => error.code === "vibe64_session_update_conflict"
-    );
-    assert.equal(await git(fixture.remote, ["rev-parse", "refs/heads/main"]), canonicalCommit);
-    assert.equal(await readFile(path.join(session.sourcePath, "shared.txt"), "utf8"), "session\n");
-  } finally {
-    await rm(root, { force: true, recursive: true });
-  }
-});
-
 test("Save does not inspect sibling work before canonical publication", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-save-"));
   try {
@@ -3084,7 +3053,10 @@ test("Genesis failing to regenerate the derived artifacts never stops a Save", a
     assert.equal(await git(fixture.remote, ["rev-parse", "refs/heads/main"]), result.saveCommit);
     assert.equal(await git(fixture.remote, ["show", "main:authored.txt"]), "important");
     // The Save keeps the project's derived artifacts as they were, never the session's unregenerated copy.
-    await assert.rejects(git(fixture.remote, ["show", "main:.genesis/machine-city.json"]));
+    await assert.rejects(
+      git(fixture.remote, ["show", "main:.genesis/machine-city.json"]),
+      /path '\.genesis\/machine-city\.json' does not exist in 'main'/u
+    );
     assert.equal(await readFile(path.join(session.sourcePath, "authored.txt"), "utf8"), "important\n");
   } finally {
     await rm(root, { force: true, recursive: true });

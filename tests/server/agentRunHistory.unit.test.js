@@ -9,6 +9,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import {
+  agentRunHistoryLines,
+  agentRunRetiredEventCount,
+  retireAgentRunEvents,
+  splitAgentRunHistory
+} from "@local/vibe64-runtime/server/agentRunHistory";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { readVibe64WorkingTurns } from "@local/vibe64-runtime/server/workingTurns";
 import { publicSession } from "../../packages/vibe64-sessions/src/server/sessionResults.js";
@@ -178,4 +184,66 @@ test("a page's session carries its runs' fields without their events", () => {
   assert.deepEqual(session.agentRuns, [{ id: RUN_ID, active: true, state: "active", providerTurnId: turnId(1) }]);
   assert.deepEqual(session.backgroundTasks[0].events, [{ kind: "started" }], "background tasks' events are shown");
   assert.equal(session.ok, true);
+});
+
+// The pure rules, with runs written by hand: a turn starts at an event in an active state that follows one that is not,
+// and the history keeps the events of every turn before the last two, never more than it recorded.
+const event = (state, n) => ({ kind: `event-${n}`, state });
+const turnEvents = (first) => [event("starting", first), event("active", first + 1), event("completed", first + 2)];
+const THREE_TURNS = [...turnEvents(0), ...turnEvents(3), ...turnEvents(6), event("starting", 9), event("active", 10)];
+
+test("the events before a run's last two turns are counted from the start of its second-to-last turn", () => {
+  assert.equal(agentRunRetiredEventCount([]), 0);
+  assert.equal(agentRunRetiredEventCount(turnEvents(0)), 0, "one turn");
+  assert.equal(agentRunRetiredEventCount([...turnEvents(0), ...turnEvents(3)]), 0, "two turns");
+  assert.equal(agentRunRetiredEventCount([...turnEvents(0), ...turnEvents(3), event("starting", 6), event("active", 7)]), 3, "three turns, the third working");
+  assert.equal(agentRunRetiredEventCount(THREE_TURNS), 6, "four turns");
+  assert.equal(agentRunRetiredEventCount([event("active", 0), event("active", 1), event("completed", 2), event("active", 3), event("completed", 4)]), 0,
+    "a run's first event opens its first turn: it is not a later start");
+});
+
+test("splitting a run moves its old turns after only the history it recorded, and leaves a run of two turns as it is", () => {
+  const lines = agentRunHistoryLines(THREE_TURNS.slice(0, 6));
+  const split = splitAgentRunHistory({ id: "run", events: THREE_TURNS }, null);
+  assert.equal(split.history.toString("utf8"), lines);
+  assert.deepEqual(split.record, { id: "run", events: THREE_TURNS.slice(6), eventHistoryBytes: Buffer.byteLength(lines) });
+  assert.equal(splitAgentRunHistory({ events: THREE_TURNS.slice(6) }, Buffer.from("anything")), null);
+
+  // A history longer than the run recorded holds events of an append that never reached the run: they are cut off.
+  const leftover = Buffer.from("recorded\nleftover-of-a-crash\n");
+  const cut = splitAgentRunHistory({ events: THREE_TURNS, eventHistoryBytes: Buffer.byteLength("recorded\n") }, leftover);
+  assert.equal(cut.history.toString("utf8"), `recorded\n${lines}`);
+  assert.equal(cut.record.eventHistoryBytes, cut.history.length);
+  // A history shorter than recorded is kept whole, and no history or no record of one starts afresh.
+  assert.equal(splitAgentRunHistory({ events: THREE_TURNS, eventHistoryBytes: 1000 }, Buffer.from("short\n")).history.toString("utf8"), `short\n${lines}`);
+  assert.equal(splitAgentRunHistory({ events: THREE_TURNS, eventHistoryBytes: 5 }, null).history.toString("utf8"), lines);
+  for (const eventHistoryBytes of [undefined, -4, 1.5, "x", 0]) {
+    assert.equal(splitAgentRunHistory({ events: THREE_TURNS, eventHistoryBytes }, leftover).history.toString("utf8"), lines, String(eventHistoryBytes));
+  }
+});
+
+test("retiring a run's old turns appends them to its history after cutting off what the run never recorded", async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "vibe64-run-retire-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const historyPath = path.join(directory, "run.history.jsonl");
+  const lines = agentRunHistoryLines(THREE_TURNS.slice(0, 6));
+
+  const twoTurns = { events: THREE_TURNS.slice(6) };
+  assert.equal(await retireAgentRunEvents(historyPath, twoTurns), twoTurns, "a run of two turns is returned as it is");
+  await assert.rejects(fs.stat(historyPath), { code: "ENOENT" }, "and no history is made for it");
+
+  const first = await retireAgentRunEvents(historyPath, { id: "run", events: THREE_TURNS });
+  assert.deepEqual(first, { id: "run", events: THREE_TURNS.slice(6), eventHistoryBytes: Buffer.byteLength(lines) });
+  assert.equal(await fs.readFile(historyPath, "utf8"), lines);
+
+  // The same run again after a crash between the history's append and the run's publish: nothing is there twice.
+  const again = await retireAgentRunEvents(historyPath, { id: "run", events: THREE_TURNS });
+  assert.equal(again.eventHistoryBytes, Buffer.byteLength(lines));
+  assert.equal(await fs.readFile(historyPath, "utf8"), lines);
+
+  // A run that recorded a shorter history than the file holds: the extra bytes go, the recorded ones stay.
+  await fs.writeFile(historyPath, `recorded\nleftover\n`);
+  const cut = await retireAgentRunEvents(historyPath, { events: THREE_TURNS, eventHistoryBytes: Buffer.byteLength("recorded\n") });
+  assert.equal(await fs.readFile(historyPath, "utf8"), `recorded\n${lines}`);
+  assert.equal(cut.eventHistoryBytes, Buffer.byteLength(`recorded\n${lines}`));
 });

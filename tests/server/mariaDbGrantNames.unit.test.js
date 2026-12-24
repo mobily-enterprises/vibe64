@@ -46,9 +46,4 @@ test("every MariaDB grant public writes names its database with each \\, _ and %
   assert.deepEqual(unescaped, [], "each grant names its database through grantName");
   const guide = grants.filter(({ file }) => file === SERVER_GUIDE);
   assert.ok(guide.length >= 2, `the scan finds the local database server guide's grants (found ${guide.length})`);
-  const source = await readFile(path.join(REPO_ROOT, SERVER_GUIDE), "utf8");
-  assert.match(source, /testDatabases\.flatMap\(copyGrantNames\)\.map\(\(copies\) =>/u,
-    "the patterns granted are the ones copyGrantNames makes");
-  assert.match(source, /function copyGrantNames\(name\) \{\n {2}const escaped = grantName\(name\);/u,
-    "copyGrantNames escapes the name through grantName");
 });

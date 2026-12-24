@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { effectScope } from "vue";
 import { compileStyle, parse } from "@vue/compiler-sfc";
 import {
@@ -15,9 +16,12 @@ import { AUTOPILOT_VIEW_FILES, readAutopilotViewSource } from "./helpers/autopil
 // The composable runs here without a component: its mount and unmount work is not part of these tests.
 vi.mock("vue", async (importOriginal) => ({ ...await importOriginal(), onBeforeUnmount() {}, onMounted() {} }));
 
+// A file of public's, by the path the tests name it with, whatever directory vitest starts in.
+const publicFile = (relative) => fileURLToPath(new URL(`../../${relative}`, import.meta.url));
+
 // A component's first style block, compiled as Vue serves it.
 function compiledStyle(filename) {
-  const style = parse(readFileSync(filename, "utf8"), { filename }).descriptor.styles[0];
+  const style = parse(readFileSync(publicFile(filename), "utf8"), { filename }).descriptor.styles[0];
   const result = compileStyle({ filename, id: "data-v-chat-column-test", scoped: style.scoped, source: style.content });
   expect(result.errors).toEqual([]);
   return result.code;
@@ -90,7 +94,7 @@ describe("useVibe64ChatColumnResize", () => {
 
   it("keeps the active separator style scoped away from the page body", () => {
     const filename = "src/components/studio/Vibe64SessionFrame.vue";
-    const descriptor = parse(readFileSync(filename, "utf8"), { filename }).descriptor;
+    const descriptor = parse(readFileSync(publicFile(filename), "utf8"), { filename }).descriptor;
     const style = descriptor.styles[0];
     const result = compileStyle({
       filename,
@@ -186,7 +190,7 @@ describe("useVibe64ChatColumnResize", () => {
     const source = readAutopilotViewSource();
     // Each part of the view styles its own markup.
     const results = AUTOPILOT_VIEW_FILES.flatMap((filename) => {
-      const style = parse(readFileSync(filename, "utf8"), { filename }).descriptor.styles[0];
+      const style = parse(readFileSync(publicFile(filename), "utf8"), { filename }).descriptor.styles[0];
       return style ? [compileStyle({
         filename,
         id: "data-v-chat-containment-test",
@@ -213,10 +217,10 @@ describe("useVibe64ChatColumnResize", () => {
   // composables it builds on, only must not deep-watch.
   it("bounds the view's live scroll work without deep watchers", () => {
     const viewFile = "src/composables/useVibe64AutopilotView.js";
-    const files = [viewFile, ...[...readFileSync(viewFile, "utf8").matchAll(/from "@\/composables\/([^"]+\.js)"/gu)]
+    const files = [viewFile, ...[...readFileSync(publicFile(viewFile), "utf8").matchAll(/from "@\/composables\/([^"]+\.js)"/gu)]
       .map(([, name]) => `src/composables/${name}`)];
 
     expect(files.length).toBeGreaterThan(1);
-    expect(files.filter((file) => /[{,]\s*deep\s*[:,}]/u.test(readFileSync(file, "utf8")))).toEqual([]);
+    expect(files.filter((file) => /[{,]\s*deep\s*[:,}]/u.test(readFileSync(publicFile(file), "utf8")))).toEqual([]);
   });
 });

@@ -8,8 +8,17 @@ import { createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapter
 import { createMobilynetClient } from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
 import { ENGINE_SCOPES, createMobilynetStandIn } from "../../packages/vibe64-deploy/src/adapters/mobilynet/standIn.js";
 import { signedRelease } from "../../packages/vibe64-deploy/src/signedRelease.js";
-import { MACHINE_SCOPES, OLD_VERSION, prebuiltDeclaration, prebuiltRelease, releaseKey } from "./vibe64DeployPrebuiltHelpers.js";
+import { COMMIT, MACHINE_SCOPES, OLD_VERSION, prebuiltDeclaration, prebuiltRelease, refused, releaseKey, writes } from "./vibe64DeployPrebuiltHelpers.js";
 import { AT } from "./vibe64DeployStandInHelpers.js";
+import { refuseNetwork } from "./deployNoNetwork.js";
+
+// Every outbound connection of this process is refused and kept from here on: a client or adapter path that ignores the
+// stand-in it was given fails, and the file ends by proving it tried none.
+const network = refuseNetwork();
+test.after(() => {
+  network.restore();
+  assert.deepEqual(network.attempts, [], "nothing reached for the network");
+});
 
 // A signed release sends the app's plain settings, the Production Env's, with each release (the owner's decision of 30
 // Nov 2026): the host gives the release's command V64_RELEASE_SETTINGS, which writes each into the release's own
@@ -20,7 +29,6 @@ import { AT } from "./vibe64DeployStandInHelpers.js";
 // anyone is asked to sign.
 
 const SIGNED = Object.freeze({ name: "Shop release", argv: ["sh", "release/signed-release.sh"] });
-const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 // The shop's settings as mobilynet reports them on its app: two plain ones, an ordinary secret, and a root key its
 // installation's operator alone sets.
 const DECLARED = Object.freeze([
@@ -82,19 +90,6 @@ function settingsWorld(t, { declare = (env) => declarationFixing(fixedOf(env)) }
   };
   const parts = { adapter, release: SIGNED, save, build, report: () => {}, pause: () => standIn.advance() };
   return { standIn, vps, key, builds, releases, kept, parts, start: { commit: COMMIT, target: { vps, app: "shop" }, key: key.fingerprint } };
-}
-
-/** What the engine asked mobilynet to change: every request but a read. */
-const writes = (standIn) => standIn.requests().filter((one) => one.method !== "GET").map((one) => [one.method, one.path, one.status]);
-
-/** Awaits a call the engine must refuse, answering the refusal. */
-async function refused(promise) {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
-  return assert.fail("the engine went on where it should refuse");
 }
 
 test("a signed release gives its command the Production Env's plain settings, and the release that fixes each at its value is signed and handed over with them", async (t) => {

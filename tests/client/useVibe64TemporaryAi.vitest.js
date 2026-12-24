@@ -1,9 +1,10 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRenderer, nextTick, ref } from "vue";
 import { EventEmitter } from "node:events";
 import { routeLocationKey } from "vue-router";
 import { provideConversationFixture } from "./helpers/conversationRuntimeFixture.js";
 import { createTemporaryConversationFixture, temporaryRequestBody } from "./helpers/temporaryConversationFixture.js";
+import { useVibe64TemporaryAi } from "../../src/composables/useVibe64TemporaryAi.js";
 
 const mocks = vi.hoisted(() => ({
   socket: null,
@@ -25,7 +26,6 @@ const mountedApps = new Set();
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, nextSibling: () => null,
   parentNode: () => null, remove() {} });
 async function mountTemporaryAi(options = {}) {
-  const { useVibe64TemporaryAi } = await import("../../src/composables/useVibe64TemporaryAi.js");
   let temporary;
   const app = renderer.createApp({ setup() {
     // The workspace always hears when a chat's turn ends.
@@ -103,7 +103,6 @@ function serverCancel(temporary, taskId, answer = () => true) {
 }
 
 describe("useVibe64TemporaryAi", () => {
-  beforeAll(async () => { await import("../../src/composables/useVibe64TemporaryAi.js"); }, 30_000);
   beforeEach(() => {
     mocks.requests.length = 0;
     mocks.responses.length = 0;
@@ -452,17 +451,22 @@ describe("useVibe64TemporaryAi", () => {
       { ok: false, error: "Native history unavailable." },
       { ok: true, delivered: false, status: "completed", messages: [provisional()] }
     ]) {
-      mocks.responses.push(async (_url, options) => {
-        expect(_url).toContain(`/deliveries/${original.messageId}/inspect`);
-        expect(options).not.toHaveProperty("body");
+      // Recorded inside the double and asserted after send(): send() turns a throw from the transport into false.
+      const inspected = [];
+      mocks.responses.push(async (url, options) => {
         const captured = current.delivery.find(original.messageId).payload;
-        expect(captured.message).toBe(original.message);
-        expect(captured.attachmentIds).toEqual(original.attachmentIds);
-        expect(captured.agentSettings).toEqual(original.agentSettings);
+        inspected.push({ url, hasBody: Object.hasOwn(options, "body"), message: captured.message,
+          attachmentIds: captured.attachmentIds, agentSettings: captured.agentSettings });
         Object.assign(temporary.activeTask.value, { busy: false, status: "failed" });
         return response;
       });
       expect(await temporary.send(task.id, { retryMessageId: original.messageId })).toBe(false);
+      expect(inspected).toHaveLength(1);
+      expect(inspected[0].url).toContain(`/deliveries/${original.messageId}/inspect`);
+      expect(inspected[0].hasBody).toBe(false);
+      expect(inspected[0].message).toBe(original.message);
+      expect(inspected[0].attachmentIds).toEqual(original.attachmentIds);
+      expect(inspected[0].agentSettings).toEqual(original.agentSettings);
       expect(current.delivery.find(original.messageId).status).toBe("uncertain");
       expect(temporary.activeTask.value.attachments).toEqual([file]);
       expect(temporary.activeTask.value.draft).toBe("Keep the newer draft.");
@@ -545,7 +549,6 @@ describe("useVibe64TemporaryAi", () => {
   });
 
   it("retains unread replies while its session is inactive and removes them with a closed task", async () => {
-    await import("../../src/composables/useVibe64TemporaryAi.js");
     const active = ref(false);
     const temporary = await mountTemporaryAi({
       active,

@@ -530,9 +530,26 @@ test("staging-logs reads 200 lines unless told, from a time journalctl takes as 
   assert.deepEqual(stagingLogWindow([]), { lines: 200, since: "" });
   assert.deepEqual(stagingLogWindow(["--lines", "50", "--since=1 hour ago"]), { lines: 50, since: "1 hour ago" });
   assert.deepEqual(stagingLogWindow(["--since", "2026-11-11 08:00", "--lines=5000"]), { lines: 5000, since: "2026-11-11 08:00" });
-  for (const args of [["--lines", "0"], ["--lines", "5001"], ["--lines", "x"], ["--since", "--output=json"],
-    ["--lines", "5", "--lines", "6"], ["--follow"], ["--lines"]]) {
-    assert.throws(() => stagingLogWindow(args), undefined, args.join(" "));
+  // Each refusal says what is wrong: the usage text for an argument the command does not take, the window's own
+  // sentence for a number or a time it takes but never reads.
+  const usage = /^Error: Usage, inside a staging login:/u;
+  const linesRefused = /^Error: Vibe64 exec helper reads 1 to 5000 lines of a service's output\.$/u;
+  const sinceRefused = /^Error: Vibe64 exec helper rejected a service output start time\.$/u;
+  for (const [args, expected] of [
+    [["--lines", "0"], linesRefused],
+    [["--lines", "5001"], linesRefused],
+    [["--lines", "x"], usage],
+    // A start time beginning with a dash is a value, never a journalctl option: it is refused as a time.
+    [["--since", "--output=json"], sinceRefused],
+    [["--since=--output=json"], sinceRefused],
+    [["--since", "--follow"], sinceRefused],
+    [["--since=-f"], sinceRefused],
+    [["--lines", "5", "--lines", "6"], usage],
+    [["--follow"], usage],
+    [["--lines"], usage],
+    [["--since"], usage]
+  ]) {
+    assert.throws(() => stagingLogWindow(args), (error) => expected.test(String(error)), args.join(" "));
   }
 });
 

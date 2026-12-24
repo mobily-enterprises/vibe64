@@ -1,3 +1,4 @@
+import { onTestFinished } from "vitest";
 import { createRenderer, h, markRaw, onScopeDispose, reactive, toValue, watch } from "vue";
 import { useAssistantConversation } from "@jskit-ai/assistant-runtime/client";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
@@ -41,11 +42,32 @@ export function createConversationFixtureSocket(read) {
   return socket;
 }
 
+// The app config this fixture sets on the global is put back (or removed) when the test that set it finishes, so a later
+// test in the file reads no surfaces another one defined. Called outside a test, it leaves the global to its caller.
+let restoreAppConfig = null;
+function setAppConfigForTest(config) {
+  if (!restoreAppConfig) {
+    const had = Object.hasOwn(globalThis, "__JSKIT_CLIENT_APP_CONFIG__");
+    const original = globalThis.__JSKIT_CLIENT_APP_CONFIG__;
+    const restore = () => {
+      restoreAppConfig = null;
+      if (had) globalThis.__JSKIT_CLIENT_APP_CONFIG__ = original; else delete globalThis.__JSKIT_CLIENT_APP_CONFIG__;
+    };
+    try {
+      onTestFinished(restore);
+      restoreAppConfig = restore;
+    } catch {
+      // Not inside a test.
+    }
+  }
+  globalThis.__JSKIT_CLIENT_APP_CONFIG__ = config;
+}
+
 export function provideConversationFixture(app, socket, actor = "local") {
-  globalThis.__JSKIT_CLIENT_APP_CONFIG__ = {
+  setAppConfigForTest({
     surfaceDefinitions: { app: { requiresWorkspace: false } },
     assistantSurfaces: { app: { settingsSurfaceId: "app", configScope: "global" } }
-  };
+  });
   const placement = createWebPlacementRuntime({ components: new Map(), logger: silentLogger });
   placement.setContext({ user: { id: actor }, surfaceConfig: {
     defaultSurfaceId: "app", surfacesById: { app: { id: "app", routeBase: "/app", requiresWorkspace: false } }

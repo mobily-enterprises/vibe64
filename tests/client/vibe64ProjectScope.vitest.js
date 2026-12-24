@@ -218,6 +218,7 @@ function mountProjectQueries(slug, { catalog = null, welcomeName = null } = {}) 
     route,
     renderedProject: () => findNode(container, (node) => node.type === "article")?.props["data-project-slug"],
     navigationVisible: () => Boolean(findNode(container, (node) => node.props.role === "tablist")),
+    skeletonVisible: () => Boolean(findNode(container, (node) => node.props["aria-label"] === "Loading project")),
     async projectChanged() {
       for (const handler of listeners.get(VIBE64_PROJECT_CHANGED_EVENT) || []) {
         handler({ projectSlug: route.params.slug });
@@ -756,10 +757,17 @@ describe("Vibe64 project client scope", () => {
   });
 
   // Selecting or creating a project opens its page: projectSelectionGate.vitest.js runs both.
-  it("shows the gate's skeleton while the selection first loads or the runtime is not ready", () => {
-    const source = readFileSync(new URL("../../src/components/studio/ProjectSelectionGate.vue", import.meta.url), "utf8");
-
-    expect(source).toContain('v-if="!teamAiBlocked && !displayError && (selectionInitialLoading || !runtimeReady)"');
-    expect(source).toContain("<v-skeleton-loader");
+  it("shows the gate's skeleton while the selection first loads, and the project once it has loaded", async () => {
+    const fixture = mountProjectQueries("skeleton-project");
+    try {
+      expect(fixture.skeletonVisible()).toBe(true);
+      expect(fixture.renderedProject()).toBeUndefined();
+      await fixture.resolveProject("skeleton-project");
+      await vi.waitFor(() => expect(fixture.renderedProject()).toBe("skeleton-project"));
+      expect(fixture.skeletonVisible()).toBe(false);
+    } finally {
+      fixture.close();
+    }
   });
+
 });

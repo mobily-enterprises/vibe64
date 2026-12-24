@@ -684,6 +684,98 @@ test("helper work consumes the caller runtime and session without an implicit pr
   });
 });
 
+// The terminal service, session store and project service that source-explanation tests share: one session in the
+// managed fixture, a Codex tool home with an API key, a connected Codex account and an owner routing of the Luna helper.
+// `decorateProvider` wraps each provider the service creates, for a test that holds or fails one of its calls.
+async function sourceExplanationHarness({
+  calls,
+  captures,
+  decorateProvider = (provider) => provider,
+  project,
+  projectContextRoot,
+  projectRuntimeRoot,
+  session,
+  subscribers,
+  temporaryRoot
+}) {
+  const store = createVibe64SessionStore({
+    projectContextRoot,
+    projectRuntimeRoot,
+    projectSessionSourceRoot: path.join(temporaryRoot, "managed", "sessions")
+  });
+  await store.createSession({
+    metadata: session.metadata,
+    runtimeKind: "genesis",
+    sessionId: session.sessionId
+  });
+  const runtime = {
+    async getSession(sessionId) {
+      return store.readSession(sessionId);
+    },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    projectContextRoot,
+    stateRoot: projectRuntimeRoot,
+    store
+  };
+  const codexToolHomeSource = path.join(temporaryRoot, "codex-tool-home");
+  await mkdir(path.join(codexToolHomeSource, ".codex"), { recursive: true });
+  await writeFile(
+    path.join(codexToolHomeSource, ".codex", "auth.json"),
+    JSON.stringify({
+      OPENAI_API_KEY: "test-source-explanation-api-key",
+      auth_mode: "api_key"
+    })
+  );
+  captures.runtimeInfo.accountIdentitySignature = await currentCodexAccountIdentitySignature({
+    executionMode: "helper",
+    toolHomeSource: codexToolHomeSource
+  });
+  const terminalProjectService = {
+    ...project,
+    createRuntime() {
+      return runtime;
+    },
+    createRuntimeWithoutSource(options) { return this.createRuntime(options); },
+    createSessionStore() {
+      return store;
+    },
+    async readCurrentProject() {
+      return { projectContextRoot, slug: "test-project" };
+    },
+    async readEnv() {
+      return { ok: true, records: [] };
+    },
+    async runInProjectContext(_context, operation) {
+      return operation();
+    },
+    async saveEnvUserValues() {
+      return { ok: true };
+    }
+  };
+  const terminals = createTerminalService(terminalsServiceCollaborators({
+    logger: silentLogger,
+    codexTerminalController: {
+      codexAppServerProviderOptions: { systemRoot: path.join(temporaryRoot, "system") },
+      codexAppServerProviderFactory(providerOptions) {
+        return decorateProvider(createProvider(calls, subscribers, captures, providerOptions));
+      },
+      codexToolHomeRequired: false,
+      codexToolHomeSource
+    },
+    env: {
+      VIBE64_RUNTIME_NAMESPACE: "test",
+      VIBE64_WORKSPACE: "test"
+    },
+    project: terminalProjectService
+  }));
+  await writeCodexAuthMarker(path.join(temporaryRoot, "system"), { connected: true, loginId: randomUUID() });
+  await createAssistantRoutingStore({ systemRoot: path.join(temporaryRoot, "system") }).write({ owner: {
+    quickHelper: { ...JSON.parse(session.metadata.assistant_selection), modelId: "gpt-5.6-luna", variantId: "low", selectionSource: "explicit" },
+    explain: { follows: "quickHelper" }
+  }, nonOwner: {} }, 0);
+  return { store, terminals, terminalProjectService };
+}
+
 test("source explanations preserve one pre-resolved profile through the terminal service and manager", async () => {
   await withConversationController(async ({
     calls,
@@ -695,84 +787,9 @@ test("source explanations preserve one pre-resolved profile through the terminal
     subscribers,
     temporaryRoot
   }) => {
-    const store = createVibe64SessionStore({
-      projectContextRoot,
-      projectRuntimeRoot,
-      projectSessionSourceRoot: path.join(temporaryRoot, "managed", "sessions")
+    const { terminals, terminalProjectService } = await sourceExplanationHarness({
+      calls, captures, project, projectContextRoot, projectRuntimeRoot, session, subscribers, temporaryRoot
     });
-    await store.createSession({
-      metadata: session.metadata,
-      runtimeKind: "genesis",
-      sessionId: session.sessionId
-    });
-    const runtime = {
-      async getSession(sessionId) {
-        return store.readSession(sessionId);
-      },
-      getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
-      projectContextRoot,
-      stateRoot: projectRuntimeRoot,
-      store
-    };
-    const codexToolHomeSource = path.join(temporaryRoot, "codex-tool-home");
-    await mkdir(path.join(codexToolHomeSource, ".codex"), { recursive: true });
-    await writeFile(
-      path.join(codexToolHomeSource, ".codex", "auth.json"),
-      JSON.stringify({
-        OPENAI_API_KEY: "test-source-explanation-api-key",
-        auth_mode: "api_key"
-      })
-    );
-    captures.runtimeInfo.accountIdentitySignature = await currentCodexAccountIdentitySignature({
-      executionMode: "helper",
-      toolHomeSource: codexToolHomeSource
-    });
-    const terminalProjectService = {
-      ...project,
-      createRuntime() {
-        return runtime;
-      },
-      createRuntimeWithoutSource(options) { return this.createRuntime(options); },
-      createSessionStore() {
-        return store;
-      },
-      async readCurrentProject() {
-        return {
-          projectContextRoot: project.createRuntime().projectContextRoot,
-          slug: "test-project"
-        };
-      },
-      async readEnv() {
-        return { ok: true, records: [] };
-      },
-      async runInProjectContext(_context, operation) {
-        return operation();
-      },
-      async saveEnvUserValues() {
-        return { ok: true };
-      }
-    };
-    const terminals = createTerminalService(terminalsServiceCollaborators({
-      logger: silentLogger,
-      codexTerminalController: {
-            codexAppServerProviderOptions: { systemRoot: path.join(temporaryRoot, "system") },
-        codexAppServerProviderFactory(providerOptions) {
-          return createProvider(calls, subscribers, captures, providerOptions);
-        },
-        codexToolHomeRequired: false,
-        codexToolHomeSource
-      },
-      env: {
-        VIBE64_RUNTIME_NAMESPACE: "test",
-        VIBE64_WORKSPACE: "test"
-      },
-      project: terminalProjectService
-    }));
-    await writeCodexAuthMarker(path.join(temporaryRoot, "system"), { connected: true, loginId: randomUUID() });
-    await createAssistantRoutingStore({ systemRoot: path.join(temporaryRoot, "system") }).write({ owner: {
-      quickHelper: { ...JSON.parse(session.metadata.assistant_selection), modelId: "gpt-5.6-luna", variantId: "low", selectionSource: "explicit" },
-      explain: { follows: "quickHelper" }
-    }, nonOwner: {} }, 0);
     let firstResolvedProfile = null;
     let resolvedProfile = null;
     let resolutionCalls = 0;
@@ -845,9 +862,7 @@ test("source explanations preserve one pre-resolved profile through the terminal
 for (const startFails of [false, true]) {
   test(startFails
     ? "source explanation Stop settles when a pending follow-up fails before announcing its turn identity"
-    : "source explanation Stop targets a follow-up whose provider turn identity is still pending", {
-    timeout: 15_000
-  }, async (t) => {
+    : "source explanation Stop targets a follow-up whose provider turn identity is still pending", async (t) => {
     await withConversationController(async ({
       calls,
       captures,
@@ -858,98 +873,26 @@ for (const startFails of [false, true]) {
       subscribers,
       temporaryRoot
     }) => {
-      const store = createVibe64SessionStore({
-        projectContextRoot,
-        projectRuntimeRoot,
-        projectSessionSourceRoot: path.join(temporaryRoot, "managed", "sessions")
-      });
-      await store.createSession({
-        metadata: session.metadata,
-        runtimeKind: "genesis",
-        sessionId: session.sessionId
-      });
-      const runtime = {
-        async getSession(sessionId) {
-          return store.readSession(sessionId);
-        },
-        getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
-        projectContextRoot,
-        stateRoot: projectRuntimeRoot,
-        store
-      };
-      const codexToolHomeSource = path.join(temporaryRoot, "codex-tool-home");
-      await mkdir(path.join(codexToolHomeSource, ".codex"), { recursive: true });
-      await writeFile(
-        path.join(codexToolHomeSource, ".codex", "auth.json"),
-        JSON.stringify({
-          OPENAI_API_KEY: "test-source-explanation-api-key",
-          auth_mode: "api_key"
-        })
-      );
-      captures.runtimeInfo.accountIdentitySignature = await currentCodexAccountIdentitySignature({
-        executionMode: "helper",
-        toolHomeSource: codexToolHomeSource
-      });
       captures.interruptCompletesTurns = true;
-      const terminalProjectService = {
-        ...project,
-        createRuntime() {
-          return runtime;
-        },
-        createRuntimeWithoutSource(options) { return this.createRuntime(options); },
-        createSessionStore() {
-          return store;
-        },
-        async readCurrentProject() {
-          return { projectContextRoot, slug: "test-project" };
-        },
-        async readEnv() {
-          return { ok: true, records: [] };
-        },
-        async runInProjectContext(_context, operation) {
-          return operation();
-        },
-        async saveEnvUserValues() {
-          return { ok: true };
-        }
-      };
       const followupDispatch = createDeterministicHold();
       const stopInputRead = createDeterministicHold();
-      const terminals = createTerminalService(terminalsServiceCollaborators({
-        logger: silentLogger,
-        codexTerminalController: {
-                codexAppServerProviderOptions: { systemRoot: path.join(temporaryRoot, "system") },
-          codexAppServerProviderFactory(providerOptions) {
-            const provider = createProvider(calls, subscribers, captures, providerOptions);
-            return {
-              ...provider,
-              async sendTurn(...args) {
-                const turn = await provider.sendTurn(...args);
-                if (turn.id === "turn-2") {
-                  followupDispatch.enter();
-                  await followupDispatch.wait;
-                  if (startFails) {
-                    throw new Error("Follow-up B startup failed before its turn identity.");
-                  }
-                }
-                return turn;
+      const { store, terminals, terminalProjectService } = await sourceExplanationHarness({
+        calls, captures, project, projectContextRoot, projectRuntimeRoot, session, subscribers, temporaryRoot,
+        decorateProvider: (provider) => ({
+          ...provider,
+          async sendTurn(...args) {
+            const turn = await provider.sendTurn(...args);
+            if (turn.id === "turn-2") {
+              followupDispatch.enter();
+              await followupDispatch.wait;
+              if (startFails) {
+                throw new Error("Follow-up B startup failed before its turn identity.");
               }
-            };
-          },
-          codexToolHomeRequired: false,
-          codexToolHomeSource
-        },
-        env: {
-          VIBE64_RUNTIME_NAMESPACE: "test",
-          VIBE64_WORKSPACE: "test"
-        },
-        project: terminalProjectService
-      }));
-      await writeCodexAuthMarker(path.join(temporaryRoot, "system"), { connected: true, loginId: randomUUID() });
-      await createAssistantRoutingStore({ systemRoot: path.join(temporaryRoot, "system") }).write({ owner: {
-        quickHelper: { ...JSON.parse(session.metadata.assistant_selection), modelId: "gpt-5.6-luna", variantId: "low", selectionSource: "explicit" },
-        explain: { follows: "quickHelper" }
-      }, nonOwner: {} }, 0);
+            }
+            return turn;
+          }
+        })
+      });
       const sourceEditor = createSourceEditorService({ logger: console,
         project: terminalProjectService,
         temporaryRoot,
@@ -2561,7 +2504,7 @@ async function withAgentMessageController(operation, {
   }
 }
 
-test("cold terminal cleanup honors an idle session's saved OpenCode selection", { timeout: 15_000 }, async () => {
+test("cold terminal cleanup honors an idle session's saved OpenCode selection", async () => {
   await withAgentMessageController(async ({ captures, terminals, sessionId, store }) => {
     const session = await store.readSession(sessionId);
     const selection = JSON.parse(session.metadata.assistant_selection);
@@ -2578,7 +2521,7 @@ test("cold terminal cleanup honors an idle session's saved OpenCode selection", 
   }, { throughTerminalService: true });
 });
 
-test("an archived session's assistant check prepares no provider", { timeout: 15_000 }, async () => {
+test("an archived session's assistant check prepares no provider", async () => {
   await withAgentMessageController(async ({ captures, runtime, sessionId, terminals }) => {
     // The store still returns an archived session, such as a renewed predecessor.
     const { getSession, getSessionWithoutSource } = runtime;
@@ -2597,7 +2540,7 @@ test("an archived session's assistant check prepares no provider", { timeout: 15
   }, { throughTerminalService: true });
 });
 
-test("session terminal cleanup drains its supporting services through the existing project owner", { timeout: 15_000 }, async () => {
+test("session terminal cleanup drains its supporting services through the existing project owner", async () => {
   const calls = [];
   const projectServices = {
     async closeSession(context, sessionId) { calls.push({ context, sessionId }); return { ok: true }; },
@@ -2614,7 +2557,7 @@ test("session terminal cleanup drains its supporting services through the existi
   }, { throughTerminalService: true, projectServices });
 });
 
-test("a helper cleanup that cannot finish still lets every later session cleanup step run and names itself", { timeout: 15_000 }, async () => {
+test("a helper cleanup that cannot finish still lets every later session cleanup step run and names itself", async () => {
   const calls = [];
   const projectServices = {
     async closeSession(_context, sessionId) { calls.push(`services:${sessionId}`); return { ok: true }; },
@@ -2663,7 +2606,7 @@ test("a helper cleanup that cannot finish still lets every later session cleanup
   }, { throughTerminalService: true, projectServices });
 });
 
-test("archive retires the session's open temporary chats while an ordinary session close keeps them", { timeout: 15_000 }, async () => {
+test("archive retires the session's open temporary chats while an ordinary session close keeps them", async () => {
   await withAgentMessageController(async ({ terminals, sessionId, project }) => {
     const projectRecord = await project.readCurrentProject();
     await runWithProjectRequestContext({ slug: projectRecord.slug, targetRoot: projectRecord.path }, async () => {
@@ -2680,7 +2623,7 @@ test("archive retires the session's open temporary chats while an ordinary sessi
   }, { actions: CONVERSATION_CONTEXT_ACTIONS, throughTerminalService: true });
 });
 
-test("the common Codex entry uses the original main journal, receipt files and cleanup owner", { timeout: 15_000 }, async () => {
+test("the common Codex entry uses the original main journal, receipt files and cleanup owner", async () => {
   await withAgentMessageController(async ({ captures, controller, runtime, sessionId, store }) => {
     const actor = { preferredName: "Ada", role: "owner", username: "ada-owner" };
     const unrelatedActor = { preferredName: "Other", role: "owner", username: "other-owner" };
@@ -2803,7 +2746,7 @@ test("the common Codex entry uses the original main journal, receipt files and c
   }, { bindConversation: true });
 });
 
-test("native main handles preserve a failed delivery with a known native turn identity", { timeout: 15_000 }, async () => {
+test("native main handles preserve a failed delivery with a known native turn identity", async () => {
   await withAgentMessageController(async ({ captures, controller, runtime, sessionId, store }) => {
     const hostProvider = controller.conversationProvider;
     const common = createConversationRuntime({ engine: "codex", authorize: async () => true,
@@ -2866,7 +2809,7 @@ test("Codex Stop reports unconfirmed command exit even when its native turn alre
   });
 });
 
-test("Codex compaction phase follows native items and clears on completion and interruption", { timeout: 15_000 }, async () => {
+test("Codex compaction phase follows native items and clears on completion and interruption", async () => {
   await withAgentMessageController(async ({ captures, controller, controllerOptions, sessionId, store }) => {
     const published = [];
     captures.onSessionChanged = (_id, event) => published.push(event);
@@ -2987,7 +2930,7 @@ test("Codex initialization pins its routing home even when a previous engine has
   }, { throughTerminalService: true });
 });
 
-test("assistant verification shares a stalled status read while attachments remain usable", { timeout: 15_000 }, async () => {
+test("assistant verification shares a stalled status read while attachments remain usable", async () => {
   await withAgentMessageController(async ({ captures, runtime, sessionId, terminals }) => {
     assert.equal((await terminals.ensureAgentSession(sessionId)).ok, true);
     const entered = Promise.withResolvers();
@@ -3023,7 +2966,7 @@ test("assistant verification shares a stalled status read while attachments rema
   }, { throughTerminalService: true });
 });
 
-test("a late assistant verification response cannot reattach a closed session", { timeout: 15_000 }, async () => {
+test("a late assistant verification response cannot reattach a closed session", async () => {
   await withAgentMessageController(async ({ captures, controller, sessionId }) => {
     assert.equal((await controller.ensureThread(sessionId)).ok, true);
     const entered = Promise.withResolvers();
@@ -3051,7 +2994,7 @@ test("a late assistant verification response cannot reattach a closed session", 
   });
 });
 
-test("verification of an unloaded or missing Codex thread requires protected preparation", { timeout: 15_000 }, async () => {
+test("verification of an unloaded or missing Codex thread requires protected preparation", async () => {
   await withAgentMessageController(async ({ captures, runtime, sessionId, terminals }) => {
     assert.equal((await terminals.ensureAgentSession(sessionId)).ok, true);
     captures.provider.readThreadStatus = async () => ({ status: { type: "notLoaded" } });
@@ -3079,7 +3022,7 @@ test("verification of an unloaded or missing Codex thread requires protected pre
   }, { throughTerminalService: true });
 });
 
-test("assistant preparation still takes the session write lock", { timeout: 15_000 }, async () => {
+test("assistant preparation still takes the session write lock", async () => {
   await withAgentMessageController(async ({ runtime, sessionId, terminals }) => {
     const attempts = [];
     runtime.store.runSessionExclusive = async (_id, lock, _operation, options) => {
@@ -3092,7 +3035,7 @@ test("assistant preparation still takes the session write lock", { timeout: 15_0
   }, { throughTerminalService: true });
 });
 
-test("Codex connection loss during preparation releases the session for recovery", { timeout: 10_000 }, async () => {
+test("Codex connection loss during preparation releases the session for recovery", async () => {
   await withAgentMessageController(async ({ captures, controller, sessionId, store }) => {
     assert.equal((await controller.ensureThread(sessionId)).ok, true);
     const provider = captures.provider;
@@ -3969,7 +3912,8 @@ function promptlyDuringWrite() {
     })]).finally(() => clearTimeout(guard));
   };
 }
-// The deadline of the tests that use it, above the guard's.
+// The deadline of the tests that use it, above the guard's: not a speed allowance (these tests take 0.5 to 0.7 s on a test
+// machine, 23 Dec 2026), but the order the guard's own comment above needs, a guard that ends before its test does.
 const DURING_WRITE_TEST_TIMEOUT_MS = 30_000;
 
 // Review, 23 Dec 2026: each guarded call started its own 20 s, so on a loaded host the second of two (setup and a slow
@@ -4126,6 +4070,7 @@ test("A steer sent while another records its entry, both during Save, both join 
       const value = await readMetadata(id, name);
       if (name === "assistant_routing_request" && captures.steers.length === 1 && readsWhileRecording++ === 0) {
         recording.resolve();
+        // jskit-test: fixed-wait - a held answer: the first read answers once the second steer is done, or after this long if the second waits behind it; which of the two happens is what the test lets either order prove
         await Promise.race([secondDone.promise, new Promise((resolve) => setTimeout(resolve, 500))]);
       }
       return value;
@@ -6784,7 +6729,7 @@ test("scoped Codex helpers require an authoritative account identity before Send
   }
 });
 
-test("scoped Codex completion keeps admission busy and cannot overwrite Stop during its account check", { timeout: 10_000 }, async () => {
+test("scoped Codex completion keeps admission busy and cannot overwrite Stop during its account check", async () => {
   await withConversationController(async ({ captures, controller, subscribers, temporaryRoot }) => {
     controller = throughCommonScopedConversation(controller);
     const scope = { id: "account_completion_stop", environment: {}, workdir: temporaryRoot,
@@ -8232,7 +8177,7 @@ test("server shutdown stops a runtime to unblock acquisition and rejects later a
 
 test("server shutdown serializes with an owned runtime before metadata is published", async (t) => {
   if (process.platform !== "linux") {
-    t.skip("Linux process identity is required.");
+    t.skip("Linux process identity is required: the Linux test machines run it (every declared run is on Linux); a run elsewhere has no proof of this.");
     return;
   }
   const temporaryRoot = await fixtureRoot("vibe64-owned-runtime-race-");
@@ -8402,7 +8347,7 @@ test("server shutdown serializes with an owned runtime before metadata is publis
 
 test("server shutdown proves exit of the exact owned detached runtime", async (t) => {
   if (process.platform !== "linux") {
-    t.skip("Linux process identity is required.");
+    t.skip("Linux process identity is required: the Linux test machines run it (every declared run is on Linux); a run elsewhere has no proof of this.");
     return;
   }
   const temporaryRoot = await fixtureRoot("vibe64-owned-runtime-shutdown-");
@@ -8631,9 +8576,7 @@ test("same raw session closes remain isolated across project request contexts", 
   });
 });
 
-test("same raw session delivery admission remains independent across project request contexts", {
-  timeout: 15_000
-}, async () => {
+test("same raw session delivery admission remains independent across project request contexts", async () => {
   await withConversationController(async ({
     controller,
     project,
@@ -8889,9 +8832,7 @@ test("renewal cleanup cannot observe or delete another project's Temporary AI st
   });
 });
 
-test("renewal cleanup cannot drain another project's notification queue", {
-  timeout: 15_000
-}, async () => {
+test("renewal cleanup cannot drain another project's notification queue", async () => {
   await withConversationController(async ({
     captures,
     controller,
@@ -9000,10 +8941,7 @@ test("renewal cleanup cannot drain another project's notification queue", {
   });
 });
 
-test("renewal cleanup cannot cancel another project's finalizing recovery timer", {
-  concurrency: false,
-  timeout: 15_000
-}, async (t) => {
+test("renewal cleanup cannot cancel another project's finalizing recovery timer", { concurrency: false }, async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
   try {
     await withConversationController(async ({
@@ -11557,7 +11495,7 @@ test("startup recovers a stopped Codex busy record without resuming its conversa
 });
 
 for (const phase of ["status", "controls", "failed controls"]) {
-  test(`Codex connection checks respect changeover during ${phase}`, { timeout: 15_000 }, async () => {
+  test(`Codex connection checks respect changeover during ${phase}`, async () => {
     await withAgentMessageController(async ({ captures, controller, sessionId }) => {
       assert.equal((await controller.ensureThread(sessionId)).ok, true);
       const provider = captures.provider;
@@ -12831,7 +12769,7 @@ test("a person's steer reaches temporary Codex with its reply line, as routing s
   });
 });
 
-test("Main browser facade uses the original native owner and action authority without Colleague", { timeout: 30_000 }, async () => {
+test("Main browser facade uses the original native owner and action authority without Colleague", async () => {
   const actions = createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: false }) });
   const access = { allowed: true, user: { ...os.userInfo(), role: "owner" } };
   await withAgentMessageController(async ({ captures, controllerOptions, project, runtime, sessionId, store, terminals }) => {
@@ -13136,7 +13074,7 @@ test("Main browser facade uses the original native owner and action authority wi
   }, { actions, throughTerminalService: true });
 });
 
-test("Main browser delivery inspection preserves original receipts while native work continues", { timeout: 15_000 }, async () => {
+test("Main browser delivery inspection preserves original receipts while native work continues", async () => {
   await withAgentMessageController(async ({ captures, controller, runtime, sessionId, store }) => {
     let authorized = true;
     const hostProvider = controller.conversationProvider;
@@ -13226,7 +13164,7 @@ test("Main browser delivery inspection preserves original receipts while native 
   }, { bindConversation: true });
 });
 
-test("Main Codex canonical goals preserve original result policy, pinned targets and passive availability", { timeout: 15_000 }, async t => {
+test("Main Codex canonical goals preserve original result policy, pinned targets and passive availability", async t => {
   const actions = createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: false }) });
   await withAgentMessageController(async ({ captures, controllerOptions, project, runtime, sessionId, store, terminals }) => {
     const options = { runtime, vibe64User: { ...os.userInfo(), role: "owner" } };
@@ -13436,7 +13374,7 @@ test("Main Codex canonical goals preserve original result policy, pinned targets
   }, { throughTerminalService: true, actions });
 });
 
-test("concurrent Main reconciliation retains the cached fallback until prune can finish", { timeout: 15_000 }, async (t) => {
+test("concurrent Main reconciliation retains the cached fallback until prune can finish", async (t) => {
   const diagnostics = [];
   const debug = t.mock.method(console, "info", (line) => {
     const prefix = "[VIBE64_SESSION_DEBUG] ";
@@ -13568,9 +13506,7 @@ test("concurrent Main reconciliation retains the cached fallback until prune can
   }
 });
 
-test("ordinary detached resume preserves its target and falls back to start only for a falsy native result", {
-  timeout: 15_000
-}, async (t) => {
+test("ordinary detached resume preserves its target and falls back to start only for a falsy native result", async (t) => {
   for (const missingThread of [false, true]) {
     await t.test(missingThread ? "falsy resume starts a replacement" : "successful resume retains its target", async () => {
       await withConversationController(async ({ calls, captures, controller, projectRuntimeRoot, session, subscribers }) => {
@@ -14134,7 +14070,7 @@ test("R11 original persistent scoped Codex preserves history and excludes stoppe
 // this is not actual Project admission or person gesture/browser acceptance.
 
 
-test("Codex Main host and run owner share the original native conversation publisher", { timeout: 15_000 }, async () => {
+test("Codex Main host and run owner share the original native conversation publisher", async () => {
   await withAgentMessageController(async ({ captures, controller, runtime, sessionId }) => {
     const provider = controller.conversationProvider;
     const common = createConversationRuntime({ engine: "codex", authorize: async () => true,
@@ -14201,7 +14137,7 @@ test("Codex Main host and run owner share the original native conversation publi
 });
 
 
-test("Main browser fresh authorization for a local practice project opened as an ordinary project still revokes access", { timeout: 30_000 }, async () => {
+test("Main browser fresh authorization for a local practice project opened as an ordinary project still revokes access", async () => {
   // Learning v2 F1: a learner's own practice project opens through the local
   // ordinary write grant and an ordinary projectSlug browser authority. The
   // retained grant keeps write (it no longer expires to CONTROL); publication
@@ -14313,7 +14249,7 @@ test("Main browser fresh authorization for a local practice project opened as an
   }, { actions, throughTerminalService: true });
 });
 
-test("Main browser chat subscription whose check fails once is ended out loud and comes back on subscribing again", { timeout: 30_000 }, async () => {
+test("Main browser chat subscription whose check fails once is ended out loud and comes back on subscribing again", async () => {
   // A subscriber's fresh check that fails (a transient read error, not a
   // refusal) ends its subscription out loud: Vibe64's own logger warns, and
   // the page hears `subscription-ended`, so it subscribes again.
@@ -14401,7 +14337,7 @@ test("Main browser chat subscription whose check fails once is ended out loud an
 });
 
 
-test("Main Codex active goal continues once after service restart and explicit Pause survives restart", { timeout: 30_000 }, async () => {
+test("Main Codex active goal continues once after service restart and explicit Pause survives restart", async () => {
   await withAgentMessageController(async ({ captures, createService, controllerOptions, project, runtime, sessionId, store, terminals }) => {
     const actor = { ...os.userInfo(), role: "owner" };
     const options = { runtime, vibe64User: actor };
@@ -14489,7 +14425,7 @@ test("Main Codex active goal continues once after service restart and explicit P
 });
 
 
-test("Main Cancel answers while the goal settings lock is held and its goal pause holds until saved", { timeout: 30_000 }, async () => {
+test("Main Cancel answers while the goal settings lock is held and its goal pause holds until saved", async () => {
   await withAgentMessageController(async ({ captures, createService, controllerOptions, project, runtime, sessionId, store, terminals }) => {
     const actor = { ...os.userInfo(), role: "owner" };
     const options = { runtime, vibe64User: actor };
@@ -14551,10 +14487,9 @@ test("Main Cancel answers while the goal settings lock is held and its goal paus
       assert.deepEqual(writes, ["set"], "the recorded pause stops a restart from resuming the goal");
       // Shutdown waits for the pause it has yet to save, so nothing writes the session after close.
       closing = terminals.close();
-      const closedEarly = await Promise.race([
-        closing.then(() => true),
-        new Promise(resolve => { timer = setTimeout(() => resolve(false), 1_000); })
-      ]);
+      let closedEarly = false;
+      closing.then(() => { closedEarly = true; }, () => { closedEarly = true; });
+      await nothingHappensWithin();
       assert.equal(closedEarly, false, "close finished before the goal pause was saved");
     } finally {
       clearTimeout(timer);
@@ -14571,7 +14506,7 @@ test("Main Cancel answers while the goal settings lock is held and its goal paus
 });
 
 
-test("a Codex goal paused by an account change resumes on the current account once the old runtime stopped, or once an account it can use is set", { timeout: 30_000 }, async () => {
+test("a Codex goal paused by an account change resumes on the current account once the old runtime stopped, or once an account it can use is set", async () => {
   await withAgentMessageController(async ({ captures, controllerOptions, project, runtime, sessionId, store, terminals }) => {
     const actor = { ...os.userInfo(), role: "owner" };
     const options = { runtime, vibe64User: actor };
@@ -14621,7 +14556,7 @@ test("a Codex goal paused by an account change resumes on the current account on
   }, { actions: CONVERSATION_CONTEXT_ACTIONS, throughTerminalService: true });
 });
 
-test("a goal that cannot continue after restart is logged with its project and the person who set it", { timeout: 30_000 }, async () => {
+test("a goal that cannot continue after restart is logged with its project and the person who set it", async () => {
   await withAgentMessageController(async ({ captures, createService, controllerOptions, project, runtime, sessionId, store, terminals }) => {
     const actor = { ...os.userInfo(), role: "owner" };
     const options = { runtime, vibe64User: actor };
@@ -14662,7 +14597,7 @@ test("a goal that cannot continue after restart is logged with its project and t
 });
 
 
-test("Main Codex switching uses its prepared shared runtime to transfer more than 30 whole messages", { timeout: 30_000 }, async () => {
+test("Main Codex switching uses its prepared shared runtime to transfer more than 30 whole messages", async () => {
   await withAgentMessageController(async ({ captures, controller, runtime, sessionId, store }) => {
     const prepared = await controller.ensureThread(sessionId);
     assert.equal(prepared.ok, true, prepared.error);

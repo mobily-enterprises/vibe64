@@ -103,7 +103,7 @@ async function composerFixture(t, { libraryName = "acme/library", libraryVersion
   }, null, 4)}\n`);
   await writeFile(path.join(app, "composer.lock"), `${JSON.stringify(trackedLock, null, 4)}\n`);
   await writeFile(path.join(app, ".gitignore"), "/vendor/\n");
-  await git(app, "init", "-q");
+  await git(app, "init", "-q", "--initial-branch=main");
   await git(app, "add", "-A");
   await git(app, "-c", "user.name=proof", "-c", "user.email=proof@example.com", "commit", "-qm", "baseline");
   const repositories = [{
@@ -408,7 +408,7 @@ test("composer: at the locked version, the copy is compared with the commit comp
       return { ok: false, stdout: String(error.stdout || ""), stderr: String(error.stderr || ""), exitCode: error.code };
     }
   };
-  await git(fixture.library, "init", "-q");
+  await git(fixture.library, "init", "-q", "--initial-branch=main");
   await git(fixture.library, "add", "-A");
   await git(fixture.library, "-c", "user.name=proof", "-c", "user.email=proof@example.com", "commit", "-qm", "1.0.0");
   const reference = (await git(fixture.library, "rev-parse", "HEAD")).stdout.trim();

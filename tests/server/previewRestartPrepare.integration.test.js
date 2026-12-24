@@ -90,9 +90,7 @@ async function startHeldInPrepare(f) {
   return first;
 }
 
-test("two restarts asked for together give one new run, and a restart asked for after it started replaces it", {
-  timeout: 30_000
-}, async (t) => {
+test("two restarts asked for together give one new run, and a restart asked for after it started replaces it", async (t) => {
   const f = await fixture(t);
   const first = await start(f);
   await assertServes(f, first);
@@ -109,7 +107,7 @@ test("two restarts asked for together give one new run, and a restart asked for 
   assert.equal(await f.migrateLog(), "begun\ndone\n".repeat(3));
 });
 
-test("a restart during the Prepare step waits for it to finish, then replaces the run", { timeout: 30_000 }, async (t) => {
+test("a restart during the Prepare step waits for it to finish, then replaces the run", async (t) => {
   const f = await fixture(t);
   const first = await startHeldInPrepare(f);
   const restarting = restart(f);
@@ -119,6 +117,7 @@ test("a restart during the Prepare step waits for it to finish, then replaces th
     return read;
   });
   assert.match(status.preview.message, /Waiting for the database step to finish/u);
+  // Pending for 300 ms is only a sample: the proof the restart waited is the running run that follows, still the first's.
   assert.equal(await settledWithin(restarting, 300), "pending");
   assert.deepEqual(runningPreviewIds(f.sessionId), [first.id]);
   await rm(path.join(f.sourceRoot, "hold-migrate"));
@@ -132,9 +131,7 @@ test("a restart during the Prepare step waits for it to finish, then replaces th
   assert.equal(await f.migrateLog(), "begun\ndone\nbegun\ndone\n");
 });
 
-test("Stop during the Prepare step is immediate and says the step was cut; a restart waiting for it ends stopped", {
-  timeout: 30_000
-}, async (t) => {
+test("Stop during the Prepare step is immediate and says the step was cut; a restart waiting for it ends stopped", async (t) => {
   const f = await fixture(t);
   const first = await startHeldInPrepare(f);
   const restarting = restart(f);
@@ -157,9 +154,7 @@ test("Stop during the Prepare step is immediate and says the step was cut; a res
   assert.equal(await f.migrateLog(), "begun\n");
 });
 
-test("a restart is never refused for a Prepare step: one that outlasts the wait is replaced, and logged as cut", {
-  timeout: 30_000
-}, async (t) => {
+test("a restart is never refused for a Prepare step: one that outlasts the wait is replaced, and logged as cut", async (t) => {
   const warnings = [];
   const f = await fixture(t, {
     previewPrepareWaitMs: 300,
@@ -183,9 +178,7 @@ test("a restart is never refused for a Prepare step: one that outlasts the wait 
   assert.equal(await f.migrateLog(), "begun\nbegun\ndone\n");
 });
 
-test("the restart after workspace setup, then an agent's restart, give one new run whose Prepare step completes", {
-  timeout: 30_000
-}, async (t) => {
+test("the restart after workspace setup, then an agent's restart, give one new run whose Prepare step completes", async (t) => {
   const f = await fixture(t);
   const first = await start(f);
   await assertServes(f, first);
@@ -206,9 +199,7 @@ test("the restart after workspace setup, then an agent's restart, give one new r
   assert.equal(await f.migrateLog(), "begun\ndone\nbegun\ndone\n");
 });
 
-test("a run whose server exits before it serves ends the wait at once, naming why: its port was taken", {
-  timeout: 30_000
-}, async (t) => {
+test("a run whose server exits before it serves ends the wait at once, naming why: its port was taken", async (t) => {
   const f = await fixture(t);
   // Another process holds the port the server binds, as an outgoing connection can hold its own port.
   const holder = createServer();
@@ -217,10 +208,10 @@ test("a run whose server exits before it serves ends the wait at once, naming wh
   const { port } = holder.address();
   await writeFile(path.join(f.sourceRoot, "listen-port"), String(port));
   const run = await start(f);
-  const waitedFrom = Date.now();
   await assert.rejects(assertServes(f, run), (error) => {
     assert.match(error.message, new RegExp(`exited with code 1: listen EADDRINUSE: address already in use 127\\.0\\.0\\.1:${port}\\.`, "u"));
+    // The wait ended on the Preview's failed status (assertServes's final error), not by running out its attempts.
+    assert.equal(error.final, true, "The wait ran out its window instead of ending when the server exited.");
     return true;
   });
-  assert.ok(Date.now() - waitedFrom < 5_000, "The wait ran out its window instead of ending when the server exited.");
 });

@@ -39,6 +39,19 @@ import {
 } from "../../packages/vibe64-execution/src/host/systemdUnits.js";
 import { execHelperSource } from "../fixtures/execHelperSource.js";
 
+// A person's or the daemon's own execution, named alice here: the lines of its unit.
+const PERSON_UNIT_LINES = ["User=alice", "Group=vibe64", "SupplementaryGroups=nix-users", "UMask=0007", HOST_PROVIDER_RUNTIME_LINE,
+  "PrivatePIDs=yes", "LimitCORE=0"];
+
+// The part of the helper's source from one anchor to the next. A missing anchor fails here, naming it: the slice would
+// otherwise be empty, and a rule about what it lacks would pass on nothing.
+function sourceBetween(source, from, to) {
+  const first = source.indexOf(from);
+  const last = source.indexOf(to);
+  assert.ok(first >= 0 && last > first, `the helper's source holds ${from} followed by ${to}`);
+  return source.slice(first, last);
+}
+
 const EXEC_HELPER = fileURLToPath(new URL("../../packages/vibe64-execution/src/host/execHelper.js", import.meta.url));
 
 const daemonUser = (workspace) => `${DAEMON_USERNAME_PREFIX}${workspace}`;
@@ -616,8 +629,7 @@ test("an application's execution runs as itself in its sandbox, with its own tem
   // Under RestrictSUIDSGID= systemd refuses openat2(), with which GNU tar unpacks; the nosuid area takes its place.
   assert.equal(lines.some((line) => line.startsWith("RestrictSUIDSGID")), false, "tar and dpkg-deb unpack folders");
   assert.deepEqual(accountUnitLines({ username: "alice" }),
-    ["User=alice", "Group=vibe64", "SupplementaryGroups=nix-users", "UMask=0007", HOST_PROVIDER_RUNTIME_LINE,
-      "PrivatePIDs=yes", "LimitCORE=0"]);
+    PERSON_UNIT_LINES);
 
   // Its temporary folder is its own, in its area beside its home, where programs may start: /tmp, its private one
   // included, may be noexec (mobilynet's is), and so may the folder a JVM unpacks native libraries to by default.
@@ -662,8 +674,7 @@ test("an application's execution runs as itself in its sandbox, with its own tem
 
 test("a staging account's execution is finite, and its receipt sits where only root adds receipts", async (t) => {
   const source = await execHelperSource();
-  const operation = source.slice(source.indexOf("function handleManagedExecutionOperation("),
-    source.indexOf("function runManagedExecutionPayload("));
+  const operation = sourceBetween(source, "function handleManagedExecutionOperation(", "function runManagedExecutionPayload(");
   assert.match(operation, /if \(stagingAccount && mode !== "capture"\) \{\n {4}throw new Error\("A staging account runs only finite commands\."\);/u);
   assert.match(operation, /if \(!stagingAccount\) \{\n {6}throw new Error\("Staging environment requires a staging account's own execution\."\);/u);
   assert.match(operation, /\? openStagingExecutionReceipts\(owner, \{ create: true \}\)/u);
@@ -866,8 +877,7 @@ test("a release's sandbox allowances add only what each names to its application
     stagingSandboxLines(identity, ["/receipt"], ["gvisor"]));
   // A person's or the daemon's execution has no staging sandbox to widen.
   assert.deepEqual(accountUnitLines({ username: "alice" }, { sandboxAllowances: ["gvisor"] }),
-    ["User=alice", "Group=vibe64", "SupplementaryGroups=nix-users", "UMask=0007", HOST_PROVIDER_RUNTIME_LINE,
-      "PrivatePIDs=yes", "LimitCORE=0"]);
+    PERSON_UNIT_LINES);
 });
 
 test("the helper grants a sandbox allowance only where the host's owner lists it", async (t) => {
@@ -906,12 +916,10 @@ test("the helper grants a sandbox allowance only where the host's owner lists it
 
 test("only the daemon's request for a staging account's own execution or staging unit carries sandbox allowances", async () => {
   const source = await execHelperSource();
-  const execution = source.slice(source.indexOf("function handleManagedExecutionOperation("),
-    source.indexOf("function runManagedExecutionPayload("));
+  const execution = sourceBetween(source, "function handleManagedExecutionOperation(", "function runManagedExecutionPayload(");
   assert.match(execution, /if \(payload\.sandboxAllowances !== undefined && !stagingAccount\) \{\n {4}throw new Error\("Sandbox allowances require a staging account's own execution\."\);/u);
   assert.match(execution, /const sandboxAllowances = stagingAccount \? stagingSandboxAllowances\(payload\.sandboxAllowances\) : \[\];/u);
-  const service = source.slice(source.indexOf("function handleStagingUnitOperation("),
-    source.indexOf("function inspectStagingUnit("));
+  const service = sourceBetween(source, "function handleStagingUnitOperation(", "function inspectStagingUnit(");
   assert.ok(service.indexOf("registeredStagingAccount(owner, payload.stagingAccount)") <
     service.indexOf("stagingSandboxAllowances(payload.sandboxAllowances)"));
   // The host gate is read from root's settings alone: the default argument,
@@ -949,8 +957,7 @@ test("a daemon stops only its own workspace's staging unit, and keeps its unit f
   assert.equal(commands.length, 1, "another workspace's unit is never stopped");
 
   const source = await execHelperSource();
-  const operation = source.slice(source.indexOf("function handleStagingUnitOperation("),
-    source.indexOf("function inspectStagingUnit("));
+  const operation = sourceBetween(source, "function handleStagingUnitOperation(", "function inspectStagingUnit(");
   assert.match(operation, /if \(action === "stop"\) \{\n {4}stopStagingUnit\(unitName, owner\);\n {4}return;/u);
 });
 
@@ -1034,8 +1041,7 @@ test("another workspace's odd staging unit never stops this one, and its own odd
 
 test("only an application's registered account installs a staging service", async () => {
   const source = await execHelperSource();
-  const operation = source.slice(source.indexOf("function handleStagingUnitOperation("),
-    source.indexOf("function inspectStagingUnit("));
+  const operation = sourceBetween(source, "function handleStagingUnitOperation(", "function inspectStagingUnit(");
   assert.match(operation, /const user = registeredStagingAccount\(owner, payload\.stagingAccount\);/u);
   assert.match(operation, /stagingUnitFiles\(payload, user\.stagingAccount, \{ daemonUid: owner\.uid, gid: user\.gid \}\)/u);
   // The claim reads the same unit folder the unit then goes to.

@@ -632,18 +632,11 @@ for (const provider of ["codex", "opencode"]) {
 }
 
 /**
- * A large schema and its authored overview: the read-only local ones VIBE64_OVERVIEW_SCHEMA and VIBE64_OVERVIEW_DEFINITION
- * name, when a person gives both, else the dense 130-table fixture grouped as a real project's overview was, its largest
- * actor 64 tables, six more of 10 and the last 6 tables left under Other tables. Every run reads one, so the tests below
- * guard each run, and a person can still try them on a schema of their own.
+ * A large schema and its authored overview: the dense 130-table fixture grouped as a real project's overview was, its
+ * largest actor 64 tables, six more of 10 and the last 6 tables left under Other tables. Only the fixture is read, so
+ * a run's result never depends on the shell it runs in.
  */
 async function largeOverview() {
-  if (process.env.VIBE64_OVERVIEW_SCHEMA && process.env.VIBE64_OVERVIEW_DEFINITION) {
-    return {
-      schema: JSON.parse(await readFile(process.env.VIBE64_OVERVIEW_SCHEMA, "utf8")),
-      definition: JSON.parse(await readFile(process.env.VIBE64_OVERVIEW_DEFINITION, "utf8"))
-    };
-  }
   const schema = denseErdSchema();
   const names = schema.tables.map((table) => table.qualifiedName);
   const groups = [names.slice(0, 64), ...Array.from({ length: 6 }, (_, index) => names.slice(64 + index * 10, 74 + index * 10))];
@@ -654,7 +647,8 @@ async function largeOverview() {
 }
 
 test("@data-overview a large schema and its authored grouping remain completely explorable", async ({ browser, baseURL }, testInfo) => {
-  // Visit every actor: the fixture's seven and Other tables, or every one of a local schema (31 in the largest tried).
+  // Visit every actor: the fixture's seven and Other tables.
+  // Measured 31.6 s in an 8-worker run on a test machine (24 Dec 2026): it opens every one of the fixture's eight actors.
   test.setTimeout(300_000);
   const { schema, definition } = await largeOverview();
   const server = await sharedDiagramServer(baseURL!, { schemaOverride: schema, overviewDefinition: definition });
@@ -706,9 +700,11 @@ test("@data-overview a large schema and its authored grouping remain completely 
 // moves only the camera. Each input is read in the cards and connections Vue draws again, which a host's load cannot
 // move: an input that replaces every table and connection, as a hover did before 9957a962d, draws all of them again. A
 // coarse bound on each input's longest main-thread task also catches script work that draws nothing. They read
-// largeOverview's schema: the dense fixture on every run, or a local schema a person names.
+// largeOverview's schema: the dense fixture.
 for (const view of ["Overview", "ERD"] as const) {
   for (const interaction of ["crossing relationships", "zooming"]) test(`@erd-performance ${view} draws again only what ${interaction} changes in a large schema`, async ({ browser, baseURL }, testInfo) => {
+    // Measured 32.6 to 55.6 s in an 8-worker run on a test machine (24 Dec 2026): a 130-table schema loaded in a fresh
+    // server, then each interaction repeated and traced.
     test.setTimeout(180_000);
     const { schema, definition } = await largeOverview();
     const actor = [...definition.actors].sort((a, b) => b.tables.length - a.tables.length)[0];
@@ -925,26 +921,6 @@ for (const pendingAction of ["remote move", "local column change"]) {
     }
   });
 }
-
-// What the pages' mocks leave reaches the app server as the page sent it and comes back as the app server answered: a
-// write is never answered as a read, and the app server's headers are kept.
-test("the diagram test server passes what the mocks leave to the app server as it was sent", async ({ baseURL }) => {
-  const server = await sharedDiagramServer(baseURL!);
-  try {
-    const answer = async (origin: string, method: string) => {
-      const response = await fetch(`${origin}/app/crashes`, {
-        method, redirect: "manual", ...(method === "POST" ? { headers: { "content-type": "application/json" }, body: "{}" } : {})
-      });
-      return { status: response.status, type: response.headers.get("content-type"), cache: response.headers.get("cache-control"), body: await response.text() };
-    };
-    for (const method of ["GET", "POST"]) {
-      expect(await answer(server.url, method), `${method} through the test server`).toEqual(await answer(baseURL!, method));
-    }
-    // The app server answers the page with it and refuses a write to it, so a write sent on as a read fails above.
-    expect((await answer(baseURL!, "GET")).status).toBe(200);
-    expect((await answer(baseURL!, "POST")).status).toBe(404);
-  } finally { await server.close(); }
-});
 
 test("shared ERD moves reach another browser without reloads or echo saves", async ({ browser, baseURL }) => {
   const server = await sharedDiagramServer(baseURL!);

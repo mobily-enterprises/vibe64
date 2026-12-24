@@ -44,7 +44,6 @@ vi.mock("vuetify/components/VDivider", () => ({ VDivider: passthroughComponent("
 vi.mock("vuetify/components/VProgressLinear", () => ({ VProgressLinear: passthroughComponent("progress") }));
 
 import { newerSavedText } from "../../src/lib/vibe64NewerSavedText.js";
-import { versionButtonLabel } from "../../src/lib/vibe64RepositoryVersionLabels.js";
 import Vibe64RepositoryWorkspace from "../../src/components/studio/repository/Vibe64RepositoryWorkspace.vue";
 import Vibe64RepositoryFileBrowser from "../../src/components/studio/repository/Vibe64RepositoryFileBrowser.vue";
 import Vibe64RepositoryHistoryList from "../../src/components/studio/repository/Vibe64RepositoryHistoryList.vue";
@@ -798,10 +797,11 @@ describe("Vibe64 Repository workspace", () => {
       const items = log.children.filter((node) => node.type === "li");
       expect(items).toHaveLength(2);
       const latest = fixture.button(historyVersion.message);
-      expect(latest.props["aria-label"]).toBe(versionButtonLabel(historyVersion, 0));
+      // The accessible name says the kind, message, author, time (in the person's locale) and short commit.
+      expect(latest.props["aria-label"]).toMatch(/^Latest saved version, Latest saved fixture, History reader, .+, aaaaaaa$/u);
       expect(nodeText(latest)).toContain("Latest");
       const merge = fixture.button(mergeVersion.message);
-      expect(merge.props["aria-label"]).toBe(versionButtonLabel(mergeVersion, 1));
+      expect(merge.props["aria-label"]).toMatch(/^Saved version, merge, Combined saved fixture, History reader, .+, bbbbbbb$/u);
       expect(nodeText(merge)).toContain("Merge");
       expect(nodeText(merge)).not.toContain("Latest");
       expect(findNode(items[1], (node) => node.props.icon === "$merge")).not.toBeNull();

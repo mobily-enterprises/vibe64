@@ -11,6 +11,10 @@ import { serializeVibe64AssistantSelection, vibe64AssistantConversationKey } fro
 
 const { codexAppServerIdentityMetadata } = __testables;
 
+// A store that only reads keys never probes a provider: nothing of its leaves the machine, and a call that tried to would
+// fail the test naming it.
+const readsOnly = async (url) => { assert.fail(`a store that only reads probed ${url}`); };
+
 function selection(modelProviderId, modelId) {
   return { engineId: "codex", agentId: "codex", modelProviderId, modelId, variantId: "", catalogRevision: `sha256:${"a".repeat(64)}` };
 }
@@ -285,7 +289,7 @@ test("different keys and intentionally equal keys remain independent across rest
     await f.store.change(providerId, { engineId: "claude", apiKey: key });
   }
   assert.equal(f.requests.length, 6, "one selected-engine probe per connection");
-  const restarted = createCodexProviderConnectionStore({ systemRoot: f.root });
+  const restarted = createCodexProviderConnectionStore({ systemRoot: f.root, fetchImpl: readsOnly });
   assert.equal((await restarted.threadConfig("deepseek"))["model_providers.deepseek"].experimental_bearer_token, "codex-deepseek");
   assert.equal((await restarted.claudeProviderSettings("deepseek")).apiKey, "claude-deepseek");
   assert.equal((await restarted.threadConfig("zai"))["model_providers.zai"].experimental_bearer_token, "codex-api");
@@ -349,9 +353,9 @@ test("a store for the upgrades before the stores' move reads each key where that
   const paths = codexProviderPaths(root, "deepseek", "claude");
   await mkdir(path.dirname(paths.formerConnectionPath), { recursive: true });
   await writeFile(paths.formerConnectionPath, JSON.stringify({ apiKey: "fixture-former-key" }));
-  const former = createCodexProviderConnectionStore({ systemRoot: root, formerKeys: true });
+  const former = createCodexProviderConnectionStore({ systemRoot: root, formerKeys: true, fetchImpl: readsOnly });
   assert.equal((await former.claudeProviderSettings("deepseek")).apiKey, "fixture-former-key");
-  await assert.rejects(createCodexProviderConnectionStore({ systemRoot: root }).claudeProviderSettings("deepseek"), /Reconnect/,
+  await assert.rejects(createCodexProviderConnectionStore({ systemRoot: root, fetchImpl: readsOnly }).claudeProviderSettings("deepseek"), /Reconnect/,
     "the current editor never reads the old place");
   await assert.rejects(former.change("deepseek", { engineId: "claude", remove: true }), /only read, never changed/);
   assert.equal(JSON.parse(await readFile(paths.formerConnectionPath, "utf8")).apiKey, "fixture-former-key");

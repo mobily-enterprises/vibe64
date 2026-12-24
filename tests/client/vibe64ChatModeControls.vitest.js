@@ -98,6 +98,8 @@ const QUICK_CHECK = "Off, Vibe64 runs only the project's quick check, in the wor
   "a few seconds. Without a quick check, the plan is Done straight away.";
 // 9 Dec 2026: Chat settings' switches were compact, a 40px row under Material 3's 48px touch target. Comfortable keeps the
 // switch as drawn and gives each a 48px row its label toggles.
+// A source guard: this file reads the component's state with its render replaced, and a density is a Vuetify class that
+// only a browser measures (the 48px row), so the declared attribute is the narrowest thing a unit test can hold.
 it("draws Chat settings' three switches comfortable, a 48px row, never compact", () => {
   const source = readFileSync(new URL("../../src/components/studio/vibe64-session/Vibe64ChatModeControls.vue", import.meta.url), "utf8");
   const switches = source.match(/<v-switch[^>]*>/gu);
@@ -109,6 +111,7 @@ it("Run full test suite after plan is on by default and turning it off asks firs
   expect(FULL_TEST_SUITE_SETTING).toBe("Run full test suite after plan");
   expect(state.fullTestSuiteText.help).toBe("After a plan's Review and Deslop, Vibe64 runs the project's full test suite once, " +
     `before the plan is Done. ${QUICK_CHECK}`);
+  // Source guard (the render is replaced here): the template shows that same help line, in a paragraph of its own.
   expect(readFileSync(new URL("../../src/components/studio/vibe64-session/Vibe64ChatModeControls.vue", import.meta.url), "utf8"))
     .toMatch(/<p class="text-body-small">\{\{ fullTestSuiteText\.help \}\}<\/p>/u);
   expect(state.fullTestSuite).toBe(true);

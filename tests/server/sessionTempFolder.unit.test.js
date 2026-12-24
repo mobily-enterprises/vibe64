@@ -266,7 +266,10 @@ test("plain local Git keeps its own identity and reaches remotes with no credent
   const session = env({});
   assert.notEqual(session.GIT_AUTHOR_NAME, "Own Name");
   assert.equal(Object.hasOwn(config(session), "credential.helper"), false);
-  assert.throws(() => env({ gitIdentity: "someone" }));
+  assert.throws(() => env({ gitIdentity: "someone" }), {
+    code: "vibe64_command_git_identity_unsupported",
+    message: "Unsupported Vibe64 command git_identity: someone."
+  });
 });
 
 test("the host helper gives a session's temporary folder only to the workspace's own commands, as a real v64s- folder in the workspace's temporary folder, and lets them start there", async (t) => {

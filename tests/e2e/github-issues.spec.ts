@@ -222,62 +222,70 @@ test("GitHub attachment images render safely", async ({ page }, testInfo) => {
   });
 });
 
-for (const viewport of viewports) {
-  test(`optimistic issue comments retain failed posts and retry at ${viewport.name}`, async ({ page }, testInfo) => {
-    await page.setViewportSize(viewport);
-    await mockGithubIssues(page);
-    let savedComments: object[] = [];
-    let finishRequest: () => void = () => {};
-    const postedBodies: string[] = [];
-    await routeApiEndpoint(page, "/vibe64/issues/1001", (route) => fulfillJson(route, {
-      ok: true, issue: { ...issue, comments: { ...issue.comments, nodes: savedComments, totalCount: savedComments.length } }
-    }));
-    await routeApiEndpoint(page, "/vibe64/issues/1001/comments", async (route) => {
-      const body = route.request().postDataJSON().body;
-      postedBodies.push(body);
-      await new Promise<void>((resolve) => { finishRequest = resolve; });
-      if (postedBodies.length === 1) {
-        await route.fulfill({ status: 403, contentType: "application/json",
-          body: JSON.stringify({ error: "GitHub refused this action." }) });
-      } else {
-        const comment = { id: "new-comment", body, author: { login: "alice" }, createdAt: new Date().toISOString() };
-        savedComments = [comment];
-        await fulfillJson(route, { ok: true, comment });
-      }
-    });
-    await page.goto(`${DASHBOARD_PATH}/issues?issue=1001`);
-    await showProjectPaneIfNeeded(page);
-    const draft = page.getByRole("textbox", { name: "Add a comment", exact: true });
-    await draft.fill("An optimistic **update**");
-    await page.getByRole("button", { name: "Comment", exact: true }).click();
-    const posted = page.locator("article").filter({ hasText: "An optimistic update" });
-    await expect(posted).toHaveCount(1);
-    await expect(page.getByRole("heading", { name: "Comments 1", exact: true })).toBeVisible();
-    await expect(posted.getByText("Posting…", { exact: true })).toBeVisible();
-    await expect(draft).toHaveValue("");
-    await draft.fill("Keep my next draft");
-    await expect.poll(() => postedBodies.length).toBe(1);
-    await page.screenshot({ path: testInfo.outputPath(`comment-sending-${viewport.name}.png`) });
-    finishRequest();
-    await expect(posted.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
-    await expectNoHorizontalOverflow(page);
-    await page.getByRole("button", { name: "All issues", exact: true }).click();
-    await page.getByRole("link", { name: /An issue beyond the first thousand/u }).click();
-    await expect(posted.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
-    await expect(draft).toHaveValue("Keep my next draft");
-    await page.screenshot({ path: testInfo.outputPath(`comment-retry-${viewport.name}.png`) });
-    await posted.getByRole("button", { name: "Retry", exact: true }).click();
-    await expect(posted.getByText("Posting…", { exact: true })).toBeVisible();
-    await expect.poll(() => postedBodies.length).toBe(2);
-    expect(postedBodies).toEqual(["An optimistic **update**", "An optimistic **update**"]);
-    finishRequest();
-    await expect(posted.getByText("alice", { exact: true })).toBeVisible();
-    await expect(posted).toHaveCount(1);
-    await expect(posted.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
-    await expect(draft).toHaveValue("Keep my next draft");
+// The retry logic runs once, at the compact width; what a width changes (overflow, screenshots, usable controls) is
+// checked in place at the others, at the sending, the failed and the retried states.
+test("optimistic issue comments retain failed posts and retry", async ({ page }, testInfo) => {
+  await page.setViewportSize(compact);
+  await mockGithubIssues(page);
+  let savedComments: object[] = [];
+  let finishRequest: () => void = () => {};
+  const postedBodies: string[] = [];
+  await routeApiEndpoint(page, "/vibe64/issues/1001", (route) => fulfillJson(route, {
+    ok: true, issue: { ...issue, comments: { ...issue.comments, nodes: savedComments, totalCount: savedComments.length } }
+  }));
+  await routeApiEndpoint(page, "/vibe64/issues/1001/comments", async (route) => {
+    const body = route.request().postDataJSON().body;
+    postedBodies.push(body);
+    await new Promise<void>((resolve) => { finishRequest = resolve; });
+    if (postedBodies.length === 1) {
+      await route.fulfill({ status: 403, contentType: "application/json",
+        body: JSON.stringify({ error: "GitHub refused this action." }) });
+    } else {
+      const comment = { id: "new-comment", body, author: { login: "alice" }, createdAt: new Date().toISOString() };
+      savedComments = [comment];
+      await fulfillJson(route, { ok: true, comment });
+    }
+  });
+  await page.goto(`${DASHBOARD_PATH}/issues?issue=1001`);
+  await showProjectPaneIfNeeded(page);
+  const draft = page.getByRole("textbox", { name: "Add a comment", exact: true });
+  await draft.fill("An optimistic **update**");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  const posted = page.locator("article").filter({ hasText: "An optimistic update" });
+  await expect(posted).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Comments 1", exact: true })).toBeVisible();
+  await expect(posted.getByText("Posting…", { exact: true })).toBeVisible();
+  await expect(draft).toHaveValue("");
+  await draft.fill("Keep my next draft");
+  await expect.poll(() => postedBodies.length).toBe(1);
+  await atEveryWidth(page, ".issues-panel", async (width) => {
+    await page.screenshot({ path: testInfo.outputPath(`comment-sending-${width}.png`) });
+  });
+  finishRequest();
+  await expect(posted.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+  await atEveryWidth(page, ".issues-panel", async () => {
     await expectNoHorizontalOverflow(page);
   });
-}
+  await page.getByRole("button", { name: "All issues", exact: true }).click();
+  await page.getByRole("link", { name: /An issue beyond the first thousand/u }).click();
+  await expect(posted.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+  await expect(draft).toHaveValue("Keep my next draft");
+  await atEveryWidth(page, ".issues-panel", async (width) => {
+    await page.screenshot({ path: testInfo.outputPath(`comment-retry-${width}.png`) });
+  });
+  await posted.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(posted.getByText("Posting…", { exact: true })).toBeVisible();
+  await expect.poll(() => postedBodies.length).toBe(2);
+  expect(postedBodies).toEqual(["An optimistic **update**", "An optimistic **update**"]);
+  finishRequest();
+  await expect(posted.getByText("alice", { exact: true })).toBeVisible();
+  await expect(posted).toHaveCount(1);
+  await expect(posted.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+  await expect(draft).toHaveValue("Keep my next draft");
+  await atEveryWidth(page, ".issues-panel", async () => {
+    await expectNoHorizontalOverflow(page);
+  });
+});
 
 test("issue mention autocomplete preserves drafts and supports keyboard and pointer", async ({ page }, testInfo) => {
   await page.setViewportSize(compact);
@@ -681,80 +689,84 @@ test("reopening a closed issue offers Close again, also on a first load at every
   });
 });
 
-for (const viewport of viewports) {
-  test(`bulk issue selector adds and removes labels and retries only failures at ${viewport.name}`, async ({ page }, testInfo) => {
-    await page.setViewportSize(viewport);
-    await mockGithubIssues(page);
-    await routeApiEndpoint(page, "/vibe64/issue-labels", (route) => fulfillJson(route, {
-      ok: true, labels, canEditLabels: true, canCreateWithLabels: true
-    }));
-    await routeApiEndpoint(page, "/vibe64/issues", (route) => fulfillJson(route, {
-      ok: true, issues: [issue, { ...issue, number: 1002, title: "Second issue" }], total: 30,
-      pageInfo: { hasNextPage: true, endCursor: "next" }
-    }));
-    const writes: { number: number; labelMode: string; labels: string[] }[] = [];
-    let failSecond = true;
-    for (const number of [1001, 1002]) {
-      await routeApiEndpoint(page, `/vibe64/issues/${number}/labels`, async (route) => {
-        expect(route.request().method()).toBe("PUT");
-        writes.push({ number, ...route.request().postDataJSON() });
-        if (number === 1002 && failSecond) {
-          failSecond = false;
-          return route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: "GitHub refused this label change." }) });
-        }
-        await fulfillJson(route, { ok: true, issue: { number } });
-      });
-    }
-    await page.goto(`${DASHBOARD_PATH}/issues`);
-    await showProjectPaneIfNeeded(page);
-    const panel = page.locator(".issues-panel");
-    const all = panel.getByRole("checkbox", { name: "Select all on this page", exact: true });
-    const first = panel.getByRole("checkbox", { name: "Select issue #1001", exact: true });
-    const second = panel.getByRole("checkbox", { name: "Select issue #1002", exact: true });
-    await first.check();
-    await expect(panel.getByText("1 selected", { exact: true })).toBeVisible();
-    expect(new URL(page.url()).searchParams.has("issue")).toBe(false);
-    await all.check();
-    await expect(second).toBeChecked();
-    await expect(panel.getByText("2 selected", { exact: true })).toBeVisible();
-    await panel.screenshot({ path: testInfo.outputPath(`bulk-selector-${viewport.name}.png`) });
-    await panel.getByRole("button", { name: "Bulk edit labels", exact: true }).click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByRole("combobox", { name: "Labels to change", exact: true }).fill("bug");
-    await openMenu(page).getByRole("option", { name: "bug", exact: true }).click();
-    await dialog.getByRole("combobox", { name: "Labels to change", exact: true }).press("Escape");
-    await dialog.getByRole("button", { name: "Apply labels", exact: true }).click();
-    await expect(dialog.getByText("#1002: GitHub refused this label change.", { exact: true })).toBeVisible();
-    await expect(first).not.toBeChecked();
-    await expect(second).toBeChecked();
-    await dialog.screenshot({ path: testInfo.outputPath(`bulk-retry-${viewport.name}.png`) });
-    await dialog.getByRole("button", { name: "Retry failed issues", exact: true }).click();
-    await expect(dialog).toHaveCount(0);
-    expect(writes).toEqual([
-      { number: 1001, labelMode: "add", labels: ["bug"] },
-      { number: 1002, labelMode: "add", labels: ["bug"] },
-      { number: 1002, labelMode: "add", labels: ["bug"] }
-    ]);
-    await expect(panel.getByText("0 selected", { exact: true })).toBeVisible();
-    await first.check();
-    await panel.getByRole("button", { name: "Bulk edit labels", exact: true }).click();
-    await dialog.getByRole("button", { name: "Remove labels", exact: true }).click();
-    await dialog.getByRole("combobox", { name: "Labels to change", exact: true }).fill("bug");
-    await openMenu(page).getByRole("option", { name: "bug", exact: true }).click();
-    await dialog.getByRole("combobox", { name: "Labels to change", exact: true }).press("Escape");
-    await dialog.getByRole("button", { name: "Apply labels", exact: true }).click();
-    await expect(dialog).toHaveCount(0);
-    expect(writes.at(-1)).toEqual({ number: 1001, labelMode: "remove", labels: ["bug"] });
-    await all.check();
-    await panel.getByRole("button", { name: "Clear selection", exact: true }).click();
-    await expect(first).not.toBeChecked();
-    await expect(second).not.toBeChecked();
-    await all.check();
-    await panel.getByRole("button", { name: "Next page", exact: true }).click();
-    await expect(panel.getByText("0 selected", { exact: true })).toBeVisible();
-    await all.check();
-    await panel.getByRole("button", { name: "Closed", exact: true }).click();
-    await expect(panel.getByText("0 selected", { exact: true })).toBeVisible();
+test("bulk issue selector adds and removes labels and retries only failures", async ({ page }, testInfo) => {
+  await page.setViewportSize(compact);
+  await mockGithubIssues(page);
+  await routeApiEndpoint(page, "/vibe64/issue-labels", (route) => fulfillJson(route, {
+    ok: true, labels, canEditLabels: true, canCreateWithLabels: true
+  }));
+  await routeApiEndpoint(page, "/vibe64/issues", (route) => fulfillJson(route, {
+    ok: true, issues: [issue, { ...issue, number: 1002, title: "Second issue" }], total: 30,
+    pageInfo: { hasNextPage: true, endCursor: "next" }
+  }));
+  const writes: { number: number; labelMode: string; labels: string[] }[] = [];
+  let failSecond = true;
+  for (const number of [1001, 1002]) {
+    await routeApiEndpoint(page, `/vibe64/issues/${number}/labels`, async (route) => {
+      expect(route.request().method()).toBe("PUT");
+      writes.push({ number, ...route.request().postDataJSON() });
+      if (number === 1002 && failSecond) {
+        failSecond = false;
+        return route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: "GitHub refused this label change." }) });
+      }
+      await fulfillJson(route, { ok: true, issue: { number } });
+    });
+  }
+  await page.goto(`${DASHBOARD_PATH}/issues`);
+  await showProjectPaneIfNeeded(page);
+  const panel = page.locator(".issues-panel");
+  const all = panel.getByRole("checkbox", { name: "Select all on this page", exact: true });
+  const first = panel.getByRole("checkbox", { name: "Select issue #1001", exact: true });
+  const second = panel.getByRole("checkbox", { name: "Select issue #1002", exact: true });
+  await first.check();
+  await expect(panel.getByText("1 selected", { exact: true })).toBeVisible();
+  expect(new URL(page.url()).searchParams.has("issue")).toBe(false);
+  await all.check();
+  await expect(second).toBeChecked();
+  await expect(panel.getByText("2 selected", { exact: true })).toBeVisible();
+  await atEveryWidth(page, ".issues-panel", async (width) => {
+    await panel.screenshot({ path: testInfo.outputPath(`bulk-selector-${width}.png`) });
+  });
+  await panel.getByRole("button", { name: "Bulk edit labels", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Labels to change", exact: true }).fill("bug");
+  await openMenu(page).getByRole("option", { name: "bug", exact: true }).click();
+  await dialog.getByRole("combobox", { name: "Labels to change", exact: true }).press("Escape");
+  await dialog.getByRole("button", { name: "Apply labels", exact: true }).click();
+  await expect(dialog.getByText("#1002: GitHub refused this label change.", { exact: true })).toBeVisible();
+  await expect(first).not.toBeChecked();
+  await expect(second).toBeChecked();
+  await atEveryWidth(page, ".issues-panel", async (width) => {
+    await dialog.screenshot({ path: testInfo.outputPath(`bulk-retry-${width}.png`) });
+  });
+  await dialog.getByRole("button", { name: "Retry failed issues", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toEqual([
+    { number: 1001, labelMode: "add", labels: ["bug"] },
+    { number: 1002, labelMode: "add", labels: ["bug"] },
+    { number: 1002, labelMode: "add", labels: ["bug"] }
+  ]);
+  await expect(panel.getByText("0 selected", { exact: true })).toBeVisible();
+  await first.check();
+  await panel.getByRole("button", { name: "Bulk edit labels", exact: true }).click();
+  await dialog.getByRole("button", { name: "Remove labels", exact: true }).click();
+  await dialog.getByRole("combobox", { name: "Labels to change", exact: true }).fill("bug");
+  await openMenu(page).getByRole("option", { name: "bug", exact: true }).click();
+  await dialog.getByRole("combobox", { name: "Labels to change", exact: true }).press("Escape");
+  await dialog.getByRole("button", { name: "Apply labels", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes.at(-1)).toEqual({ number: 1001, labelMode: "remove", labels: ["bug"] });
+  await all.check();
+  await panel.getByRole("button", { name: "Clear selection", exact: true }).click();
+  await expect(first).not.toBeChecked();
+  await expect(second).not.toBeChecked();
+  await all.check();
+  await panel.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect(panel.getByText("0 selected", { exact: true })).toBeVisible();
+  await all.check();
+  await panel.getByRole("button", { name: "Closed", exact: true }).click();
+  await expect(panel.getByText("0 selected", { exact: true })).toBeVisible();
+  await atEveryWidth(page, ".issues-panel", async () => {
     await expectNoHorizontalOverflow(page);
   });
-}
+});

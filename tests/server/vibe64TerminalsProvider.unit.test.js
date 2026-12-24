@@ -22,7 +22,7 @@ import { Vibe64TerminalsFeature } from "../../packages/vibe64-terminals/src/serv
 import { createService } from "../../packages/vibe64-terminals/src/server/service.js";
 import { createProjectServices } from "../../packages/vibe64-terminals/src/server/projectServices.js";
 import { terminalsServiceCollaborators } from "../fixtures/terminalsServiceCollaborators.js";
-import { codexAttachmentHostRoot } from "../../packages/vibe64-runtime/src/server/codexAttachmentPaths.js";
+import { VIBE64_CODEX_ATTACHMENTS_ROOT_ENV, codexAttachmentHostRoot } from "../../packages/vibe64-runtime/src/server/codexAttachmentPaths.js";
 import { createCodexSessionEnvironment } from "../../packages/vibe64-terminals/src/server/codexSessionEnvironment.js";
 import { Vibe64SessionRuntime } from "../../packages/vibe64-runtime/src/server/runtime.js";
 import { startProjectRuntimeDormancyCleanupSchedule } from "../../packages/vibe64-terminals/src/server/projectRuntimeDormancy.js";
@@ -45,11 +45,12 @@ async function withTemporaryRoot(callback) {
 const silentLogger = Object.freeze({ error() {}, info() {}, warn() {} });
 
 /**
- * The env the server composes features with: the process env under the test's settings.
+ * The env the server composes features with: a test's own, never the shell's (only PATH, to find programs), so
+ * where a service reads or writes does not depend on the shell's HOME, XDG_STATE_HOME or VIBE64_* settings.
  * @param {object} settings
  */
 function serverEnv(settings) {
-  return { ...process.env, ...settings };
+  return { APP_ENV: "test", PATH: process.env.PATH, ...settings };
 }
 
 /**
@@ -134,7 +135,7 @@ test("editor namespaces in the env reach Preview routing", () => {
   assert.equal(origin("first"), origin("first"));
 });
 
-test("terminals service creates the direct API from runtime env", async () => {
+test("terminals service reports an unavailable Codex authentication as a refusal, not a toolchain failure", async () => {
   await withTemporaryRoot(async (root) => {
     const serviceDataRoot = path.join(root, "services");
     const targetRoot = path.join(root, "project");
@@ -153,7 +154,9 @@ test("terminals service creates the direct API from runtime env", async () => {
         codexToolHomeSource
       },
       env: {
-        [VIBE64_SERVICE_DATA_ROOT_ENV]: serviceDataRoot
+        [VIBE64_CODEX_ATTACHMENTS_ROOT_ENV]: path.join(root, "attachments"),
+        [VIBE64_SERVICE_DATA_ROOT_ENV]: serviceDataRoot,
+        XDG_STATE_HOME: path.join(root, "state")
       },
       project: {
         createSessionStore() {
@@ -344,20 +347,23 @@ test("session source creation holds the project source mutation lock while it re
       project
     }), { profile: "test" });
 
-    await assert.rejects(
-      () => outputs.terminals.createSessionSource(),
-      {
-        code: "vibe64_session_source_context_missing"
-      }
-    );
-    assert.deepEqual(lockOptions, {
-      operation: "session-source-create"
-    });
-    assert.equal(lockHeld, false);
-    await feature.shutdown(featureDependencies({ project }), {
-      outputs,
-      profile: "test"
-    });
+    try {
+      await assert.rejects(
+        () => outputs.terminals.createSessionSource(),
+        {
+          code: "vibe64_session_source_context_missing"
+        }
+      );
+      assert.deepEqual(lockOptions, {
+        operation: "session-source-create"
+      });
+      assert.equal(lockHeld, false);
+    } finally {
+      await feature.shutdown(featureDependencies({ project }), {
+        outputs,
+        profile: "test"
+      });
+    }
   });
 });
 
@@ -459,15 +465,24 @@ test("terminals feature owns attachment and dormancy startup and shutdown", asyn
       },
       async listPracticeProjectSlugs() { return []; }
     };
+    const namedAttachmentRoot = path.join(root, "attachments");
     const dependencies = featureDependencies({
-      env: { [VIBE64_SERVICE_DATA_ROOT_ENV]: path.join(root, "services") },
+      env: {
+        [VIBE64_CODEX_ATTACHMENTS_ROOT_ENV]: namedAttachmentRoot,
+        [VIBE64_SERVICE_DATA_ROOT_ENV]: path.join(root, "services"),
+        XDG_STATE_HOME: path.join(root, "state")
+      },
       project
     });
     const outputs = await Vibe64TerminalsFeature.setup(dependencies, { profile: "test" });
-    await Vibe64TerminalsFeature.boot(dependencies, { outputs, profile: "test" });
-    const attachmentRoot = codexAttachmentHostRoot({ env: dependencies.env });
-    assert.equal((await stat(attachmentRoot)).isDirectory(), true);
-    await Vibe64TerminalsFeature.shutdown(dependencies, { outputs, profile: "test" });
+    try {
+      await Vibe64TerminalsFeature.boot(dependencies, { outputs, profile: "test" });
+      const attachmentRoot = codexAttachmentHostRoot({ env: dependencies.env });
+      assert.equal(attachmentRoot, namedAttachmentRoot);
+      assert.equal((await stat(attachmentRoot)).isDirectory(), true);
+    } finally {
+      await Vibe64TerminalsFeature.shutdown(dependencies, { outputs, profile: "test" });
+    }
   });
 
   assert.equal(cleanupCalls, 1);

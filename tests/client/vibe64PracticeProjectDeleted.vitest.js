@@ -1,6 +1,3 @@
-import fs from "node:fs";
-import { compile } from "@vue/compiler-dom";
-import { compileScript, parse } from "@vue/compiler-sfc";
 import * as Vue from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -20,6 +17,9 @@ vi.mock("@jskit-ai/http-web/client/composables/useEndpointResource", () => ({
     return resource;
   }
 }));
+// The gate's refusals that these tests do not open draw nothing.
+vi.mock("@/components/studio/Vibe64TeamAiGate.vue", () => ({ default: { render: () => null } }));
+vi.mock("@/components/studio/StudioErrorNotice.vue", () => ({ default: { render: () => null } }));
 vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
   useCommand: (options) => Vue.reactive({ options, messageType: "", message: "", async run() { return { ok: true }; } })
 }));
@@ -27,9 +27,16 @@ vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
 import { QueryClient } from "@tanstack/vue-query";
 import { PRACTICE_PROJECT_DELETED_CODE, isPracticeNoticeForProject, useProjectSelectionGate } from "../../src/composables/useProjectSelectionGate.js";
 import { VIBE64_LEARNING_KEY } from "../../src/lib/vibe64AssistantHost.js";
+import ProjectSelectionGate from "../../src/components/studio/ProjectSelectionGate.vue";
+import { allNodes, compileClientRender, createTreeRenderer, textOf } from "./helpers/compiledComponent.js";
 
 const deletedError = () => Object.assign(new Error("This practice project was deleted. Its lesson is still in Learning."), {
   status: 404, code: "vibe64_practice_project_deleted" });
+
+// The gate's own template as a client render function (Vitest builds the component for the server, which renders
+// through ssrRender), so a test reads what the gate draws and presses what it offers.
+const clientGate = compileClientRender({ ...ProjectSelectionGate },
+  new URL("../../src/components/studio/ProjectSelectionGate.vue", import.meta.url).pathname, "deleted-gate");
 
 // Every page of the shell has its one Learning controller (App.vue's Vibe64AssistantShellContext provides it), and the
 // gate keys its selection's cache by the controller's mode, so a page opens with one: in Develop mode unless a test
@@ -42,6 +49,20 @@ function openPage(options, learning = Vue.reactive({ learnMode: false })) {
   const scope = Vue.effectScope();
   const gate = app.runWithContext(() => scope.run(() => useProjectSelectionGate((name, value) => emitted.push([name, value]), options)));
   return { gate, emitted, scope, selection: mocks.resources[0] };
+}
+
+// The real gate, mounted with its own composable (only the endpoint reads are doubles) and a Learning controller.
+function mountGate(learning, props) {
+  mocks.queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const app = createTreeRenderer().createApp({ render: () => Vue.h(clientGate, props) });
+  app.provide(VIBE64_LEARNING_KEY, learning);
+  // Vitest builds the component's script for the server, whose setup records it in Vue's SSR context: give it one.
+  app.provide(Vue.ssrContextKey, { modules: new Set() });
+  const widget = { inheritAttrs: false, setup: (_props, { attrs, slots }) => () => Vue.h("div", attrs, slots.default?.()) };
+  for (const tag of ["v-sheet", "v-btn", "v-skeleton-loader", "v-form", "v-text-field", "v-chip"]) app.component(tag, widget);
+  const root = { children: [] };
+  app.mount(root);
+  return { app, root, selection: mocks.resources[0] };
 }
 
 describe("an open practice project deleted elsewhere", () => {
@@ -130,12 +151,6 @@ describe("an open practice project deleted elsewhere", () => {
 });
 
 describe("project page deleted notice", () => {
-  const filename = new URL("../../src/components/studio/ProjectSelectionGate.vue", import.meta.url).pathname;
-  const source = fs.readFileSync(filename, "utf8");
-  const { descriptor } = parse(source, { filename });
-  const script = compileScript(descriptor, { id: "deleted-gate" });
-  const { code } = compile(descriptor.template.content, { mode: "function", prefixIdentifiers: true, bindingMetadata: script.bindings });
-  const render = new Function("Vue", code)(Vue);
 
   function nodesOf(ctx) {
     const nodes = [];
@@ -146,7 +161,7 @@ describe("project page deleted notice", () => {
       walk(node.children);
       if (node.children && typeof node.children === "object" && typeof node.children.default === "function") walk(node.children.default());
     };
-    walk(render.call(null, ctx, [], ctx, ctx, ctx, ctx));
+    walk(clientGate.render.call(null, ctx, [], ctx, ctx, ctx, ctx));
     return nodes;
   }
   const baseContext = (extra) => Vue.reactive({ busy: false, projects: [], displayError: "Project path is not readable.", selectionInitialLoading: false, runtimeReady: true,
@@ -161,16 +176,47 @@ describe("project page deleted notice", () => {
     expect(nodes.some((node) => node.props?.title === "Project could not load")).toBe(false);
     const button = nodes.find((node) => String(node.props?.class || "").includes("project-selection-gate__deleted-learning"));
     expect(button).toBeTruthy();
-    await button.props.onClick();
-    expect(openCourses).toHaveBeenCalledTimes(1);
     expect(texts(nodes).join(" ")).toContain("Courses → Archived");
-    expect(script.content).toMatch(/learning\.openCourses\(\)/u);
+    // What the button does is the gate's own openCourses, mounted below.
+    expect(typeof button.props.onClick).toBe("function");
+  });
+
+  it("opens Courses when the notice's button is pressed, through the gate's own Learning controller", async () => {
+    const learning = Vue.reactive({ learnMode: false, openCourses: vi.fn() });
+    const { app, root, selection } = mountGate(learning, { scopeSelectionToCurrentProject: true });
+    try {
+      selection.data.value = { hasSelection: true, currentProject: { slug: mocks.slug } };
+      selection.query.error.value = deletedError();
+      await Vue.nextTick();
+      expect(textOf(root)).toContain("This practice project is gone");
+      const button = allNodes(root).find((node) => String(node.props?.class || "").includes("project-selection-gate__deleted-learning"));
+      expect(learning.openCourses).not.toHaveBeenCalled();
+      await button.props.onClick();
+      expect(learning.openCourses).toHaveBeenCalledTimes(1);
+    } finally { app.unmount(); mocks.resources.length = 0; }
   });
 
   it("leaves other load errors on the ordinary error notice", () => {
     const nodes = nodesOf(baseContext({ practiceDeleted: false, learning: null, openCourses: vi.fn() }));
     expect(texts(nodes)).not.toContain("This practice project is gone");
     expect(nodes.some((node) => node.props?.title === "Project could not load")).toBe(true);
+  });
+});
+
+describe("the project picker", () => {
+  afterEach(() => { mocks.resources.length = 0; });
+
+  it("lists the projects the server gives, and has no Practice section: practice projects live only in Courses", async () => {
+    const { app, root, selection } = mountGate(Vue.reactive({ learnMode: false, openCourses: vi.fn() }), {});
+    try {
+      selection.data.value = { hasSelection: false, projects: [{ slug: "my-shop", path: "/p/my-shop" }] };
+      await Vue.nextTick();
+      const text = textOf(root);
+      expect(text).toContain("Choose a project");
+      expect(text).toContain("my-shop");
+      expect(text, "no section of practice projects, nothing to delete there").not.toMatch(/practice|delete/iu);
+      expect(allNodes(root).some((node) => Object.keys(node.props || {}).some((key) => key.startsWith("data-practice")))).toBe(false);
+    } finally { app.unmount(); }
   });
 });
 

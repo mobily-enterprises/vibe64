@@ -407,6 +407,38 @@ async function assertProcessGroupStopped(processGroupId) {
   );
 }
 
+// A fixture's own hang cap: well under the 10 s a test gets, so a fixture that never starts fails naming what it waited for.
+const FIXTURE_START_TIMEOUT_MS = 8000;
+
+function killFixtureGroup(processGroupId) {
+  try {
+    process.kill(-processGroupId, "SIGKILL");
+  } catch (error) {
+    if (error.code !== "ESRCH") {
+      throw error;
+    }
+  }
+}
+
+// Polls `read` until it answers something other than null, failing at once if the fixture's leader ended first and
+// otherwise at the cap.
+async function waitForFixtureValue(read, leader, what, timeoutMs = FIXTURE_START_TIMEOUT_MS) {
+  const startedAt = Date.now();
+  for (;;) {
+    const value = await read();
+    if (value) {
+      return value;
+    }
+    if (leader.exitCode !== null || leader.signalCode !== null) {
+      throw new Error(`The fixture's leader ended (${leader.exitCode ?? leader.signalCode}) before ${what} was known.`);
+    }
+    if (Date.now() - startedAt >= timeoutMs) {
+      throw new Error(`Timed out after ${timeoutMs} ms waiting for ${what}.`);
+    }
+    await delay(5);
+  }
+}
+
 async function startOrphanedDetachedProcessGroup(directory) {
   const childPidPath = path.join(directory, "child.pid");
   const script = [
@@ -483,26 +515,30 @@ async function startDetachedProcessGroupWithTransientUnmarkedMember(directory) {
     stdio: "ignore"
   });
   leader.unref();
-  // The leader writes its members' pids (whole, by a rename) once it has started them, however long its own node start
-  // takes; the wait ends at once if the leader ends first.
-  let members = null;
-  while (!members) {
-    members = JSON.parse(await readFile(readyPath, "utf8").catch(() => "null"));
-    if (members) break;
-    if (leader.exitCode !== null || leader.signalCode !== null) {
-      throw new Error(`The fixture's leader ended (${leader.exitCode ?? leader.signalCode}) before it started its members.`);
-    }
-    await delay(5);
+  // A fixture that fails after its leader started must not leave the group (its `sleep 3600` and node loops) running:
+  // the caller's cleanup only starts once this returns.
+  try {
+    // The leader writes its members' pids (whole, by a rename) once it has started them, however long its own node
+    // start takes; the wait ends at once if the leader ends first, and otherwise at a cap that names what it waited
+    // for.
+    const members = await waitForFixtureValue(
+      async () => JSON.parse(await readFile(readyPath, "utf8").catch(() => "null")),
+      leader,
+      "the leader's member pids"
+    );
+    return {
+      ...members,
+      processGroupId: leader.pid,
+      processIdentity: await processIdentityForFixture(
+        leader.pid,
+        runtimeToken,
+        commandHash
+      )
+    };
+  } catch (error) {
+    killFixtureGroup(leader.pid);
+    throw error;
   }
-  return {
-    ...members,
-    processGroupId: leader.pid,
-    processIdentity: await processIdentityForFixture(
-      leader.pid,
-      runtimeToken,
-      commandHash
-    )
-  };
 }
 
 async function startDetachedProcessWithDetachedCommand(directory) {
@@ -526,27 +562,32 @@ async function startDetachedProcessWithDetachedCommand(directory) {
     },
     stdio: "ignore"
   });
-  const processIdentity = await processIdentityForFixture(
-    leader.pid,
-    runtimeToken,
-    commandHash
-  );
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    try {
-      const commandPid = Number(await readFile(commandPidPath, "utf8"));
-      if (commandPid > 0) {
-        return {
-          commandPid,
-          processGroupId: leader.pid,
-          processIdentity
-        };
-      }
-    } catch {
-      // The child writes its PID immediately after spawning the command.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
+  leader.unref();
+  try {
+    const processIdentity = await processIdentityForFixture(
+      leader.pid,
+      runtimeToken,
+      commandHash
+    );
+    // The leader writes the command's PID immediately after spawning it; a busy host can take longer than a second to
+    // start the node process that does it.
+    const commandPid = await waitForFixtureValue(
+      async () => {
+        const pid = Number(await readFile(commandPidPath, "utf8").catch(() => 0));
+        return pid > 0 ? pid : null;
+      },
+      leader,
+      "the detached command's pid"
+    );
+    return {
+      commandPid,
+      processGroupId: leader.pid,
+      processIdentity
+    };
+  } catch (error) {
+    killFixtureGroup(leader.pid);
+    throw error;
   }
-  throw new Error("Detached command fixture did not start.");
 }
 
 class FakeWebSocket {
@@ -1287,68 +1328,86 @@ test("codex provider reuses an owned runtime while its process identity is still
   });
 });
 
+// The runtime one managed start gives: the command runner is the test's own, so nothing real starts, and each test below
+// owns its own folder and start. What its tests check about the run call needs only this.
+async function startManagedAppServerFixture(runtimeDir) {
+  const targetRoot = path.join(runtimeDir, "target");
+  const toolHomeSource = path.join(runtimeDir, "homes", "owner");
+  const workdir = path.join(targetRoot, ".vibe64", "sessions", "active", "session-1", "source");
+  const gitCommandWrapperHostDir = path.join(codexAttachmentHostRoot({ env: process.env }), "codex-git-command", "test-runtime");
+  const project = {
+    workspace: "northwind"
+  };
+  const session = {
+    metadata: {
+      session_git_command_actor_user_key: "kim"
+    },
+    sessionId: "session-1",
+    targetRoot
+  };
+  const terminalEnv = {
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
+    DBUS_STARTER_ADDRESS: "unix:path=/run/user/1000/bus",
+    DBUS_STARTER_BUS_TYPE: "session",
+    VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR: gitCommandWrapperHostDir,
+    DB_CLIENT: "mysql2",
+    DB_HOST: "127.0.0.1",
+    DB_NAME: "codex_app_server_db",
+    DB_PASSWORD: "test-root-password",
+    DB_PORT: "24712",
+    DB_USER: "vibe64_dev_app",
+    PLAYWRIGHT_BROWSERS_PATH: "/tmp/wrong-codex-app-server-playwright",
+    VIBE64_WORKSPACE: "northwind"
+  };
+  await mkdir(workdir, {
+    recursive: true
+  });
+  await mkdir(toolHomeSource, {
+    recursive: true
+  });
+  const commandCalls = [];
+  const runtime = await ensureCodexAppServerRuntime({
+    authStateSignature: "test-auth-state-signature",
+    env: {
+      ...process.env,
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/inherited-bus",
+      DBUS_STARTER_ADDRESS: "unix:path=/run/user/1000/inherited-bus",
+      DBUS_STARTER_BUS_TYPE: "session"
+    },
+    readyTimeoutMs: 2000,
+    runtimeDir,
+    commandRunner: codexAppServerCommandRunner(runtimeDir, commandCalls),
+    project,
+    session,
+    targetRoot,
+    terminalEnv,
+    toolHomeSource,
+    userKey: "kim",
+    WebSocketImpl: ResponsiveFakeWebSocket,
+    workdir
+  });
+
+  return {
+    commandCalls,
+    gitCommandWrapperHostDir,
+    project,
+    runCall: commandCalls[0],
+    runtime,
+    session,
+    targetRoot,
+    terminalEnv,
+    toolHomeSource,
+    workdir
+  };
+}
+
 test("codex provider starts one app-server and stores reusable runtime metadata", async () => {
   await withTemporaryDirectory(async (runtimeDir) => {
-    const targetRoot = path.join(runtimeDir, "target");
-    const toolHomeSource = path.join(runtimeDir, "homes", "owner");
-    const workdir = path.join(targetRoot, ".vibe64", "sessions", "active", "session-1", "source");
-    const gitCommandWrapperHostDir = path.join(codexAttachmentHostRoot({ env: process.env }), "codex-git-command", "test-runtime");
-    const project = {
-      workspace: "northwind"
-    };
-    const session = {
-      metadata: {
-        session_git_command_actor_user_key: "kim"
-      },
-      sessionId: "session-1",
-      targetRoot
-    };
-    const terminalEnv = {
-      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
-      DBUS_STARTER_ADDRESS: "unix:path=/run/user/1000/bus",
-      DBUS_STARTER_BUS_TYPE: "session",
-      VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR: gitCommandWrapperHostDir,
-      DB_CLIENT: "mysql2",
-      DB_HOST: "127.0.0.1",
-      DB_NAME: "codex_app_server_db",
-      DB_PASSWORD: "test-root-password",
-      DB_PORT: "24712",
-      DB_USER: "vibe64_dev_app",
-      PLAYWRIGHT_BROWSERS_PATH: "/tmp/wrong-codex-app-server-playwright",
-      VIBE64_WORKSPACE: "northwind"
-    };
-    await mkdir(workdir, {
-      recursive: true
-    });
-    await mkdir(toolHomeSource, {
-      recursive: true
-    });
-    const commandCalls = [];
-    const runtime = await ensureCodexAppServerRuntime({
-      authStateSignature: "test-auth-state-signature",
-      env: {
-        ...process.env,
-        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/inherited-bus",
-        DBUS_STARTER_ADDRESS: "unix:path=/run/user/1000/inherited-bus",
-        DBUS_STARTER_BUS_TYPE: "session"
-      },
-      readyTimeoutMs: 2000,
-      runtimeDir,
-      commandRunner: codexAppServerCommandRunner(runtimeDir, commandCalls),
-      project,
-      session,
-      targetRoot,
-      terminalEnv,
-      toolHomeSource,
-      userKey: "kim",
-      WebSocketImpl: ResponsiveFakeWebSocket,
-      workdir
-    });
-
+    const { commandCalls, gitCommandWrapperHostDir, project, runCall, runtime, session, terminalEnv, toolHomeSource, workdir } =
+      await startManagedAppServerFixture(runtimeDir);
     assert.equal(runtime.reused, false);
     assert.equal(runtime.endpoint, unixEndpointForRuntime(runtimeDir));
     assert.equal(commandCalls.length, 1);
-    const runCall = commandCalls[0];
     assert.equal(runCall.mode, "detached");
     assert.equal(runCall.purpose, "codex");
     assert.equal(runCall.command, "/bin/sh");
@@ -1383,6 +1442,28 @@ test("codex provider starts one app-server and stores reusable runtime metadata"
       gitCommandWrapperHostDir,
       genesisCommandShimDirectory()
     ]);
+    const stored = JSON.parse(await readFile(path.join(runtimeDir, "runtime.json"), "utf8"));
+    assert.equal(stored.attachmentHostRoot, codexAttachmentHostRoot({ env: process.env }));
+    assert.equal(stored.authStateSignature, "test-auth-state-signature");
+    assert.equal(stored.executionContextHash, executionContextHash({
+      project,
+      session,
+      userKey: "kim"
+    }));
+    assert.equal(stored.processCwd, workdir);
+    assert.equal(stored.endpoint, unixEndpointForRuntime(runtimeDir));
+    assert.equal(stored.provider, CODEX_APP_SERVER_PROVIDER_ID);
+    assert.equal(stored.runtimesHash, runtimesHash(runCall.runtimes));
+    assert.equal(stored.terminalEnvHash, terminalEnvHash(terminalEnv));
+    assert.equal(stored.DB_PASSWORD, undefined);
+    assert.equal(stored.toolHomeSource, toolHomeSource);
+    assert.equal(stored.transport, CODEX_APP_SERVER_TRANSPORT.UNIX);
+  });
+});
+
+test("codex app-server startup strips the host's DBUS variables and keeps the project's database settings", async () => {
+  await withTemporaryDirectory(async (runtimeDir) => {
+    const { runCall } = await startManagedAppServerFixture(runtimeDir);
     const startupEnvProbe = await runVibe64Command({
       ...runCall,
       args: [
@@ -1415,6 +1496,12 @@ test("codex provider starts one app-server and stores reusable runtime metadata"
     assert.deepEqual(JSON.parse(startupEnvProbe.stdout), {
       dbHost: "127.0.0.1"
     });
+  });
+});
+
+test("codex app-server environment carries the runtime pack's Playwright browsers and the project's database settings", async () => {
+  await withTemporaryDirectory(async (runtimeDir) => {
+    const { runCall } = await startManagedAppServerFixture(runtimeDir);
     const envProbe = await runVibe64Command({
       ...runCall,
       execution: undefined,
@@ -1443,6 +1530,12 @@ test("codex provider starts one app-server and stores reusable runtime metadata"
       dbHost: "127.0.0.1",
       dbName: "codex_app_server_db"
     });
+  });
+});
+
+test("codex app-server environment runs git init, add, commit and ls-remote", async () => {
+  await withTemporaryDirectory(async (runtimeDir) => {
+    const { runCall, workdir } = await startManagedAppServerFixture(runtimeDir);
     const initProbe = await runVibe64Command({
       ...runCall,
       execution: undefined,
@@ -1485,23 +1578,6 @@ test("codex provider starts one app-server and stores reusable runtime metadata"
     });
     assert.equal(lsRemoteProbe.ok, true, lsRemoteProbe.output);
     assert.match(lsRemoteProbe.stdout, /refs\/heads\/main/u);
-
-    const stored = JSON.parse(await readFile(path.join(runtimeDir, "runtime.json"), "utf8"));
-    assert.equal(stored.attachmentHostRoot, codexAttachmentHostRoot({ env: process.env }));
-    assert.equal(stored.authStateSignature, "test-auth-state-signature");
-    assert.equal(stored.executionContextHash, executionContextHash({
-      project,
-      session,
-      userKey: "kim"
-    }));
-    assert.equal(stored.processCwd, workdir);
-    assert.equal(stored.endpoint, unixEndpointForRuntime(runtimeDir));
-    assert.equal(stored.provider, CODEX_APP_SERVER_PROVIDER_ID);
-    assert.equal(stored.runtimesHash, runtimesHash(runCall.runtimes));
-    assert.equal(stored.terminalEnvHash, terminalEnvHash(terminalEnv));
-    assert.equal(stored.DB_PASSWORD, undefined);
-    assert.equal(stored.toolHomeSource, toolHomeSource);
-    assert.equal(stored.transport, CODEX_APP_SERVER_TRANSPORT.UNIX);
   });
 });
 
@@ -1541,14 +1617,16 @@ test("codex app-server process and every descendant start with the managed works
         workdir
       });
       await writeMetadata(runtimeDir, runtime);
+      // The fake Codex is a freshly started node process, which a busy host can take longer than a second to run.
       let observed = "";
-      for (let attempt = 0; attempt < 100 && !observed; attempt += 1) {
+      const probeDeadline = Date.now() + FIXTURE_START_TIMEOUT_MS;
+      while (!observed && Date.now() < probeDeadline) {
         observed = await readFile(probePath, "utf8").catch(() => "");
         if (!observed) {
           await delay(10);
         }
       }
-      assert.equal(observed, "7");
+      assert.equal(observed, "7", `the fake Codex wrote no umask to ${probePath} within ${FIXTURE_START_TIMEOUT_MS} ms`);
     } finally {
       const stopped = await stopCodexAppServerRuntime({
         runtimeDir
@@ -1884,33 +1962,41 @@ test("codex provider waits for transient identity ambiguity before signaling an 
     }));
     let inspections = 0;
     const signals = [];
+    const statuses = [];
+    const statusesWhenSignalled = [];
 
     const result = await stopCodexAppServerRuntime({
       preserveProcessExitProof: true,
       processIdentityInspector: async () => {
         inspections += 1;
-        if (inspections === 1) {
-          return {
-            processGroupIds: [],
-            status: "ambiguous"
-          };
-        }
-        return signals.length > 0
-          ? { processGroupIds: [], status: "absent" }
-          : { processGroupIds: [45126], status: "exact" };
+        const inspection = inspections === 1
+          ? { processGroupIds: [], status: "ambiguous" }
+          : signals.length > 0
+            ? { processGroupIds: [], status: "absent" }
+            : { processGroupIds: [45126], status: "exact" };
+        statuses.push(inspection.status);
+        return inspection;
       },
       processIdentitySettlePollMs: 1,
-      processIdentitySettleTimeoutMs: 50,
+      // Far above what the stop needs: the window is wall time, which a host starved of CPU can use up.
+      processIdentitySettleTimeoutMs: 2000,
       runtimeDir,
       signalProcessGroup(processGroupId, signal) {
         signals.push([processGroupId, signal]);
+        statusesWhenSignalled.push([...statuses]);
       }
     });
 
     assert.equal(result.processExitVerified, true);
     assert.equal(result.runtimeDirPreserved, true);
     assert.deepEqual(signals, [[45126, "SIGTERM"]]);
-    assert.ok(inspections >= 5);
+    // It waited out the ambiguous answer and signalled only once the group was exact (however many times it asked
+    // again before it signalled).
+    assert.equal(statusesWhenSignalled.length, 1);
+    const [beforeSignal] = statusesWhenSignalled;
+    assert.equal(beforeSignal[0], "ambiguous");
+    assert.ok(beforeSignal.length >= 2 && beforeSignal.slice(1).every((status) => status === "exact"), JSON.stringify(beforeSignal));
+    assert.equal(statuses.at(-1), "absent");
     assert.equal(
       JSON.parse(await readFile(path.join(runtimeDir, "runtime.json"), "utf8")).processState,
       "stopped"
@@ -2360,7 +2446,7 @@ test("failed command cleanup does not wait on the observation-stop operation tha
 
 test("codex provider treats inaccessible stale app-server runtime directories as cleanup skips", async (t) => {
   if (typeof process.getuid === "function" && process.getuid() === 0) {
-    t.skip("Root can traverse the permission-denied fixture.");
+    t.skip("Root can traverse the permission-denied fixture; this runs wherever the tests run as an ordinary user (test machines, CI runners), and the branch is JSKIT's (assistant-core codexRuntimeStop).");
     return;
   }
   await withTemporaryDirectory(async (baseDir) => {
@@ -2387,29 +2473,45 @@ test("codex provider treats inaccessible stale app-server runtime directories as
   });
 });
 
-test("codex provider includes namespace and runtime identity in the runtime directory", async () => {
-  await withTemporaryDirectory(async (runtimeDir) => {
-    await withRuntimeNamespace("namespace-a", async () => {
-      const targetRoot = path.join(runtimeDir, "target");
-      const workdir = path.join(targetRoot, ".vibe64", "sessions", "active", "session-1", "source");
-      await mkdir(workdir, {
-        recursive: true
-      });
-      const commandCalls = [];
-      await ensureCodexAppServerRuntime({
-        authStateSignature: "test-auth-state-signature",
-        readyTimeoutMs: 2000,
-        runtimeDir,
-        commandRunner: codexAppServerCommandRunner(runtimeDir, commandCalls),
-        targetRoot,
-        WebSocketImpl: ResponsiveFakeWebSocket,
-        workdir
-      });
-
-      assert.equal(commandCalls.length, 1);
-      managedCodexAppServerArgs(commandCalls[0]);
-      assert.equal(commandCalls[0].cwd, workdir);
+test("codex provider starts the same project's app-server in a runtime directory and endpoint of its runtime namespace", async () => {
+  await withTemporaryDirectory(async (runtimeRoot) => {
+    const env = {
+      [VIBE64_CODEX_ATTACHMENTS_ROOT_ENV]: path.join(runtimeRoot, "attachments"),
+      VIBE64_AGENT_RUNTIME_DIR: runtimeRoot
+    };
+    const targetRoot = path.join(runtimeRoot, "target");
+    const workdir = path.join(targetRoot, ".vibe64", "sessions", "active", "session-1", "source");
+    await mkdir(workdir, {
+      recursive: true
     });
+    // No runtimeDir is given: the runtime derives its directory, and with it the endpoint it listens on, from the
+    // namespace the process runs in.
+    const commandCalls = [];
+    const runtimeDirs = [];
+    for (const namespace of ["namespace-a", "namespace-b"]) {
+      await withRuntimeNamespace(namespace, async () => {
+        const runtimeDir = codexAppServerRuntimeDir({ runtimeRoot, targetRoot, workdir });
+        runtimeDirs.push(runtimeDir);
+        const runtime = await ensureCodexAppServerRuntime({
+          authStateSignature: "test-auth-state-signature",
+          env,
+          readyTimeoutMs: 2000,
+          commandRunner: codexAppServerCommandRunner(runtimeDir, commandCalls),
+          targetRoot,
+          WebSocketImpl: ResponsiveFakeWebSocket,
+          workdir
+        });
+        assert.equal(runtime.endpoint, unixEndpointForRuntime(runtimeDir));
+      });
+    }
+
+    assert.notEqual(runtimeDirs[0], runtimeDirs[1], "another namespace gets its own runtime directory");
+    assert.equal(commandCalls.length, 2);
+    assert.deepEqual(commandCalls.map((entry) => managedCodexAppServerArgs(entry)[2]), [
+      unixEndpointForRuntime(runtimeDirs[0]),
+      unixEndpointForRuntime(runtimeDirs[1])
+    ]);
+    assert.deepEqual(commandCalls.map((entry) => entry.cwd), [workdir, workdir]);
   });
 });
 
@@ -2610,27 +2712,6 @@ test("codex provider preflight records reconnect-required when Codex rejects aut
     assert.equal(authStatus.status, "reconnect_required");
     assert.equal(authStatus.code, CODEX_RECONNECT_REQUIRED_CODE);
     assert.equal(authStatus.reason, "unit-preflight");
-  });
-});
-
-test("codex provider starts a host-native app-server", async () => {
-  await withTemporaryDirectory(async (runtimeDir) => {
-    const commandCalls = [];
-    const runtime = await ensureCodexAppServerRuntime({
-      authStateSignature: "test-auth-state-signature",
-      readyTimeoutMs: 2000,
-      runtimeDir,
-      commandRunner: codexAppServerCommandRunner(runtimeDir, commandCalls),
-      WebSocketImpl: ResponsiveFakeWebSocket
-    });
-
-    assert.equal(runtime.reused, false);
-    assert.equal(runtime.endpoint, unixEndpointForRuntime(runtimeDir));
-    assert.equal(commandCalls.length, 1);
-    assertInteractiveCodexAppServerArgs(
-      managedCodexAppServerArgs(commandCalls[0]),
-      ["app-server", "--listen", unixEndpointForRuntime(runtimeDir)]
-    );
   });
 });
 

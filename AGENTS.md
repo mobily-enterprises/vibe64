@@ -378,8 +378,9 @@ another is active for this checkout; single-file runs may run beside anything,
 since every test file owns its state.
 
 - During development, run exactly one relevant test file with
-  `npm test -- tests/server/<name>.test.js`. The root test command refuses to
-  run without exactly one explicit test file. Write optional Node test runner
+  `npm test -- tests/server/<name>.test.js` (a client file with
+  `npm run test:client:file -- tests/client/<name>.vitest.js`). The root test
+  command refuses to run without exactly one explicit test file. Write optional Node test runner
   arguments in `--option=value` form. It runs through `jskit test`, which
   fails a test by name at 10 s and stops a file at 30 s, or at twice its own
   measured bound in `test-time-bounds.json`, and one still alive 3 s after its

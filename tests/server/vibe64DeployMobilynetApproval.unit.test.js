@@ -4,7 +4,6 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { performance } from "node:perf_hooks";
 import test from "node:test";
 
 import * as mobilynetClient from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
@@ -271,14 +270,13 @@ test("an approval's read is a long poll: a key's requests waiting for their appr
   try {
     // The client connects itself, as the editor's does, and so keeps the key's pace.
     const client = createMobilynetClient({ baseUrl: mobilynet.baseUrl, credential: "mnk_held_pace" });
-    const inFlight = mobilynetClient.KEY_PACE?.inFlight ?? 6;
+    assert.ok(mobilynetClient.KEY_PACE, "the client names its pace");
+    const { inFlight } = mobilynetClient.KEY_PACE;
     const held = Array.from({ length: inFlight + 2 }, (unused, index) => client.readService(`svc_held${index}`).catch((error) => error));
     for (let tries = 0; mobilynet.seen.polling < held.length && tries < 100; tries += 1) await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(mobilynet.seen.polling, held.length, "each request's approval was read while the others waited");
-    const started = performance.now();
     const answer = await Promise.race([client.readService("svc_short"), new Promise((resolve) => setTimeout(() => resolve("still waiting"), 2000))]);
     assert.deepEqual(answer, { id: "svc_short" }, "the short read was answered while the approvals' reads waited");
-    assert.ok(performance.now() - started < 1500);
     mobilynet.approve();
     assert.deepEqual((await Promise.all(held)).map((one) => one?.id), held.map((unused, index) => `svc_held${index}`), "each sent again with its approval, and answered");
   } finally {

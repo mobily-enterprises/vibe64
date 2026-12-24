@@ -16,7 +16,23 @@ import { projectServiceCollaborators } from "../server/vibe64TestHelpers.js";
 
 const execFileAsync = promisify(execFile);
 
-export async function createPreviewPreparationFixture({
+export async function createPreviewPreparationFixture(options = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-preview-preparation-"));
+  const started = {};
+  try {
+    return await startPreviewPreparationFixture(root, options, started);
+  } catch (error) {
+    // A setup that fails leaves nothing behind: the terminals service it had started, and the folder.
+    try {
+      await started.terminals?.close();
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+    throw error;
+  }
+}
+
+async function startPreviewPreparationFixture(root, {
   // The project's logger, which also reports the session store's lock events.
   logger = console,
   // The terminals service's logger, which logs each Preview run a start replaces.
@@ -27,8 +43,7 @@ export async function createPreviewPreparationFixture({
   // How long a restart waits at most for the Preview's Prepare steps.
   previewPrepareWaitMs,
   publishSessionChanged = {}
-} = {}) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "v64-preview-preparation-"));
+}, started) {
   const sessionId = path.basename(root);
   const sourceRoot = path.join(root, "sessions", "active", sessionId, "source");
   await mkdir(sourceRoot, { recursive: true });
@@ -137,6 +152,7 @@ listen();
     project,
     publishSessionChanged
   }));
+  started.terminals = terminals;
   await terminals.openProjectRuntime();
   return {
     project, root, runtime, sessionId, sourceRoot, stackPath, terminals,
@@ -173,11 +189,14 @@ listen();
       };
     },
     async close() {
-      await rm(path.join(sourceRoot, "hold-setup"), { force: true });
-      await rm(path.join(sourceRoot, "hold-migrate"), { force: true });
-      await terminals.closeSessionNonAgentTerminals(sessionId);
-      await terminals.close();
-      await rm(root, { force: true, recursive: true });
+      try {
+        await rm(path.join(sourceRoot, "hold-setup"), { force: true });
+        await rm(path.join(sourceRoot, "hold-migrate"), { force: true });
+        await terminals.closeSessionNonAgentTerminals(sessionId);
+        await terminals.close();
+      } finally {
+        await rm(root, { force: true, recursive: true });
+      }
     }
   };
 }

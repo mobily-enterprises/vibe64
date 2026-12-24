@@ -10,6 +10,7 @@ import { createTrainingContentInstaller } from "../../packages/vibe64-training/s
 import { createInstalledTrainingContent } from "../../packages/vibe64-training/src/server/installedContent.js";
 import { createPracticeHistoryReader } from "../../packages/vibe64-training/src/server/practiceHistoryReader.js";
 import { upgradeLearningPracticeHistory } from "../../packages/vibe64-training/src/server/practiceHistoryUpgrade.js";
+import { createVibe64SessionStore } from "../../packages/vibe64-runtime/src/server/sessionStore.js";
 
 // The frozen reader of version 1 learner progress (vibe64 0.1.35 to Learning
 // v2 Rev 3), used only by the published 20261008-learning-practice-history
@@ -188,4 +189,110 @@ test("the published practice-history upgrade checks 0.1.35 progress through the 
   const ready = attemptId => ({ phase: "ready", initialSessionId: `training-${attemptId}`, observedAt: "2026-10-01T00:00:01.000Z" });
   const [prepared] = await f.saveV1([{ preparation: ready }]);
   await assert.rejects(run, new RegExp(`Prepared practice ${prepared.projectSlug} has no original runtime`, "u"));
+});
+
+// The published upgrade over a prepared practice: a project record that carries the learner's marker, and the initial
+// session that the upgrade binds to its learner and pin. Every refusal stops it before any file is published.
+async function upgradeFixture(t, { session = true, record = true } = {}) {
+  const f = await fixture(t);
+  const [ready] = await f.saveV1([{ preparation: attemptId => ({ phase: "ready", initialSessionId: `training-${attemptId}`,
+    observedAt: "2026-10-01T00:00:01.000Z" }) }]);
+  const source = await f.reader.readExerciseProjectScope({ actor: f.actor, attemptId: ready.attemptId });
+  const runtimeRoot = path.join(f.systemRoot, "projects", source.projectSlug);
+  await fs.mkdir(runtimeRoot, { recursive: true });
+  const recordPath = path.join(runtimeRoot, "project.json");
+  const writeRecord = value => fs.writeFile(recordPath, `${JSON.stringify(value)}\n`);
+  if (record) await writeRecord({ training: source.training, repository: { mode: "managed_git" } });
+  const managedRoot = path.join(f.root, "managed");
+  const storeOptions = { projectContextRoot: runtimeRoot, projectRuntimeRoot: runtimeRoot };
+  const sessionId = source.initialSessionId;
+  if (session) {
+    await createVibe64SessionStore(storeOptions).createSession({ sessionId, runtimeKind: "genesis", metadata: {
+      source_kind: "session_clone", source_path_authority: "managed_session_source",
+      source_path: path.join(managedRoot, "sessions", "active", sessionId, "source") } });
+  }
+  const backupRoot = path.join(f.systemRoot, "upgrades/backups/20261008-learning-practice-history");
+  await fs.mkdir(backupRoot, { recursive: true });
+  const upgrade = async ({ apply = false } = {}) => {
+    const reports = [];
+    await upgradeLearningPracticeHistory({ systemRoot: f.systemRoot, backupRoot, apply, report: (level, message) => reports.push({ level, message }) });
+    return reports;
+  };
+  const writeManifest = value => fs.writeFile(path.join(backupRoot, "manifest.json"), typeof value === "string" ? value : JSON.stringify(value));
+  const boundScope = async () => (await createVibe64SessionStore({ ...storeOptions, projectSessionSourceRoot: managedRoot, learningScope: source.scope })
+    .readSessionNativeDescriptor(sessionId)).learning;
+  return { ...f, ready, source, runtimeRoot, recordPath, writeRecord, sessionId, backupRoot, upgrade, writeManifest, boundScope };
+}
+
+test("the published practice-history upgrade stages and applies the binding of a prepared practice's initial session to its learner and pin", async t => {
+  const f = await upgradeFixture(t);
+  await assert.rejects(f.boundScope(), { code: "vibe64_learning_session_scope_mismatch" }, "the session is unbound before the upgrade");
+  const checked = await f.upgrade();
+  assert.ok(checked.some(value => value.level === "info" &&
+    value.message === `Verified practice ${f.source.projectSlug}, initial session ${f.sessionId}; historical binding staged.`), JSON.stringify(checked));
+  await assert.rejects(f.boundScope(), { code: "vibe64_learning_session_scope_mismatch" }, "checking publishes nothing");
+  await f.upgrade({ apply: true });
+  assert.deepEqual(await f.boundScope(), { schemaVersion: 1, ...f.source.scope, conversationId: f.sessionId });
+  const again = await f.upgrade({ apply: true });
+  assert.ok(again.some(value => /exact binding already current/u.test(value.message)), JSON.stringify(again));
+});
+
+test("the practice-history upgrade refuses a prepared practice whose initial session or project record is missing or does not match", async t => {
+  const noSession = await upgradeFixture(t, { session: false });
+  await assert.rejects(noSession.upgrade(), new RegExp(`Prepared practice ${noSession.source.projectSlug} has no exact saved initial session`, "u"));
+
+  const noRecord = await upgradeFixture(t, { record: false });
+  await assert.rejects(noRecord.upgrade(), new RegExp(`Practice ${noRecord.source.projectSlug} has no original project record`, "u"));
+
+  const aliased = await upgradeFixture(t);
+  await fs.link(aliased.recordPath, path.join(aliased.root, "project-record-alias.json"));
+  await assert.rejects(aliased.upgrade(), new RegExp(`Practice ${aliased.source.projectSlug} has aliased project metadata`, "u"));
+
+  const differing = await upgradeFixture(t);
+  for (const record of [
+    { training: { ...differing.source.training, attemptId: randomUUID() }, repository: { mode: "managed_git" } },
+    { training: differing.source.training, repository: { mode: "local_source" } },
+    { training: differing.source.training, repository: { mode: "managed_git" }, deletion: { requestedAt: "2026-10-01T00:00:00.000Z" } },
+    {}
+  ]) {
+    await differing.writeRecord(record);
+    await assert.rejects(differing.upgrade(), /differs from its saved Training marker or managed repository/u, JSON.stringify(record));
+  }
+});
+
+test("the practice-history upgrade refuses one practice claimed by two learner namespaces", async t => {
+  const f = await upgradeFixture(t);
+  // The same saved attempt in the author-preview namespace names the same practice project.
+  const previewUser = path.join(f.systemRoot, "author-preview/training/users", path.basename(f.userRoot));
+  for (const name of ["progress.json", "active-lesson.json"]) {
+    await fs.mkdir(previewUser, { recursive: true });
+    await fs.copyFile(path.join(f.userRoot, name), path.join(previewUser, name));
+  }
+  await assert.rejects(f.upgrade(), new RegExp(`Practice ${f.source.projectSlug} is claimed by multiple saved learner namespaces or attempts`, "u"));
+});
+
+test("the practice-history upgrade refuses an invalid or unauthorized backup manifest before reading any learner", async t => {
+  const f = await upgradeFixture(t);
+  await f.writeManifest("{ not json");
+  await assert.rejects(f.upgrade(), /backup manifest is invalid/u);
+  for (const manifest of [
+    { version: 2, files: [{ path: "projects/x/a" }] },
+    { version: 1, files: [] },
+    { version: 1, files: "projects" },
+    { version: 1, files: [{ path: "projects/x/a" }, { path: "projects/x/a" }] }
+  ]) {
+    await f.writeManifest(manifest);
+    await assert.rejects(f.upgrade(), /backup manifest is unsupported/u, JSON.stringify(manifest));
+  }
+  for (const owned of ["../outside.json", "upgrades/backups/other/manifest.json", path.join(f.systemRoot, "projects/x/a"), "projects/../projects/x/a", ""]) {
+    await f.writeManifest({ version: 1, files: [{ path: owned }] });
+    await assert.rejects(f.upgrade(), /backup has an invalid owned path/u, owned);
+  }
+  // A replacement that no saved preparation owns any more is not published, whether it lies in another project's state
+  // or in the practice's own state beside the session files that preparation names.
+  await f.writeManifest({ version: 1, files: [{ path: "projects/unclaimed-project/project.json" }] });
+  await assert.rejects(f.upgrade(), /replacement no longer authorized by a saved preparation/u);
+  await f.writeManifest({ version: 1, files: [{ path: `projects/${f.source.projectSlug}/unrelated.json` }] });
+  await assert.rejects(f.upgrade(), /has an unrelated or duplicate frozen replacement/u);
+  await assert.rejects(f.boundScope(), { code: "vibe64_learning_session_scope_mismatch" });
 });

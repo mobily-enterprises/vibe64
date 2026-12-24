@@ -795,10 +795,16 @@ test("direct pair readers hold the original per-path queue until referenced docu
   }
 });
 
+// Root's reads ignore file permissions, so EACCES cannot be made in a root run. The runs that cover these tests run as a
+// non-root account: the test machines (their `vibe64` user) in the whole run's server shards, and the server shards of
+// the verification workflow's `public-server-tests` job on a GitHub runner.
+const ROOT_READS_EVERY_FILE = "root reads every file, so no file is unreadable here; the test machines' server shards (user vibe64) " +
+  "and the verification workflow's public-server-tests job run it as a non-root account";
+
 // A plan file Vibe64 cannot read (on 24 Nov 2026 a hosted session's plans/archive record belonged to another
 // account, so every plan command failed with EACCES) is named, with what to do, and the plan keeps working.
 test("an archived plan Vibe64 cannot read is named and left out of History, and plans still change without retiring what it may reference", async t => {
-  if (process.getuid?.() === 0) return t.skip("root reads every file, so no file is unreadable");
+  if (process.getuid?.() === 0) return t.skip(ROOT_READS_EVERY_FILE);
   const f = await fixture(t);
   await f.change("new", "senior", { text: openText });
   await f.change("progress-write", "junior", { progressText: "# Progress\nFirst evidence\n" });
@@ -841,7 +847,7 @@ test("an archived plan Vibe64 cannot read is named and left out of History, and 
 });
 
 test("cleanup keeps a stray or unreadable file among plan documents, names it, and the plan still changes", async t => {
-  if (process.getuid?.() === 0) return t.skip("root reads every file, so no file is unreadable");
+  if (process.getuid?.() === 0) return t.skip(ROOT_READS_EVERY_FILE);
   const f = await fixture(t);
   await f.change("new", "senior", { text: openText });
   const directory = path.dirname(workPlanPath(f.context));
@@ -862,7 +868,7 @@ test("cleanup keeps a stray or unreadable file among plan documents, names it, a
 });
 
 test("a current plan Vibe64 cannot read is refused with its file named and what to do", async t => {
-  if (process.getuid?.() === 0) return t.skip("root reads every file, so no file is unreadable");
+  if (process.getuid?.() === 0) return t.skip(ROOT_READS_EVERY_FILE);
   const f = await fixture(t);
   await f.change("new", "senior", { text: openText });
   await f.change("archive");

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import crypto, { randomUUID } from "node:crypto";
 import {
+  appendFile,
   chmod,
   link,
   mkdir,
@@ -12,6 +13,7 @@ import {
   stat,
   symlink,
   truncate,
+  utimes,
   writeFile
 } from "node:fs/promises";
 import os from "node:os";
@@ -377,10 +379,17 @@ test("a run's declared downloads together are held to the run's total limit, and
   }
   await writeFile(sourcePath("third"), "x");
   assert.equal(2 * OUTPUT_RESULT_MAX_BYTES, OUTPUT_RUN_MAX_BYTES);
-  // Each copy's write is answered as done and stores nothing, so the run's 512 MB are read but never written to disk.
-  t.mock.method(await fileHandlePrototype(sourcePath("third")), "write", (buffer, offset, length) => (
-    Promise.resolve({ buffer, bytesWritten: length })
-  ));
+  // The run's 512 MB are answered, not moved: each read says how many bytes of the file it holds (as a read of a sparse
+  // file does, in zeros), the hash of them is a fixed one, and each write is answered as done and stores nothing. What
+  // the test proves is the sizes the copy counts, which no byte of is needed for.
+  const prototype = await fileHandlePrototype(sourcePath("third"));
+  const sizes = new WeakMap();
+  t.mock.method(prototype, "read", async function (buffer, offset, length, position) {
+    if (!sizes.has(this)) sizes.set(this, (await this.stat()).size);
+    return { buffer, bytesRead: Math.max(0, Math.min(length, sizes.get(this) - position)) };
+  });
+  t.mock.method(prototype, "write", (buffer, offset, length) => Promise.resolve({ buffer, bytesWritten: length }));
+  t.mock.method(crypto, "createHash", () => ({ update() {}, digest: () => "0".repeat(64) }));
   await assert.rejects(
     snapshotDeclaredOutputResults({
       downloads: ["first", "second", "third"].map((name) => download({ id: name, name, path: `dist/${name}` })),
@@ -394,6 +403,42 @@ test("a run's declared downloads together are held to the run's total limit, and
   assert.deepEqual(await listOutputResults(fixture.session), []);
   assert.deepEqual((await readdir(outputResultsRoot(fixture.session))).filter((name) => name !== "index.json"), []);
 });
+
+// A declared download rewritten while Vibe64 copies it would be published as a torn file with a valid hash.
+for (const [name, change] of [
+  ["grows", (file) => appendFile(file, "more bytes\n")],
+  ["is touched without a change of size", (file) => utimes(file, new Date(), new Date(Date.now() + 60_000))]
+]) {
+  test(`a declared download that ${name} while it is copied is refused, and nothing of the run is kept`, async (t) => {
+    const fixture = await outputResultFixture(t);
+    const sourcePath = path.join(fixture.sourceRoot, "dist", "hello");
+    await writeFile(sourcePath, "first build\n");
+    const prototype = await fileHandlePrototype(sourcePath);
+    const read = prototype.read;
+    let changed = false;
+    t.mock.method(prototype, "read", async function (...args) {
+      const result = await read.apply(this, args);
+      if (!changed && result.bytesRead > 0) {
+        changed = true;
+        await change(sourcePath);
+      }
+      return result;
+    });
+    await assert.rejects(
+      snapshotDeclaredOutputResults({
+        downloads: [download()],
+        outputTargetId: "build",
+        session: fixture.session,
+        terminalSessionId: "terminal-changed"
+      }),
+      (error) => error?.code === "vibe64_output_result_changed" &&
+        error.message === "A declared download changed while Vibe64 was snapshotting it. Run the output again."
+    );
+    assert.equal(changed, true, "the file changed during the copy");
+    assert.deepEqual(await listOutputResults(fixture.session), []);
+    assert.deepEqual((await readdir(outputResultsRoot(fixture.session))).filter((entry) => entry !== "index.json"), []);
+  });
+}
 
 // 23 Dec 2026: a download refused because the run's earlier downloads had used up the run's total was said to exceed
 // a "result limit" of whatever the run had left ("exceeds the 12 MB result limit", or "0 MB").

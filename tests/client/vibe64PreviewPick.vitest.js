@@ -24,6 +24,7 @@ import {
 import { useVibe64OutputControlsSurface } from "../../src/composables/useVibe64OutputControlsSurface.js";
 import { VIBE64_LEARNING_KEY } from "../../src/lib/vibe64AssistantHost.js";
 import { idleLearning } from "./helpers/learningHostParts.js";
+import { outputsFixture } from "./helpers/outputControlsFixtures.js";
 
 // Click in Preview from the editor's side: Pick asks the bridge, turns the
 // picked component into a usage entry, and forwards recorded interactions.
@@ -43,21 +44,7 @@ afterEach(() => {
 });
 
 function mountPick({ entries = ENTRIES, recording = null, readFails = false, readError = null } = {}) {
-  const outputs = Object.fromEntries([
-    "launchButtonsDisabled", "loading", "loadError", "operationBusy", "launchError", "launchStarting", "launchWaiting",
-    "outputTargetsLoaded", "terminalDisplayed", "terminalDockVisible", "terminalExpanded", "terminalCanRestart",
-    "terminalCanRetry", "terminalCanStart", "terminalError", "terminalStatus", "terminalTitle", "terminalSubtitle",
-    "terminalCommandPreview", "terminalIndicatorLabel", "terminalIndicatorState", "terminalVisible", "terminalIsRunning",
-    "terminalPreviewRequiresProxy", "terminalWindowVisible", "terminalWindowStorageKey", "previewCanRestart", "previewCanShowLog",
-    "previewCanStart", "previewStoppedIntent", "previewMessage", "previewIdentity", "outputExecution", "outputResults", "outputRuns",
-    "visible", "launchStatusAttempt"
-  ].map(name => [name, ref(false)]));
-  const target = { id: "app", presentation: { kind: "web" } };
-  Object.assign(outputs, { activeOutputTarget: ref(target), activeOutputTargetId: ref("app"), outputTargets: ref([target]),
-    previewState: ref("ready"), previewTestNotice: ref(null), resourceAdmissionId: ref(""), testApproval: ref(null),
-    run: vi.fn(async () => ({ ok: true })), terminal: { metadata: ref({ outputTargetId: "app" }) }, terminalSessionId: ref("terminal-a"),
-    launchActions: ref([{ href: `${PREVIEW_ORIGIN}/` }]), requestPreviewIdentityGrant: vi.fn(), publishPreviewState: vi.fn(),
-    publishPreviewDiagnostic: vi.fn(async () => true), refresh: vi.fn(async () => {}), restartTerminal: vi.fn(async () => ({ ok: true })) });
+  const outputs = outputsFixture({ launchActions: [{ href: `${PREVIEW_ORIGIN}/` }] });
   surfaceHost.outputs = outputs;
   surfaceHost.projectSlug = ref("notes");
   const windowListeners = new Map();
@@ -166,7 +153,7 @@ describe("Pick", () => {
     f.state.togglePreviewPick();
     f.props.previewDisplayed = false;
     await settle();
-    expect(f.state.previewPicking.value).toBe(false, "hiding Preview ends Pick");
+    expect(f.state.previewPicking.value, "hiding Preview ends Pick").toBe(false);
     expect(f.sent(PREVIEW_PICK_STOP_MESSAGE_TYPE)).toHaveLength(2);
   });
 

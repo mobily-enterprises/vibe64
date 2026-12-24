@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { compile } from "@vue/compiler-dom";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import * as VueRuntime from "vue";
-import { createRenderer, defineComponent, h, markRaw, ref, ssrContextKey } from "vue";
+import { createRenderer, defineComponent, h, markRaw, nextTick, ref, ssrContextKey } from "vue";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { configureHttpWebClient, getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -106,9 +106,12 @@ afterEach(() => {
   harness.width.value = 1024;
 });
 
-const flush = async () => { for (let pass = 0; pass < 4; pass += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
+/** Waits for what a press leads to, failing with the assertion's own message, then for Vue to draw it. */
+const until = async (condition) => { await vi.waitFor(condition); await nextTick(); };
+const targetsListed = (view) => expect(view.kind("radio").length).toBeGreaterThan(0);
 
-async function openDialog() {
+/** The dialog opened and its targets read: `ready` is what shows once they have (their list, by default). */
+async function openDialog(ready = targetsListed) {
   const open = ref(true);
   const events = [];
   const host = markRaw({ type: "div", props: {}, children: [], parentElement: null });
@@ -126,7 +129,6 @@ async function openDialog() {
   app.provide(ssrContextKey, { modules: new Set() });
   app.config.warnHandler = () => {};
   app.mount(host);
-  await flush();
   const nodes = (predicate) => collect(host).filter(predicate);
   const kind = (name) => nodes((node) => node.props?.["data-kind"] === name);
   const view = {
@@ -136,21 +138,25 @@ async function openDialog() {
     kind,
     radio: (label) => kind("radio").find((node) => node.props.label === label),
     field: (label) => kind("field").find((node) => String(node.props.label).startsWith(label)),
+    // Choosing and typing change the dialog's own state at once: Vue draws it on the next tick.
     async select(label) {
       kind("radio-group")[0].props["onUpdate:modelValue"](view.radio(label).props.value);
-      await flush();
+      await nextTick();
     },
     async type(label, value) {
       view.field(label).props["onUpdate:modelValue"](value);
-      await flush();
+      await nextTick();
     },
     button: (name) => nodes((node) => node.type === "button").find((node) => textOf(node).trim() === name),
-    async click(name) {
+    // A press that starts a recording is answered by the server: `answered` is what shows once it has.
+    async click(name, answered = null) {
       view.button(name).props.onClick();
-      await flush();
+      if (answered) await until(() => answered(view));
+      else await nextTick();
     },
     starts: () => server.requests.filter((request) => request.route === "POST ")
   };
+  await until(() => ready(view));
   return view;
 }
 
@@ -208,7 +214,7 @@ it("shows only the selected target's parameter fields and validates them before 
   await view.type("Note", "x".repeat(4096));
   expect(view.text()).not.toContain("must be");
   await view.type("Note", "");
-  await view.click("Start recording");
+  await view.click("Start recording", () => expect(view.events.length).toBeGreaterThan(0));
   expect(view.starts()).toEqual([{ route: "POST ", body: { targetId: SEED.id, parameters: { count: "5" } } }]);
   expect(view.events.map(([name]) => name)).toEqual(["started", "update:modelValue"]);
   expect(view.events[0][1].recording.target.id).toBe(SEED.id);
@@ -220,7 +226,7 @@ it("shows only the selected target's parameter fields and validates them before 
 it("points to Preview after starting a Preview recording", async () => {
   server.start = () => Promise.resolve({ recording: { ...current.recording, state: "starting" } });
   const view = await openDialog();
-  await view.click("Start recording");
+  await view.click("Start recording", () => expect(view.events.length).toBeGreaterThan(0));
   expect(view.starts()).toEqual([{ route: "POST ", body: { targetId: "preview" } }]);
   expect(view.open.value).toBe(false);
   expect(view.text()).toContain("Recording — use Preview now");
@@ -234,15 +240,14 @@ it("keeps the dialog open with the server's refusal shown verbatim", async () =>
   harness.width.value = 600;
   const view = await openDialog();
   expect(view.kind("dialog")[0].props.fullscreen).toBe(true);
-  await view.click("Start recording");
-  expect(view.text()).toContain("Recording is paused while this computer is short of memory.");
+  await view.click("Start recording", () => expect(view.text()).toContain("Recording is paused while this computer is short of memory."));
   expect(view.open.value).toBe(true);
   expect(view.events).toEqual([]);
 });
 
 it("says why there is nothing to record and offers Preview when the session has no targets", async () => {
   server.targets = [];
-  const view = await openDialog();
+  const view = await openDialog((opened) => expect(opened.text()).toContain("Nothing to record yet"));
   expect(view.kind("radio")).toEqual([]);
   expect(view.text()).toContain("Nothing to record yet");
   expect(view.text()).toContain("Open Preview, start the app there, then record.");
@@ -260,7 +265,7 @@ it("keeps the target list and its error, not the empty guidance, when targets ca
       return Promise.reject(Object.assign(new Error("This session's Output targets cannot be read."), { status: 422 }));
     }
   });
-  const view = await openDialog();
+  const view = await openDialog((opened) => expect(opened.text()).toContain("This session's Output targets cannot be read."));
   expect(view.text()).toContain("This session's Output targets cannot be read.");
   expect(view.text()).not.toContain("Nothing to record yet");
   expect(view.button("Start recording").props.disabled).toBe(true);

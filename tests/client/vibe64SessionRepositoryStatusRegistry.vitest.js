@@ -1,4 +1,4 @@
-import { effectScope, nextTick, reactive, ref } from "vue";
+import { effectScope as createEffectScope, nextTick, reactive, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const registryHarness = vi.hoisted(() => ({
@@ -42,6 +42,15 @@ import {
   visibleVibe64ToolbarSessions
 } from "../../src/lib/vibe64SessionToolbarVisibility.js";
 
+// Each scope a test opens is stopped after it, whether the test passed or failed, so a failing test leaves no watcher
+// or realtime listener running for the ones after it. Stopping a stopped scope does nothing.
+const openScopes = [];
+function effectScope() {
+  const scope = createEffectScope();
+  openScopes.push(scope);
+  return scope;
+}
+
 describe("session repository status registry", () => {
   beforeEach(() => {
     registryHarness.documentListeners.clear();
@@ -77,6 +86,7 @@ describe("session repository status registry", () => {
   });
 
   afterEach(() => {
+    for (const scope of openScopes.splice(0)) scope.stop();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });

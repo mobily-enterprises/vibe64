@@ -26,11 +26,9 @@ const AUTO_CONTINUE = "In Auto, report continue through the workflow outcome com
 // Every workflow turn's own words for an unfinished step.
 const CONTINUE_LINE = "continue keeps this stage when authorised work remains.";
 
-/** The model requests and tool calls an answer costs, as its turn's instructions ask for them. */
+/** The requests an answer costs that the routing makes: Router's asks and the turns it sends (what the agent does inside a turn is its own). */
 function turnCost(f) {
-  const message = f.sends.at(-1).input.message;
-  const outcomeCalls = OUTCOME_CALL.test(message) && !ANSWERS_REPORT_NOTHING.test(message) ? 2 : 0; // plan read, then plan outcome
-  return { routerRequests: f.helperCalls(), turns: f.sends.length, outcomeCalls };
+  return { routerRequests: f.helperCalls(), turns: f.sends.length };
 }
 
 for (const role of ["junior", "senior"]) test(`an Auto request Router gave ${role} is that level's own: its answer reports nothing and ends complete with no Status message`, async t => {
@@ -39,7 +37,7 @@ for (const role of ["junior", "senior"]) test(`an Auto request Router gave ${rol
   assert.deepEqual([state.resolvedMode, state.workflow, state.stage], [role, true, "implementation"]);
   const message = f.sends[0].input.message;
   assert.match(message, ANSWERS_REPORT_NOTHING); assert.doesNotMatch(message, /Auto workflow stage/u);
-  assert.deepEqual(turnCost(f), { routerRequests: 1, turns: 1, outcomeCalls: 0 });
+  assert.deepEqual(turnCost(f), { routerRequests: 1, turns: 1 });
   replied(f);
   await f.service.afterTurn("session-1", ended(state), f.context);
   assert.equal(f.state().status, "complete");
@@ -89,7 +87,8 @@ for (const mode of ["senior", "junior", "custom"]) test(`a ${mode} chat's questi
   await f.service.send("session-1", { messageId: "request-1", message: question, submissionKind: "send" }, f.context);
   const message = f.sends[0].input.message;
   assert.match(message, OUTCOME_CALL); assert.match(message, SAVE_LINE);
-  assert.deepEqual(turnCost(f), { routerRequests: 0, turns: 1, outcomeCalls: 0 }, "an answer is asked for no outcome");
+  assert.match(message, ANSWERS_REPORT_NOTHING, "an answer is asked for no outcome");
+  assert.deepEqual(turnCost(f), { routerRequests: 0, turns: 1 });
   await reportOutcome(f, "complete", { explanation: "Nothing in the app was changed, so there's nothing to save." });
   f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: "request-1", text: question },
     assistant: { text: "It checks the name." }, messages: [{ role: "assistant", text: "It checks the name." }] }];
@@ -102,7 +101,8 @@ for (const mode of ["senior", "junior", "custom"]) test(`a ${mode} chat's questi
 test("an Auto request's first turn may answer without an outcome, as its level's does, and Junior reports complete as Senior does", async t => {
   const f = await fixture(t, { mode: "auto", autoSave: true }, { readyPlan: false });
   await f.service.send("session-1", { messageId: "request-1", message: question, submissionKind: "send" }, f.context);
-  assert.deepEqual(turnCost(f), { routerRequests: 1, turns: 1, outcomeCalls: 0 });
+  assert.match(f.sends[0].input.message, ANSWERS_REPORT_NOTHING, "an answer is asked for no outcome");
+  assert.deepEqual(turnCost(f), { routerRequests: 1, turns: 1 });
   assert.equal((await reportOutcome(f, "complete")).outcome.decision, "complete");
 });
 
@@ -134,15 +134,16 @@ const statusMessages = f => [...f.notices.keys()].filter(id => id.startsWith(STA
 
 /**
  * A stub agent that answers the way its turn's instructions ask: when they let an
- * answer report nothing it just replies; otherwise it reads its workflow identity
- * and reports complete, two tool calls each answered by one more model request.
+ * answer report nothing it just replies; otherwise it reports complete. It returns the
+ * outcomes the agent reported, counted from the routing's own record.
  */
 async function answerAsInstructed(f) {
   const exempt = ANSWERS_REPORT_NOTHING.test(f.sends.at(-1).input.message);
   if (!exempt) await reportOutcome(f, "complete", { explanation: "Nothing in the app was changed, so there's nothing to save." });
+  const reported = f.state().outcome ? 1 : 0;
   replied(f);
   await f.service.afterTurn("session-1", ended(f.state()), f.context);
-  return { toolCalls: exempt ? 0 : 2, modelRequests: exempt ? 1 : 3 };
+  return { outcomesReported: reported, turnsSent: f.sends.length };
 }
 
 for (const mode of DIRECT_MODES) test(`a ${mode} chat's answer that reports nothing ends complete with no Status message, no pass and no save`, async t => {
@@ -238,7 +239,7 @@ for (const mode of DIRECT_MODES) test(`a ${mode} chat's first turn lets an answe
   assert.match(message, ANSWERS_REPORT_NOTHING);
   assert.match(message, OUTCOME_CALL, "work still reports its outcome");
   assert.doesNotMatch(message, /complete means you answered/u, "an answer is no longer told to report complete");
-  assert.deepEqual(cost, { toolCalls: 0, modelRequests: 1 });
+  assert.deepEqual(cost, { outcomesReported: 0, turnsSent: 1 });
   assert.equal(f.state().status, "complete"); assert.deepEqual(statusMessages(f), []);
   assert.equal(assistantRoutingOutcomeNotice(f.state()), null);
 });

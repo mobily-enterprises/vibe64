@@ -150,6 +150,12 @@ async function terminalServiceFixture(t, lock, {
   runCodexGitGatewayCommand
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-session-work-admission-"));
+  // Registered before any fallible setup, so a failure in it leaves neither the folder nor a service behind.
+  let service = null;
+  t.after(async () => {
+    await service?.close();
+    await rm(root, { force: true, recursive: true });
+  });
   const sourcePath = path.join(root, "managed", "sessions", "active", "session-1", "source");
   const projectContextRoot = path.join(root, "authority");
   const projectRuntimeRoot = path.join(root, "runtime");
@@ -248,7 +254,7 @@ async function terminalServiceFixture(t, lock, {
       return { ok: true };
     }
   };
-  const service = createTerminalService(terminalsServiceCollaborators({
+  service = createTerminalService(terminalsServiceCollaborators({
     ...(inspectAgentSkills ? { inspectAgentSkills } : {}),
     ...(genesisTimeoutMs ? { genesisTimeoutMs } : {}),
     logger,
@@ -272,10 +278,6 @@ async function terminalServiceFixture(t, lock, {
     publishSessionChanged,
     runCodexGitGatewayCommand
   }));
-  t.after(async () => {
-    await service.close();
-    await rm(root, { force: true, recursive: true });
-  });
   return {
     attachmentRoot,
     project,
@@ -1000,9 +1002,7 @@ test("any failure preparing the AI's guidance is logged and never stops the mess
     ["The skills directory cannot be listed."]);
 });
 
-test("a Genesis that never answers while the AI's guidance is prepared does not hold the message", {
-  timeout: 20_000
-}, async (t) => {
+test("a Genesis that never answers while the AI's guidance is prepared does not hold the message", async (t) => {
   const warnings = [];
   const { service, session, project } = await terminalServiceFixture(t, agentWriteLockHarness(), {
     genesisTimeoutMs: 100,
@@ -1115,10 +1115,14 @@ test("assistant inspection and active-turn steering leave outdated source skills
     sourceWrites += 1;
     assert.fail("This operation must remain read-only.");
   };
-  await service.ensureAgentSession(session.sessionId, { engineId: "opencode" }).catch(() => null);
+  // Neither call fails with anything unexpected: inspection answers that this fixture's session has no assistant to
+  // prepare, and the steering message reaches assistant admission, which its missing durable selection refuses.
+  assert.deepEqual(await service.ensureAgentSession(session.sessionId, { engineId: "opencode" }),
+    { ok: true, sessionId: session.sessionId, started: false });
   assert.equal(await readFile(skillPath, "utf8"), original);
   session.agentRuns = [{ state: "active", runId: "main-turn" }];
-  await service.sendAgentMessage(session.sessionId, { message: "One more detail." }, { engineId: "opencode" }).catch(() => null);
+  await assert.rejects(service.sendAgentMessage(session.sessionId, { message: "One more detail." }, { engineId: "opencode" }),
+    { code: "vibe64_assistant_selection_invalid" });
   assert.equal(await readFile(skillPath, "utf8"), original);
   assert.equal(sourceWrites, 0);
 });
@@ -1471,7 +1475,7 @@ test("message failure logs identify the authenticated actor without copying mess
 });
 
 for (const method of ["saveSessionWork", "updateSessionWork"]) {
-  test(`${method} waits behind preparation and admits repository work exactly once`, { timeout: 15_000 }, async (t) => {
+  test(`${method} waits behind preparation and admits repository work exactly once`, async (t) => {
     const contended = deferred();
     const { runtime, service, session } = await terminalServiceFixture(t, { store: {} }, {
       logger: {
@@ -1517,7 +1521,7 @@ test("publication rejects missing reviews and enforces the project's PR workflow
   }), { code: "vibe64_pull_request_required" });
 });
 
-test("Save waits for preparation, then runs although the AI started working meanwhile", { timeout: 15_000 }, async (t) => {
+test("Save waits for preparation, then runs although the AI started working meanwhile", async (t) => {
   const contended = deferred();
   const { runtime, service, session } = await terminalServiceFixture(t, { store: {} }, {
     codexAppServerProviderFactory() {
@@ -1608,6 +1612,11 @@ test("rebase, assistant preparation and temporary repair identify their lock req
 
 test("workspace setup reuses an already-held session agent-write lock", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-workspace-nested-lock-"));
+  let service = null;
+  t.after(async () => {
+    await service?.close();
+    await rm(root, { force: true, recursive: true });
+  });
   const sourcePath = path.join(root, "managed", "session-1", "source");
   const projectContextRoot = path.join(root, "authority");
   const projectRuntimeRoot = path.join(root, "runtime");
@@ -1668,7 +1677,7 @@ test("workspace setup reuses an already-held session agent-write lock", async (t
       return { ok: true };
     }
   };
-  const service = createTerminalService(terminalsServiceCollaborators({
+  service = createTerminalService(terminalsServiceCollaborators({
     logger: silentLogger,
     codexTerminalController: { codexToolHomeRequired: false },
     env: {
@@ -1679,10 +1688,6 @@ test("workspace setup reuses an already-held session agent-write lock", async (t
     },
     project
   }));
-  t.after(async () => {
-    await service.close();
-    await rm(root, { force: true, recursive: true });
-  });
 
   const nested = await runVibe64AgentWriteExclusive(
     runtime,
@@ -1753,6 +1758,11 @@ test("Save and Update of a Vibe64 Git session read the person's own Git identity
 
 test("renewal workspace setup privately resumes a pending successor while public setup rejects it", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-renewal-workspace-setup-"));
+  let service = null;
+  t.after(async () => {
+    await service?.close();
+    await rm(root, { force: true, recursive: true });
+  });
   const projectContextRoot = path.join(root, "authority");
   const projectRuntimeRoot = path.join(root, "runtime");
   const sourcePath = path.join(root, "managed", "sessions", "active", "renewal-successor", "source");
@@ -1843,7 +1853,7 @@ test("renewal workspace setup privately resumes a pending successor while public
       return { ok: true };
     }
   };
-  const service = createTerminalService(terminalsServiceCollaborators({
+  service = createTerminalService(terminalsServiceCollaborators({
     logger: silentLogger,
     codexTerminalController: { codexToolHomeRequired: false },
     env: {
@@ -1854,10 +1864,6 @@ test("renewal workspace setup privately resumes a pending successor while public
     },
     project
   }));
-  t.after(async () => {
-    await service.close();
-    await rm(root, { force: true, recursive: true });
-  });
 
   await assert.rejects(
     () => service.prepareWorkspaceSetup("renewal-successor", {
@@ -2653,7 +2659,7 @@ test("source read uses the original archive and renewal public admission fences"
   }
 });
 
-test("source read rechecks original active work after waiting for preparation", { timeout: 15_000 }, async t => {
+test("source read rechecks original active work after waiting for preparation", async t => {
   const contended = deferred();
   const f = await exclusiveSourceReadFixture(t, { store: {} }, {
     assistantSelection: CODEX_SELECTION,

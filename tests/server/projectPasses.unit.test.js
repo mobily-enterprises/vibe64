@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import process from "node:process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -26,6 +27,10 @@ import {
 import { recordFullTestSuitePass } from "../../packages/vibe64-terminals/src/server/fullTestSuiteRecord.js";
 
 const execFileAsync = promisify(execFile);
+// The Git these tests run reads no configuration of the machine (a signing, hooks or template setting would change
+// what it does) and only the repository's own settings the tests give it.
+const GIT_ENV = Object.freeze({ PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+const runGit = (args, cwd) => execFileAsync("git", args, { cwd, env: GIT_ENV });
 const DAY = 24 * 60 * 60 * 1000;
 const START = Date.parse("2026-11-13T12:00:00.000Z");
 const ago = (days) => new Date(START - days * DAY).toISOString();
@@ -160,7 +165,7 @@ async function changedSource(t) {
   const root = await temporaryDirectory(t, "v64-pass-files-");
   const source = path.join(root, "sessions", "active", "session-1", "source");
   await mkdir(path.join(source, "src"), { recursive: true });
-  const git = async (args) => (await execFileAsync("git", args, { cwd: source })).stdout.trim();
+  const git = async (args) => (await runGit(args, source)).stdout.trim();
   await git(["init", "--initial-branch=main"]);
   await git(["config", "user.name", "Vibe64 Test"]);
   await git(["config", "user.email", "vibe64@example.test"]);
@@ -406,7 +411,7 @@ test("files are counted in the session source: those changed since a commit, or 
 
 test("commits are counted in the session source's history, all of them or only those since a time", async (t) => {
   const source = await temporaryDirectory(t, "v64-pass-commits-");
-  const git = (args) => execFileAsync("git", args, { cwd: source });
+  const git = (args) => runGit(args, source);
   await git(["init", "--initial-branch=main"]);
   await git(["config", "user.name", "Vibe64 Test"]);
   await git(["config", "user.email", "vibe64@example.test"]);

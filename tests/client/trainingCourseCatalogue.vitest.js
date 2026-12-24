@@ -110,7 +110,7 @@ describe("Training course catalogue", () => {
     expect(after).not.toContain("Update available");
     expect(after).not.toContain("Disabled for new lessons");
     expect(after).toContain("getting-started · 0.2.0");
-    expect(after).toContain("1 course · 2 lessons installed", "the header counts the cards shown, not the hidden release");
+    expect(after, "the header counts the cards shown, not the hidden release").toContain("1 course · 2 lessons installed");
   });
 
   it("names installed lessons this Vibe64 cannot teach on the course card", async () => {

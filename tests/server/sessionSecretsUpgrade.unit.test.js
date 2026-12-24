@@ -14,6 +14,7 @@ import { IO_COUNTED, bytesRead, rssGrowthDuring } from "./processIo.js";
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
 const exists = (target) => stat(target).then(() => true, () => false);
+const formerTmpDirs = new WeakMap();
 const modeOf = async (target) => (await lstat(target)).mode & 0o7777;
 
 // Release 22 kept a session's given values in `secrets` in its temporary folder (`v64s-<key>` in the editor's own
@@ -24,13 +25,17 @@ async function fixture(t, prefix = "vibe64-session-secrets-upgrade-") {
   const tempRoot = path.join(root, "tmp");
   await mkdir(tempRoot, { mode: 0o2770 });
   await chmod(tempRoot, 0o2770);
-  const formerTmp = process.env.TMPDIR;
+  // The process's own TMPDIR is saved once for a test, whatever number of fixtures it makes, and put back by one hook.
+  if (!formerTmpDirs.has(t)) {
+    formerTmpDirs.set(t, process.env.TMPDIR);
+    t.after(() => {
+      const formerTmp = formerTmpDirs.get(t);
+      if (formerTmp === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = formerTmp;
+    });
+  }
   process.env.TMPDIR = tempRoot;
-  t.after(async () => {
-    if (formerTmp === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = formerTmp;
-    await rm(root, { recursive: true, force: true });
-  });
+  t.after(() => rm(root, { recursive: true, force: true }));
   const systemRoot = path.join(root, "state");
   const projectRuntimeRoot = path.join(systemRoot, "projects", "example");
   const sourcesRoot = path.join(root, "sources");
@@ -208,8 +213,8 @@ test("the given values' upgrade reads, holds and takes the same with GBs and tho
     assert.ok(runs.large[phase] - runs.small[phase] < MiB, `${phase} grows: ${summary}`);
   }
   assert.ok(runs.large.rssGrowth - runs.small.rssGrowth < 64 * MiB, `memory grows: ${summary}`);
-  // Well inside the 10 s this test gets, setup included (JSKIT's testMs), so a slow apply fails here with its summary
-  // instead of being stopped by name without it.
-  assert.ok(runs.large.applyMs < 5_000, `large apply time: ${summary}`);
+  // The proof of "does not grow" is the bytes and memory above. The time is only relative, so a loaded machine slows
+  // both runs alike: the large apply takes a few times the small one at most, plus a floor for timer noise.
+  assert.ok(runs.large.applyMs < runs.small.applyMs * 4 + 1_000, `large apply time: ${summary}`);
   t.diagnostic(summary);
 });

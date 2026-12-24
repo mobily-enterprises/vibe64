@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import process from "node:process";
 import test from "node:test";
+import { configureIsolatedStudioProjectContext } from "./isolatedStudioContext.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
-import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { fixture, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import { completePlan, end, finish, noticeTexts, planWith, request } from "../fixtures/assistantPlanFlow.js";
@@ -19,7 +18,7 @@ import { createAssistantRoutingPlanQueue } from "../../packages/vibe64-terminals
 import { planWaiting } from "../../packages/vibe64-terminals/src/shared/planState.js";
 
 // The server configures the Studio project context before any feature reads it.
-configureStudioProjectContext({ env: process.env });
+await configureIsolatedStudioProjectContext();
 
 // The queue pauses, with its reason shown, when the person Stops or Pauses a plan, or when the finished plan's automatic
 // save waited or a turn was running as it ended; nothing queued starts until the person presses Resume queue, which
@@ -94,6 +93,27 @@ test("Stop of the plan's turn pauses the queue naming who stopped which plan, wi
       reason: "Ana stopped Contact threads" }, `the queue pauses (Save holds the lock: ${saveHoldsLock})`);
     assert.equal((await readPlanState(f.context)).waiting.kind, "ended", "the plan waits for the person, as Stop leaves it");
     assert.equal(f.sends.length, 1);
+  }
+});
+
+test("a Stop no person made pauses the queue naming what stopped the plan, and a stopper with no name is Someone", async (t) => {
+  for (const [stopped, reason] of [
+    [{ by: "application" }, "The application stopped Contact threads"],
+    [{ by: "shutdown" }, "The application's shutdown stopped Contact threads"],
+    [{ by: "timeLimit" }, "The time limit stopped Contact threads"],
+    [{ by: "person" }, "Someone stopped Contact threads"]
+  ]) {
+    const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+    await publishPlanFixture(f.context, OPEN_PLAN);
+    const plan = await readWorkPlan(f.context);
+    await f.service.send("session-1", { messageId: "implement-1", message: "Implement the plan.", submissionKind: "send",
+      planRevision: plan.revision }, f.context);
+    await queueTwo(f.context);
+    const running = f.state();
+    await f.service.stop("session-1", { ...f.context, conversationStop: { stopped: { ...stopped, at: new Date().toISOString() } } });
+    await f.service.afterTurn("session-1", end(running, "interrupted"), f.context);
+    assert.deepEqual(await queued(f), { titles: ["Registers, part 2", "Registers, part 3"], paused: true, reason },
+      `the queue pauses for ${JSON.stringify(stopped)}`);
   }
 });
 

@@ -120,13 +120,13 @@ function framingOf(response) {
   };
 }
 
-async function assertEditorRefusesOtherFrames(app) {
+async function assertEditorRefusesOtherFrames(app, runtime) {
   // An editor page, a representative API answer, a missing API path and a missing page alike.
   for (const url of ["/app", "/app/project/demo", "/api/health", "/api/nothing-here"]) {
     const response = await app.inject({ method: "GET", url });
     const { policy, frameOptions } = framingOf(response);
-    assert.match(String(policy), SELF_ONLY, `${url} must refuse other sites' frames`);
-    assert.equal(frameOptions, "SAMEORIGIN", `${url} must carry X-Frame-Options`);
+    assert.match(String(policy), SELF_ONLY, `${url} must refuse other sites' frames on ${runtime}`);
+    assert.equal(frameOptions, "SAMEORIGIN", `${url} must carry X-Frame-Options on ${runtime}`);
   }
   const page = await app.inject({ method: "GET", url: "/app" });
   assert.equal(page.statusCode, 200);
@@ -146,42 +146,22 @@ async function assertEditorRefusesOtherFrames(app) {
   assert.equal(pageLink.headers["x-frame-options"], undefined);
 }
 
-test("in production every editor answer refuses other sites' frames, on the runtime the dev server starts", async (t) => {
+test("in production every editor answer refuses other sites' frames, on the runtime the dev server starts and the one the release bundle starts, and the release bundle answers as the dev server does: a year of HSTS, nosniff, no report-only policy", async (t) => {
   useAppEnvironment(t, "production");
-  const app = await startEditor(await releaseAppRoot(t));
-  try {
-    await assertEditorRefusesOtherFrames(app);
-  } finally {
-    await app.close();
-  }
-});
-
-test("in production every editor answer refuses other sites' frames, on the runtime the release bundle starts", async (t) => {
-  useAppEnvironment(t, "production");
-  const roots = await releaseAppRoot(t);
-  const app = await startEditor(roots, await releaseServerOf(roots));
-  try {
-    await assertEditorRefusesOtherFrames(app);
-  } finally {
-    await app.close();
-  }
-});
-
-test("in production the release bundle answers as the dev server does: a year of HSTS, nosniff, no report-only policy", async (t) => {
-  useAppEnvironment(t, "production");
+  // Each editor is started once for the three things proved of it.
+  const releaseRoots = await releaseAppRoot(t);
   const development = await startEditor(await releaseAppRoot(t));
+  let release = null;
   let expected;
   try {
+    release = await startEditor(releaseRoots, await releaseServerOf(releaseRoots));
+    await assertEditorRefusesOtherFrames(development, "the dev server's runtime");
+    await assertEditorRefusesOtherFrames(release, "the release bundle's runtime");
     expected = await answersOf(development);
-  } finally {
-    await development.close();
-  }
-  const releaseRoots = await releaseAppRoot(t);
-  const release = await startEditor(releaseRoots, await releaseServerOf(releaseRoots));
-  try {
     assert.deepEqual(await answersOf(release), expected);
   } finally {
-    await release.close();
+    await release?.close();
+    await development.close();
   }
   for (const url of ANSWERED) {
     assert.equal(expected[url].headers["x-content-type-options"], "nosniff", url);
@@ -278,7 +258,9 @@ test("a production editor's Preview answers name no frame ancestors, as the edit
     response.end("<!doctype html><html><head><title>App</title></head><body>app</body></html>");
   });
   await new Promise((resolve) => target.listen(0, "127.0.0.1", resolve));
-  const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+  // The Preview's sockets in a folder of this test's own, never the shell's runtime folder, and none of its VIBE64_PREVIEW_* settings.
+  const sockets = await mkdtemp(path.join(tmpdir(), "v64-fs-"));
+  const registry = createLaunchPreviewProxyRegistry({ env: { PATH: process.env.PATH, VIBE64_PREVIEW_PROXY_SOCKET_DIR: sockets } });
   try {
     const preview = await registry.ensure({
       editorOrigin: "http://127.0.0.1:3000",
@@ -295,5 +277,6 @@ test("a production editor's Preview answers name no frame ancestors, as the edit
   } finally {
     await registry.closeAll();
     await new Promise((resolve) => target.close(resolve));
+    await rm(sockets, { force: true, recursive: true });
   }
 });

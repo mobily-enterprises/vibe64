@@ -52,17 +52,27 @@ async function socketApp(t, accepted) {
   return app;
 }
 
+// How long an upgrade may go unanswered before its helper fails saying so (a gate that answers does so at once).
+const UPGRADE_ANSWER_MS = 5000;
+
 /** The status of a real upgrade: "open", or the status code of its refusal. */
 async function upgradeStatus(url, headers = {}) {
   const socket = new WebSocket(url, { headers });
   // Ending a refused handshake reports an error; the status is the outcome.
   socket.on("error", () => {});
-  const [outcome] = await Promise.race([
-    once(socket, "open").then(() => ["open"]),
-    once(socket, "unexpected-response").then(([, response]) => [response.statusCode])
-  ]);
-  socket.terminate();
-  return outcome;
+  const signal = AbortSignal.timeout(UPGRADE_ANSWER_MS);
+  try {
+    const [outcome] = await Promise.race([
+      once(socket, "open", { signal }).then(() => ["open"]),
+      once(socket, "unexpected-response", { signal }).then(([, response]) => [response.statusCode])
+    ]);
+    return outcome;
+  } catch (error) {
+    if (error.name === "AbortError") throw new Error(`The upgrade of ${url} was not answered within ${UPGRADE_ANSWER_MS} ms.`);
+    throw error;
+  } finally {
+    socket.terminate();
+  }
 }
 
 test("the loan's actions are never tools: its banner, Lend and Stop are the project's, and the lender policy decides who lends", () => {
@@ -274,10 +284,17 @@ test("a frame over the editor's 1 MiB closes the lent browser's socket and ends 
 /** The status an upgrade written byte for byte gets: its path reaches the server exactly as given, never normalised. */
 async function rawUpgradeStatus(port, requestPath) {
   const socket = net.connect({ host: "127.0.0.1", port });
-  await once(socket, "connect");
-  socket.write([`GET ${requestPath} HTTP/1.1`, `Host: 127.0.0.1:${port}`, "Upgrade: websocket", "Connection: Upgrade",
-    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version: 13", `Origin: ${EXTENSION_ORIGIN}`, "", ""].join("\r\n"));
-  const [chunk] = await once(socket, "data");
-  socket.destroy();
-  return Number(/^HTTP\/1\.1 (\d{3})/u.exec(String(chunk))?.[1]);
+  const signal = AbortSignal.timeout(UPGRADE_ANSWER_MS);
+  try {
+    await once(socket, "connect", { signal });
+    socket.write([`GET ${requestPath} HTTP/1.1`, `Host: 127.0.0.1:${port}`, "Upgrade: websocket", "Connection: Upgrade",
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version: 13", `Origin: ${EXTENSION_ORIGIN}`, "", ""].join("\r\n"));
+    const [chunk] = await once(socket, "data", { signal });
+    return Number(/^HTTP\/1\.1 (\d{3})/u.exec(String(chunk))?.[1]);
+  } catch (error) {
+    if (error.name === "AbortError") throw new Error(`The upgrade of ${requestPath} was not answered within ${UPGRADE_ANSWER_MS} ms.`);
+    throw error;
+  } finally {
+    socket.destroy();
+  }
 }

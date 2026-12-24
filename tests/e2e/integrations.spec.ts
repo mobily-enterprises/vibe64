@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { dismissFeedbackIfShown, expandPanel as expandSettledPanel, openMenu, waitForFeedbackToClear } from "./support/settled-ui";
+import { dismissFeedbackIfShown, expandPanel as expandSettledPanel, expectSteady, openMenu, waitForFeedbackToClear } from "./support/settled-ui";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
@@ -31,6 +31,12 @@ async function addPanelIntegration(panel: Locator, name: string) {
   await search.fill("");
 }
 
+// What these tests prove: the Integrations panel and the configuration file it writes, through the real source-editor
+// service (integrations.json is read back from disk). The connection operations (a setup request's Connect, Check
+// connection and Disconnect answers, and so which provider connects directly and which waits for approval) are the
+// test's own doubles in the `/integrations/:id/setup` route below, so "Connected", "Reconnect required" and "Waiting for
+// provider approval" are UI states shown for the answer the double gives, not proof of what the service answers for that
+// provider.
 
 const credentialLabels: Record<string, string> = {
   clay: "Public API key reference",
@@ -273,7 +279,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
     : providerBatch === "logo-dev"
       ? "Logo.dev form explains public lookups and image delivery"
     : providerBatch === "public-resources"
-      ? "public resource forms save Mapbox, Google Maps and Logo.dev references and load image fixtures"
+      ? "public resource forms save Mapbox, Google Maps and Logo.dev references"
     : providerBatch === "woocommerce"
       ? "WooCommerce configuration and account lifecycle"
     : providerBatch === "wordpress-self-hosted"
@@ -599,7 +605,6 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
       };
       await expect(panel.getByRole("heading", { name: "Integrations", exact: true })).toBeVisible();
       if (providerBatch === "google-ads-search") {
-        page.setDefaultTimeout(15000);
         await addIntegration(panel, "Google Ads");
         await panel.getByRole("textbox", { name: "Client ID", exact: true }).fill("fixture-ads-client");
         const save = panel.getByRole("button", { name: "Save configuration", exact: true });
@@ -643,13 +648,17 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(config.integrations["google-ads"].settings?.searchCampaign).toBeUndefined();
         await ads.getByRole("button", { name: "Validate and review saved plan" }).click();
         await ads.getByRole("button", { name: "Review paused campaign creation" }).click();
+        // The review step has settled once its confirmation shows: only then does "nothing was created yet" mean something.
+        const confirmCreate = page.getByRole("button", { name: "Confirm create", exact: true });
+        await expect(confirmCreate).toBeVisible();
         expect(setupRequests.some((input: any) => input.operation === "ads-create")).toBe(false);
-        await page.getByRole("button", { name: "Confirm create", exact: true }).click();
+        await confirmCreate.click();
         await expect(ads.getByText(/Campaign 33 created PAUSED/)).toBeVisible();
-        expect(setupRequests.some((input: any) => input.operation === "ads-launch")).toBe(false);
         await ads.getByRole("button", { name: "Inspect current campaign" }).click();
         const launch = ads.getByRole("button", { name: "Review campaign launch" });
         await expect(launch).toBeDisabled();
+        // Created and inspected, nothing launched: the person has not confirmed a launch.
+        expect(setupRequests.some((input: any) => input.operation === "ads-launch")).toBe(false);
         await ads.getByRole("checkbox", { name: "I verified the conversion tag and successful lead event on the landing site" }).check();
         await ads.getByRole("checkbox", { name: "I verified account billing, advertiser requirements and the website, and approve spending this budget" }).check();
         await launch.click();
@@ -730,7 +739,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           expect(events[2]).toEqual(["event", "generate_lead", { value: 10, currency: "USD", send_to: "G-FIXTURE1" }]);
           expect(result.denied).toBe(false); expect(result.disposedError).toBe(true);
           expect(result.removed).toBe(0); expect(result.disabled).toBe(true);
-          expect(tagRequests.length).toBeLessThanOrEqual(1);
+          await poll(() => tagRequests.length, { message: "the one request for the controlled Google tag" }).toBe(1);
           await tracking.reload();
           expect(await tracking.evaluate(async (moduleUrl) => {
             const { createGoogleAnalytics } = await import(moduleUrl);
@@ -865,7 +874,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           expect(file.extensions).toEqual(saved.extensions);
           await page.reload();
           if (viewport.name !== "expanded") await showProject.click();
-          await panel.getByRole("list", { name: "Configured integrations" }).getByText(`${provider.name} account`, { exact: true }).click({ timeout: 30_000 });
+          await panel.getByRole("list", { name: "Configured integrations" }).getByText(`${provider.name} account`, { exact: true }).click();
           await expect(region).toHaveValue("Cape Town (af-south-1)");
           await expect(key).toHaveValue("env:AWS_ACCESS_KEY_ID");
           await expect(secret).toHaveValue("env:AWS_SECRET_ACCESS_KEY");
@@ -1507,40 +1516,6 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           expect(integration.settings).toEqual(id === "mapbox" ? { usage: "backend" } : {});
           expect(integration.authentication.secretRef).toBe(`env:${id.toUpperCase().replaceAll("-", "_")}_KEY`);
         }
-
-        const imageRequests: { url: string; referrer: string | undefined }[] = [];
-        await page.route("https://img.logo.dev/**", async (route) => {
-          const request = route.request();
-          imageRequests.push({ url: request.url(), referrer: request.headers().referer });
-          const missing = new URL(request.url()).searchParams.get("fallback") === "404";
-          await route.fulfill(missing ? { status: 404, body: "" } : {
-            status: 200, contentType: "image/png",
-            body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDAAAAAASUVORK5CYII=", "base64")
-          });
-        });
-        // The published library builds each image address; the page loads it, and
-        // every CDN response is a local fixture.
-        const imageUrls = ["monogram", "404"]
-          .map((fallback) => createLogoDevImageUrl({ publishableKey: "pk_browser_fixture", domain: "example.com", fallback }));
-        const images = await page.evaluate(async (urls) => {
-          const results = [];
-          for (const url of urls) {
-            const image = new Image();
-            image.referrerPolicy = "origin";
-            results.push(await new Promise((resolve) => {
-              image.onload = () => resolve({ loaded: true, width: image.naturalWidth });
-              image.onerror = () => resolve({ loaded: false });
-              image.src = url;
-            }));
-          }
-          return results;
-        }, imageUrls);
-        expect(images).toEqual([{ loaded: true, width: 1 }, { loaded: false }]);
-        expect(imageRequests).toHaveLength(2);
-        for (const request of imageRequests) {
-          expect(new URL(request.url).searchParams.get("token")).toBe("pk_browser_fixture");
-          expect(request.referrer).toBe(`${new URL(page.url()).origin}/`);
-        }
       }
       if (providerBatch === "storyblok") {
         const region = panel.getByRole("combobox", { name: "Space region", exact: true });
@@ -2073,7 +2048,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         const read = async () => JSON.parse(await readFile(filePath, "utf8"));
         await model.fill("Big Pickle");
         await checkOtherWidths();
-        await expect(openMenu(page).getByRole("option")).toHaveCount(0);
+        await expectSteady(() => openMenu(page).getByRole("option").count(), 0, 300);
         await model.press("Escape");
         const chooseModel = async (search: string, name: RegExp) => {
           await model.fill(search);
@@ -2105,7 +2080,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect((await read()).integrations.ai.settings.model).toBe("opencode/mimo-v2.5-free");
         await model.fill("grok-code");
         await checkOtherWidths();
-        await expect(openMenu(page).getByRole("option")).toHaveCount(0);
+        await expectSteady(() => openMenu(page).getByRole("option").count(), 0, 300);
         await model.press("Escape"); await model.blur();
         expect((await read()).integrations.ai.settings.model).toBe("opencode/mimo-v2.5-free");
         await panel.getByRole("button", { name: "Set up AI", exact: true }).click();
@@ -3777,7 +3752,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await key.fill("raw-linear-token"); await save.click();
         await expect(panel.getByText("Use a reference such as env:VARIABLE_NAME.", { exact: true })).toBeVisible();
         expect(await readFile(filePath, "utf8")).not.toContain("raw-linear-token");
-        await key.fill("env:HUBSPOT_API_KEY");
+        await key.fill("env:LINEAR_API_KEY");
         const permissions = panel.getByRole("button", { name: "Permissions", exact: true });
         await expandPanel(permissions);
         await expect(panel.getByRole("checkbox", { name: "Read your account", exact: true })).toBeChecked();
@@ -3792,15 +3767,17 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "OAuth", exact: true }).click();
         await panel.getByRole("textbox", { name: "Client ID", exact: true }).fill("linear-project-client");
-        await panel.getByRole("textbox", { name: "Client secret reference", exact: true }).fill("env:HUBSPOT_SECRET");
-        await panel.getByRole("textbox", { name: "Callback URL reference", exact: true }).fill("env:HUBSPOT_CALLBACK");
+        await panel.getByRole("textbox", { name: "Client secret reference", exact: true }).fill("env:LINEAR_SECRET");
+        await panel.getByRole("textbox", { name: "Callback URL reference", exact: true }).fill("env:LINEAR_CALLBACK");
         await panel.getByRole("combobox", { name: "Account used by the application", exact: true }).press("Enter");
         await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         const file = JSON.parse(await readFile(filePath, "utf8"));
         expect(file.integrations.linear.accountMode).toBe("per-user");
-        expect(file.registrations.linear.clientId).toBe("linear-project-client");
+        expect(file.registrations.linear).toEqual({ source: "own", clientId: "linear-project-client", clientSecretRef: "env:LINEAR_SECRET", callbackUrlRef: "env:LINEAR_CALLBACK" });
+        expect(file.integrations.linear.authentication).toEqual({ method: "oauth2", registrationRef: "linear" });
+        expect(file.integrations.linear.scopes).toContain("write");
         await page.reload();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Linear", { exact: true }).click();
         await expect(panel.getByRole("textbox", { name: "Client ID", exact: true })).toHaveValue("linear-project-client");

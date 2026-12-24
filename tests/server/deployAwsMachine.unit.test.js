@@ -97,9 +97,9 @@ async function runMachine(t, spec, kept = JSON.stringify(spec), stubs = {}) {
   for (const name of ["dnf", "systemctl", "chown"]) await stub(name, record);
   for (const [name, body] of Object.entries(stubs)) await stub(name, body);
   const script = userData.replaceAll("/srv/work", path.join(root, "work"));
-  // The machine's own environment holds no Docker setting of the test's.
-  const machineEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("DOCKER_")));
-  const ran = await run("bash", ["-c", script], { env: { ...machineEnv, PATH: searched } }).then(() => null, (error) => error);
+  // The machine's own environment is the test's alone: no Docker or AWS setting, and no credential, of the shell that runs
+  // it reaches the script, nor the files its stand-ins write.
+  const ran = await run("bash", ["-c", script], { env: { PATH: searched, LANG: "C", HOME: root } }).then(() => null, (error) => error);
   const calls = [];
   const pairs = (text, separator) => Object.fromEntries(text.split(separator).filter(Boolean).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
   for (const file of (await readdir(root)).filter((name) => name.startsWith("call-")).sort()) {
@@ -185,7 +185,8 @@ test("a setting named as one of the script's own words reaches the container alo
   assert.equal(app.args.at(-1), specFor(false).image);
   assert.ok(calls.some((one) => one.command === "curl" && one.args.at(-1) === "http://127.0.0.1:3000/api/health"));
   for (const call of calls.filter((one) => one.command === "aws")) {
-    assert.deepEqual([call.env.AWS_ACCESS_KEY_ID, call.env.AWS_SECRET_ACCESS_KEY, call.env.AWS_PROFILE], [process.env.AWS_ACCESS_KEY_ID, process.env.AWS_SECRET_ACCESS_KEY, process.env.AWS_PROFILE], call.args.join(" "));
+    // The machine's role signs its calls: no AWS setting of the spec (its own key, secret or profile) is in their environment.
+    assert.deepEqual(Object.keys(call.env).filter((name) => name.startsWith("AWS_")), [], call.args.join(" "));
     if (call.args.includes("--region")) assert.equal(call.args[call.args.indexOf("--region") + 1], "us-east-1", call.args.join(" "));
   }
   assert.deepEqual(calls.at(-1).args.slice(0, 6), ["autoscaling", "complete-lifecycle-action", "--region", "us-east-1", "--auto-scaling-group-name", "v64-x-service-workers"]);
@@ -257,7 +258,13 @@ test("the names job ends when its registration fails, so Docker starts it again,
   const stopped = spawn("bash", ["-c", opened], { env: env({ DEREGISTER: "254" }), stdio: "ignore" });
   t.after(() => { if (stopped.exitCode === null && stopped.signalCode === null) stopped.kill("SIGKILL"); });
   const exited = once(stopped, "exit");
-  while (!(await stat(registered).catch(() => null))) await new Promise((resolve) => setTimeout(resolve, 20));
+  // The job registers, or ends first: a job that ended without registering fails naming how it ended.
+  let ended = null;
+  exited.then(([code, signal]) => { ended = { code, signal }; });
+  while (!(await stat(registered).catch(() => null))) {
+    assert.equal(ended, null, `the names job ended before it registered: ${JSON.stringify(ended)}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
   stopped.kill("SIGTERM");
   const [code] = await exited;
   assert.equal(code, 254);

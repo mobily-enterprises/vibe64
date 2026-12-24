@@ -7,17 +7,23 @@
 # proof fails when the wiring is removed or the checkout's module does not match, and on Save a
 # version the build's repository publishes moves into the build script while an unpublished one does not.
 #
-# Requirements: a full JDK (javac; Gradle refuses a JRE), gradle (9.x tested), node, git and python3 on PATH.
+# Requirements: a full JDK (javac; Gradle refuses a JRE), gradle (README's Evidence names the version a run was recorded with), node, git and python3 on PATH.
 # PROOF_CACHE_DIR  persistent cache: the default GRADLE_USER_HOME and the Maven repository mavenLocal()
 #                  reads, standing in for the published library. Nothing is downloaded from the
 #                  internet: a localhost repository stands in for a remote one.
-#                  Default: ${TMPDIR:-/tmp}/vibe64-connected-proof-cache/gradle-adapter
+#                  Default: a new folder for this run alone, removed when it ends (the fixtures
+#                  need no downloaded plugin), so two runs never share or delete each other's
+#                  published library. Name one only to keep a cache between runs.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ADAPTER="$HERE/../vibe64-adapter.mjs"
 GRADLE_ENV="$HERE/../../../packages/vibe64-execution/src/server/env/connectedGradleEnv.js"
-CACHE="${PROOF_CACHE_DIR:-${TMPDIR:-/tmp}/vibe64-connected-proof-cache/gradle-adapter}"
+if [[ -n "${PROOF_CACHE_DIR:-}" ]]; then
+  CACHE="$PROOF_CACHE_DIR"; OWN_CACHE=""
+else
+  CACHE="$(mktemp -d "${TMPDIR:-/tmp}/connected-gradle-proof-cache.XXXXXX")"; OWN_CACHE="$CACHE"
+fi
 PUBLISHED_REPO="$CACHE/m2"
 export GRADLE_USER_HOME="$CACHE/user-home"
 mkdir -p "$GRADLE_USER_HOME" "$PUBLISHED_REPO"
@@ -31,7 +37,7 @@ SESSION_HOME=.development/gradle-home
 INIT=$SESSION_HOME/init.d/vibe64-connected.init.gradle.kts
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/connected-gradle-proof.XXXXXX")"
-cleanup() { rm -rf "$WORK"; }
+cleanup() { rm -rf "$WORK"; [[ -z "$OWN_CACHE" ]] || rm -rf "$OWN_CACHE"; }
 trap cleanup EXIT
 # The shared read-only dependency cache follows the login's cache folder: this proof's own.
 export XDG_CACHE_HOME="$WORK/xdg-cache"

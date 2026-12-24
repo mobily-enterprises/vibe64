@@ -1,9 +1,5 @@
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { compile } from "@vue/compiler-dom";
-import { compileScript, parse } from "@vue/compiler-sfc";
 import { renderToString } from "@vue/server-renderer";
-import * as VueRuntime from "vue";
 import { createSSRApp, defineComponent, h } from "vue";
 import { describe, expect, it, vi } from "vitest";
 
@@ -16,18 +12,13 @@ vi.mock("vuetify/components/VList", () => ({
 }));
 
 import Vibe64SourceFileTree from "../../src/components/studio/vibe64-session/Vibe64SourceFileTree.vue";
+import { compileClientRender } from "./helpers/compiledComponent.js";
 
 const treePath = fileURLToPath(new URL(
   "../../src/components/studio/vibe64-session/Vibe64SourceFileTree.vue",
   import.meta.url
 ));
-const { descriptor } = parse(readFileSync(treePath, "utf8"), { filename: treePath });
-const treeScript = compileScript(descriptor, { id: "source-file-tree-test" });
-Vibe64SourceFileTree.render = new Function("Vue", compile(descriptor.template.content, {
-  bindingMetadata: treeScript.bindings,
-  mode: "function",
-  prefixIdentifiers: true
-}).code)(VueRuntime);
+compileClientRender(Vibe64SourceFileTree, treePath, "source-file-tree-test");
 
 function passthroughComponent(element) {
   return defineComponent({

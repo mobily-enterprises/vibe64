@@ -143,6 +143,34 @@ describe("recording requests", () => {
     expect(result.data.value).toMatchObject({ requestId: "", interactionId: "i_0001", request: null, interactions: [click], requestIds: ["r_000003", "r_000004"] });
   });
 
+  it("drops a Show more page that was read for a list the view has since replaced", async () => {
+    const recorded = requestRows(450);
+    let holdMore = null;
+    configureHttpWebClient({
+      async request(path, { query = {}, method, body } = {}) {
+        if (method === "POST") return { templates: body.requests.map(() => "") };
+        const offset = Number(query.cursor || 0);
+        const end = offset + Number(query.limit);
+        const answer = { requests: recorded.slice(offset, end), interactions: [], nextCursor: end < recorded.length ? String(end) : null, total: recorded.length };
+        if (query.cursor && holdMore) await holdMore;
+        return answer;
+      }
+    });
+    const { requests } = useVibe64UsageWeb({ sessionId: "s1" });
+    await requests.run(filter());
+    let release;
+    holdMore = new Promise((resolve) => { release = resolve; });
+    const adding = requests.more();
+    // The search changes while the next page is on its way: that list replaces the one the page was read for.
+    await requests.run(filter({ includeEmpty: true }));
+    const replaced = requests.data.value;
+    holdMore = null;
+    release();
+    expect(await adding).toBeNull();
+    expect(requests.data.value).toBe(replaced);
+    expect([requests.data.value.requests.length, requests.data.value.nextCursor]).toEqual([200, "200"]);
+  });
+
   it("reads again from the start when the search or filter changed", async () => {
     serve(requestRows(450));
     const { requests } = useVibe64UsageWeb({ sessionId: "s1" });

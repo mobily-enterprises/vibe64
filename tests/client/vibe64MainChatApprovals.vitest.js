@@ -79,7 +79,13 @@ beforeEach(() => {
   mocks.realtime = [];
   mocks.data = ref({ ok: true, owner: false, viewer: ana, ownerName: "Tony", entries: [] });
 });
-afterEach(() => { mounted?.unmount(); mounted = null; vi.unstubAllGlobals(); });
+// The effect scopes a test starts are stopped after it, however it ended, before the globals they use are restored.
+const scopes = [];
+const track = (scope) => { scopes.push(scope); return scope; };
+afterEach(() => {
+  for (const scope of scopes.splice(0)) scope.stop();
+  mounted?.unmount(); mounted = null; vi.unstubAllGlobals();
+});
 
 describe("approval cards", () => {
   it("shows the sender their waiting message with Edit and Withdraw", async () => {
@@ -177,7 +183,7 @@ describe("approval cards", () => {
 
 describe("approval queue reader", () => {
   function reader(options = {}) {
-    const scope = effectScope();
+    const scope = track(effectScope());
     const app = createApp({});
     const value = app.runWithContext(() => scope.run(() => useVibe64MainChatApprovals({
       projectSlug: "chat-test", projectLabel: "Hello Node", sessionId: "session-1", sessionsApiPath: "/api/sessions", onReview: vi.fn(), onReveal: vi.fn(), ...options
@@ -186,7 +192,7 @@ describe("approval queue reader", () => {
   }
 
   it("reads one chat's queue and sends a member's message for approval", async () => {
-    const { value, scope } = reader();
+    const { value } = reader();
     expect(mocks.resourceOptions.path.value).toBe("/api/sessions/session-1/main-chat-approvals");
     expect(mocks.resourceOptions.realtime.matches({ payload: { sessionId: "session-1", reason: "main-chat-approval-sent" } })).toBe(true);
     expect(mocks.resourceOptions.realtime.matches({ payload: { sessionId: "session-1", reason: "session-agent-message-accepted" } })).toBe(false);
@@ -201,20 +207,18 @@ describe("approval queue reader", () => {
     mocks.request.mockResolvedValueOnce({ ok: false, error: "You have 5 messages waiting." });
     expect(await value.send("Another")).toBe(false);
     expect(mocks.feedback.report).toHaveBeenLastCalledWith(expect.objectContaining({ message: "You have 5 messages waiting." }));
-    scope.stop();
   });
 
   it("never queues a member's own lesson, which runs on the team AI", () => {
     mocks.data.value = { ok: true, owner: false, practice: true, viewer: ana, ownerName: "Tony", entries: [] };
-    const { value, scope } = reader();
+    const { value } = reader();
     expect([value.memberMode.value, value.lessonTeamAi.value]).toEqual([false, true]);
     // A learner in their own practice project changes its plan queue, as the server allows.
     expect(value.canChangeQueue.value).toBe(true);
-    scope.stop();
   });
 
   it("acts on an entry at its revision", async () => {
-    const { value, scope } = reader();
+    const { value } = reader();
     const entry = waiting({ revision: 3 });
     await value.approve(entry, "Edited");
     await value.decline(entry, "Not now");
@@ -226,7 +230,6 @@ describe("approval queue reader", () => {
       ["/main-chat-approvals/approval-1", "PATCH", { text: "Better", expectedRevision: 3 }],
       ["/main-chat-approvals/approval-1/withdraw", "POST", { expectedRevision: 3 }]
     ]);
-    scope.stop();
   });
 
   it("shows each decided message once, recent by its decision time, older decisions behind Show earlier", () => {
@@ -237,15 +240,14 @@ describe("approval queue reader", () => {
       waiting({ id: "approved-today", status: "sent", createdAt: ago(4 * day), decidedAt: ago(60_000) }),
       waiting({ id: "declined-earlier", status: "declined", createdAt: ago(3 * day), decidedAt: ago(2 * day) })
     ] };
-    const { value, scope } = reader();
+    const { value } = reader();
     expect(value.recentDecided.value.map((entry) => entry.id)).toEqual(["approved-today"]);
     expect(value.earlierDecided.value.map((entry) => entry.id)).toEqual(["declined-earlier"]);
-    scope.stop();
   });
 
   it("tells the sender when the owner decides", async () => {
     mocks.data.value = { ok: true, owner: false, viewer: ana, ownerName: "Tony", entries: [waiting()] };
-    const { scope } = reader();
+    reader();
     mocks.data.value = { ...mocks.data.value, entries: [waiting({ status: "sent", decidedBy: tony })] };
     await nextTick();
     expect(mocks.feedback.report).toHaveBeenLastCalledWith(expect.objectContaining({ message: "Tony approved and sent your message" }));
@@ -256,7 +258,6 @@ describe("approval queue reader", () => {
     await nextTick();
     expect(mocks.feedback.report).toHaveBeenLastCalledWith(expect.objectContaining({ message: "Tony declined your message" }));
     expect(mocks.feedback.report).toHaveBeenCalledTimes(2);
-    scope.stop();
   });
 
   it("notifies the owner of new messages in the project and counts them in the tab title", async () => {
@@ -276,7 +277,7 @@ describe("approval queue reader", () => {
     expect(onReview).toHaveBeenCalledWith("session-2");
     expect(value.memberMode.value).toBe(false);
     expect(value.canChangeQueue.value).toBe(true);
-    scope.stop();
+    scope.stop(); // Stopping the scope puts the tab title back; the afterEach stop then does nothing more.
     expect(document.title).toBe("Hello Node");
   });
 
@@ -308,7 +309,6 @@ describe("approval queue reader", () => {
     selected.value = "session-1";
     await nextTick();
     expect(hosts.map(({ onReveal }) => onReveal.mock.calls.length), "a Review already answered is never answered again").toEqual([0, 2]);
-    for (const { scope } of hosts) scope.stop();
   });
 });
 
@@ -319,7 +319,7 @@ describe("member composer", () => {
     const props = reactive({ active: true, agentConnectionStatus: "connected", conversationLog: { turns: [] }, page: {},
       projectContext: {}, projectPane: "dashboard", session: { agentSession: { turn: { active: true } }, metadata: {}, sessionId: "session-1" },
       sessionArchive: {}, sessionSelectionArchived: false, sessionsApiPath: "/api/sessions", sessionToolbar: {}, workState: {} });
-    const scope = effectScope();
+    const scope = track(effectScope());
     const view = createApp({}).runWithContext(() => scope.run(() => {
       attachConversationRuntime(props);
       return useVibe64AutopilotView(props, vi.fn(), { mainChatApprovals: approvals, assistantCanUseAi: ref(false) });
@@ -337,7 +337,6 @@ describe("member composer", () => {
     expect(approvals.send).toHaveBeenCalledWith("Add dark mode");
     expect(view.composerDraft.value).toBe("");
     expect(props.sendAgentMessage).toBeUndefined();
-    scope.stop();
   });
 
   it("sends a member's lesson message straight to its team AI and names that AI", async () => {
@@ -348,7 +347,7 @@ describe("member composer", () => {
     const props = reactive({ active: true, agentConnectionStatus: "connected", conversationLog: { turns: [] }, page: {},
       projectContext: {}, projectPane: "dashboard", session: { agentSession: { turn: { active: false } }, metadata: {}, sessionId: "session-1", assistantSelection },
       sessionArchive: {}, sessionSelectionArchived: false, sessionsApiPath: "/api/sessions", sessionToolbar: {}, workState: {} });
-    const scope = effectScope();
+    const scope = track(effectScope());
     const view = createApp({}).runWithContext(() => scope.run(() => {
       attachConversationRuntime(props);
       return useVibe64AutopilotView(props, vi.fn(), { mainChatApprovals: approvals, assistantCanUseAi: ref(true) });
@@ -357,14 +356,15 @@ describe("member composer", () => {
     expect(view.composerAttachmentsSupported.value).toBe(true);
     expect(view.composerPlaceholder.value).toMatch(/^Message your lesson's AI — .*deepseek.* \(team AI\)$/iu);
     expect(view.composerHint.value).toMatch(/^This lesson runs on the team AI: .*deepseek.*\. Only you see this chat\.$/iu);
-    scope.stop();
   });
 
-  it("puts the queue above the composer, the waiting chip in the chat header and the approval send button", () => {
+  // The approval send button is rendered in vibe64OneContinue.vitest.js. These two are where the queue and the chip sit
+  // in the view's source, and the log's line is the one place a turn's approver is worded: nothing mounts the whole
+  // Autopilot view or log, so their place in the template is checked in the source.
+  it("puts the queue above the composer, the waiting chip in the chat header and the approver in the log", () => {
     const source = readAutopilotViewSource();
     expect(source).toMatch(/v-if="mainChatApprovals.isOwner && mainChatApprovals.waitingCount"[\s\S]*?\{\{ mainChatApprovals.waitingCount \}\} waiting/u);
     expect(source).toMatch(/data-vibe64-guide="chat"[\s\S]*?<Vibe64MainChatApprovals/u);
-    expect(source).toMatch(/v-if="approvalMode"[\s\S]*?Send for approval/u);
     const log = readFileSync(new URL("../../src/components/studio/vibe64-session/Vibe64ConversationLog.vue", import.meta.url), "utf8");
     expect(log).toContain("{{ turn.metadata.sender.displayName }} · approved by {{ turn.metadata.sender.approvedBy }}");
   });

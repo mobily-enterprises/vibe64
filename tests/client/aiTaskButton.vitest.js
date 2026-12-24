@@ -35,9 +35,6 @@ const TASK = {
 
 const cleanups = [];
 afterEach(() => { while (cleanups.length) cleanups.pop()(); });
-const settle = async () => {
-  for (let round = 0; round < 10; round += 1) await new Promise((resolve) => setImmediate(resolve));
-};
 
 /**
  * The button under a real task host whose session already has `task` open, mounted in a plain node tree; `refusal`, the
@@ -85,7 +82,7 @@ async function mounted({ allowed = true, task = TASK, refusal = "" } = {}) {
   app.provide(Vue.ssrContextKey, { modules: new Set() });
   app.mount(root);
   cleanups.push(() => app.unmount());
-  await settle();
+  await vi.waitFor(() => expect(shared.host.task?.id).toBe(task.id));
   const find = (target) => target.tag === "v-btn" ? target : target.children.map(find).find(Boolean);
   return { button: find(root), host: shared.host, posts, route };
 }
@@ -94,18 +91,17 @@ it("a press on the task already open for its problem posts a start, and shows it
   const { button, host, posts } = await mounted();
   expect(host.task?.id).toBe("task-1");
   button.props.onClick({ currentTarget: null });
-  await settle();
-  expect(posts).toEqual([{ path: "/api/vibe64/sessions/s1/ai-tasks", body: { kind: "staging-publish", input: { from: "page" } } }]);
-  expect(host.open).toBe(true);
+  await vi.waitFor(() => expect(posts).toEqual([{ path: "/api/vibe64/sessions/s1/ai-tasks", body: { kind: "staging-publish", input: { from: "page" } } }]));
+  await vi.waitFor(() => expect(host.starting).toBe(false));
+  await vi.waitFor(() => expect(host.open).toBe(true));
   expect(host.toast).toBe(null);
 });
 
 it("a person who may not start one only looks at the open task", async () => {
   const { button, host, posts } = await mounted({ allowed: false });
   button.props.onClick({ currentTarget: null });
-  await settle();
+  await vi.waitFor(() => expect(host.open).toBe(true));
   expect(posts).toEqual([]);
-  expect(host.open).toBe(true);
 });
 
 // An ended task waits for Close, and its button reads See result: a press shows the result and starts nothing, or Close
@@ -114,9 +110,8 @@ it("a press on See result of an ended task only shows its result, posting no sta
   const { button, host, posts } = await mounted({ task: { ...TASK, phase: "not_done", active: false, reason: "stopped" } });
   expect(host.projection.ended).toBe(true);
   button.props.onClick({ currentTarget: null });
-  await settle();
+  await vi.waitFor(() => expect(host.open).toBe(true));
   expect(posts).toEqual([]);
-  expect(host.open).toBe(true);
 });
 
 // A page that starts a task itself (the Autopilot panel, onboarding) hears a refusal even while a task of that kind is
@@ -135,9 +130,10 @@ it("a refused start toasts its refusal while the task window is closed, even wit
 it("a refused press on the open task's button shows its window, with no refusal in it or over it", async () => {
   const { button, host, posts } = await mounted({ refusal: "Publish to staging is being fixed. Finish that first." });
   button.props.onClick({ currentTarget: null });
-  await settle();
-  expect(posts).toHaveLength(1);
-  expect(host.open).toBe(true);
+  await vi.waitFor(() => expect(posts).toHaveLength(1));
+  // The refusal has been handled once the start is over, so nothing it might still set is missed below.
+  await vi.waitFor(() => expect(host.starting).toBe(false));
+  await vi.waitFor(() => expect(host.open).toBe(true));
   expect(host.error).toBe("");
   expect(host.toast).toBe(null);
 });

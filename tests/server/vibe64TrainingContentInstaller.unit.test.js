@@ -166,8 +166,12 @@ test("unsafe paths, containment and aliases are rejected before mutation", async
   await assert.rejects(() => lstat(missingRoot), { code: "ENOENT" });
   await assert.rejects(() => f.installer.installTopic({ sourceRoot: path.join(f.root, "missing-source"), pin: f.pin }), /Trusted topic source is missing/u);
   assert.deepEqual(await treeState(f.systemRoot), before);
-  for (const sourceRoot of [".", "/", f.systemRoot, path.join(f.systemRoot, "training"), path.join(f.systemRoot, "training/content/source"), `${f.sourceRoot}/../source`]) {
-    await assert.rejects(() => f.installer.installTopic({ sourceRoot, pin: f.pin }));
+  const notNormalized = /Trusted topic source root must be a normalized absolute, non-root server-owned directory/u;
+  const insideNamespace = /Trusted topic source must be separate from the training installation namespace/u;
+  for (const [sourceRoot, expected] of [[".", notNormalized], ["/", notNormalized], [f.systemRoot, insideNamespace],
+    [path.join(f.systemRoot, "training"), insideNamespace], [path.join(f.systemRoot, "training/content/source"), insideNamespace],
+    [`${f.sourceRoot}/../source`, notNormalized]]) {
+    await assert.rejects(() => f.installer.installTopic({ sourceRoot, pin: f.pin }), expected, sourceRoot);
     assert.deepEqual(await treeState(f.systemRoot), before);
   }
   await f.installer.installTopic({ sourceRoot: f.sourceRoot, pin: f.pin });

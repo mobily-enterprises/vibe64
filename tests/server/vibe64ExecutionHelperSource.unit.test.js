@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, readdirSync } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { stagingAreaRoot } from "../../packages/vibe64-execution/src/host/stagingAccounts.js";
 import {
+  ALLOWED_COMMANDS,
   helperChildEnv,
   helperCommandPath,
   helperSettings,
   managedExecutionRuntimeBase,
-  parseEnvironmentFile
+  parseEnvironmentFile,
+  resolveAllowedCwd,
+  runUserCommand,
+  sessionTempDirectory
 } from "../../packages/vibe64-execution/src/host/commandEnvironment.js";
 import { executionReceiptLines, openManagedExecutionReceipts } from "../../packages/vibe64-execution/src/host/executionReceipts.js";
 import { sessionSecretsFolder, sessionSecretsLines } from "../../packages/vibe64-execution/src/host/sessionSecrets.js";
@@ -28,17 +32,22 @@ import {
   stopManagedExecutions
 } from "../../packages/vibe64-execution/src/host/executionState.js";
 import { sessionTempUnitLines, startManagedExecutionUnit } from "../../packages/vibe64-execution/src/host/managedExecution.js";
-import { consumeManagedExecutionRequestPayload, INPUT_LIMIT_BYTES } from "../../packages/vibe64-execution/src/host/helperPayload.js";
+import { consumeManagedExecutionRequestPayload, INPUT_LIMIT_BYTES, readStdin } from "../../packages/vibe64-execution/src/host/helperPayload.js";
 import {
   STAGING_ACCOUNT_USERNAME_PREFIX,
   assertEnabledForVibe64,
   DAEMON_USERNAME_PREFIX,
   MANAGED_ROOT,
-  MEMBERSHIP_DIRECTORY
+  MEMBERSHIP_DIRECTORY,
+  VIBE64_GROUP,
+  workspaceTempRoot
 } from "../../packages/vibe64-execution/src/host/hostAccounts.js";
 import {
   ensureManagedServiceProcessOwnership,
+  installSystemdUnit,
+  printStagingUnit,
   restartManagedServiceUnit,
+  stagingJournalWindow,
   stopManagedServiceUnit
 } from "../../packages/vibe64-execution/src/host/serviceOperations.js";
 import {
@@ -46,7 +55,14 @@ import {
   editorPrivateStateLines,
   editorPrivateStateRoot
 } from "../../packages/vibe64-execution/src/host/editorPrivateState.js";
-import { stagingUnitFile, managedServiceFolder, managedServiceUnit } from "../../packages/vibe64-execution/src/host/systemdUnits.js";
+import {
+  accountUnitLines,
+  assertValidManagedServiceProcessModel,
+  assertValidManagedServiceUnitName,
+  managedServiceFolder,
+  managedServiceUnit,
+  stagingUnitFile
+} from "../../packages/vibe64-execution/src/host/systemdUnits.js";
 import {
   assertManagedServiceFolder,
   managedServiceFolders,
@@ -59,11 +75,18 @@ import {
   RUNTIME_PACKS,
   VIBE64_INTERACTIVE_RUNTIME_PACKS
 } from "../../packages/vibe64-execution/src/server/runtime/runtimePacks.js";
+import { SYSTEMD_UNIT_ROOT } from "../../packages/vibe64-execution/src/host/hostSettings.js";
 import { execHelperSource as helperSource } from "../fixtures/execHelperSource.js";
 
 const HELPER_SOURCE_URL = new URL("../../packages/vibe64-execution/src/host/execHelper.js", import.meta.url);
 // The workspace daemon account the helper serves, as the helper names it.
 const daemonUser = (workspace) => `${DAEMON_USERNAME_PREFIX}${workspace}`;
+// A link where a folder or file must be is refused by the open itself: ELOOP, or ENOTDIR on kernels that answer a link
+// opened with O_DIRECTORY and O_NOFOLLOW that way.
+const notThroughALink = (error) => ["ELOOP", "ENOTDIR"].includes(error.code);
+// What the helper says of a FIFO where a regular file must be.
+const NOT_A_REGULAR_FILE = /refused a file that is not its owner's regular file/u;
+
 // A valid execution ID made of one repeated hex digit.
 const executionIdOf = (digit) => `${digit.repeat(8)}-0000-4000-8000-${digit.repeat(12)}`;
 
@@ -179,26 +202,28 @@ test("long kernel OOM records require an adjacent same-boot continuation, not ti
   ]) assert.equal(managedExecutionOomBoundary(text({ ...second, ...change }), oomQuery), null);
 });
 
-test("execution helper waits for a delayed nonblocking stdin payload", async () => {
-  const child = spawn(process.execPath, [
-    new URL(HELPER_SOURCE_URL).pathname,
-    "execute"
-  ], {
-    stdio: ["pipe", "pipe", "pipe"]
-  });
-  let stderr = "";
-  child.stderr.on("data", (chunk) => {
-    stderr += String(chunk || "");
-  });
+// The helper reads its payload from a standard input that may be nonblocking and empty at first (EAGAIN): a caller
+// that starts the helper before it writes the payload. The read and the clock are the ones readStdin takes, so the
+// test makes the descriptor answer EAGAIN instead of waiting for a real late writer.
+test("execution helper waits for a delayed nonblocking stdin payload and says when none comes", () => {
+  const payload = "{\"operation\":\"x\"}\n";
+  const failing = (code, message) => () => { throw Object.assign(new Error(message), { code }); };
+  const eagain = failing("EAGAIN", "EAGAIN: resource temporarily unavailable, read");
+  const eintr = failing("EINTR", "EINTR: interrupted system call, read");
+  const fds = [];
+  const answers = [eagain, eintr, eagain, (buffer) => buffer.write(payload), () => 0];
+  const read = (fd, buffer) => {
+    fds.push(fd);
+    return answers[fds.length - 1](buffer);
+  };
+  assert.equal(readStdin({ read }), payload, "two empty reads and an interrupted one end in the payload");
+  assert.deepEqual(fds, [0, 0, 0, 0, 0], "it reads standard input, and keeps reading until end of input");
 
-  // jskit-test: fixed-wait - the latency of the late payload writer this test simulates, which leaves the helper's nonblocking stdin empty at first: the helper process (helperPayload.js readStdin) gives no sign that its first readSync found stdin empty (EAGAIN) and it is waiting with Atomics.wait, so nothing tells the test when to write; a line on stderr, or a file the test names, on that first empty read would let the test write then instead
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  child.stdin.end("{}\n");
-  const exitCode = await new Promise((resolve) => child.once("close", resolve));
-
-  assert.equal(exitCode, 2);
-  assert.match(stderr, /rejected a non-normalized execution payload/u);
-  assert.doesNotMatch(stderr, /EAGAIN|resource temporarily unavailable/u);
+  let time = -20_000;
+  assert.throws(() => readStdin({ now: () => (time += 20_000), read: eagain }),
+    /^Error: Vibe64 exec helper timed out waiting for its payload\.$/u, "an input that never answers is given up on");
+  assert.throws(() => readStdin({ read: failing("EIO", "EIO: i/o error, read") }), { code: "EIO" },
+    "any other read error is the caller's");
 });
 
 // Run as a script, the helper's main() starts while its entry is still being
@@ -212,40 +237,64 @@ test("execution helper starts only after every module declaration is initialized
   assert.ok(declarations.every((index) => index < start), "every module constant is declared before main() runs");
 });
 
-test("execution helper source is the real host helper, not the package stub", async () => {
-  const source = await helperSource();
+// The helper's own refusals, run for real: it reads a request, checks its shape, and checks its operation and command
+// against the allowlists before it acts as anyone, so each answers without root.
+const helperRequest = (fields) => JSON.stringify({ schema: "vibe64.exec-helper.payload", schemaVersion: 1, ...fields });
+// A helper answers a refusal in about 0.14 s on a test machine (24 Dec 2026: 73 starts took 10.4 s); the 15 s limit only
+// ends one that hangs, so it fails by name inside the file's own bound instead of holding the run.
+function runHelper(args, input = "") {
+  return spawnSync(process.execPath, [HELPER_SOURCE_URL.pathname, ...args], {
+    encoding: "utf8", env: { PATH: process.env.PATH ?? "" }, input, timeout: 15_000
+  });
+}
 
-  assert.match(source, /const ALLOWED_OPERATIONS = new Set/u);
-  assert.match(source, /"github-api-command"/u);
-  assert.match(source, /"github-workflow-command"/u);
-  assert.match(source, /"health-status"/u);
-  assert.match(source, /"vibe64-command"/u);
-  assert.match(source, /^ {2}"staging-access",$/mu);
-  assert.match(source, /process\.argv\[2\] === "staging-shell" && process\.argv\.length === 3/u);
-  assert.match(source, /process\.argv\[2\] === "staging-service"/u);
-  // An operation outside the allowlist is unknown, whatever it was once called: no old name is kept.
-  assert.doesNotMatch(source, /production-(?:access|shell|service|enter)/u);
-  assert.match(source, /const operation = String\(payload\.operation \|\| ""\)\.trim\(\);\n {2}if \(!ALLOWED_OPERATIONS\.has\(operation\)\)/u);
+test("the helper acts on no operation outside its allowlist, no command outside bash, gh and git, and no payload that was not normalized", async () => {
+  const source = await helperSource();
+  // The operations the allowlist names, in the source itself: a new one is a decision, made here and nowhere else.
+  const listed = source.match(/const ALLOWED_OPERATIONS = new Set\(\[([^\]]*)\]\)/u)?.[1].match(/"[^"]+"/gu)?.map((name) => JSON.parse(name));
+  assert.deepEqual(listed, [
+    "account-auth-terminal", "staging-account", "account-status", "codex-app-server", "execution-journal", "staging-unit",
+    "github-api-command", "github-toolchain", "github-workflow-command", "health-status", "managed-execution",
+    "managed-service", "opencode-app-server", "staging-access", "vibe64-command", "workspace-cache-command"
+  ]);
+  // The operations the helper hands to handlers of their own, which act as root; the rest act as a person.
+  const handled = ["staging-unit", "managed-service", "managed-execution", "execution-journal", "staging-account", "staging-access"];
+
+  // An operation outside the list is unknown, whatever it was once called: no old name is kept.
+  for (const operation of ["no-such-operation", "production-access", "production-shell", "production-service",
+    "production-enter", "create-system-user", "Health-Status", ""]) {
+    const refused = runHelper(["execute"], helperRequest({ operation }));
+    assert.equal(refused.status, 2, operation);
+    assert.equal(refused.stderr, "Vibe64 exec helper rejected an unknown operation.\n", operation);
+  }
+  // Every other operation passes that check and meets the command allowlist, which names three commands only. The
+  // helper is a new node process each time (about 0.14 s on a test machine), so each operation is tried with one
+  // command outside the list, and every such command is tried: the check is one function of the command, whatever the
+  // operation.
+  assert.deepEqual([...ALLOWED_COMMANDS], ["bash", "gh", "git"]);
+  const refusedCommands = ["sh", "env", "sudo", "/bin/bash", "BASH", ""];
+  const checked = listed.filter((name) => !handled.includes(name));
+  assert.ok(checked.length >= refusedCommands.length, "every command outside the list is tried on some operation");
+  checked.forEach((operation, index) => {
+    const command = refusedCommands[index % refusedCommands.length];
+    const refused = runHelper(["execute"], helperRequest({ command, operation, username: "sam" }));
+    assert.equal(refused.status, 2, `${operation} ${command}`);
+    assert.equal(refused.stderr, "Vibe64 exec helper rejected an unknown command.\n", `${operation} ${command}`);
+  });
+  // A request that is not the helper's normalized one is refused before its operation is read.
+  for (const input of ["{}", JSON.stringify({ operation: "health-status", schema: "vibe64.exec-helper.payload" }),
+    JSON.stringify({ operation: "health-status", schema: "vibe64.exec-helper.payload", schemaVersion: 2 }),
+    JSON.stringify({ operation: "health-status", schema: "other", schemaVersion: 1 })]) {
+    const refused = runHelper(["execute"], input);
+    assert.equal(refused.status, 2, input);
+    assert.equal(refused.stderr, "Vibe64 exec helper rejected a non-normalized execution payload.\n", input);
+  }
+  // The staging shell's forced command takes no arguments: any are the helper's usage error.
+  const shell = runHelper(["staging-shell", "-c", "id"]);
+  assert.equal(shell.status, 2);
+  assert.equal(shell.stderr, "Usage: vibe64-exec-helper execute [payload-json-file]\n");
+  // The source is the real host helper, not the package's stub.
   assert.doesNotMatch(source, /has not been installed from this source package/u);
-});
-
-test("execution helper preserves operation and command allowlists", async () => {
-  const source = await helperSource();
-
-  assert.match(source, /if \(!ALLOWED_OPERATIONS\.has\(operation\)\)/u);
-  assert.match(source, /"account-status"/u);
-  assert.match(source, /if \(!ALLOWED_COMMANDS\.has\(command\)\)/u);
-  assert.match(source, /Vibe64 exec helper rejected an unknown operation/u);
-  assert.match(source, /Vibe64 exec helper rejected an unknown command/u);
-});
-
-test("execution Stop lets systemd run service cleanup before signalling the cgroup", async () => {
-  const source = await helperSource();
-  const stop = source.slice(source.indexOf('function stopManagedExecution('), source.indexOf('function releaseEndedManagedExecutions('));
-  const firstStop = stop.indexOf('["stop", "--no-block", ...unitNames(running)]');
-  assert.ok(firstStop > 0);
-  assert.doesNotMatch(stop.slice(0, firstStop), /SIGTERM|SIGKILL|kill-who/u);
-  assert.match(stop.slice(firstStop), /SIGKILL/u, "unresponsive descendants still have bounded forced cleanup");
 });
 
 // Each finite capture is its own transient unit, and systemd's Starting,
@@ -605,17 +654,31 @@ test("the host's helper settings name the command PATH and the staging area; wit
   assert.throws(() => helperSettings(file, uid + 1), /not its owner's regular file|only root can change/u);
 });
 
-test("execution helper gives staging services the host's command PATH", async () => {
-  const source = await helperSource();
+// The options of a staging unit, as the editor asks for one: a release of the application `shop`.
+const stagingUnitOptions = (overrides = {}) => ({
+  environmentFile: "/area/handover/r1/environment", helperPath: "/helper/vibe64-exec-helper", loopbackPort: 4100,
+  owner: { username: daemonUser("test") }, requiredUnits: [], servicePath: "/usr/bin", startScript: "/area/handover/r1/start.sh",
+  unitName: "vibe64-staging-test-shop-0123456789ab.service",
+  user: { stagingAccount: { appRoot: "/area/app", databaseRoot: "/area/database" }, username: `${STAGING_ACCOUNT_USERNAME_PREFIX}0123456789ab` },
+  workingDirectory: "/area/app/releases/r1/workspace", ...overrides
+});
+const managedUnitOptions = (overrides = {}) => ({
+  owner: { home: "/home/daemon", username: "daemon" }, servicePath: "/usr/bin", startScript: "/home/daemon/services/db/start",
+  unitName: "vibe64-acme-db.service", workingDirectory: "/home/daemon/services/db", ...overrides
+});
 
-  assert.match(source, /Environment=PATH=\$\{systemdUnitSafeValue\(servicePath\)\}/u);
+test("a staging service unit restarts at most five times a minute, and the helper gives its units the host's command PATH", async () => {
+  const unit = stagingUnitFile(stagingUnitOptions()).split("\n");
+  const section = unit.indexOf("[Service]");
+  for (const line of ["StartLimitIntervalSec=60", "StartLimitBurst=5"]) {
+    assert.ok(unit.indexOf(line) > 0 && unit.indexOf(line) < section, `${line} is in the [Unit] section`);
+  }
+  assert.ok(unit.includes("Environment=PATH=/usr/bin"), "the PATH its caller gave the unit");
+  // The handlers that read the host's settings into a unit act as root on systemd, so what they pass on is read here.
+  const source = await helperSource();
   assert.equal(source.match(/servicePath: helperCommandPath\(\)/gu)?.length, 2, "release and managed services");
   assert.equal(source.match(/runtimePackRoot: helperRuntimePackRoot\(\),/gu)?.length, 2,
     "release and managed services name the runtime pack folder the host's settings name");
-  assert.match(source, /`ExecStart=\$\{NO_NEW_PRIVILEGES_COMMAND\.join\(" "\)\} \$\{systemdUnitSafeValue\(startScript\)\}`/u);
-  assert.match(source, /StartLimitIntervalSec=60/u);
-  assert.match(source, /StartLimitBurst=5/u);
-  assert.match(source, /runRootCommandAllowFailure\("systemctl", \[\s*"reset-failed",\s*unitName/u);
 });
 
 // A unit's PATH comes from the host's helper settings, and its first folder holds the runtime packs' tool wrappers
@@ -645,58 +708,123 @@ test("release and managed service units name the runtime pack folder beside thei
   }
 });
 
-test("execution helper gives daemon-owned services the shared primary group, and staging services their application's", async () => {
-  const source = await helperSource();
-
-  assert.match(source, /function serviceAccountUnitLines\(owner = \{\}, \{ serviceFolder = "", settings = \{\} \} = \{\}\)/u);
-  assert.equal(source.match(/\.\.\.serviceAccountUnitLines\(owner, \{ serviceFolder, settings \}\)/gu)?.length, 1, "managed services");
-  const release = source.slice(source.indexOf("function stagingUnitFile("), source.indexOf("function managedServiceUnit("));
-  assert.match(release, /\.\.\.accountUnitLines\(user, \{ sandboxAllowances \}\),/u);
-  assert.match(source, /`Group=\$\{VIBE64_GROUP\}`/u);
-  assert.match(source, /"SupplementaryGroups=nix-users"/u);
-  assert.match(source, /"UMask=0007"/u);
-  assert.doesNotMatch(source, /`Group=\$\{systemdUnitSafeValue\(owner\.username\)\}`/u);
+test("execution helper gives daemon-owned services the shared primary group, and staging services their application's", () => {
+  const managed = managedServiceUnit(managedUnitOptions()).split("\n");
+  for (const line of ["User=daemon", `Group=${VIBE64_GROUP}`, "SupplementaryGroups=nix-users", "UMask=0007"]) {
+    assert.ok(managed.includes(line), line);
+  }
+  assert.equal(managed.includes("Group=daemon"), false, "never the daemon's own group");
+  const options = stagingUnitOptions();
+  const staging = stagingUnitFile(options).split("\n");
+  const account = accountUnitLines(options.user, { sandboxAllowances: [] });
+  assert.ok(account.includes(`User=${options.user.username}`), "the application's own account");
+  for (const line of account) assert.ok(staging.includes(line), line);
 });
 
-test("execution helper reports bounded staging service diagnostics", async () => {
-  const source = await helperSource();
+test("execution helper reports bounded staging service diagnostics", () => {
+  // 80 lines unless the reader names how many, never more than 5000, from a start time journalctl reads as a single
+  // --since argument (no option can hide in it).
+  assert.deepEqual(stagingJournalWindow(), { lines: 80, since: "" });
+  for (const since of ["today", "1 hour ago", "2026-11-11 08:00:00"]) {
+    assert.deepEqual(stagingJournalWindow({ lines: 5000, since }), { lines: 5000, since });
+  }
+  for (const lines of [0, -1, 5001, 1.5, "5", Number.NaN]) {
+    assert.throws(() => stagingJournalWindow({ lines }), /^Error: Vibe64 exec helper reads 1 to 5000 lines of a service's output\.$/u, String(lines));
+  }
+  for (const since of ["--output=json", "-f", " now", "x;reboot", "a".repeat(65), "a\nb"]) {
+    assert.throws(() => stagingJournalWindow({ since }), /^Error: Vibe64 exec helper rejected a service output start time\.$/u, JSON.stringify(since));
+  }
 
-  assert.match(source, /action === "inspect"/u);
-  assert.match(source, /function inspectStagingUnit/u);
-  assert.match(source, /ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,NRestarts/u);
-  assert.match(source, /runRootAllowFailure = runRootCommandAllowFailure\n\} = \{\}\) \{\n {2}const state = runRoot\("systemctl"/u);
-  assert.match(source, /runRootAllowFailure\("journalctl", \[\n {4}"--unit"/u);
-  // 80 lines unless the reader names how many, never more than 5000, from a start time journalctl reads as a
-  // single --since argument (no option can hide in it).
-  assert.match(source, /const STAGING_JOURNAL_DEFAULT_LINES = 80;/u);
-  assert.match(source, /const STAGING_JOURNAL_MAX_LINES = 5000;/u);
-  assert.match(source, /const STAGING_JOURNAL_SINCE_PATTERN = \/\^\[0-9A-Za-z\]/u);
-  assert.match(source, /`--lines=\$\{lines\}`,\n {4}\.\.\.\(since \? \[`--since=\$\{since\}`\] : \[\]\)/u);
+  const unit = "vibe64-staging-test-shop-0123456789ab.service";
+  const print = (journal, options = {}) => {
+    const calls = [];
+    const written = [];
+    const write = process.stdout.write;
+    process.stdout.write = (chunk) => { written.push(String(chunk)); return true; };
+    try {
+      printStagingUnit(unit, { ...options,
+        runRoot: (command, args) => { calls.push([command, ...args]); return "ActiveState=active"; },
+        runRootAllowFailure: (command, args) => { calls.push([command, ...args]); return journal; } });
+    } finally {
+      process.stdout.write = write;
+    }
+    return { calls, output: written.join("") };
+  };
+  const shown = print({ status: 0, stdout: "line one\nline two\n" });
+  assert.deepEqual(shown.calls, [
+    ["systemctl", "show", unit, "--no-pager", "--property=ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,NRestarts"],
+    ["journalctl", "--unit", unit, "--no-pager", "--output=cat", "--lines=80"]
+  ]);
+  assert.equal(shown.output, "Service state:\nActiveState=active\n\nRecent service output:\nline one\nline two\n");
+  assert.deepEqual(print({ status: 0, stdout: "" }, { lines: 5, since: "1 hour ago", timestamps: true }).calls[1],
+    ["journalctl", "--unit", unit, "--no-pager", "--output=short-iso", "--lines=5", "--since=1 hour ago"]);
+  assert.equal(print({ status: 0, stdout: "" }).output, "Service state:\nActiveState=active\n");
+  assert.equal(print({ status: 1, stderr: "No journal files were found.\n", stdout: "" }).output,
+    "Service state:\nActiveState=active\n\nThe service's output could not be read: No journal files were found.\n");
 });
 
 test("execution helper gives staging services explicit managed-service dependencies", async () => {
-  const source = await helperSource();
+  const none = stagingUnitFile(stagingUnitOptions()).split("\n");
+  assert.ok(none.includes("After=network-online.target"));
+  assert.equal(none.some((line) => line.startsWith("Requires=")), false);
+  const required = ["vibe64-managed-test-db.service", "vibe64-managed-test-cache.service"];
+  const unit = stagingUnitFile(stagingUnitOptions({ requiredUnits: required })).split("\n");
+  assert.ok(unit.includes(`After=network-online.target ${required.join(" ")}`));
+  assert.ok(unit.includes(`Requires=${required.join(" ")}`));
 
-  assert.match(source, /assertValidManagedServiceUnitName\(requiredUnit, owner\)/u);
-  assert.match(source, /`After=\$\{\["network-online\.target", \.\.\.dependencies\]\.join\(" "\)\}`/u);
-  assert.match(source, /`Requires=\$\{dependencies\.join\(" "\)\}`/u);
+  // A unit it may depend on is a managed service of its own workspace and nothing else.
+  const owner = { username: daemonUser("test") };
+  assert.equal(assertValidManagedServiceUnitName(required[0], owner), required[0]);
+  for (const name of ["vibe64-managed-other-db.service", "vibe64-staging-test-shop-0123456789ab.service", "sshd.service",
+    "vibe64-managed-test-../x.service", "vibe64-managed-test-a/b.service", "vibe64-managed-test-db",
+    "vibe64-managed-test-db.service extra"]) {
+    assert.throws(() => assertValidManagedServiceUnitName(name, owner), /^Error: Vibe64 exec helper rejected an unsafe managed service unit name\.$/u, name);
+  }
+  // The install handler (it acts as root) checks every name it was given before the unit is written.
+  assert.match(await helperSource(), /assertValidManagedServiceUnitName\(requiredUnit, owner\)/u);
 });
 
-test("execution helper manages provider-neutral simple and forking services", async () => {
-  const source = await helperSource();
+test("execution helper manages provider-neutral simple and forking services", async (t) => {
+  const simple = managedServiceUnit(managedUnitOptions()).split("\n");
+  assert.ok(simple.includes("Type=simple"));
+  assert.equal(simple.some((line) => line.startsWith("PIDFile=")), false);
+  assert.ok(simple.includes("Restart=on-failure"));
+  const forking = managedServiceUnit(managedUnitOptions({ pidFile: "/home/daemon/services/db/pid", processModel: "forking" })).split("\n");
+  assert.ok(forking.includes("Type=forking"));
+  assert.ok(forking.includes("PIDFile=/home/daemon/services/db/pid"));
+  for (const model of ["simple", "forking", " forking "]) {
+    assert.equal(assertValidManagedServiceProcessModel(model), model.trim());
+  }
+  for (const model of ["oneshot", "notify", "Forking", "", undefined]) {
+    assert.throws(() => assertValidManagedServiceProcessModel(model), /^Error: Vibe64 exec helper rejected an unsupported managed service process model\.$/u, String(model));
+    if (model !== undefined) assert.throws(() => managedServiceUnit(managedUnitOptions({ processModel: model })), /unsupported managed service process model/u, String(model));
+  }
 
-  assert.match(source, /"managed-service"/u);
-  assert.match(source, /function handleManagedServiceOperation/u);
-  assert.match(source, /function assertValidManagedServiceProcessModel/u);
-  assert.match(source, /function installSystemdUnit/u);
-  assert.match(source, /const workspace = workspaceFromDaemonUsername\(username\)/u);
-  assert.match(source, /processModel !== "forking" && processModel !== "simple"/u);
-  assert.match(source, /normalizedProcessModel === "forking" \? \[`PIDFile=/u);
-  assert.match(source, /Restart=on-failure/u);
-  assert.match(source, /function ensureManagedServiceProcessOwnership/u);
+  // A unit that fails to start is stopped again, and says why.
+  const folder = await mkdtemp(path.join(os.tmpdir(), "v64-exec-install-"));
+  t.after(() => rm(folder, { force: true, recursive: true }));
+  const commands = [];
+  const unitName = "vibe64-managed-test-db.service";
+  assert.throws(() => installSystemdUnit({
+    enable: false, rootUid: process.getuid(), unit: "[Service]\n", unitName, unitPath: path.join(folder, unitName),
+    unitRoot: SYSTEMD_UNIT_ROOT,
+    run: (command, args) => {
+      commands.push([command, ...args].join(" "));
+      if (args[0] === "start") throw new Error("Job for db.service failed.");
+      return "";
+    },
+    runAllowFailure: (command, args) => {
+      commands.push([command, ...args].join(" "));
+      return { status: 0 };
+    }
+  }), /^Error: Job for db\.service failed\.$/u);
+  assert.deepEqual(commands, ["systemctl daemon-reload", `systemctl reset-failed ${unitName}`, `systemctl start ${unitName}`,
+    `systemctl stop ${unitName}`]);
+
+  // What a restart does to a process of another user cannot be run without one: the source says it.
+  const source = await helperSource();
   assert.match(source, /processUid !== owner\.uid/u);
   assert.match(source, /processBelongsToSystemdUnit\(pid, unitName\)/u);
-  assert.match(source, /runRootCommandAllowFailure\("systemctl", \[\s*"stop",\s*unitName/u);
   assert.doesNotMatch(source, /function handleMariaDb|function handlePostgres|function handleRedis/u);
 });
 
@@ -828,69 +956,115 @@ test("a unit value systemd would read as another (a % specifier, or whitespace i
 });
 
 test("managed services have no boot target; install-start does not enable them", async () => {
+  assert.doesNotMatch(managedServiceUnit(managedUnitOptions()), /\[Install\]|WantedBy=/u);
+  assert.match(stagingUnitFile(stagingUnitOptions()), /^WantedBy=multi-user\.target$/mu, "staging services still start at boot and pull in their databases");
+  // The handler acts as root: its actions are read in the source, and installSystemdUnit's own behaviour of `enable: false`
+  // (a link or a start, never an enable) is run by the host settings test.
   const source = await helperSource();
-  const managed = source.slice(source.indexOf("function managedServiceUnit("), source.indexOf("function systemdUnitSafeValue("));
-  assert.doesNotMatch(managed, /\[Install\]|WantedBy=/u);
-  const operation = source.slice(source.indexOf("function handleManagedServiceOperation("),
-    source.indexOf("function ensureManagedServiceProcessOwnership("));
+  const first = source.indexOf("function handleManagedServiceOperation(");
+  const last = source.indexOf("function ensureManagedServiceProcessOwnership(");
+  assert.ok(first >= 0 && last > first, "the managed service handler is where this test reads it");
+  const operation = source.slice(first, last);
   assert.match(operation, /action === "stop"/u);
   assert.match(operation, /enable: false/u);
-  const release = source.slice(source.indexOf("function stagingUnitFile("), source.indexOf("function managedServiceUnit("));
-  assert.match(release, /WantedBy=multi-user\.target/u, "staging services still start at boot and pull in their databases");
 });
 
-test("execution helper rejects payloads that did not pass gateway normalization", async () => {
-  const source = await helperSource();
+const workspaceRealpath = async (t, prefix) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), prefix));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  return realpath(root);
+};
+// Refused by the allowed-folders check, or, where no project folder of that workspace exists on the machine, by the
+// lookup of it: either way no folder comes back.
+const NO_FOLDER = /outside the owner project root|ENOENT/u;
 
-  assert.match(source, /const EXEC_HELPER_PAYLOAD_SCHEMA = "vibe64\.exec-helper\.payload"/u);
-  assert.match(source, /function assertNormalizedPayload/u);
-  assert.match(source, /Vibe64 exec helper rejected a non-normalized execution payload/u);
+test("execution helper lets account and GitHub API commands run from the target user home only", async (t) => {
+  const root = await workspaceRealpath(t, "v64-exec-home-");
+  const home = path.join(root, "home");
+  const outside = path.join(root, "elsewhere");
+  await mkdir(path.join(home, "work"), { recursive: true });
+  await mkdir(outside);
+  await symlink(outside, path.join(home, "escape"));
+  const targetUser = { home, username: "sam" };
+  for (const operation of ["account-auth-terminal", "account-status", "github-api-command"]) {
+    for (const inside of [home, path.join(home, "work")]) {
+      assert.equal(resolveAllowedCwd(inside, daemonUser("test"), { operation, targetUser }), inside, `${operation} ${inside}`);
+    }
+    for (const cwd of [outside, path.join(home, "escape"), root]) {
+      assert.throws(() => resolveAllowedCwd(cwd, daemonUser("test"), { operation, targetUser }),
+        /^Error: Vibe64 exec helper rejected a command path outside the target user home\.$/u, `${operation} ${cwd}`);
+    }
+  }
+  // Any other operation has no home: a person's own folder is no place for it to run.
+  assert.throws(() => resolveAllowedCwd(path.join(home, "work"), daemonUser("test"), { operation: "github-workflow-command", targetUser }), NO_FOLDER);
 });
 
-test("execution helper lets account and GitHub API commands run from the target user home", async () => {
-  const source = await helperSource();
-
-  assert.match(source, /operation === "account-auth-terminal" \|\|\s+operation === "account-status" \|\|\s+operation === "github-api-command"/u);
-  assert.match(source, /return resolveAllowedUserHomePath\(normalized, targetUser\)/u);
+test("execution helper admits catalogue project state only for the daemon's own generic commands", async (t) => {
+  const root = await workspaceRealpath(t, "v64-exec-state-");
+  const owner = daemonUser("test");
+  const state = path.join(root, ".local", "state", "vibe64");
+  const colleague = path.join(state, "colleague", "learner", "colleague_0123456789abcdef0123456789abcdef");
+  const sources = path.join(state, "training-sources", "catalogue-01234567-89ab-4def-8123-456789abcdef");
+  const stray = [path.join(state, "stray"), path.join(state, "training-sources", "other"), path.join(state, "colleague", "learner")];
+  const admitted = [path.join(state, "projects"), path.join(state, "projects", "shop", "deeper"), colleague, sources];
+  await Promise.all([...admitted, ...stray].map((folder) => mkdir(folder, { recursive: true })));
+  const ownerUser = { home: root, username: owner };
+  for (const cwd of admitted) assert.equal(resolveAllowedCwd(cwd, owner, { operation: "vibe64-command", targetUser: ownerUser }), cwd, cwd);
+  for (const cwd of stray) assert.throws(() => resolveAllowedCwd(cwd, owner, { operation: "vibe64-command", targetUser: ownerUser }), NO_FOLDER, cwd);
+  // Not for another operation of the daemon's, nor for a person.
+  for (const [operation, targetUser] of [["github-workflow-command", ownerUser], ["vibe64-command", { home: root, username: "sam" }]]) {
+    assert.throws(() => resolveAllowedCwd(path.join(state, "projects"), owner, { operation, targetUser }), NO_FOLDER, operation);
+  }
 });
 
-test("execution helper admits catalogue project state only for the daemon's own generic commands", async () => {
-  const source = await helperSource();
-
-  assert.match(source, /operation === "vibe64-command" &&\s+targetUser\.username === ownerUsername/u);
-  assert.match(source, /const ownerProjectStateRoot = path\.join\(\s+targetUser\.home,\s+"\.local",\s+"state",\s+"vibe64",\s+"projects"/u);
-  assert.match(source, /const stateRoot = canonicalPath\(ownerProjectStateRoot\)/u);
+test("execution helper runs platform health checks from the workspace temp root", () => {
+  for (const cwd of ["", "/", "/etc", "/home/sam"]) {
+    assert.equal(resolveAllowedCwd(cwd, daemonUser("test"), { operation: "health-status", targetUser: { home: "/home/sam", username: "sam" } }),
+      workspaceTempRoot(daemonUser("test")), JSON.stringify(cwd));
+  }
+  assert.equal(workspaceTempRoot(daemonUser("test")), `${MANAGED_ROOT}/test/tmp`);
 });
 
-test("execution helper runs platform health checks from the workspace temp root", async () => {
-  const source = await helperSource();
-
-  assert.match(source, /operation === "health-status"/u);
-  assert.match(source, /return workspaceTempRoot\(ownerUsername\)/u);
+test("execution helper limits assistant services outside projects to their exact private workspaces", async (t) => {
+  const root = await workspaceRealpath(t, "v64-exec-providers-");
+  const owner = daemonUser("test");
+  const providers = path.join(root, "providers", "test");
+  const settings = { VIBE64_AGENT_RUNTIME_ROOT: path.join(root, "providers") };
+  const targetUser = { home: root, uid: process.getuid(), username: owner };
+  const cwdOf = (...parts) => path.join(providers, ...parts);
+  const allowed = {
+    "codex-app-server": [cwdOf("codex-app-server"), cwdOf("codex-app-server-0123456789ab"),
+      cwdOf("codex-app-server", "workspace"), cwdOf("codex-app-server-0123456789ab", "workspace")],
+    "opencode-app-server": [cwdOf("opencode", "workspace")]
+  };
+  await Promise.all(Object.values(allowed).flat().map((folder) => mkdir(folder, { recursive: true })));
+  const refused = [cwdOf("opencode"), cwdOf("codex-app-server-xyz"), cwdOf("codex-app-server", "other"),
+    cwdOf("codex-app-server", "workspace", "deeper"), cwdOf("codex-app-server-0123456789abc"), providers, root];
+  await Promise.all(refused.map((folder) => mkdir(folder, { recursive: true })));
+  for (const [operation, folders] of Object.entries(allowed)) {
+    for (const cwd of folders) assert.equal(resolveAllowedCwd(cwd, owner, { operation, settings, targetUser }), cwd, `${operation} ${cwd}`);
+    for (const cwd of [...refused, ...Object.values(allowed).flat().filter((folder) => !folders.includes(folder))]) {
+      assert.throws(() => resolveAllowedCwd(cwd, owner, { operation, settings, targetUser }), NO_FOLDER, `${operation} ${cwd}`);
+    }
+  }
 });
 
-test("execution helper limits assistant services outside projects to their exact private workspaces", async () => {
+test("execution helper runs a person's command through setpriv and runuser, never by changing its own identity", async () => {
+  const calls = [];
+  const options = { cwd: "/work", env: { HOME: "/home/sam", PATH: "/packs/bin:/usr/bin" }, stdio: "inherit" };
+  const result = runUserCommand({ username: "sam" }, "git", ["status", "--short"], options, (file, args, spawnOptions) => {
+    calls.push({ args, file, spawnOptions });
+    return { status: 7 };
+  });
+  assert.equal(result.status, 7);
+  assert.deepEqual(calls.map(({ args, file }) => [file, args]), [["/usr/bin/setpriv", [
+    "--no-new-privs", "--", "/usr/sbin/runuser", "-u", "sam", "--", "/usr/bin/env", "--", "PATH=/packs/bin:/usr/bin", "git", "status", "--short"
+  ]]], "the caller's PATH takes effect only after runuser dropped root, and no new privileges can be gained");
+  assert.deepEqual(calls[0].spawnOptions, { ...options, env: {
+    HOME: "/home/sam", PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  } }, "root's own steps run with the system folders");
+  // The helper never becomes the person itself.
   const source = await helperSource();
-
-  assert.match(source, /"codex-app-server"/u);
-  assert.match(source, /"opencode-app-server"/u);
-  assert.match(source, /operation === "codex-app-server"/u);
-  assert.match(source, /operation === "opencode-app-server"/u);
-  assert.match(source, /const runtimeRoots = \[agentProviderRuntimeRoot\(ownerUsername, settings\)\]/u);
-  assert.match(source, /runtimeRoots\.push\(path\.join\("\/run\/user", String\(targetUid\), "vibe64", "agent-providers"\)\)/u);
-  assert.match(source, /for \(const runtimeRootPath of runtimeRoots\)/u);
-  assert.match(source, /providerRoot === "codex-app-server"/u);
-  assert.match(source, /providerRoot === "opencode"/u);
-  assert.match(source, /\^codex-app-server-\[a-f0-9\]\{12\}\$/u);
-  assert.match(source, /operation === "codex-app-server" && parts\.length === 1/u);
-  assert.match(source, /parts\.length === 2/u);
-  assert.match(source, /parts\[1\] === "workspace"/u);
-});
-
-test("execution helper uses runuser instead of direct initgroups setuid flow", async () => {
-  const source = await helperSource();
-
-  assert.match(source, /spawnSync\("\/usr\/bin\/setpriv", \[\n {4}"--no-new-privs", "--", "\/usr\/sbin\/runuser",/u);
   assert.doesNotMatch(source, /process\.initgroups/u);
   assert.doesNotMatch(source, /process\.setuid/u);
   assert.doesNotMatch(source, /process\.setgid/u);
@@ -905,47 +1079,75 @@ test("execution helper creates collaborative files instead of repairing them lat
   assert.doesNotMatch(source, /handleManagedProjectPermissionRepair/u);
 });
 
-test("execution helper centrally assigns the shared workspace TMPDIR, a session's commands the session's own, and an application its own", async () => {
-  const source = await helperSource();
+test("execution helper centrally assigns the shared workspace TMPDIR, a session's commands the session's own, and an application its own", async (t) => {
+  const root = await workspaceRealpath(t, "v64-exec-tmpdir-");
+  const owner = daemonUser("test");
+  const person = { home: "/home/daemon", username: owner };
+  const sessions = path.join(root, "test", "tmp");
+  const session = path.join(sessions, "v64s-0123456789ab");
+  await mkdir(session, { recursive: true });
+  await mkdir(path.join(root, "test", "v64s-0123456789ab"));
+  await writeFile(path.join(sessions, "v64s-aaaaaaaaaaaa"), "a file");
+  await symlink(session, path.join(sessions, "v64s-bbbbbbbbbbbb"));
+  await mkdir(path.join(sessions, "v64s-0123456789AB"));
+  const named = (requested, user = person) => sessionTempDirectory(requested, user, owner, { managedRoot: root });
 
-  assert.match(source, /const MANAGED_ROOT = "\/var\/lib\/vibe64"/u);
+  assert.equal(named(session), session);
+  for (const requested of [undefined, "", "relative/v64s-0123456789ab", `${session}/`, path.join(sessions, "v64s-aaaaaaaaaaaa"),
+    path.join(sessions, "v64s-bbbbbbbbbbbb"), path.join(sessions, "v64s-0123456789AB"), path.join(root, "test", "v64s-0123456789ab"),
+    path.join(sessions, "v64s-0123456789ab", "deeper"), sessions]) {
+    assert.equal(named(requested), "", String(requested));
+  }
+  assert.equal(named(session, { home: "/home/sam", username: "sam" }), "", "another person's command");
+  assert.equal(named(session, { ...person, stagingAccount: {} }), "", "an application's");
+
+  // helperChildEnv reads the same check under the real managed root, where no such folder exists on this machine.
+  const env = (input, user = person, operation = "vibe64-command") => helperChildEnv({ PATH: "/usr/bin", ...input }, user, owner, operation);
+  const shared = workspaceTempRoot(owner);
+  assert.equal(shared, `${MANAGED_ROOT}/test/tmp`);
+  for (const TMPDIR of [undefined, "/tmp", "relative", `${shared}/v64s-0123456789ab`, session]) {
+    assert.equal(env({ TMPDIR }).TMPDIR, shared, String(TMPDIR));
+    assert.equal(env({ TMPDIR }, { home: "/home/sam", username: "sam" }).TMPDIR, shared, `another person: ${TMPDIR}`);
+  }
+  const application = { home: "/area/app/home", stagingAccount: { appRoot: "/area/app" }, username: `${STAGING_ACCOUNT_USERNAME_PREFIX}0123456789ab` };
+  const applicationEnv = env({ TMPDIR: `${shared}/v64s-0123456789ab` }, application);
+  assert.equal(applicationEnv.TMPDIR, "/area/app/tmp");
+  assert.equal(applicationEnv.VIBE64_SETUP_CACHE_DIR, "/area/app/cache");
+  assert.match(applicationEnv.JAVA_TOOL_OPTIONS, /^-Djava\.io\.tmpdir=\/area\/app\/tmp -Djna\.tmpdir=\/area\/app\/tmp/u);
+  // A managed service has the workspace's, an application's service its own, in its area.
+  assert.ok(managedServiceUnit(managedUnitOptions({ owner: { home: "/home/daemon", username: owner } })).split("\n")
+    .includes(`Environment=TMPDIR=${shared}`));
+  const release = stagingUnitFile(stagingUnitOptions()).split("\n").filter((line) => line.startsWith("Environment=TMPDIR="));
+  assert.equal(release.length, 1);
+  assert.match(release[0], /^Environment=TMPDIR=\/area\/app\/tmp\/[0-9a-f]{8}$/u);
+  const source = await helperSource();
+  // The handler acts as root: what it hands helperChildEnv is read in the source.
   assert.match(source, /helperChildEnv\(payload\.env \|\| \{\}, targetUser, owner\.username, operation\)/u);
   assert.match(source, /helperChildEnv\(payload\.env \|\| \{\}, targetUser, owner\.username, commandOperation\)/u);
-  assert.match(source, /env\.TMPDIR = targetUser\.stagingAccount\s+\? path\.join\(path\.dirname\(targetUser\.home\), "tmp"\)\s+: sessionTempDirectory\(input\.TMPDIR, targetUser, ownerUsername\) \|\| workspaceTempRoot\(ownerUsername\)/u);
-  assert.equal(
-    source.match(/Environment=TMPDIR=\$\{systemdUnitSafeValue\(workspaceTempRoot\(owner\.username\)\)\}/gu)?.length,
-    1,
-    "managed services; a staging service has its own, in its area"
-  );
   assert.doesNotMatch(source, /actorTemp|FLOCK_PATH|mkdtemp/u);
 });
 
-test("execution helper preserves only OpenCode private environment roots", async () => {
-  const source = await helperSource();
+test("execution helper preserves only OpenCode private environment roots", async (t) => {
+  const root = await workspaceRealpath(t, "v64-exec-opencode-");
+  const owner = daemonUser("test");
+  const settings = { VIBE64_AGENT_RUNTIME_ROOT: path.join(root, "providers") };
+  const providerRoot = path.join(root, "providers", "test", "opencode");
+  const names = ["HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"];
+  const own = Object.fromEntries(names.map((name) => [name, path.join(providerRoot, "workspace", name.toLowerCase())]));
+  const daemon = { home: "/home/daemon", username: owner };
+  const opencode = (input) => helperChildEnv({ PATH: "/usr/bin", ...input }, daemon, owner, "opencode-app-server", settings);
 
-  assert.match(source, /operation === "opencode-app-server"/u);
-  assert.match(source, /const providerRoot = path\.join\(agentProviderRuntimeRoot\(ownerUsername, settings\), "opencode"\);/u);
-  assert.match(source, /path\.join\(managedExecutionRuntimeBase\(\{ username: ownerUsername \}\), "vibe64", "agent-providers"\)/u);
-  for (const name of [
-    "HOME",
-    "XDG_CACHE_HOME",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_STATE_HOME"
-  ]) {
-    assert.match(source, new RegExp(`"${name}"`, "u"));
+  const env = opencode(own);
+  for (const name of names) assert.equal(env[name], own[name], name);
+  for (const name of names) {
+    for (const wrong of [undefined, "", "relative/path", providerRoot, path.dirname(providerRoot), path.join(providerRoot, "..", "other"),
+      path.join(root, "providers", "test", "codex-app-server", "x"), "/home/daemon"]) {
+      assert.throws(() => opencode({ ...own, [name]: wrong }),
+        new RegExp(`^Error: Vibe64 exec helper rejected OpenCode ${name} outside its provider runtime\\.$`, "u"), `${name} ${wrong}`);
+    }
   }
-  assert.match(source, /!path\.isAbsolute\(requested\) \|\| relativePathParts\(providerRoot, requested\)\.length === 0/u);
-  assert.match(source, /rejected OpenCode \$\{name\} outside its provider runtime/u);
-});
-
-test("managed executions can traverse their private workspace runtime directory", async () => {
-  const source = await helperSource();
-
-  assert.match(source, /openWorkspaceExecutionReceipts\(owner, \{ create: true, gid: groupId \}\)/u);
-  assert.match(source, /function managedExecutionRuntimeBase\(owner = \{\}\)/u);
-  assert.match(source, /ensureWorkspaceRuntimeBase\(runtimeBase, \{ gid, uid: owner\.uid \}\)/u);
-  assert.match(source, /fchmodSync\(descriptor, 0o2750\)/u);
+  // Every other operation keeps the person's own home, whatever the request names.
+  assert.equal(helperChildEnv({ PATH: "/usr/bin", ...own }, daemon, owner, "vibe64-command", settings).HOME, "/home/daemon");
 });
 
 // The workspace's receipt directory sits in its daemon's runtime directory,
@@ -972,7 +1174,7 @@ test("execution receipts follow no planted link and never touch its target", asy
   // A link in place of the receipt directory.
   await mkdir(path.join(root, "linked"));
   await symlink(victim, path.join(root, "linked", "executions"));
-  assert.throws(() => openManagedExecutionReceipts(path.join(root, "linked", "executions"), { ...ids, create: true }));
+  assert.throws(() => openManagedExecutionReceipts(path.join(root, "linked", "executions"), { ...ids, create: true }), notThroughALink);
   await untouched();
 
   // A link in place of one receipt.
@@ -1131,18 +1333,18 @@ test("a payload file is read only as the daemon's regular file in its workspace 
   await writeFile(path.join(directory, "large.json"), payloadOfSize(INPUT_LIMIT_BYTES + 1));
   assert.throws(() => consume(path.join(directory, "large.json")), /too large/u);
   await writeFile(path.join(directory, "other.json"), JSON.stringify(payload));
-  assert.throws(() => consume(path.join(directory, "other.json"), { ...owner, uid: owner.uid + 1 }));
+  assert.throws(() => consume(path.join(directory, "other.json"), { ...owner, uid: owner.uid + 1 }), /owned by another user/u);
   assert.equal(existsSync(path.join(directory, "other.json")), true, "another user's file is left in place");
   execFileSync("mkfifo", [path.join(directory, "fifo.json")]);
-  assert.ok(helperInChild("helperPayload.js", "helper.consumeManagedExecutionRequestPayload(input.file, input.owner, { managedRoot: input.root })",
-    { file: path.join(directory, "fifo.json"), owner, root }).error);
+  assert.match(helperInChild("helperPayload.js", "helper.consumeManagedExecutionRequestPayload(input.file, input.owner, { managedRoot: input.root })",
+    { file: path.join(directory, "fifo.json"), owner, root }).error, NOT_A_REGULAR_FILE);
 
   // A link in place of the payload directory: the target's file of that name
   // is neither read nor removed.
   await writeFile(path.join(victim, "payload.json"), JSON.stringify(payload));
   await rename(directory, `${directory}.real`);
   await symlink(victim, directory);
-  assert.throws(() => consume(path.join(directory, "payload.json")));
+  assert.throws(() => consume(path.join(directory, "payload.json")), notThroughALink);
   assert.equal(await readFile(path.join(victim, "payload.json"), "utf8"), JSON.stringify(payload));
   assert.equal(await readFile(path.join(victim, "secret"), "utf8"), SECRET);
 });
@@ -1220,16 +1422,16 @@ test("a managed service PID file is read and removed only through its own direct
 
   await writeFile(path.join(victim, "db.pid"), `${DEAD_PID}\n`);
   await symlink(path.join(victim, "db.pid"), path.join(run, "db.pid"));
-  assert.throws(() => ensure(path.join(run, "db.pid")));
+  assert.throws(() => ensure(path.join(run, "db.pid")), notThroughALink);
   await rm(path.join(run, "db.pid"));
   execFileSync("mkfifo", [path.join(run, "db.pid")]);
-  assert.ok(helperInChild("serviceOperations.js", "helper.ensureManagedServiceProcessOwnership(input)",
-    { owner, pidFile: path.join(run, "db.pid"), unitName: "vibe64-test-db.service", workspaceRoot }).error);
+  assert.match(helperInChild("serviceOperations.js", "helper.ensureManagedServiceProcessOwnership(input)",
+    { owner, pidFile: path.join(run, "db.pid"), unitName: "vibe64-test-db.service", workspaceRoot }).error, NOT_A_REGULAR_FILE);
 
   // A link in place of the PID file's directory after its path was checked.
   await rename(run, `${run}.real`);
   await symlink(victim, run);
-  assert.throws(() => ensure(path.join(run, "db.pid")));
+  assert.throws(() => ensure(path.join(run, "db.pid")), notThroughALink);
   assert.equal(await readFile(path.join(victim, "db.pid"), "utf8"), `${DEAD_PID}\n`, "the link target's PID file stays");
 });
 
@@ -1279,6 +1481,30 @@ test("staging environment files are parsed with systemd's EnvironmentFile= rules
   });
 });
 
+// A staging service's start runs application code, so it runs only where its folder is mounted nosuid, which it reads
+// from the host's mount table. These tests give it a mount table of their own (the mountInfo runStagingUnit takes), in
+// which `cwd` is mounted nosuid or, as the host's root file system may be, is not: what they prove is the helper's
+// rule, not the layout of the machine they run on. The child is the helper's own start (its argv is the helper's), with
+// that one difference.
+async function startStagingUnit({ cwd, env, environmentFile, nosuid = true, startScript }) {
+  const area = await realpath(cwd);
+  const mountInfo = ["1 0 8:1 / / rw,relatime shared:1 - ext4 /dev/vda1 rw",
+    `2 1 8:2 / ${area} ${nosuid ? "rw,nosuid,nodev,relatime" : "rw,relatime"} shared:2 - ext4 /dev/vda2 rw`].join("\n");
+  const code = `
+    const { runStagingUnit } = await import(${JSON.stringify(new URL("../../packages/vibe64-execution/src/host/serviceOperations.js", import.meta.url).href)});
+    runStagingUnit(process.argv[3], process.argv[4], { mountInfo: () => ${JSON.stringify(mountInfo)} });
+  `;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code, "run-staging-unit", "unused", environmentFile, startScript], {
+    cwd, env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let output = "";
+  let errors = "";
+  child.stdout.on("data", (chunk) => { output += chunk; });
+  child.stderr.on("data", (chunk) => { errors += chunk; });
+  const status = await new Promise((resolve) => child.once("close", resolve));
+  return { errors, output, pid: child.pid, status };
+}
+
 test("a staging service unit loads its environment as its user, then becomes its start script", async (t) => {
   const unit = stagingUnitFile({
     environmentFile: "/handover/r1/environment", helperPath: "/helper/vibe64-exec-helper", loopbackPort: 4100,
@@ -1296,26 +1522,16 @@ test("a staging service unit loads its environment as its user, then becomes its
   const startScript = path.join(root, "start.sh");
   await writeFile(environmentFile, 'RELEASE_TEST_KEY="from-file"\nPORT="4100"\n', { mode: 0o600 });
   await writeFile(startScript, '#!/bin/sh\nprintf "%s %s %s %s" "$$" "$RELEASE_TEST_KEY" "$PORT" "$KEPT"\n', { mode: 0o700 });
-  // Its working directory is in the application's area, which must be mounted nosuid: /dev/shm is, and the
-  // host's root file system is not.
-  const start = async (cwd) => {
-    const child = spawn(process.execPath, [new URL(HELPER_SOURCE_URL).pathname, "run-staging-unit", environmentFile, startScript], {
-      cwd, env: { KEPT: "unit-environment", PATH: "/usr/bin:/bin", PORT: "1" }, stdio: ["ignore", "pipe", "pipe"]
-    });
-    let output = "";
-    let errors = "";
-    child.stdout.on("data", (chunk) => { output += chunk; });
-    child.stderr.on("data", (chunk) => { errors += chunk; });
-    const status = await new Promise((resolve) => child.once("close", resolve));
-    return { errors, output, pid: child.pid, status };
-  };
-  const started = await start("/dev/shm");
+  // Its working directory is in the application's area, which must be mounted nosuid.
+  const start = (nosuid) => startStagingUnit({ cwd: root, env: { KEPT: "unit-environment", PATH: "/usr/bin:/bin", PORT: "1" },
+    environmentFile, nosuid, startScript });
+  const started = await start(true);
   assert.equal(started.status, 0, started.errors);
   assert.equal(started.output, `${started.pid} from-file 4100 unit-environment`, "the helper's process became the start script, with the file's values over the unit's");
-  const refused = await start("/");
+  const refused = await start(false);
   assert.notEqual(refused.status, 0);
   assert.equal(refused.output, "", "the start script never runs");
-  assert.match(refused.errors, /this host's staging area is not mounted nosuid at \//u);
+  assert.ok(refused.errors.includes(`this host's staging area is not mounted nosuid at ${await realpath(root)},`), refused.errors);
 });
 
 // /tmp, a staging service's private one included, may be noexec (mobilynet's is), so its unit names its own temporary
@@ -1334,15 +1550,8 @@ test("a staging service starts with its own temporary folder made afresh, and a 
   await writeFile(environmentFile, "JAVA_TOOL_OPTIONS=-Xmx64m\n", { mode: 0o600 });
   await writeFile(startScript, '#!/bin/sh\nprintf "%s|%s" "$TMPDIR" "$JAVA_TOOL_OPTIONS"\n', { mode: 0o700 });
   const start = async (unitEnvironment) => {
-    const child = spawn(process.execPath, [new URL(HELPER_SOURCE_URL).pathname, "run-staging-unit", environmentFile, startScript], {
-      cwd: "/dev/shm", env: { HOME: path.join(app, "home"), PATH: "/usr/bin:/bin", ...unitEnvironment },
-      stdio: ["ignore", "pipe", "pipe"]
-    });
-    let output = "";
-    let errors = "";
-    child.stdout.on("data", (chunk) => { output += chunk; });
-    child.stderr.on("data", (chunk) => { errors += chunk; });
-    const status = await new Promise((resolve) => child.once("close", resolve));
+    const { errors, output, status } = await startStagingUnit({ cwd: root, environmentFile, startScript,
+      env: { HOME: path.join(app, "home"), PATH: "/usr/bin:/bin", ...unitEnvironment } });
     assert.equal(status, 0, errors);
     start.errors = errors;
     return output;
@@ -1413,14 +1622,9 @@ test("a staging unit's start empties only its own temporary folder, never anothe
   await writeFile(environmentFile, "", { mode: 0o600 });
   await writeFile(startScript, '#!/bin/sh\nprintf "%s|%s" "$TMPDIR" "$JAVA_TOOL_OPTIONS"\n', { mode: 0o700 });
   const start = async (TMPDIR) => {
-    const child = spawn(process.execPath, [new URL(HELPER_SOURCE_URL).pathname, "run-staging-unit", environmentFile, startScript], {
-      cwd: "/dev/shm", env: { HOME: path.join(app, "home"), PATH: "/usr/bin:/bin", TMPDIR }, stdio: ["ignore", "pipe", "pipe"]
-    });
-    let output = "";
-    let errors = "";
-    child.stdout.on("data", (chunk) => { output += chunk; });
-    child.stderr.on("data", (chunk) => { errors += chunk; });
-    assert.equal(await new Promise((resolve) => child.once("close", resolve)), 0, errors);
+    const { errors, output, status } = await startStagingUnit({ cwd: root, environmentFile, startScript,
+      env: { HOME: path.join(app, "home"), PATH: "/usr/bin:/bin", TMPDIR } });
+    assert.equal(status, 0, errors);
     return output;
   };
 

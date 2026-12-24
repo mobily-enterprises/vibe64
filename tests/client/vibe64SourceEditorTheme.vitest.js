@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 
 // The Files editor's line-number gutter is sticky: when a long line scrolls
 // sideways (a learner editing one line on a phone), the code passes under it.
-// A translucent gutter showed that code through the numbers.
+// A translucent gutter showed that code through the numbers. These are source checks of styles, which no test renders
+// (a jsdom run computes no theme colours): each reads the one place its colour is written.
 describe("Files editor theme", () => {
   it("paints the sticky gutter on an opaque surface", () => {
     const editor = readFileSync(new URL(

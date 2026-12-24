@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
+import { inflateSync } from "node:zlib";
 
 import { createService as createProjectService } from "../../packages/vibe64-project/src/server/service.js";
 import { createStudioProjectContext } from "../../packages/vibe64-core/src/server/studioProjectContext.js";
@@ -69,7 +70,14 @@ test("managed screenshot helpers inject dependencies across the serialized worke
   assert.ok(metricsSource);
   assert.doesNotMatch(metricsSource, /\binflateSync\b/u);
   assert.doesNotMatch(workerSource, /const pngPaethPredictor =/u);
-  assert.match(workerSource, /pngVisualMetrics\(bytes, inflateSync\)/u);
+  // The function as the worker receives it, with nothing of its module around it, reads a PNG through the inflate it
+  // is given.
+  const serialized = new Function(`return (${metricsSource});`)();
+  assert.deepEqual(serialized(FAKE_SCREENSHOT_BYTES, inflateSync), {
+    darkPixelPercentage: 25, darkPixelThreshold: 0.1, height: 2, luminance: 0.75, sampledPixels: 4, samplingStep: 1,
+    totalPixels: 4, width: 2
+  });
+  assert.throws(() => serialized(FAKE_SCREENSHOT_BYTES, () => Buffer.alloc(0)), /incomplete PNG pixel data/u);
 });
 
 test("a project without Playwright uses the Playwright command installed on this computer", async () => {
@@ -679,7 +687,42 @@ test("agent preview stop uses the session lifecycle and reports saved intent", a
   const result = await command.run({ args: ["stop", "--json"], sessionId: "selected-session" });
   assert.equal(result.ok, true);
   assert.equal(JSON.parse(result.stdout).stoppedIntent, true);
-  assert.match(agentPreviewWrapperSource({}), /Preview was stopped explicitly/u);
+});
+
+test("agent preview wrapper refuses a browser command after an explicit stop, telling the agent to ensure Preview first", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-stopped-browser-"));
+  const runtimeRoot = path.join(root, "runtime-packs");
+  const sessionId = "stopped-browser-session";
+  const commandService = createAgentPreviewCommandService({ logger: silentLogger, publishSessionChanged: async () => null,
+    launchTarget: {
+      async launchStatus() { return {
+        ok: true,
+        activeTerminal: null,
+        preview: { stoppedIntent: true, state: "stopped" },
+        previewTarget: null
+      }; }
+    }
+  });
+  try {
+    await createFakePlaywrightRuntime(runtimeRoot);
+    const prepared = await prepareAgentPreviewCommand({
+      commandService,
+      env: packEnv(runtimeRoot),
+      sessionId,
+      wrapperHostDir: path.join(root, "wrappers")
+    });
+    await assert.rejects(execFileAsync(prepared.hostWrapperPath, ["screenshot"], {
+      env: { ...process.env, ...prepared.env, TMPDIR: root }
+    }), (error) => {
+      assert.notEqual(error.code, 0);
+      assert.match(error.stderr, /Preview was stopped explicitly\. Run vibe64-helper preview ensure --wait to start it before browser inspection\./u);
+      assert.equal(error.stdout, "");
+      return true;
+    });
+  } finally {
+    await commandService.closeAllForSession(sessionId);
+    await rm(root, { force: true, recursive: true });
+  }
 });
 
 test("managed preview browser eval validates stdin before starting browser control", async () => {
@@ -1326,6 +1369,56 @@ test("agent preview wrapper forwards command input over the private session sock
   }
 });
 
+// A project's tests often blank every *_TOKEN for their children, and a command the agent starts may run with nothing
+// but PATH: those children are still the session's, and the control file the server wrote names the same control.
+test("agent preview wrapper reaches its control through the control file when its environment is blanked or gone", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-control-file-"));
+  try {
+    const received = [];
+    const prepared = await prepareAgentPreviewCommand({
+      env: process.env,
+      commandService: { logger: silentLogger,
+        registerBrowserWorker() {},
+        async run(input) {
+          received.push(input);
+          return { exitCode: 0, ok: true, stdout: JSON.stringify({ sessionId: input.sessionId }) };
+        }
+      },
+      sessionId: "control-file-session",
+      wrapperContainerDir: root,
+      wrapperHostDir: root
+    });
+    assert.equal(prepared.ok, true);
+    const controlFile = path.join(root, "controls", "preview.json");
+    assert.equal((await stat(controlFile)).mode & 0o777, 0o600, "only the session's own account reads the control file");
+    const named = JSON.parse(await readFile(controlFile, "utf8"));
+    assert.equal(named.sessionId, "control-file-session");
+    assert.equal(named.socketPath, prepared.hostSocketPath);
+    assert.equal(named.token, prepared.env[VIBE64_AGENT_PREVIEW_COMMAND_TOKEN_ENV]);
+
+    const run = (env) => execFileAsync(prepared.hostWrapperPath, ["status", "--json"], { env }).then(
+      (executed) => ({ code: 0, stderr: executed.stderr, stdout: executed.stdout }),
+      (error) => ({ code: error.code, stderr: error.stderr, stdout: error.stdout })
+    );
+    const blanked = await run({ ...process.env, ...prepared.env, [VIBE64_AGENT_PREVIEW_COMMAND_TOKEN_ENV]: "" });
+    assert.equal(blanked.code, 0, blanked.stderr);
+    assert.deepEqual(JSON.parse(blanked.stdout), { sessionId: "control-file-session" });
+    const bare = await run({ PATH: process.env.PATH });
+    assert.equal(bare.code, 0, bare.stderr);
+    assert.deepEqual(JSON.parse(bare.stdout), { sessionId: "control-file-session" });
+    assert.equal(received.length, 2);
+
+    // With no file and no environment the control is unavailable, and nothing is sent.
+    await rm(controlFile);
+    const refused = await run({ PATH: process.env.PATH });
+    assert.equal(refused.code, 64);
+    assert.match(refused.stderr, /^vibe64_agent_control_unavailable: Managed preview control identity is unavailable\./u);
+    assert.equal(received.length, 2);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test("managed browser and Playwright receive saved project secrets and reload them on restart", async () => {
   await withTemporaryRoot(async (root) => {
     const sessionId = "browser-project-env";
@@ -1788,7 +1881,8 @@ test("managed browser identity returns from the app port to the real Preview pro
     response.end(`<!doctype html><html><body>${request.headers.cookie?.includes("app_session=ada")
       ? "Signed in as Ada" : "Sign in"}</body></html>`);
   });
-  const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+  // The proxy takes nothing of this computer's environment (its idle timeouts are its own defaults).
+  const registry = createLaunchPreviewProxyRegistry({ env: {} });
   let commandService;
   try {
     await new Promise((resolve) => app.listen(0, "127.0.0.1", resolve));
@@ -1844,6 +1938,8 @@ test("managed browser identity returns from the app port to the real Preview pro
     // The worker runs with the fake pack's PLAYWRIGHT_BROWSERS_PATH, so the pack holds the real Chromium it launches,
     // as a host's pack holds its browsers, linked from wherever this computer keeps it.
     const installedChromium = require("playwright").chromium.executablePath();
+    // This test drives a real Chromium: a computer without it fails here, saying what is missing, never later at a link.
+    assert.ok(existsSync(installedChromium), `This test launches a real Chromium and this computer's Playwright has none at ${installedChromium}: run npx playwright install chromium`);
     const chromiumFolder = installedChromium.split(path.sep).findLastIndex((part) => part.startsWith("chromium"));
     const browserFolder = installedChromium.split(path.sep).slice(0, chromiumFolder + 1).join(path.sep);
     const packBrowserFolder = path.join(runtimeRoot, "playwright", "browsers", path.basename(browserFolder));

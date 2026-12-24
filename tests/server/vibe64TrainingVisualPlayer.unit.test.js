@@ -38,7 +38,8 @@ async function fixture(t, options = {}) {
     const deadline = Date.now() + 1000;
     while (!predicate()) {
       assert.ok(Date.now() < deadline, "channel operation did not arrive");
-      await new Promise(resolve => setTimeout(resolve, 2));
+      // Not setTimeout: a test that ticks mocked timers still waits here.
+      await new Promise(resolve => setImmediate(resolve));
     }
   }
   async function ready() {
@@ -220,8 +221,9 @@ test("restore retires pending work, rejects late old-instance messages and canno
   assert.equal(f.requests.filter(value => value.type === "command").length, 1);
 });
 
-test("failed commands retain their reason and request timeout retires the channel without replay", async t => {
-  const f = await fixture(t, { timeoutMs: 60 });
+test("a failed command keeps its reason", async t => {
+  // The default request timeout: this test answers the command itself, however loaded the machine is.
+  const f = await fixture(t);
   await f.ready();
   const failure = f.player.command({ commandId: "failed", name: "probe" });
   const rejected = assert.rejects(failure, error => error.code === "interrupted" && /Stopped/u.test(error.message));
@@ -230,10 +232,19 @@ test("failed commands retain their reason and request timeout retires the channe
   await rejected;
   const refresh = await f.request("snapshot");
   f.reply("snapshot", { requestId: refresh.requestId, paused: false, labels: { caption: "Waiting" }, description: "Waiting" });
+  assert.equal(f.player.state.phase, "ready");
+});
+
+test("a command the diagram accepts but never completes retires the channel without replay", async t => {
+  const f = await fixture(t);
+  await f.ready();
+  // The request timeout is ticked, not waited: only setTimeout is mocked, after the diagram is ready.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const stall = f.player.command({ commandId: "stall", name: "stall" });
   const timeout = assert.rejects(stall, /not confirm.*not be replayed/u);
   await f.until(() => f.requests.some(value => value.commandId === "stall"));
   f.reply("accepted", { commandId: "stall" });
+  t.mock.timers.tick(5000);
   await timeout;
   assert.equal(f.player.state.phase, "failed");
   assert.equal(f.iframe.srcdoc, "");

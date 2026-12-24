@@ -310,6 +310,13 @@ test("a server run past its deadline is stopped with every process it started", 
   assert.match(messages.join("\n"), /ran past its \d+ min wall-clock bound/u);
   const childPid = Number(await readFile(pidFile, "utf8"));
   assert.ok(childPid > 1);
+  // A runner that stopped killing its process tree must not leave this SIGTERM-ignoring child running on the machine.
+  // Only a process that still runs that child's script is killed, never an unrelated one that reused the number.
+  t.after(async () => {
+    try {
+      if ((await readFile(`/proc/${childPid}/cmdline`, "utf8")).includes("setInterval")) process.kill(childPid, "SIGKILL");
+    } catch { /* already gone */ }
+  });
   // The child outlived the runner, so its new parent reaps it: PID 1 or a subreaper, neither of them this run, and on
   // a loaded host that can take longer than this test waits. Until then kill(pid, 0) still answers, so on Linux a
   // child that is a zombie, exiting, or has SIGKILL pending counts as stopped too.

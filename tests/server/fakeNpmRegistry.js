@@ -5,6 +5,7 @@ import { lstat, mkdir, readdir, readFile, readlink, writeFile } from "node:fs/pr
 import { createServer } from "node:http";
 import path from "node:path";
 import { promisify } from "node:util";
+import semver from "semver";
 
 const exec = promisify(execFile);
 
@@ -106,7 +107,7 @@ async function startFakeNpmRegistry(root) {
         shasum: createHash("sha1").update(bytes).digest("hex")
       }
     };
-    packument["dist-tags"].latest = Object.keys(packument.versions).sort().at(-1);
+    packument["dist-tags"].latest = Object.keys(packument.versions).sort(semver.compare).at(-1);
     packages.set(name, packument);
   }
   return {

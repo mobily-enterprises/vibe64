@@ -12,6 +12,7 @@ import {
   runConnectedAdapterStep
 } from "../../packages/vibe64-project/src/server/connectedAdapters/index.js";
 import { mavenAdapter } from "../../packages/vibe64-project/src/server/connectedAdapters/maven.js";
+import { swapFileForLinkOnCall } from "./linkSwap.js";
 
 // Vibe64's maven adapter against a fake Maven that behaves like the real one where the adapter looks:
 // `install` builds target/*.jar from the checkout's source and copies it into -Dmaven.repo.local, and
@@ -394,7 +395,27 @@ test("maven: bump writes no pom.xml that is a link out of the session's source",
   await writeFile(outside, APP_POM);
   await rm(path.join(app, "pom.xml"));
   await symlink(outside, path.join(app, "pom.xml"));
-  await mavenAdapter.bump(context(fakeMaven({ home, calls, published: ["com.example:library:1.1.0"] }))).catch(() => null);
+  // A pom that is a link is not read as the session's own: nothing is asked of Maven, and nothing is moved.
+  assert.deepEqual(await mavenAdapter.bump(context(fakeMaven({ home, calls, published: ["com.example:library:1.1.0"] }))), { bumped: [], lines: [] });
+  assert.deepEqual(calls, []);
+  assert.equal(await readFile(outside, "utf8"), APP_POM);
+});
+
+test("maven: bump writes the moved version only where pom.xml is, never through a link swapped in after the published check", async t => {
+  const { root, home, copy, calls, context } = await fixture(t);
+  await writeFile(path.join(copy, "pom.xml"), libraryPom("1.1.0"));
+  const outside = path.join(root, "outside-pom.xml");
+  await writeFile(outside, APP_POM);
+  const swap = swapFileForLinkOnCall(t, { name: "pom.xml", nth: 2, target: outside });
+  const maven = fakeMaven({ home, calls, published: ["com.example:library:1.1.0"] });
+  const arming = async request => {
+    const result = await maven(request);
+    if (request.args?.some(arg => arg.endsWith(":get"))) swap.arm();
+    return result;
+  };
+  const refused = await mavenAdapter.bump(context(arming)).catch(error => error);
+  assert.equal(swap.swapped(), true, "the session swapped its pom.xml for a link after Maven answered");
+  assert.equal(refused?.code, "vibe64_path_outside_root", String(refused?.stack ?? refused));
   assert.equal(await readFile(outside, "utf8"), APP_POM);
 });
 

@@ -105,7 +105,7 @@ const RUNNING = {
 
 const noNullText = (elements) => {
   for (const [selector, element] of elements) {
-    for (const text of textsOf(element)) assert.equal(["null", "undefined"].includes(text), false, `${selector} reads ${text}`);
+    for (const text of textsOf(element)) assert.equal(/null|undefined/u.test(text), false, `${selector} reads ${text}`);
   }
 };
 const classOf = (node) => node.attributes?.class || "";

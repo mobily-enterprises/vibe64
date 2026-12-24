@@ -21,8 +21,32 @@ const { resolveCodexHelperExecutionProfile } = __testables;
 
 const version = spawnSync("codex", ["--version"], { encoding: "utf8", timeout: 5000 });
 
+// A thread's turn completion, waited for with a timer and a subscription that `cancel` always drops: a send that fails
+// leaves neither armed to reject (or hold the process open) after the test has failed for its real reason.
+function turnCompletion(provider, threadId, timeoutMessage) {
+  let cancel = () => {};
+  const promise = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { unsubscribe(); reject(new Error(timeoutMessage())); }, 12000);
+    const unsubscribe = provider.subscribe((event) => {
+      if (event.method === "turn/completed" && event.params.threadId === threadId) {
+        clearTimeout(timer); unsubscribe(); resolve(event.params.turn);
+      }
+    });
+    cancel = () => { clearTimeout(timer); unsubscribe(); };
+  });
+  // Only the test's own await reports a timeout; the one nobody awaits (the send failed first) stays silent.
+  promise.catch(() => {});
+  return { cancel, promise };
+}
+
 test("native Codex isolates GPT, DeepSeek and GLM keys, models, tools and persisted threads", {
-  skip: version.status !== 0 ? "Codex CLI is not installed" : false, timeout: 60000
+  // No declared run starts this: the GitHub CI runners have no `codex`, and on a test machine the run's host path guard
+  // (tooling/test-host-path-guard.mjs) refuses to start the one its runtime pack keeps under /opt, so `codex --version`
+  // fails and the test skips. Run it where `codex` is on PATH, with `node --test tests/server/codexCuratedProviders.native.test.js` in public/.
+  skip: version.status !== 0 ? "Codex CLI cannot be started: no declared run covers this test (CI runners have no codex; the test machines' host path guard refuses the one under /opt). Run `node --test tests/server/codexCuratedProviders.native.test.js` in public/ where codex is on PATH" : false,
+  // Three native runtimes, three helper providers and four turns: 8.4 s measured on a 2-CPU test machine (24 Dec 2026),
+  // past the default test time, and inside the 30 s a file gets without a bound of its own.
+  timeout: 20_000
 }, async (t) => {
   const previousNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = "curated-fixture";
@@ -166,17 +190,15 @@ test("native Codex isolates GPT, DeepSeek and GLM keys, models, tools and persis
       threadId = (await provider.startThread({ cwd: source, model, approvalPolicy: "never", sandbox: "danger-full-access" })).id;
       threads.set(id, threadId);
     }
-    const completed = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { unsubscribe(); reject(new Error(`Turn timed out: ${stderr}`)); }, 12000);
-      const unsubscribe = provider.subscribe((event) => {
-        if (event.method === "turn/completed" && event.params.threadId === threadId) {
-          clearTimeout(timer); unsubscribe(); resolve(event.params.turn);
-        }
-      });
-    });
-    await provider.sendTurn(threadId, ["Write the fixture file, then finish."], { cwd: source, model,
-      approvalPolicy: "never", sandboxPolicy: { type: "externalSandbox", networkAccess: "enabled" } });
-    const turn = await completed;
+    const completion = turnCompletion(provider, threadId, () => `Turn timed out: ${stderr}`);
+    let turn;
+    try {
+      await provider.sendTurn(threadId, ["Write the fixture file, then finish."], { cwd: source, model,
+        approvalPolicy: "never", sandboxPolicy: { type: "externalSandbox", networkAccess: "enabled" } });
+      turn = await completion.promise;
+    } finally {
+      completion.cancel();
+    }
     assert.equal(turn.status, "completed", `${JSON.stringify(turn)}\n${stderr}`);
     assert.equal(requests.at(-1).key, `Bearer fixture-${id === "openai" ? "gpt" : id}`);
     assert.equal(requests.at(-1).body.model, model);
@@ -195,18 +217,15 @@ test("native Codex isolates GPT, DeepSeek and GLM keys, models, tools and persis
       assert.ok(catalog.data.some((model) => model.model === helperModel));
       const executionProfile = resolveCodexHelperExecutionProfile({ profileId: "helper", workloadId: VIBE64_AGENT_EXECUTION_WORKLOAD_IDS.SOURCE_EXPLANATION }, catalog, helperModel);
       const thread = await startCodexAppServerHelperThread({ provider: helper, executionProfile });
-      const completed = new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { unsubscribe(); reject(new Error("Helper turn timed out")); }, 12000);
-        const unsubscribe = helper.subscribe((event) => {
-          if (event.method === "turn/completed" && event.params.threadId === thread.threadId) {
-            clearTimeout(timer); unsubscribe(); resolve(event.params.turn);
-          }
-        });
-      });
-      await sendCodexAppServerHelperTurn({ provider: helper, executionProfile, threadId: thread.threadId,
-        prompt: "Return the JSON answer OK.", outputSchema: { type: "object", additionalProperties: false,
-          properties: { answer: { type: "string", maxLength: 20 } }, required: ["answer"] } });
-      assert.equal((await completed).status, "completed");
+      const completion = turnCompletion(helper, thread.threadId, () => "Helper turn timed out");
+      try {
+        await sendCodexAppServerHelperTurn({ provider: helper, executionProfile, threadId: thread.threadId,
+          prompt: "Return the JSON answer OK.", outputSchema: { type: "object", additionalProperties: false,
+            properties: { answer: { type: "string", maxLength: 20 } }, required: ["answer"] } });
+        assert.equal((await completion.promise).status, "completed");
+      } finally {
+        completion.cancel();
+      }
       assert.equal(requests.at(-1).key, `Bearer fixture-${id}`);
       assert.equal(requests.at(-1).body.model, helperModel);
       assert.deepEqual(requests.at(-1).body.tools, []);
@@ -262,17 +281,14 @@ test("native Codex isolates GPT, DeepSeek and GLM keys, models, tools and persis
   assert.equal(await readFile(path.join(codexHome, "auth.json"), "utf8"), originalAuth);
   assert.equal((await restoredGpt.listThreadTurns(threads.get("openai"), { limit: 10, itemsView: "full" })).data.length, 2);
   const resumedThreadId = threads.get("openai");
-  const resumedCompletion = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { unsubscribe(); reject(new Error(`Unrelated GPT continuation timed out: ${stderr}`)); }, 12000);
-    const unsubscribe = restoredGpt.subscribe(event => {
-      if (event.method === "turn/completed" && event.params.threadId === resumedThreadId) {
-        clearTimeout(timer); unsubscribe(); resolve(event.params.turn);
-      }
-    });
-  });
-  await restoredGpt.sendTurn(resumedThreadId, ["Continue after the other provider was revoked."], { cwd: source,
-    model: "gpt-5.6-luna", approvalPolicy: "never", sandboxPolicy: { type: "externalSandbox", networkAccess: "enabled" } });
-  assert.equal((await resumedCompletion).status, "completed");
+  const resumedCompletion = turnCompletion(restoredGpt, resumedThreadId, () => `Unrelated GPT continuation timed out: ${stderr}`);
+  try {
+    await restoredGpt.sendTurn(resumedThreadId, ["Continue after the other provider was revoked."], { cwd: source,
+      model: "gpt-5.6-luna", approvalPolicy: "never", sandboxPolicy: { type: "externalSandbox", networkAccess: "enabled" } });
+    assert.equal((await resumedCompletion.promise).status, "completed");
+  } finally {
+    resumedCompletion.cancel();
+  }
   assert.equal(requests.at(-1).key, "Bearer fixture-gpt");
   assert.equal(requests.at(-1).body.model, "gpt-5.6-luna");
   assert.equal((await restoredGpt.listThreadTurns(resumedThreadId, { limit: 10, itemsView: "full" })).data.length, 3);

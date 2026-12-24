@@ -126,6 +126,8 @@ it("blocks Apply while the catalogue loads or fails and uses its refreshed revis
 
 it("names the selected provider and its recommended model rather than one provider's copy", async () => {
   const { readFileSync } = await import("node:fs");
+  // Source guard: the menu is mounted with its render replaced here, so its words are only readable as text; the state they
+  // are filled from (the selected provider) is asserted below.
   const source = readFileSync(new URL("../../src/components/studio/vibe64-session/Vibe64SessionAssistantMenu.vue", import.meta.url), "utf8");
   expect(source).not.toMatch(/Z\.AI|GLM-/u);
   expect(source).toContain('{{ selectedProvider?.label || "Provider" }} access');

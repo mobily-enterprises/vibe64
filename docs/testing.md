@@ -185,6 +185,36 @@ VIBE64_TEST_STAGING_SANDBOX=1 VIBE64_TEST_RUNSC=/path/to/runsc \
   npm test -- tests/server/vibe64StagingSandboxAllowances.integration.test.js
 ```
 
+## Tests an operator opts into
+
+Two integration tests run a real outside service and are skipped unless an
+operator sets their variable, so no automatic run reaches them:
+
+- `tests/server/packagingAndroidSideload.integration.test.js`
+  (`VIBE64_TEST_ANDROID=1`) builds an APK with Gradle, signs it with a sideload
+  key made for the test and checks it with `apksigner`. It downloads Gradle
+  dependencies, and keeps its JDK and Gradle/npm cache in
+  `~/.cache/vibe64-publish-spike` unless `VIBE64_TEST_ANDROID_TOOLCHAINS` and
+  `VIBE64_TEST_ANDROID_CACHE` name folders of the run's own; it needs
+  `VIBE64_TEST_ANDROID_HOME`, an SDK installed after accepting its licence.
+- `tests/server/packagingGithubReleases.integration.test.js`
+  (`VIBE64_TEST_GITHUB_RELEASES=1`) creates and deletes a private repository
+  with `gh`, so it needs a signed-in `gh` that may do that.
+
+Run each by hand on a prepared host, naming the file as in the section above,
+after changing `packages/vibe64-packaging`'s Android or GitHub Releases
+destinations, the Capacitor shell template or the toolchain installers, and
+before a release that changes them. The unit tests beside them
+(`packagingGithubReleasesStandIn.unit.test.js`, `packagingAndroidPreflight.unit.test.js`)
+cover only the requests and checks those destinations make.
+
+The Verdaccio and pypiserver integration tests (`packagingNpm.integration.test.js`,
+`packagingPypi.integration.test.js`) are part of every full run. They install
+their registries once into `node_modules/.cache/vibe64-test-tools` from the real
+npm and PyPI registries; a run that has not installed them and cannot reach
+those registries (outbound network refused) skips them, naming the run that
+covers them: Vibe64 Verify's server tests, which have network.
+
 ## Tests that start Playwright
 
 A test that starts Playwright, or a wrapper or fixture that runs it, gives the

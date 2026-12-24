@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import process from "node:process";
 import test from "node:test";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
@@ -22,7 +21,7 @@ import {
   readBootId
 } from "@local/vibe64-core/server/plannedRestartNotice";
 import { VIBE64_SERVICE_DATA_ROOT_ENV } from "@local/vibe64-core/server/studioRoots";
-import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
+import { configureIsolatedStudioProjectContext } from "./isolatedStudioContext.js";
 import { Vibe64PlannedRestartProvider } from "@local/vibe64-core/server/Vibe64PlannedRestartProvider";
 import { createCodexGitCommandService } from "@local/vibe64-terminals/server/codexGitCommand";
 import { createPlannedRestartSteering } from "../../packages/vibe64-terminals/src/server/plannedRestartSteering.js";
@@ -184,10 +183,12 @@ test("after a sleep, the record says sleep, and the banner's status gives when t
 // editor's one reader with it (service.js, servicePlannedRestart.js): the gate every crucial operation asks refuses a
 // Save while the host says its machine takes the sleep, and not while it says otherwise.
 // The feature's reader reads this machine's own boot id; a machine without one (not Linux) obeys no notice, so there
-// nothing is refused, ready or not.
-test("the host's readiness for a sleep reaches the editor's gate through the terminals feature", async () => {
+// nothing is refused, ready or not: the test is skipped there, and the Linux test machines' public server tests
+// (`npm --prefix online run verify:public`) cover it.
+const NO_BOOT_ID = !readBootId() && "this machine has no boot id, so it obeys no notice; the Linux test machines' public server tests cover this";
+test("the host's readiness for a sleep reaches the editor's gate through the terminals feature", { skip: NO_BOOT_ID }, async t => {
   // The server configures the Studio project context before any feature reads it.
-  configureStudioProjectContext({ env: process.env });
+  await configureIsolatedStudioProjectContext({ cleanup: remove => t.after(remove) });
   const bootId = readBootId();
   for (const ready of [true, false]) {
     await withNoticeFolder(async ({ noticeFile }) => {
@@ -217,8 +218,8 @@ test("the host's readiness for a sleep reaches the editor's gate through the ter
       const outputs = await Vibe64TerminalsFeature.setup(dependencies, { profile: "test" });
       try {
         await plannedRestart().start();
-        assert.equal(plannedRestart().current()?.id, bootId ? SLEEP_NOTICE.id : undefined, bootId || "no boot id: no notice");
-        assert.equal(plannedRestart().refusal({ operation: "save" })?.code, bootId && ready ? PLANNED_RESTART_REFUSAL_CODE : undefined,
+        assert.equal(plannedRestart().current()?.id, SLEEP_NOTICE.id, bootId);
+        assert.equal(plannedRestart().refusal({ operation: "save" })?.code, ready ? PLANNED_RESTART_REFUSAL_CODE : undefined,
           ready ? "the host is ready: a Save is refused" : "the host is not ready: nothing is refused");
       } finally {
         await Vibe64TerminalsFeature.shutdown(dependencies, { outputs, profile: "test" });
@@ -468,8 +469,9 @@ test("a sleep's notice visits no chat and logs nothing as it starts and ends; a 
       await rm(noticeFile);
       await reader.poll();
       await reader.settled();
-      // The chats here answer at once: one turn of the event loop lets every walk the notice started finish.
-      await new Promise(resolve => setImmediate(resolve));
+      // A walk starts as the reader announces the notice's start or end (inside start() and poll(), so `visits` is
+      // final by now), and logs once it has visited every chat: a restart's two walks are waited for by what they log.
+      if (visited) await until(() => warnings.length >= 2, "the restart's two walks to log");
       assert.equal(visits, visited ? 2 : 0, notice.kind || "restart");
       assert.deepEqual(warnings.map(({ fields }) => fields.event), visited
         ? ["vibe64.planned_restart.steered", "vibe64.planned_restart.not_happened_told"]

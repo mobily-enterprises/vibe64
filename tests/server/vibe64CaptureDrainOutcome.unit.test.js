@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -20,8 +21,14 @@ function denyGroupSignals() {
   };
   return {
     groups,
-    restore() {
+    // `groupFile` names a file the command wrote its own group id to as it started: that group is ended whatever the
+    // run did, even when it failed before it signalled anything.
+    restore(groupFile = "") {
       process.kill = realKill;
+      try {
+        const pgid = Number(readFileSync(groupFile, "utf8"));
+        if (Number.isInteger(pgid) && pgid > 1) groups.add(pgid);
+      } catch { /* the command never started */ }
       for (const pgid of groups) {
         try { realKill.call(process, -pgid, "SIGKILL"); } catch { /* ended */ }
       }
@@ -32,14 +39,15 @@ function denyGroupSignals() {
 test("a timed-out capture whose processes cannot all be stopped still reports the timeout", { skip: process.platform === "win32" }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-capture-drain-"));
   const denied = denyGroupSignals();
+  const groupFile = path.join(root, "group");
   let result;
   try {
     result = await runVibe64Command({
-      command: "sh", args: ["-c", "sleep 30 </dev/null >/dev/null 2>&1 & exec sleep 30"], cwd: root,
+      command: "sh", args: ["-c", "echo $$ > \"$1\"; sleep 30 </dev/null >/dev/null 2>&1 & exec sleep 30", "sh", groupFile], cwd: root,
       mode: "capture", purpose: "codex", timeout: 300
     });
   } finally {
-    denied.restore();
+    denied.restore(groupFile);
     await rm(root, { force: true, recursive: true });
   }
   assert.equal(result.ok, false);

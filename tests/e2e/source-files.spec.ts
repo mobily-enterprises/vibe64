@@ -205,7 +205,9 @@ for (const width of [390, 900, 1280, 2400]) {
   });
 }
 
-for (const width of [390, 900, 1600]) {
+// 900 and 1600 take the same code path in this file (`compact` is below 840), so the wider one is not another run: the
+// narrowest width of a layout class is the one that runs.
+for (const width of [390, 900]) {
   test(`binary chat links and file selections offer usable downloads at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     const path = "docs/staff guide.docx";
@@ -350,7 +352,9 @@ test("download offers an explicit save choice and waits for that save", async ({
   } finally { saved.resolve(); }
 });
 
-for (const width of [390, 900, 1600]) {
+// 900 and 1600 take the same code path in this file (`compact` is below 840), so the wider one is not another run: the
+// narrowest width of a layout class is the one that runs.
+for (const width of [390, 900]) {
   test(`@compact-stars long and duplicate filenames remain usable at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     const longPath = `src/${"long-filename-".repeat(12)}.js`;

@@ -195,9 +195,10 @@ test("partial publication resumes from saved replacements without recomputing ch
 });
 
 test("malformed, conflicting and linked state stops preflight without changing data", async t => {
-  for (const corrupt of ["", "{not json", JSON.stringify({ ...oldConfiguration, schemaVersion: 4 })]) {
+  for (const [corrupt, refusal] of [["", /invalid JSON/], ["{not json", /invalid JSON/],
+    [JSON.stringify({ ...oldConfiguration, schemaVersion: 4 }), /unsupported shape/]]) {
     const f = await fixture(t); await f.config(); await writeFile(f.file, corrupt);
-    await assert.rejects(f.run(true));
+    await assert.rejects(f.run(true), refusal);
     assert.equal(await readFile(f.file, "utf8"), corrupt);
     await assert.rejects(stat(f.backupRoot), { code: "ENOENT" });
   }
@@ -229,7 +230,8 @@ test("current configuration and Custom receipts pass the role owner unchanged", 
   assert.equal(await f.store.readMetadataValue("current", "assistant_routing_request"), raw);
   assert.equal(await f.store.readMetadataValue("current", "assistant_routing"), preference);
   assert.deepEqual(JSON.parse(await readFile(f.file, "utf8")), current);
-  for (const patch of [{ assignments: { plan: junior } }, { configuration: oldConfiguration }, { status: "unknown" }]) {
-    assert.throws(() => upgradeAssistantRoleSession({ metadata: { assistant_routing_request: JSON.stringify({ ...saved, ...patch }) }, conversations: [] }));
+  for (const [patch, refusal] of [[{ assignments: { plan: junior } }, /unknown assignment role/], [{ configuration: oldConfiguration }, /unsupported shape/],
+    [{ status: "unknown" }, /unsupported routing request/]]) {
+    assert.throws(() => upgradeAssistantRoleSession({ metadata: { assistant_routing_request: JSON.stringify({ ...saved, ...patch }) }, conversations: [] }), refusal);
   }
 });

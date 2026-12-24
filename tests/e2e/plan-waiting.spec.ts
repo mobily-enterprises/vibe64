@@ -3,6 +3,7 @@ import { assistantStatusServer, relayConversation } from "./support/assistant-st
 import { BASE_URL, DEVELOPMENT_PATH, directChatSessionId, directChatSessionPayload } from "./support/base-shell-data";
 import { mockDirectChatSession } from "./support/base-shell-mocks";
 import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
+import { readySessionReads } from "./support/integration-shell-mocks";
 import { touchTarget } from "./support/touch-target";
 
 // A plan is on until the person pauses it (15 Dec 2026): there is no Stopped state. When the plan can't go on by itself
@@ -12,7 +13,6 @@ import { touchTarget } from "./support/touch-target";
 // sends through the real conversation owner (the status server), which records each message it is given.
 const owner = "plan-waiting-owner";
 const session = `/vibe64/sessions/${directChatSessionId}`;
-const idlePreview = { available: false, disabledReason: "Run an output target first.", href: "", kind: "url" };
 const QUESTION = "Waiting for you: the AI asked you something";
 const WORKING = "Plan: working · 3 of 6 built";
 const PAUSED = "Paused · 3 of 6 built";
@@ -21,32 +21,9 @@ const record = (fields: object = {}) => ({ schemaVersion: 2, on: true, phase: "b
 const WAITING = record({ waiting: { kind: "question", why: "the AI asked you something", message: "" } });
 const step = (planState: object | null, built = 3) => ({ step: "implementation", items: 6, built, tested: built, working: [],
   ready: built ? [] : [{ item: 1, title: "A build of an own release" }], blocked: [], waiting: [], planState });
-// The reads an open session's page makes beyond mockDirectChatSession's, answered as a ready session (as
-// session-idle-quiet.spec.ts answers them).
-const SESSION_READS = [
-  ["/vibe64/settings", { ok: true, promptHints: { enabled: false } }],
-  ["/vibe64/sessions/current", { ok: true, sessionId: directChatSessionId }],
-  ["/vibe64/onboarding", { ok: true, available: true, inspection: { state: "ready", diagnostics: [] }, templates: [],
-    environmentSetup: { missingKeys: [], warning: "" } }],
-  ["/vibe64/pages/stars", { ok: true, pages: [] }],
-  ["/vibe64/accounts/codex-providers", { ok: true, providers: [] }],
-  ["/vibe64/accounts/ai-connections", { ok: true, connections: [] }],
-  [`/vibe64/usage-recordings/sessions/${directChatSessionId}/current`, { recording: null, serverTime: new Date().toISOString() }],
-  [`${session}/agent-session`, { ok: true }],
-  [`${session}/assistant-access`, { ok: true, available: true, canUse: true, ownerOnly: false }],
-  [`${session}/work`, { ok: true, unsaved: false, operation: null, updateOperation: null }],
-  [`${session}/updates/check`, { ok: true, updateAvailable: false, status: "up-to-date" }],
-  [`${session}/renewal`, { ok: true, renewal: null, viewerScope: owner }],
-  [`${session}/source-editor/stars`, { ok: true, files: [] }],
-  [`${session}/passes`, { ok: true, sessionId: directChatSessionId, unavailable: null, passes: [], recommendation: "" }],
-  [`${session}/ai-tasks`, { ok: true, tasks: [], viewerId: owner }],
-  [`${session}/main-chat-approvals`, { ok: true, sessionId: directChatSessionId, owner: true, practice: false,
-    viewer: { id: owner, username: owner, displayName: owner }, ownerName: owner, entries: [] }],
-  [`${session}/outputs`, { ok: true, activeTerminal: null, outputRuns: [], outputTargets: [],
-    preview: { state: "idle", canStart: false, canRestart: false, canShowLog: false },
-    openTarget: { ...idlePreview, label: "Open browser", previewHref: "" },
-    previewTarget: { ...idlePreview, label: "Preview", targetHref: "" } }]
-] as const;
+// The reads an open session's page makes beyond mockDirectChatSession's, answered as a ready session (the list the other
+// session specs answer from); the plan's own read is answered by planWorld.
+const SESSION_READS = readySessionReads(owner);
 
 function planRead(planState: object | null) {
   // No record: a plan saved and not approved yet, nothing of it built.

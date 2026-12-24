@@ -371,7 +371,7 @@ test("a held message that was delivered, or that the assistant knows, keeps no r
   });
 });
 
-test("held messages deliver each message once, answer a quick delivery with its result and forget an old outcome", async () => {
+test("held messages deliver each message once and answer a quick delivery with its result", async () => {
   const { createHeldMessages } = await import("../../packages/vibe64-sessions/src/server/heldMessages.js");
   const logged = [];
   const logger = { debug() {}, error() {}, info: (fields) => logged.push(fields), warn: (fields) => logged.push(fields),
@@ -382,7 +382,8 @@ test("held messages deliver each message once, answer a quick delivery with its 
     async settle(sessionId, messageId, receipt) { written.push(["settle", sessionId, messageId, receipt.status]); },
     async read() { return null; }
   };
-  const held = createHeldMessages({ logger, records, answerMs: 20, outcomeMs: 60 });
+  // The outcome outlives any stall between the polls below; forgetting it is the next test's.
+  const held = createHeldMessages({ logger, records, answerMs: 20, outcomeMs: 60_000 });
   const release = Promise.withResolvers();
   let starts = 0;
   const slow = async ({ stage }) => { starts += 1; stage("workspace-preparation"); await release.promise; return { ok: true, delivered: true }; };
@@ -408,11 +409,29 @@ test("held messages deliver each message once, answer a quick delivery with its 
     // A Retry after a refusal delivers again.
     assert.deepEqual(await held.send("s1", "refused", async () => ({ ok: true, delivered: true })), { ok: true, delivered: true });
 
-    await eventually(() => held.inspect("s1", "m1") === null, "an old outcome was kept");
+    await eventually(() => written.some(([kind, sessionId, messageId]) => kind === "settle" && sessionId === "s1" && messageId === "m1"),
+      "the held message's record was not settled");
     // Only a message held past its answer is recorded, once, and its record settles when its delivery ends.
     assert.deepEqual(written.filter(([, sessionId, messageId]) => sessionId === "s1" && messageId === "m1"),
       [["hold", "s1", "m1"], ["settle", "s1", "m1", "accepted"]]);
     assert.equal(written.some(([, , messageId]) => messageId === "quick" || messageId === "refused"), false);
+  } finally {
+    release.resolve();
+    await held.close();
+  }
+});
+
+test("held messages forget an old outcome", async () => {
+  const { createHeldMessages } = await import("../../packages/vibe64-sessions/src/server/heldMessages.js");
+  const records = { async hold() {}, async settle() {}, async read() { return null; } };
+  const held = createHeldMessages({ records, answerMs: 20, outcomeMs: 30 });
+  const release = Promise.withResolvers();
+  try {
+    const sent = await held.send("s1", "m1", async ({ stage }) => { stage("workspace-preparation"); await release.promise; return { ok: true, delivered: true }; });
+    assert.equal(sent.status, "queued");
+    assert.notEqual(held.inspect("s1", "m1"), null, "a held message is known while it is delivered");
+    release.resolve();
+    await eventually(() => held.inspect("s1", "m1") === null, "an old outcome was kept");
   } finally {
     release.resolve();
     await held.close();

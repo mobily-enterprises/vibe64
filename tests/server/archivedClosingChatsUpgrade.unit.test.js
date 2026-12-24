@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { promisify } from "node:util";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import upgrade from "../../packages/vibe64-core/src/server/stateUpgrades/20261110-archived-closing-chats.js";
@@ -153,7 +153,7 @@ async function fixture(t, { change, afterRepairUpgrade } = {}) {
     "renewed-later": path.join(archivedRoot, "renewed-later.tar.gz")
   };
   return {
-    root, systemRoot, store, backupRoot, reports, claudeHistory, codexRollout, archives,
+    root, systemRoot, store, backupRoot, reports, claudeHistory, codexRollout, archives, archivedRoot, createSession, writeChat,
     livePaths: store.paths("live"),
     sourcePath: managedSource,
     read: async (sessionId) => {
@@ -167,6 +167,29 @@ async function fixture(t, { change, afterRepairUpgrade } = {}) {
     run: (apply, reporter = report) => retireArchivedClosingChats({ systemRoot, apply, backupRoot, report: reporter, env })
   };
 }
+
+// The cases that change nothing before the archives are made (they edit what 20261104 left, after it ran) share one
+// fixture built once: its folder is copied aside, and each case restores that copy in place (the archives name their
+// own paths, so the copy can't live elsewhere) and applies its own change.
+const sharedCleanups = [];
+let sharedBase;
+async function restoredFixture(afterRepairUpgrade) {
+  sharedBase ??= (async () => {
+    const f = await fixture({ after: (cleanup) => sharedCleanups.push(cleanup) });
+    const copy = await mkdtemp(path.join(os.tmpdir(), "vibe64-archived-closing-chats-base-"));
+    sharedCleanups.push(() => rm(copy, { recursive: true, force: true }));
+    await cp(f.root, copy, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+    return { f, copy };
+  })();
+  const { f, copy } = await sharedBase;
+  for (const name of await readdir(f.root)) await rm(path.join(f.root, name), { recursive: true, force: true });
+  await cp(copy, f.root, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+  await afterRepairUpgrade?.(f);
+  return f;
+}
+after(async () => {
+  for (const cleanup of sharedCleanups) await cleanup();
+});
 
 /** The manifest of the 20261104 upgrade's backups, which names the before copy of each archive it changed. */
 const repairManifest = (systemRoot) =>
@@ -327,7 +350,7 @@ for (const [label, change, expected, afterRepairUpgrade] of [
     }]
 ]) {
   test(`an archive where ${label} stops the upgrade before any change`, async (t) => {
-    const f = await fixture(t, { change, afterRepairUpgrade });
+    const f = change ? await fixture(t, { change, afterRepairUpgrade }) : await restoredFixture(afterRepairUpgrade);
     const tree = await snapshot(f.root);
     await assert.rejects(f.run(true), expected);
     assert.deepEqual(await snapshot(f.root), tree);

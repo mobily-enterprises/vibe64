@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { compile } from "@vue/compiler-dom";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import * as Vue from "vue";
@@ -8,7 +8,7 @@ import TrainingGuideOverlay from "../../packages/vibe64-training/src/client/Trai
 import { clearTrainingGuide, runTrainingGuideCommand, showTrainingGuide, trainingGuide } from "../../packages/vibe64-training/src/client/trainingGuide.js";
 import { trainingGuideCommand, trainingGuideRequest } from "../../packages/vibe64-training/src/shared/learningVocabulary.js";
 
-const overlayFile = path.resolve("packages/vibe64-training/src/client/TrainingGuideOverlay.vue");
+const overlayFile = fileURLToPath(new URL("../../packages/vibe64-training/src/client/TrainingGuideOverlay.vue", import.meta.url));
 {
   const { descriptor } = parse(fs.readFileSync(overlayFile, "utf8"), { filename: overlayFile });
   const script = compileScript(descriptor, { id: "training-guide-overlay" });

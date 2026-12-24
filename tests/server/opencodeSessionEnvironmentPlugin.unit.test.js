@@ -341,10 +341,13 @@ test("native child helpers inherit only their registered parent's account, comma
     assert.deepEqual(output.message.model, { providerID: "deepseek", modelID: "chosen-helper" });
     await plugin["chat.params"]({ sessionID, agent: "vibe64-helper-deepseek", model: { providerID: "deepseek", id: "chosen-helper" } }, {});
     // Task filtering alone is insufficient: native @mentions can bypass it.
-    await assert.rejects(plugin["tool.execute.before"]({ sessionID, tool: "task" }, { args: { subagent_type: "vibe64-helper-zai-coding-plan" } }), /selected AI account/u);
-    await assert.rejects(plugin["chat.message"]({ sessionID, agent: "vibe64-helper-zai-coding-plan" }, { message: {} }), /selected AI account/u);
+    await assert.rejects(plugin["tool.execute.before"]({ sessionID, tool: "task" }, { args: { subagent_type: "vibe64-helper-zai-coding-plan" } }), { message: "Choose the helper belonging to this session's selected AI account." });
+    await assert.rejects(plugin["chat.message"]({ sessionID, agent: "vibe64-helper-zai-coding-plan" }, { message: {} }), { message: "This helper is not available through the session's selected AI account." });
     await assert.rejects(plugin["chat.params"]({ sessionID, agent: "vibe64-helper-zai-coding-plan", model: { providerID: "zai-coding-plan", id: "glm-5-flash" } }, {}), /selected AI account/u);
     await assert.rejects(plugin["chat.params"]({ sessionID, agent: "vibe64-helper-deepseek", model: { providerID: "zai-coding-plan", id: "glm-5-flash" } }, {}), /selected AI account/u);
+    // On the selected account's own provider, a helper agent of another account, or another model than the chosen one, is refused as such.
+    await assert.rejects(plugin["chat.params"]({ sessionID, agent: "vibe64-helper-zai-coding-plan", model: { providerID: "deepseek", id: "chosen-helper" } }, {}), { message: "This helper is not available through the session's selected AI account." });
+    await assert.rejects(plugin["chat.params"]({ sessionID, agent: "vibe64-helper-deepseek", model: { providerID: "deepseek", id: "another-model" } }, {}), { message: "This helper is not available through the session's selected AI account." });
   }
   await plugin["tool.execute.before"]({ sessionID: "shared-parent", tool: "task" }, { args: { subagent_type: "vibe64-helper-deepseek", task_id: "grandchild" } });
   const inherited = { system: ["Project guidance"] };
@@ -369,8 +372,8 @@ test("native child helpers inherit only their registered parent's account, comma
   await writeFile(registryPath, JSON.stringify({ sessions }));
   await plugin["experimental.chat.system.transform"]({ sessionID: "grandchild" }, inherited);
   assert.equal(inherited.system[1], currentInstructions);
-  await assert.rejects(plugin["tool.execute.before"]({ sessionID: "shared-parent", tool: "task" }, { args: { subagent_type: "vibe64-helper-deepseek", task_id: "owner-child" } }), /does not belong/u);
-  await assert.rejects(plugin["tool.execute.before"]({ sessionID: "shared-parent", tool: "task" }, { args: { subagent_type: "general", task_id: "owner-child" } }), /does not belong/u);
+  await assert.rejects(plugin["tool.execute.before"]({ sessionID: "shared-parent", tool: "task" }, { args: { subagent_type: "vibe64-helper-deepseek", task_id: "owner-child" } }), { message: "This helper conversation does not belong to the current session." });
+  await assert.rejects(plugin["tool.execute.before"]({ sessionID: "shared-parent", tool: "task" }, { args: { subagent_type: "general", task_id: "owner-child" } }), { message: "This helper conversation does not belong to the current session." });
   await assert.rejects(plugin["chat.params"]({ sessionID: "grandchild", agent: "general", model: { providerID: "zai-coding-plan", id: "glm-5-flash" } }, {}), /selected AI account/u);
   const owner = { message: {} };
   await plugin["chat.message"]({ sessionID: "owner-child", agent: "vibe64-helper-zai-coding-plan" }, owner);
@@ -379,13 +382,13 @@ test("native child helpers inherit only their registered parent's account, comma
     const output = { args: { command: "pwd" } };
     await assert.rejects(plugin["tool.execute.before"]({ sessionID, tool: "bash" }, output), /could not verify this conversation's tool access/u);
     await assert.rejects(plugin["tool.execute.before"]({ sessionID, tool: "read" }, {}), /could not verify this conversation's tool access/u);
-    await assert.rejects(plugin["chat.message"]({ sessionID, agent: "vibe64-helper-deepseek" }, { message: {} }), /selected AI account/u);
+    await assert.rejects(plugin["chat.message"]({ sessionID, agent: "vibe64-helper-deepseek" }, { message: {} }), { message: "This helper is not available through the session's selected AI account." });
   }
   await assert.rejects(plugin["tool.execute.before"]({ sessionID: "broken", tool: "bash" }, { args: { command: "pwd" } }), /could not verify/u);
   assert.ok(reads < 100, "Parent cycles must terminate");
   sessions[0].helperModelId = "";
   await writeFile(registryPath, JSON.stringify({ sessions }));
-  await assert.rejects(plugin["chat.message"]({ sessionID: "child", agent: "vibe64-helper-deepseek" }, { message: {} }), /selected AI account/u);
+  await assert.rejects(plugin["chat.message"]({ sessionID: "child", agent: "vibe64-helper-deepseek" }, { message: {} }), { message: "This helper is not available through the session's selected AI account." });
 });
 
 // 23 Dec 2026: before every inference, a helper conversation's history looked up its account once per message, each

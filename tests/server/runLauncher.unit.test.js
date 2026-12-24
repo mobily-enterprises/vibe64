@@ -199,8 +199,10 @@ test("run launcher shell script preserves failed server output until enter", () 
     title: "Vibe64 - failing-app"
   });
 
-  const result = spawnSync("bash", ["-lc", script], {
+  // A plain shell with only PATH: the person's login profile and shell settings never run here.
+  const result = spawnSync("bash", ["-c", script], {
     encoding: "utf8",
+    env: { PATH: process.env.PATH },
     input: "\n"
   });
 

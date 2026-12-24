@@ -7,7 +7,7 @@ import { CHECK_FAILED_AFTER_FIX, planRunState, planWaiting, planWaitingLine } fr
 import { requestView } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
-import { end, finish, fixedOnce, implement, implementAndReview, noticeTexts, planWith, startPlan, tickItems, completePlan, writePlan } from "../fixtures/assistantPlanFlow.js";
+import { ROUTER_TAIL, end, finish, fixedOnce, implement, implementAndReview, message, noticeTexts, planWith, startPlan, tickItems, completePlan, until, writePlan } from "../fixtures/assistantPlanFlow.js";
 import { sessionWaitsForPerson } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { agentMessageActionInputValidator, agentMessageInputValidator } from "../../packages/vibe64-sessions/src/server/inputSchemas.js";
 
@@ -76,9 +76,6 @@ const PERSONS_MESSAGE_FIRST = "[Vibe64: The person's message comes first: answer
 // Colleague's message, as its MCP door marks it (the sessions owner's sendMainChatMessage).
 const colleagueMessage = (messageId, text) => ({ ...message(messageId, text),
   turnMetadata: { source: "orchestrator", orchestrator: { client: "colleague", forPerson: "owner" } } });
-const message = (messageId, text, extra = {}) => ({ messageId, message: text, submissionKind: "send", ...extra });
-// What Router reads of the chat: the agreed rule it checks for (the fixture's own conversation).
-const ROUTER_TAIL = async () => [{ user: { text: "Please propose validation." }, messages: [{ role: "assistant", text: "Add the agreed required-field rule." }] }];
 
 async function checked(t, runner, options = {}) {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, ...options });
@@ -593,7 +590,7 @@ test("a final check that fails while the person's answer runs starts its automat
     { kind: "check-failed", why: "the final check failed", owed: "fix" });
   failing.f.turnIdle();
   await finish(failing.f, "handoff", { involved: false });
-  await waitFor(() => failing.f.sends.length > failing.sends);
+  await until(() => failing.f.sends.length > failing.sends, "the failing session's next send");
   assert.equal(failing.f.sends.length, failing.sends + 1, "the automatic fix, and nothing else");
   assert.equal(failing.f.sends.at(-1).input.displayMessage, FIX);
   assert.deepEqual(fields(await readPlanState(failing.f.context), ["phase", "waiting", "automaticFix"]),
@@ -706,9 +703,7 @@ test("a message while the plan checks goes to the AI and the check runs on: its 
   // 8 Dec 2026 (a project's plan): the bar stayed at the part running when the message came, "part 2 of 9 (lint)", for the
   // rest of the check. The bar shows the part actually running, whatever messages arrive.
   runner.calls.requests[0].onPart({ label: "database tests", index: 3, count: 9 });
-  for (let tries = 0; tries < 100 && (await readPlanState(f.context))?.part?.index !== 3; tries += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
+  await until(async () => (await readPlanState(f.context))?.part?.index === 3, "the bar to name part 3");
   assert.deepEqual((await readPlanState(f.context)).part, { index: 3, count: 9, label: "database tests" });
   gate.answer(PASSED);
   await ending;
@@ -808,7 +803,6 @@ const ANSWER_JOINED = "Answer my message above.";
 /** What Router and the turn-end check read: the turn's final reply, under the turn's own message. */
 const turnTail = (f) => async () => [{ user: { messageId: f.state().followup?.messageId || f.state().messageId, text: "Please propose validation." },
   assistant: { text: "Add the agreed required-field rule." }, messages: [{ role: "assistant", text: "Add the agreed required-field rule." }] }];
-const waitFor = async (check) => { for (let tries = 0; tries < 200 && !await check(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10)); };
 test("a joined message no turn received is answered as the person's own request: beside the host check, or carrying on the plan that waits", async (t) => {
   // The Review and Deslop reports complete, the message arrives before its end is decided, and the host check follows.
   const runner = hostRunner(PASSED);
@@ -822,7 +816,7 @@ test("a joined message no turn received is answered as the person's own request:
   f.context.runtime.store.readConversationTail = turnTail(f);
   const ending = f.service.afterTurn("session-1", end(f.state()), f.context);
   await gate.started;
-  await waitFor(() => f.sends.at(-1).input.displayMessage === ANSWER_JOINED);
+  await until(() => f.sends.at(-1).input.displayMessage === ANSWER_JOINED, "the joined message's answer");
   assert.equal(f.sends.at(-1).input.displayMessage, ANSWER_JOINED);
   assert.match(f.sends.at(-1).input.message, /Also rename the Save button/u);
   assert.match(f.sends.at(-1).input.message, new RegExp(literal(PLAN_CHECKING_NOTE), "u"));
@@ -1185,7 +1179,7 @@ for (const [cause, reruns] of [["restart", true], ["update", true], ["crash", fa
     await next.reconcile("session-1", f.context);
     if (reruns) {
       // Reconcile never waits for the check it started: the check's end comes on its own.
-      await waitFor(async () => await readWorkPlan(f.context) === null);
+      await until(async () => await readWorkPlan(f.context) === null, "the plan to be archived");
       assert.equal(runner.calls.whole, 2);
       assert.equal(await readWorkPlan(f.context), null, "the check that ran again passed: Done");
     } else {

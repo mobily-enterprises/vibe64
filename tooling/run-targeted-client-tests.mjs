@@ -8,6 +8,9 @@ import { runWithDeadline } from "./run-server-tests.mjs";
 import { loadTimeBudgets } from "./test-time-budgets.mjs";
 import { sessionTestsRefusal } from "./session-tests.mjs";
 
+// The client test files `test:client:file` takes (one file, in the folder the suite's own include pattern names).
+export const CLIENT_TEST_FILE = /^tests\/client\/[a-zA-Z0-9_-]+\.vitest\.js$/u;
+
 // Vitest fails a stuck test (testTimeout) or hook (hookTimeout) by name, and ends a run whose workers do not close
 // (teardownTimeout), but waits forever on a file whose import never settles. So a single file's run stops at the file's
 // budget in tooling/test-time-budgets.json (about five times its measured time; defaultFileMs without its own), naming it.
@@ -39,7 +42,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (refusal || appEnvRefusal) {
     console.error(refusal || appEnvRefusal);
     process.exitCode = 1;
-  } else if (extra.length || !/^tests\/client\/[a-zA-Z0-9_-]+\.vitest\.js$/u.test(target || "")) {
+  } else if (extra.length || !CLIENT_TEST_FILE.test(target || "")) {
     console.error(usage);
     process.exitCode = 1;
   } else if (!statSync(target, { throwIfNoEntry: false })?.isFile()) {

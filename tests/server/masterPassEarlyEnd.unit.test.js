@@ -412,15 +412,45 @@ test("a pass plan's failed final check and its report turn keep the Master pass 
   assert.deepEqual([ended, saves], [[], []]);
 });
 
-/** Lets the work a save started without waiting for it (onMasterPassEnded) run: event-loop turns, never a fixed time. */
-async function turns(count = 50) {
-  for (let i = 0; i < count; i += 1) await new Promise(setImmediate);
+/** Counts the fixture's store calls still running, so a test can wait for the work a save started and never waited for. */
+const storeWork = new WeakMap();
+function trackStoreWork(f) {
+  const store = f.context.runtime.store;
+  const work = { running: 0 };
+  storeWork.set(f, work);
+  for (const [name, method] of Object.entries(store)) {
+    if (typeof method !== "function") continue;
+    store[name] = function (...args) {
+      const result = method.apply(this, args);
+      if (typeof result?.then !== "function") return result;
+      work.running += 1;
+      const done = () => { work.running -= 1; };
+      result.then(done, done);
+      return result;
+    };
+  }
+  return f;
+}
+
+/**
+ * Lets the work a save started without waiting for it (onMasterPassEnded) run: waits, one event-loop turn at a time, for
+ * every store call the routing made to end, so a "nothing records it" check is made after the work that could record it,
+ * and fails naming what it waited for when that work never ends.
+ */
+async function settle(f) {
+  const work = storeWork.get(f);
+  assert.ok(work, "the fixture's store work is tracked (trackStoreWork)");
+  const deadline = Date.now() + 5_000;
+  do {
+    await new Promise(setImmediate);
+    assert.ok(Date.now() < deadline, `${work.running} store call(s) of the routing never ended`);
+  } while (work.running > 0);
 }
 
 // The plan's review, second round (23 Dec 2026): Cancel of a running Master pass's message ends it as Stop does, so its
 // record starts, once, as every other end's does.
 test("Cancel of a running Master pass's message starts its record once", async (t) => {
-  const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true });
+  const f = trackStoreWork(await fixture(t, { mode: "senior" }, { readyPlan: false, source: true }));
   const ended = [];
   f.service = f.restart({
     finishMasterPass: async (_context, input) => { ended.push(input.messageId); return { recorded: ["review"], commit: "f".repeat(40) }; },
@@ -428,7 +458,7 @@ test("Cancel of a running Master pass's message starts its record once", async (
   });
   await f.service.send("session-1", { messageId: "master-1", submissionKind: "send", genesisTask: "master-pass", message: REQUEST }, f.context);
   await f.service.cancelMessage("session-1", { messageId: "master-1" }, f.context);
-  await turns();
+  await settle(f);
   assert.deepEqual([f.state().stopped, f.state().cancelled], [true, true]);
   assert.deepEqual(ended, ["master-1"], "its record starts once");
 });
@@ -545,7 +575,7 @@ test("a Master pass's end never saves a plan of the person's made before it and 
 // The Master pass's own pass plan names its request on its record from its start, so its end's save skips it whenever
 // its record last changed; a record naming another Master pass's request is no plan of this one.
 test("a Master pass's pass plan names its request on its record, which its end's save skips", async (t) => {
-  const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true });
+  const f = trackStoreWork(await fixture(t, { mode: "senior" }, { readyPlan: false, source: true }));
   f.service = f.restart({
     finishMasterPass: async () => ({ recorded: ["review"], commit: "f".repeat(40) }),
     onPlanCompleted: () => "Saved automatically."
@@ -555,7 +585,7 @@ test("a Master pass's pass plan names its request on its record, which its end's
   await plan({ operation: "new", text: passPlan("Security pass") });
   assert.equal((await readPlanState(f.context))?.masterPass, "master-1", "the pass plan's record names the Master pass's request");
   await f.service.cancelMessage("session-1", { messageId: "master-1" }, f.context);
-  await turns();
+  await settle(f);
   const ended = f.state();
   const record = await readPlanState(f.context);
   assert.equal(record?.masterPass, "master-1", "its stop keeps the name");
@@ -576,7 +606,7 @@ test("a Master pass turn reporting complete while its pass plan waits ends the M
     runWhole: async () => ({ refusal: { reason: "the test machine is down" } }),
     runNamedFiles: async ({ runArgv }) => ({ command: runArgv.join(" "), counts: { passed: 1, failed: 0 }, exit: 0, runId: "named-run" })
   };
-  const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true, checkRunner });
+  const f = trackStoreWork(await fixture(t, { mode: "senior" }, { readyPlan: false, source: true, checkRunner }));
   const ended = [];
   f.service = f.restart({
     finishMasterPass: async (_context, input) => { ended.push(input.messageId); return { recorded: ["review"], commit: "f".repeat(40) }; },
@@ -599,7 +629,7 @@ test("a Master pass turn reporting complete while its pass plan waits ends the M
   assert.deepEqual([f.state().messageId, f.state().task, f.state().status, f.state().awaitingAnswer],
     ["master-1", "master-pass", "working", true], "the report turn's complete is a wait: the Master pass goes on");
   assert.ok(await sessionMasterPassRunning(f.context.runtime, { sessionId: "session-1", metadata: f.metadata }));
-  await turns();
+  await settle(f);
   assert.deepEqual(ended, [], "nothing records it");
   // The person's reply carries it on; that turn, a turn of the Master pass, reports it complete while the plan waits.
   await f.service.send("session-1", { messageId: "reply-1", submissionKind: "send", message: "Stop here." }, f.context);
@@ -608,7 +638,7 @@ test("a Master pass turn reporting complete while its pass plan waits ends the M
   await finish(f, "complete", { involved: false });
   assert.deepEqual([f.state().messageId, f.state().status, f.state().awaitingAnswer], ["master-1", "complete", undefined],
     "the reported complete ends the Master pass");
-  await turns();
+  await settle(f);
   assert.deepEqual(ended, ["master-1"], "its record starts once");
 });
 
@@ -617,6 +647,7 @@ test("a Master pass turn reporting complete while its pass plan waits ends the M
 // refused) waits the same way: nothing records or saves it, and Save and Update stay held.
 test("a stall inside a running Master pass, by the stall rule or a refused next pass, keeps it the Master pass", async (t) => {
   const watch = async (f) => {
+    trackStoreWork(f);
     const ended = [];
     const saves = [];
     f.service = f.restart({
@@ -631,7 +662,7 @@ test("a stall inside a running Master pass, by the stall rule or a refused next 
       ["master-1", "master-pass", "working", true], `${why}: still the running Master pass, waiting for the person`);
     assert.ok(await sessionMasterPassRunning(f.context.runtime, { sessionId: "session-1", metadata: f.metadata }),
       `${why}: Save and Update stay held`);
-    await turns();
+    await settle(f);
     assert.deepEqual([ended, saves], [[], []], `${why}: nothing records or saves it`);
   };
 

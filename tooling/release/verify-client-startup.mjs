@@ -39,8 +39,12 @@ async function verifyStylesheetsHoldOnlyTheEditor(browser, root, html) {
     await entryLoaded;
     await expect(page.getByRole("status")).toHaveText("Loading Vibe64…");
     await expect.poll(() => page.evaluate(() => performance.getEntriesByName("first-contentful-paint").length)).toBe(1);
-    // A second with the entry downloaded: an editor that ran without its stylesheets would ask for its lazy modules.
-    await page.waitForTimeout(1_000);
+    // With the entry downloaded and two frames painted behind the held stylesheets, the page's module scripts still wait:
+    // DOMContentLoaded comes only after they have run, so it has not happened, and an editor that ran without its
+    // stylesheets would already have asked for its lazy modules.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.evaluate(() => performance.getEntriesByType("navigation")[0].domContentLoadedEventEnd), 0,
+      "The entry's module ran before its stylesheets applied");
     assert.deepEqual(editorRequests, [], "The editor ran before its stylesheets applied");
     releaseStylesheets();
     await expect.poll(() => page.evaluate(() => window.stylesheetsAtFirstRequest)).toBe(true);

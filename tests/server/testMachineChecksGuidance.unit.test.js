@@ -72,7 +72,7 @@ test("the host's answer is asked of its check runner each time, and only a true 
   assert.equal(withTestMachineChecks(ephemeral, true), ephemeral, "a scoped helper's own context is left as it is");
 });
 
-test("Codex's main and temporary threads are registered and rendered with the rule only while a test machine takes checks", { timeout: 30000 }, async (t) => {
+test("Codex's main and temporary threads are registered and rendered with the rule only while a test machine takes checks", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-codex-test-machines-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const workdir = path.join(root, "sessions", "active", "session-1", "source");

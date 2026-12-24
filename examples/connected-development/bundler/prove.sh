@@ -34,7 +34,10 @@ out="$(BUNDLE_GEMFILE="$PWD/Gemfile.connected" ruby app.rb)"; echo "BUNDLE_GEMFI
 [ "$out" = "library 1.0.0 + local change" ] || { echo "FAIL: BUNDLE_GEMFILE launch did not use the connected source"; exit 1; }
 # Documented limitation: plain `ruby app.rb` ignores .bundle/config's gemfile
 # and uses the tracked Gemfile.lock (the published gem, not installed here).
-if out="$(ruby app.rb 2>&1)"; then echo "plain ruby app.rb (limitation) prints: $out"; else echo "plain ruby app.rb (limitation) uses the tracked lock: $(printf '%s\n' "$out" | head -1)"; fi
+# Plain ruby must fail on the missing published gem: a Ruby that runs it fine, or fails otherwise, is not the limitation.
+if out="$(ruby app.rb 2>&1)"; then echo "FAIL: plain ruby app.rb ran, so the limitation no longer holds: $out"; exit 1; fi
+printf '%s\n' "$out" | grep -q 'acme_library' || { echo "FAIL: plain ruby app.rb failed, but not on the published gem: $out"; exit 1; }
+echo "plain ruby app.rb (limitation) uses the tracked lock: $(printf '%s\n' "$out" | head -1)"
 [ "$before" = "$(sha256sum Gemfile Gemfile.lock)" ] || { echo "FAIL: tracked Gemfile/Gemfile.lock changed"; exit 1; }
 # Read first: inside [ ] a git status that failed read as a clean tree.
 changes="$(git status --porcelain)"
@@ -42,5 +45,7 @@ changes="$(git status --porcelain)"
 # Undo the connection: drop the local setting, so bundle exec uses the tracked Gemfile again.
 bundle config unset --local gemfile
 if node "$adapter" proof .development/connected.json 2>"$work/refused.log"; then echo "FAIL: the proof passed with the connection undone"; exit 1; fi
+# Refused for this reason: a crash of the proof itself would also exit nonzero.
+grep -q 'does not select Gemfile.connected' "$work/refused.log" || { echo "FAIL: the proof was refused for another reason:"; cat "$work/refused.log"; exit 1; }
 echo "proof refused: $(tail -n1 "$work/refused.log")"
 echo "PASS bundler"

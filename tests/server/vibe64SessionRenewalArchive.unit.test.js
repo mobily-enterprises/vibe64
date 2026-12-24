@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -85,7 +86,17 @@ async function createGitProject(root, {
   return git(root, ["rev-parse", "--verify", "HEAD"]);
 }
 
+/** The project `createGitProject` makes, copied into `root` from `template` ({ root, commit }) instead of made again. */
+async function cloneGitProject(root, template) {
+  await git(path.dirname(root), ["clone", "--local", "--quiet", template.root, root]);
+  await git(root, ["remote", "remove", "origin"]);
+  await git(root, ["config", "user.email", "vibe64@example.test"]);
+  await git(root, ["config", "user.name", "Vibe64 Test"]);
+  return template.commit;
+}
+
 async function createRenewalFixture(targetRoot, {
+  baseProject = null,
   connectedCopies = [],
   onRenewalArchiveCommitStep,
   renewalId = "renewal-archive-1",
@@ -93,7 +104,7 @@ async function createRenewalFixture(targetRoot, {
   successorSessionId = "renewal-successor",
   withSubmodule = false
 } = {}) {
-  const baseCommit = await createGitProject(targetRoot, { withSubmodule });
+  const baseCommit = baseProject ? await cloneGitProject(targetRoot, baseProject) : await createGitProject(targetRoot, { withSubmodule });
   const runtimeRoot = projectRuntimeRoot(targetRoot);
   const store = createVibe64SessionStore({
     onRenewalArchiveCommitStep,
@@ -1000,11 +1011,16 @@ test("renewal archive publication resumes after every closing-tree write boundar
     })),
     { name: "archived status write", step: "closing-status-written" }
   ];
+  // Every scenario starts from the same committed project: made once, then cloned into each scenario's own root.
+  const templateRoot = await mkdtemp(path.join(tmpdir(), "vibe64-renewal-template-"));
+  t.after(() => rm(templateRoot, { force: true, recursive: true }));
+  const baseProject = { root: templateRoot, commit: await createGitProject(templateRoot) };
   for (const scenario of scenarios) {
     await t.test(scenario.name, async () => {
       await withTemporaryRoot(async (targetRoot) => {
         let interrupted = false;
         const fixture = await createRenewalFixture(targetRoot, {
+          baseProject,
           onRenewalArchiveCommitStep(input = {}) {
             if (
               !interrupted &&

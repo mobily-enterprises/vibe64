@@ -16,7 +16,7 @@ import { createPublishPlan } from "../../packages/vibe64-packaging/src/server/pl
 import { buildPackage } from "../../packages/vibe64-packaging/src/server/release/buildPackage.js";
 import { prepareReleaseChange } from "../../packages/vibe64-packaging/src/server/release/prepareChange.js";
 import { publishTarget, withStageCredentials } from "../../packages/vibe64-packaging/src/server/stages.js";
-import { commitFiles, gitProject, startVerdaccio, temporaryFolder } from "./packagingRegistryTestTools.js";
+import { commitFiles, gitProject, registryToolsSkip, startVerdaccio, temporaryFolder } from "./packagingRegistryTestTools.js";
 
 const run = promisify(execFile);
 const CLI = fileURLToPath(new URL("../../packages/vibe64-packaging/bin/vibe64-publish.js", import.meta.url));
@@ -69,7 +69,7 @@ async function refusingNpmEnvironment(t) {
   return { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH || ""}` };
 }
 
-test("an npm library is built once, dry-run, published, read back and re-released safely", { timeout: 600_000 }, async (t) => {
+test("an npm library is built once, dry-run, published, read back and re-released safely", { skip: await registryToolsSkip("verdaccio"), timeout: 600_000 }, async (t) => {
   const registry = await startVerdaccio(t);
   const hostEnvironment = await refusingNpmEnvironment(t);
   const project = await gitProject(t, canaryFiles());

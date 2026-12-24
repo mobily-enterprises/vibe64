@@ -1537,7 +1537,7 @@ test("codex app-server bridge preserves a missing binding and exposes resume fai
   assert.deepEqual(runtime.writes, []);
 });
 
-test("codex app-server bridge preserves a readable thread after an invalid resume request", async () => {
+test("codex app-server bridge refuses an invalid resume of a readable thread without reading it or replacing it", async () => {
   const runtime = fakeRuntime();
   const providerCalls = [];
   const provider = {
@@ -1599,6 +1599,7 @@ test("codex app-server bridge preserves a readable thread after an invalid resum
     }),
     (error) => error?.code === -32600 && error?.method === "thread/resume"
   );
+  // The resume is the only call: the thread is neither read nor replaced.
   assert.deepEqual(providerCalls, [
     {
       method: "resumeThread",

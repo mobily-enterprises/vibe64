@@ -139,6 +139,7 @@ test("the helper's overview counts partitions as their parent and leaves them ou
     logger: { info() {}, warn() {} }, terminals: {}, project, sourceEditor: {}, publishLayoutChanged: async () => {},
     withKnex: () => assert.fail("Overview must use schema metadata, never SQL")
   });
+  t.after(() => service.close());
   const read = await service.readOverview({ sessionId: "test" });
   assert.equal(read.ok, true, JSON.stringify(read));
   assert.deepEqual(read.coverage.others, ["public.order_events_archive"]);

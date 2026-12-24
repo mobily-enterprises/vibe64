@@ -226,28 +226,31 @@ test("the editor believes X-Forwarded-For and -Proto only from the proxies TRUST
 
 test("GET /api/health returns built-in health response", async (t) => {
   const app = await createServer(await ownEditorRoots(t));
-  const response = await app.inject({
-    method: "GET",
-    url: "/api/health"
-  });
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/health"
+    });
 
-  assert.equal(response.statusCode, 200);
-  assert.equal(response.json().ok, true);
-
-  await app.close();
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().ok, true);
+  } finally {
+    await app.close();
+  }
 });
 
 test("local single-folder server redirects / and /app to the startup project route", async () => {
   const targetRoot = await mkdtemp(path.join(tmpdir(), "vibe64-local-target-"));
   const systemRoot = await mkdtemp(path.join(tmpdir(), "vibe64-local-system-"));
-  const app = await createServer({
-    runtimeMode: "local",
-    startupSlug: "local-target",
-    systemRoot,
-    targetRoot
-  });
+  let app = null;
 
   try {
+    app = await createServer({
+      runtimeMode: "local",
+      startupSlug: "local-target",
+      systemRoot,
+      targetRoot
+    });
     const response = await app.inject({
       method: "GET",
       url: "/app?from=test"
@@ -259,7 +262,7 @@ test("local single-folder server redirects / and /app to the startup project rou
     assert.equal(root.statusCode, 302);
     assert.equal(root.headers.location, "/app/project/local-target");
   } finally {
-    await app.close();
+    await app?.close();
     await rm(targetRoot, {
       force: true,
       recursive: true
@@ -323,22 +326,23 @@ test("composed server startup removes the private state of a project whose names
   await mkdir(path.join(projectsRoot, "kept-app"), { recursive: true });
   await writeFile(orphanRecord, "{}\n");
   await writeFile(keptRecord, "{}\n");
-  const app = await createServer({
-    projectsRoot,
-    runtimeProfile: Object.freeze({
-      authRequired: false,
-      local: false,
-      mode: "composed",
-      projectCatalogEnabled: true,
-      singleTargetRoot: ""
-    }),
-    systemRoot
-  });
+  let app = null;
   try {
+    app = await createServer({
+      projectsRoot,
+      runtimeProfile: Object.freeze({
+        authRequired: false,
+        local: false,
+        mode: "composed",
+        projectCatalogEnabled: true,
+        singleTargetRoot: ""
+      }),
+      systemRoot
+    });
     await assert.rejects(access(path.dirname(orphanRecord)), { code: "ENOENT" });
     await access(keptRecord);
   } finally {
-    await app.close();
+    await app?.close();
     await rm(root, { force: true, recursive: true });
   }
 });
@@ -360,22 +364,28 @@ async function startInProduction(t) {
     }
   });
   let featureEnv = null;
-  const app = await createServer({
-    runtimeProfile: Object.freeze({
-      authRequired: false,
-      local: false,
-      mode: "composed",
-      projectCatalogEnabled: true,
-      singleTargetRoot: ""
-    }),
-    startupSlug: "local-target",
-    systemRoot,
-    createInstalledRuntime: async (options) => {
-      featureEnv = options.env;
-      return createInstalledRuntime(options);
-    }
-  });
-  return { app, featureEnv, systemRoot };
+  try {
+    const app = await createServer({
+      runtimeProfile: Object.freeze({
+        authRequired: false,
+        local: false,
+        mode: "composed",
+        projectCatalogEnabled: true,
+        singleTargetRoot: ""
+      }),
+      startupSlug: "local-target",
+      systemRoot,
+      createInstalledRuntime: async (options) => {
+        featureEnv = options.env;
+        return createInstalledRuntime(options);
+      }
+    });
+    return { app, featureEnv, systemRoot };
+  } catch (error) {
+    // A failed start has no editor for the caller to close: its folder goes here.
+    await rm(systemRoot, { force: true, recursive: true });
+    throw error;
+  }
 }
 
 test("Vibe64 gives its own features no SIDE_EFFECTS, which APP_ENV replaced, and leaves its own APP_ENV to the process", async (t) => {
@@ -407,28 +417,29 @@ test("a production start with Colleague starts, telling only its own features th
 
 test("composed server does not redirect /app through local startup routing", async () => {
   const systemRoot = await mkdtemp(path.join(tmpdir(), "vibe64-composed-system-"));
-  const app = await createServer({
-    runtimeProfile: Object.freeze({
-      authRequired: false,
-      local: false,
-      mode: "composed",
-      projectCatalogEnabled: true,
-      singleTargetRoot: ""
-    }),
-    startupSlug: "local-target",
-    systemRoot
-  });
+  let app = null;
 
   try {
+    app = await createServer({
+      runtimeProfile: Object.freeze({
+        authRequired: false,
+        local: false,
+        mode: "composed",
+        projectCatalogEnabled: true,
+        singleTargetRoot: ""
+      }),
+      startupSlug: "local-target",
+      systemRoot
+    });
     const response = await app.inject({
       method: "GET",
       url: "/app"
     });
 
-    assert.notEqual(response.statusCode, 302);
-    assert.notEqual(response.headers.location, "/app/project/local-target");
+    assert.equal(response.statusCode, 200, "the composed server answers /app itself");
+    assert.equal(response.headers.location, undefined);
   } finally {
-    await app.close();
+    await app?.close();
     await rm(systemRoot, {
       force: true,
       recursive: true

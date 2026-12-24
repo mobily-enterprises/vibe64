@@ -3,6 +3,10 @@ import { test } from "node:test";
 import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
 import { goalHarness } from "./claudeGoalTestHelpers.js";
 
+// Each test starts the real terminals service and synthetic Claude processes. Measured on a 2-CPU test machine on 24 Dec 2026:
+// 0.9 to 4.7 s each, and up to 9.1 s when other checks shared the machine, so a test that hangs fails at 20 s, not 60 or 90.
+const GOAL_TEST_MS = 20_000;
+
 // Claude in Main chat uses the application's actions (its application tools) in every turn it runs for a person: the
 // person's own turns, and the turns Vibe64 sends for them (a workflow's next step, a turn resumed after a
 // restart, a project message). Each acts as that person with their current access, so a person the assistant host
@@ -42,7 +46,7 @@ async function interruptionNotices(h) {
   return (await h.store.readConversationLog("test")).filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:"));
 }
 
-test("Claude's application tools work in the person's turn, in the Continue implementation turn Vibe64 sends after it, and in the person's next message", { timeout: 60_000 }, async t => {
+test("Claude's application tools work in the person's turn, in the Continue implementation turn Vibe64 sends after it, and in the person's next message", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.routeAsSenior();
@@ -71,7 +75,7 @@ test("Claude's application tools work in the person's turn, in the Continue impl
   });
 });
 
-test("a turn Vibe64 resumes after a restart runs Claude's application tools as the person it ran for", { timeout: 60_000 }, async t => {
+test("a turn Vibe64 resumes after a restart runs Claude's application tools as the person it ran for", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.routeAsSenior();
@@ -90,7 +94,7 @@ test("a turn Vibe64 resumes after a restart runs Claude's application tools as t
   });
 });
 
-test("a turn Vibe64 sends for a person, as a project message, runs Claude's application tools as them, and none once they are no longer resolved", { timeout: 60_000 }, async t => {
+test("a turn Vibe64 sends for a person, as a project message, runs Claude's application tools as them, and none once they are no longer resolved", { timeout: GOAL_TEST_MS }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     const sent = await h.service.sendAgentMessage("test", { message: "APP-TOOLS: a message from another project", messageId: "vibe64-send" }, h.options);

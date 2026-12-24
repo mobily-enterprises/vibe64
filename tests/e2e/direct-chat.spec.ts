@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type Request, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { expectSteady, openMenu } from "./support/settled-ui";
 import { materialSymbols } from "@jskit-ai/material-web/client/symbols";
 import { icons } from "../../src/theme/icons.js";
@@ -16,8 +16,10 @@ import {
   mockProjectGateReady
 } from "./support/base-shell-mocks";
 import {
+  fulfillJson,
   routeApiEndpoint
 } from "./support/base-shell/http";
+import { answerColleagueModel, colleaguePanel } from "./support/colleague-model";
 import { GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS, deepPassRuns } from "../fixtures/genesisPasses.js";
 import { suppressAiOnboarding } from "./support/suppressAiOnboarding";
 import { touchTarget } from "./support/touch-target";
@@ -72,20 +74,6 @@ const hintTest = test.extend<{
 const temporaryTest = hintTest.extend({ temporaryEngineId: "codex" });
 const colleagueHostTest = hintTest.extend({ colleagueHost: true });
 
-// The status server's Colleague streams from a model at colleague.invalid. Its
-// requests are answered here, in this process, with one short reply, so none
-// leaves it; every other request is the original fetch's.
-function answerColleagueModel(reply = "Looking now.") {
-  const original = globalThis.fetch;
-  const frame = (delta: Record<string, unknown>, finishReason: string | null = null) =>
-    `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
-  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (new URL(input instanceof Request ? input.url : String(input)).origin !== "http://colleague.invalid") return original(input, init);
-    return new Response(frame({ role: "assistant", content: reply }) + frame({}, "stop"), { headers: { "content-type": "text/event-stream" } });
-  };
-  return () => { globalThis.fetch = original; };
-}
-
 // A composed host's assistant settings: the workspace's shared Colleague name,
 // and each person's Colleague and coding voice preferences, which that host's
 // Colleague loads before it opens voice. This app's own Colleague reads none of
@@ -98,14 +86,6 @@ async function mockColleagueHostSettings(page: Page) {
   await page.route("**/api/auth/assistant-settings", route => fulfillJson(route, { ok: true, canEdit: true, settings: { colleagueName: "Colleague" } }));
   await page.route("**/api/auth/assistant-settings/personal/*", route => fulfillJson(route, { ok: true, canEdit: true,
     settings: preferences[new URL(route.request().url()).pathname.split("/").at(-1) || ""] }));
-}
-
-// Colleague's open surface: below 600px a full-screen dialog, from 600px a
-// 380px drawer at the right edge, beside the page.
-function colleaguePanel(page: Page, width: number) {
-  return width < 600
-    ? page.getByRole("dialog", { name: "Colleague conversation", exact: true })
-    : page.locator(".v-navigation-drawer--active").filter({ has: page.locator(".vibe64-colleague") });
 }
 
 // A microphone that records silence, so a recording opens without a device.
@@ -138,6 +118,16 @@ async function routeColleagueVoice(page: Page) {
 }
 
 const sessionChat = (page: Page) => page.getByRole("region", { name: "Session chat" });
+
+/**
+ * Asserts the chat was sent exactly `count` messages (none by default) after a round trip of the page's realtime
+ * connection, so a send the page began just before this check has had its turn to arrive; a bare length check straight
+ * after a click would pass before a wrong send reached the server.
+ */
+async function expectSent(realtime: HintRealtime, count = 0) {
+  await realtime.ping();
+  expect(realtime.state.messages).toHaveLength(count);
+}
 
 async function openTemporaryAiWorkspace(page: Page) {
   await expect(sessionChat(page)).toBeVisible();
@@ -176,8 +166,15 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       await routeApiEndpoint(page, `/vibe64/sessions/${SESSION_ID}/agent-session`, route => fulfillJson(route, { ok: true, ...session.agentSession }));
       await routeApiEndpoint(page, `/vibe64/sessions/${SESSION_ID}/agent-plan-usage`, route => fulfillJson(route, { ok: true, ...usage }));
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
-      await expect(page.getByLabel("Message AI assistant")).toBeEnabled({ timeout: 30_000 });
+      await expect(page.getByLabel("Message AI assistant")).toBeEnabled();
       const balance = page.getByRole("button", { name: "DeepSeek balance remaining: $12.40", exact: true });
+      // The engine id only selects the session's engine and provider: what a balance shows and how handoffs follow
+      // it do not depend on it, so the full flow below runs for codex and the others only prove that their sessions
+      // show their balance.
+      if (engineId !== "codex") {
+        await expect(balance).toHaveText("$12.40");
+        return;
+      }
       for (const width of [390, 768, 1280]) {
         await page.setViewportSize({ width, height: 844 });
         await expect(balance).toHaveText("$12.40");
@@ -193,7 +190,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
         await expect(page.getByRole("link", { name: "Usage details" })).toHaveAttribute("href", "https://platform.deepseek.com/top_up");
         const details = page.locator(".v-overlay__content").filter({ has: page.getByText("DeepSeek balance", { exact: true }) });
         await expect(details.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
-        if (engineId === "codex") await page.screenshot({ path: test.info().outputPath(`balance-${width}.png`) });
+        await page.screenshot({ path: test.info().outputPath(`balance-${width}.png`) });
         await page.keyboard.press("Escape");
         await expect(balance).toBeFocused();
       }
@@ -227,7 +224,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
         await glmBalance.click();
         await expect(page.getByText("GLM balance", { exact: true })).toBeVisible();
         await expect(page.getByRole("link", { name: "Usage details" })).toHaveAttribute("href", "https://z.ai/manage-apikey/billing");
-        if (engineId === "codex") await page.screenshot({ path: test.info().outputPath(`glm-balance-${width}.png`) });
+        await page.screenshot({ path: test.info().outputPath(`glm-balance-${width}.png`) });
         await page.keyboard.press("Escape");
       }
     });
@@ -588,7 +585,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
     await expect.poll(() => hintRealtime.state.goalCommands).toEqual([expect.objectContaining({ action: "resume" })]);
     await expect(page.getByText("Chat mode", { exact: true })).not.toBeVisible();
     await expect(input).toHaveValue("Keep my draft");
-    expect(messages).toHaveLength(0);
+    await expectSent(hintRealtime);
     // Then Continue carries on the lost turn: with a draft it only returns to it, and it sends "Continue." once the
     // message box is empty.
     // The step's own headline: a cut headline's tooltip, open while the pointer rests on it, holds the same words.
@@ -596,11 +593,12 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
     await continueButton.click();
     await expect(input).toBeFocused();
     await expect(input).toHaveValue("Keep my draft");
-    expect(messages).toHaveLength(0);
+    await expectSent(hintRealtime);
     await input.fill("");
     await continueButton.click();
     await expect.poll(() => messages.length).toBe(1);
     expect(messages[0].message).toBe("Continue.");
+    await expectSent(hintRealtime, 1);
     expect(hintRealtime.state.goalCommands).toHaveLength(1);
     expect(errors).toEqual([]);
   });
@@ -716,7 +714,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
           await suggestion.getByRole("button", { name: "Later", exact: true }).click();
           await expect(suggestion).toHaveCount(0);
           expect(changes).toEqual([{ passId: "quality-pass", action: "snooze" }]);
-          expect(hintRealtime.state.messages).toHaveLength(0);
+          await expectSent(hintRealtime);
 
           await page.getByRole("button", { name: "Passes", exact: true }).click();
           // Select a pass as an email is selected, then Run: the dialog's default is since it last ran.
@@ -831,7 +829,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
     const suggestion = page.getByRole("button", {
       name: `Use suggestion: ${longPrompt}`
     });
-    await expect(suggestion).toBeVisible({ timeout: 15_000 });
+    await expect(suggestion).toBeVisible();
     const composerHeight = () => composer.evaluate((element) => (
       element.getBoundingClientRect().height
     ));
@@ -1234,7 +1232,6 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
   });
 
   hintTest("saves through the native project operation without sending a chat message", async ({ page, hintRealtime }) => {
-    const messages = hintRealtime.state.messages;
     const saves: Record<string, unknown>[] = [];
     await mockDirectChat(page, {
       onSave(body) {
@@ -1257,7 +1254,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
 
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(dialog).not.toBeVisible();
-    expect(messages).toHaveLength(0);
+    await expectSent(hintRealtime);
 
     await saveButton.click();
     await expect(dialog.getByText("What's included", { exact: true })).toHaveCount(0);
@@ -1266,7 +1263,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
 
     await expect.poll(() => saves).toHaveLength(1);
     expect(saves[0]).toEqual({ destinationReview: { sessionId: SESSION_ID, mode: "managed_git", repository: "example-target-app", branch: "main" } });
-    expect(messages).toHaveLength(0);
+    await expectSent(hintRealtime);
     await expect(dialog).not.toBeVisible();
   });
 
@@ -2567,13 +2564,6 @@ function requestBodyWithoutOrigin(request: Request) {
   return body;
 }
 
-async function fulfillJson(route: Route, payload: unknown) {
-  await route.fulfill({
-    body: JSON.stringify(payload),
-    contentType: "application/json"
-  });
-}
-
 // Main chat reads its goal from the conversation owner (the hint fixture).
 function codexGoalView(goal: Record<string, unknown> | null) {
   return { status: "available", goal, target: { segmentId: "codex:thread-direct-chat", capabilities: {
@@ -2674,8 +2664,15 @@ test.describe(() => {
 // and VIBE64_E2E_COLLEAGUE_HOST=1 runs them. VIBE64_STATUS_E2E_DIST does not: it names the build only the status
 // server serves, at its own address, which these pages never open. Each group is skipped as declared, before any
 // page or server starts for its tests.
+// No declared run (a host's own verification, a plan's final check, the Stack's browser suite) sets VIBE64_E2E_COLLEAGUE_HOST or a
+// host's PLAYWRIGHT_BASE_URL, so these groups are skipped in every one of them; they run only when someone points the
+// suite at a composed host's build, as the reason says.
+const COLLEAGUE_HOST_SKIP = (needs: string) => `Requires a host's build ${needs}, which no declared run covers: run it with `
+  + "PLAYWRIGHT_BASE_URL=<the host's build> VIBE64_E2E_COLLEAGUE_HOST=1 npm run test:e2e -- tests/e2e/direct-chat.spec.ts "
+  + "(in a Vibe64 session, through vibe64-helper playwright).";
+
 test.describe(() => {
-  test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", "Requires a host's build whose project shell shows CPU and RAM meters.");
+  test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", COLLEAGUE_HOST_SKIP("whose project shell shows CPU and RAM meters"));
   hintTest("@mobile-preview-resources hides meters only in mobile Preview", async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 720 });
     await mockDirectChat(page);
@@ -2699,7 +2696,7 @@ test.describe(() => {
 });
 
 test.describe(() => {
-  test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", "Requires a host's build that turns on hold-to-talk on Colleague's launcher.");
+  test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", COLLEAGUE_HOST_SKIP("that turns on hold-to-talk on Colleague's launcher"));
   for (const width of [320, 390, 820]) {
     colleagueHostTest(`@colleague-hold touch recording previews text before Send or Discard at ${width}px`, async ({ page, hintRealtime }, info) => {
       await page.setViewportSize({ width, height: 720 });
@@ -3096,6 +3093,16 @@ function notSentRefusal(message: string, code: string, messageId: unknown) {
 
 async function uiPassWorld(page: Page, { width, preferences }: { width: number; preferences: Record<string, unknown> }) {
   const server = await assistantStatusServer();
+  // The caller closes the server once it has the world; a setup that fails before then closes it here.
+  try { return await uiPassWorldOn(server, page, { width, preferences }); }
+  catch (error) {
+    await server.close();
+    throw error;
+  }
+}
+
+async function uiPassWorldOn(server: Awaited<ReturnType<typeof assistantStatusServer>>, page: Page,
+  { width, preferences }: { width: number; preferences: Record<string, unknown> }) {
   await page.setViewportSize({ width, height: 900 });
   const senior = { schema: "vibe64.assistant-selection.v1", ...ASSISTANT_CATALOG.engines[0].defaults, engineId: "codex",
     modelId: "gpt-6-astra", variantId: "xhigh", catalogRevision: ASSISTANT_CATALOG.engines[0].revision };
@@ -3165,8 +3172,8 @@ for (const width of [390, 1280]) {
     // As the server reads it (projectPasses.js), with Genesis's Master pass order, which orders the list since 1dbcc6ba5.
     const read = () => ({ ok: true, sessionId: session.sessionId, unavailable: null, passes, master: { passes: GENESIS_MASTER_PASS.passes },
       recommendation: "quality-pass" });
-    await routeApiEndpoint(page, `/vibe64/sessions/${session.sessionId}/passes`, route => fulfillJson(route, read()));
     try {
+      await routeApiEndpoint(page, `/vibe64/sessions/${session.sessionId}/passes`, route => fulfillJson(route, read()));
       await page.goto(`${server.url}${DEVELOPMENT_PATH}`);
       await expect(page.getByLabel("Message AI assistant")).toBeVisible();
       await page.getByRole("button", { name: "Passes", exact: true }).click();

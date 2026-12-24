@@ -46,6 +46,20 @@ export function liveProcessGroupMembers(groupId) {
 }
 
 /**
+ * Whether the kernel still has a process group, an exited member nobody has reaped included (liveProcessGroupMembers
+ * leaves those out). Another user's group, which `kill` refuses with EPERM, exists.
+ * @param {number} groupId
+ */
+export function processGroupExists(groupId) {
+  try {
+    process.kill(-groupId, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+/**
  * Whether a process still runs: false once it is gone or has exited (processEnded). An exited process stays a zombie
  * until its parent reaps it, and an orphan's parent is init or the nearest subreaper, which a busy host can take
  * seconds to get to, so a drain counts a zombie as ended and so does this. Elsewhere than Linux the kernel's answer

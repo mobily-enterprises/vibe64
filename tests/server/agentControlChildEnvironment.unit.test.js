@@ -7,7 +7,6 @@
 
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -19,6 +18,7 @@ import { prepareAgentPagesCommand } from "../../packages/vibe64-terminals/src/se
 import { prepareAgentPreviewCommand } from "../../packages/vibe64-terminals/src/server/agentPreviewCommand.js";
 import { prepareAgentSessionCommand } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
 import { prepareCodexGitCommand, removeCodexGitCommandSession } from "../../packages/vibe64-terminals/src/server/codexGitCommand.js";
+import { runCollecting } from "./childInputTestHelpers.js";
 
 // The project test's own pattern, as it blanks what it takes for a credential.
 const CREDENTIAL = /(_API_KEY|_CLIENT_ID|_CLIENT_SECRET|_SECRET_KEY|_SITE_KEY|_ACCESS_KEY_ID|_SECRET_ACCESS_KEY|_TOKEN)$/u;
@@ -29,17 +29,9 @@ process.env.TMPDIR = path.join(root, "tmp");
 await mkdir(process.env.TMPDIR, { recursive: true });
 test.after(() => rm(root, { force: true, recursive: true }));
 
-function run(command, args, env, input = "") {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd: root, env, stdio: ["pipe", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
-    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
-    child.once("error", reject);
-    child.once("close", (exitCode) => resolve({ exitCode, stderr, stdout }));
-    child.stdin.end(input);
-  });
+async function run(command, args, env, input = "") {
+  const { code, stderr, stdout } = await runCollecting(command, args, { cwd: root, env, input });
+  return { exitCode: code, stderr, stdout };
 }
 
 /** The environments a project's test gives its children, from the one the agent's command received. */

@@ -450,6 +450,7 @@ renewal and a failed source's archive remove the temporary folder
 (`removeSessionTempFolder`). Sources:
 `tests/server/vibe64ConnectedCopies.unit.test.js`,
 `tests/server/codexGitCommand.unit.test.js`,
+`tests/server/codexGitCommandTemporaryFolder.unit.test.js`,
 `tests/server/codexGitCommandPlaces.unit.test.js`,
 `tests/server/codexGitWorktreeCopies.unit.test.js`,
 `tests/server/codexGitProbeCache.unit.test.js`,
@@ -509,7 +510,7 @@ start, Save, Update). Commits from before the check are judged the same way.
 Git lists them with no replacement object or graft in effect. The refusal names
 them and the `git commit --amend --no-edit --reset-author` rewrite. A hook that
 cannot run stops the push before it starts.
-Sources: `tests/server/codexGitCommand.unit.test.js` and
+Sources: `tests/server/codexGitCommandIdentity.unit.test.js` and
 `tests/server/codexGitCommandToken.unit.test.js`.
 
 The session's `git` is a small native program, so a call no longer pays Node's

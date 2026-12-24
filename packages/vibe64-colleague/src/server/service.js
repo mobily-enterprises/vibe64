@@ -13,7 +13,7 @@ import { createColleagueHistory } from "./colleagueHistory.js";
 import { createColleagueFocusAndNavigation } from "./focusAndNavigation.js";
 import { createColleagueBrowserConversations } from "./browserConversations.js";
 import { createColleagueTurns } from "./colleagueTurns.js";
-import { COLLEAGUE_NATIVE_SEED_MESSAGES } from "./protocol.js";
+import { COLLEAGUE_NATIVE_GRACE_MS, COLLEAGUE_NATIVE_SEED_MESSAGES } from "./protocol.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").ActionCatalogue} ActionCatalogue */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEvents} RuntimeEvents */
@@ -35,6 +35,7 @@ import { COLLEAGUE_NATIVE_SEED_MESSAGES } from "./protocol.js";
  * @param {number} [dependencies.watchPollMs]
  * @param {number} [dependencies.watchDebounceMs]
  * @param {number} [dependencies.nativeSeedMessages] how many recent messages a fresh native conversation's seed quotes
+ * @param {number} [dependencies.nativeGraceMs] how long a native turn waits for its final answer and a failure's detail once it reports it is over (tests pass a short one)
  * @param {RuntimeLogger} dependencies.logger
  */
 function createColleagueService({
@@ -47,6 +48,7 @@ function createColleagueService({
   watchPollMs = 30000,
   watchDebounceMs = 250,
   nativeSeedMessages = COLLEAGUE_NATIVE_SEED_MESSAGES,
+  nativeGraceMs = COLLEAGUE_NATIVE_GRACE_MS,
   logger
 }) {
   if (!path.isAbsolute(systemRoot || "")) throw new TypeError("Colleague needs the private application system root.");
@@ -72,7 +74,8 @@ function createColleagueService({
     serviceState,
     records,
     threads,
-    nativeSeedMessages
+    nativeSeedMessages,
+    nativeGraceMs
   });
   const watchSources = createWatchSources();
   // Built in: a session's Save, beside the sources owners register.

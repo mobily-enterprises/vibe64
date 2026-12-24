@@ -2,7 +2,7 @@
 // read coverage about the unticked files it names (or every unread line, for a sweep) and appends one line for each the
 // session's agents received whole (passLedgerReads.js); `status` reads the ledger alone; `add` and `leave-out` append
 // one listing line a file; `start` makes the ledger as the pass begins (passLedgerStart.js). Nothing here checks the
-// whole plan again: plan commands that did took 80 s and more on compas's 365-item plan (23 Dec 2026), so a tick asks
+// whole plan again: plan commands that did took 80 s and more on a project's 365-item plan (23 Dec 2026), so a tick asks
 // only about its own files and counts come from the ledger.
 // The command line is parsed on the server, so every refusal names what the command takes.
 import { lstat, realpath } from "node:fs/promises";

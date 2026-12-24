@@ -242,19 +242,32 @@ test("the launch readiness check is its own row, outside the counts and plumbing
 
 test("trace reads stop at the per-process and per-recording size limits", async (t) => {
   const directory = await temporary(t);
+  // Caps of a few hundred KB through the reader's option, so the test writes kilobytes, not the contract's megabytes.
+  const limits = { hitsBytesPerProcess: 128 * 1024, hitsBytesPerRecording: 320 * 1024 };
   const line = `${JSON.stringify({ type: "diagnostic", code: "PARSE_FAILED", path: `lib/${"x".repeat(60 * 1024)}.mjs` })}\n`;
-  const perFile = Math.ceil((USAGE_RECORDING_LIMITS.hitsBytesPerProcess + 1024 * 1024) / line.length);
+  const perFile = Math.ceil((limits.hitsBytesPerProcess + 128 * 1024) / line.length);
   for (const pid of [1, 2, 3]) {
     await writeFile(path.join(directory, `hits-nodejs-${pid}.ndjson`), ndjson([header(pid)]) + line.repeat(perFile));
   }
-  const reader = createTraceReader(directory);
+  const reader = createTraceReader(directory, { limits });
   await reader.poll();
-  assert.equal(reader.hitsBytes(), USAGE_RECORDING_LIMITS.hitsBytesPerRecording);
+  assert.equal(reader.hitsBytes(), limits.hitsBytesPerRecording);
   const single = await temporary(t);
   await writeFile(path.join(single, "hits-nodejs-1.ndjson"), ndjson([header(1)]) + line.repeat(perFile));
-  const one = createTraceReader(single);
+  const one = createTraceReader(single, { limits });
   await one.poll();
-  assert.equal(one.hitsBytes(), USAGE_RECORDING_LIMITS.hitsBytesPerProcess + USAGE_RECORDING_LIMITS.traceLineBytes);
+  assert.equal(one.hitsBytes(), limits.hitsBytesPerProcess + USAGE_RECORDING_LIMITS.traceLineBytes);
+});
+
+test("a reader without limits of its own stops at the contract's per-process size", async (t) => {
+  const single = await temporary(t);
+  const file = path.join(single, "hits-nodejs-1.ndjson");
+  await writeFile(file, ndjson([header(1)]));
+  // A sparse file: the bytes past the header are a hole the reader still counts, with nothing written to disk.
+  await truncate(file, USAGE_RECORDING_LIMITS.hitsBytesPerProcess + 2 * USAGE_RECORDING_LIMITS.traceLineBytes);
+  const reader = createTraceReader(single);
+  await reader.poll();
+  assert.equal(reader.hitsBytes(), USAGE_RECORDING_LIMITS.hitsBytesPerProcess + USAGE_RECORDING_LIMITS.traceLineBytes);
 });
 
 // "blocked" when a read waits on a FIFO; the FIFOs are then opened for

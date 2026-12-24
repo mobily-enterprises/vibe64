@@ -106,9 +106,13 @@ function controlFileHostPath(options) {
 
 /**
  * @param {string} controlFilePath
- * @param {{ responseDeadlineMs?: number }} [options] how long the script waits for the answer once connected
+ * @param {{ connectTimeoutMs?: number, responseDeadlineMs?: number }} [options] how long the script waits to connect to
+ *   the editor's control, and for the answer once connected (tests write scripts with shorter ones)
  */
-function wrapperScriptSource(controlFilePath, { responseDeadlineMs = CODEX_GIT_COMMAND_RESPONSE_DEADLINE_MS } = {}) {
+function wrapperScriptSource(controlFilePath, {
+  connectTimeoutMs = CODEX_GIT_COMMAND_HEALTH_TIMEOUT_MS,
+  responseDeadlineMs = CODEX_GIT_COMMAND_RESPONSE_DEADLINE_MS
+} = {}) {
   // CommonJS, with child_process loaded only when Git runs as a child: every AI git call starts this script, and an
   // ES module start cost it more. Node reads --env-file and --env-file-if-exists anywhere on its command line before a
   // "--", the script's own arguments too (gh secret set --env-file): the "--" before the script keeps every argument
@@ -226,7 +230,7 @@ function requestSocket({ body, socketPath }) {
       const error = new Error("Managed Git control connection timed out.");
       error.code = "ETIMEDOUT";
       socket.destroy(error);
-    }, ${CODEX_GIT_COMMAND_HEALTH_TIMEOUT_MS});
+    }, ${connectTimeoutMs});
     function rejectTransport(error) {
       if (settled) return;
       settled = true;

@@ -462,6 +462,8 @@ describe("opening a routed project", () => {
     view.page.openProject({ slug: "shop" });
     await flush();
     expect(mocks.requests).toHaveLength(2);
+    // The project is not ready again until the reopening answers.
+    expect(view.page.projectRuntimeReady.value).toBe(false);
     mocks.requests[1].resolve(success);
     await flush();
     expect(view.page.projectRuntimeReady.value).toBe(true);
@@ -503,20 +505,17 @@ describe("opening a routed project", () => {
     expect(await opened("/app/project/shop/dashboard/files", { phone: false })).toEqual([false, "Collapse chat"]);
   });
 
-  it("reopens the current project when selected from its dashboard", async () => {
-    const view = await mountPage();
-    mocks.requests[0].resolve(success);
-    await flush();
-    await view.router.push("/app/project/shop/dashboard/files");
-    await flush();
-    expect(mocks.requests).toHaveLength(1);
-    view.page.openProject({ slug: "shop" });
-    await flush();
-    expect(mocks.requests).toHaveLength(2);
-    expect(view.page.projectRuntimeReady.value).toBe(false);
-    mocks.requests[1].resolve(success);
-    await flush();
-    expect(view.page.projectRuntimeReady.value).toBe(true);
+  // The page template calls this when a session's chat asks for attention (vibe64RecoveryChatAttention.vitest.js).
+  it("shows the chat again, and offers the project, when something in the chat asks for it", async () => {
+    vi.stubGlobal("window", {
+      location: new URL("http://vibe64.local/"),
+      matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} })
+    });
+    const { page } = await mountPage("/app/project/shop/dashboard/files");
+    expect(page.chatCollapsed.value).toBe(true);
+    page.setChatCollapsed(false);
+    expect(page.chatCollapsed.value).toBe(false);
+    expect(page.chatToggleTitle.value).toBe("Show project");
   });
 });
 

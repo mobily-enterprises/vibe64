@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
-import fsPromises, { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import fsPromises, { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -17,21 +17,29 @@ const lockModuleUrl = pathToFileURL(path.resolve(
   "packages/vibe64-project/src/server/projectSourceMutationLock.js"
 )).href;
 
-// A contending child says each time its lock, found held, waits for its next try: the lock module's only timer.
+// A contending child says each time its lock, found held, waits for its next try (the lock module's only timer), and
+// when that fallback timer fires.
 const REPORT_LOCK_WAITS = `
       const realSetTimeout = globalThis.setTimeout;
       let lockWaits = 0;
       globalThis.setTimeout = (callback, ms, ...rest) => {
         lockWaits += 1;
         process.stdout.write(\`WAITING \${lockWaits}\\n\`);
-        return realSetTimeout(callback, ms, ...rest);
+        return realSetTimeout((...args) => {
+          process.stdout.write(\`FALLBACK \${Date.now()}\\n\`);
+          return callback(...args);
+        }, ms, ...rest);
       };
 `;
 
-// Across processes, a release wakes the contender through the folder watch: it acquires well before the next fallback
-// check (1 s after it began to wait). Whether that check ever fired is no proof here: a loaded machine can take a second
-// between the contender's wait and the holder's release. The in-process tests prove the fallback never fires.
-const RELEASE_TO_ACQUIRE_MAX_MS = 500;
+// Across processes, a release wakes the contender through the folder watch, not the fallback check (1 s after it began
+// to wait): the contender's own fallback timer must not fire at or after the holder's release. The in-process tests prove
+// the fallback never fires; a duration between the two processes' clocks would only measure the machine's load.
+function assertWokenByFolderWatch(contenderOutput, holderOutput) {
+  const releasedAt = stampOf(holderOutput, "RELEASED");
+  const late = [...contenderOutput.matchAll(/\bFALLBACK (\d+)\n/gu)].map((match) => Number(match[1])).filter((at) => at >= releasedAt);
+  assert.deepEqual(late, [], `the release woke the wait through the folder watch, not the fallback timer: ${contenderOutput}`);
+}
 
 function stampOf(output, word) {
   const stamp = Number(new RegExp(`\\b${word} (\\d+)\\n`, "u").exec(output)?.[1]);
@@ -61,11 +69,12 @@ function watchLockWaits(t, operation) {
   return { running: scope.run(true, operation), waited: waited.promise, fallbackFired: () => fired };
 }
 
-function lockChild(root, mode) {
+// A child that holds the named exclusive lock until told to release it, or one that acquires it.
+function lockChild(root, mode, exclusive) {
   const source = mode === "hold"
     ? `
-      import { runProjectSourceExclusive } from ${JSON.stringify(lockModuleUrl)};
-      await runProjectSourceExclusive(process.argv[1], async () => {
+      import { ${exclusive} } from ${JSON.stringify(lockModuleUrl)};
+      await ${exclusive}(process.argv[1], async () => {
         process.stdout.write("READY\\n");
         await new Promise((resolve) => process.stdin.once("data", resolve));
       }, { timeoutMs: 5000 });
@@ -73,30 +82,8 @@ function lockChild(root, mode) {
     `
     : `
       ${REPORT_LOCK_WAITS}
-      import { runProjectSourceExclusive } from ${JSON.stringify(lockModuleUrl)};
-      await runProjectSourceExclusive(process.argv[1], async () => {
-        process.stdout.write(\`ACQUIRED \${Date.now()}\\n\`);
-      }, { timeoutMs: 5000 });
-    `;
-  return spawn(process.execPath, ["--input-type=module", "--eval", source, root], {
-    stdio: ["pipe", "pipe", "pipe"]
-  });
-}
-
-function sessionPolicyLockChild(root, mode) {
-  const source = mode === "hold"
-    ? `
-      import { runProjectSessionPolicyExclusive } from ${JSON.stringify(lockModuleUrl)};
-      await runProjectSessionPolicyExclusive(process.argv[1], async () => {
-        process.stdout.write("READY\\n");
-        await new Promise((resolve) => process.stdin.once("data", resolve));
-      }, { timeoutMs: 5000 });
-      process.stdout.write(\`RELEASED \${Date.now()}\\n\`);
-    `
-    : `
-      ${REPORT_LOCK_WAITS}
-      import { runProjectSessionPolicyExclusive } from ${JSON.stringify(lockModuleUrl)};
-      await runProjectSessionPolicyExclusive(process.argv[1], async () => {
+      import { ${exclusive} } from ${JSON.stringify(lockModuleUrl)};
+      await ${exclusive}(process.argv[1], async () => {
         process.stdout.write(\`ACQUIRED \${Date.now()}\\n\`);
       }, { timeoutMs: 5000 });
     `;
@@ -135,45 +122,50 @@ function waitForOutput(child, expected) {
   });
 }
 
-test("project source operations serialize on one filesystem lock", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-project-lock-"));
-  const order = [];
-  let releaseFirst;
-  const firstCanFinish = new Promise((resolve) => {
-    releaseFirst = resolve;
-  });
-  try {
-    const first = runProjectSourceExclusive(root, async () => {
+const EXCLUSIVE_LOCKS = [
+  { exclusive: runProjectSourceExclusive, name: "project source operations", exportName: "runProjectSourceExclusive", where: "on one filesystem lock", process: "the same project source lock" },
+  { exclusive: runProjectSessionPolicyExclusive, name: "session policy operations", exportName: "runProjectSessionPolicyExclusive", where: "in one process", process: "the same project session policy lock" }
+];
+
+for (const { exclusive, name, where } of EXCLUSIVE_LOCKS) {
+  test(`${name} serialize ${where}`, async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-project-lock-"));
+    t.after(() => rm(root, { force: true, recursive: true }));
+    const order = [];
+    const started = Promise.withResolvers();
+    const firstCanFinish = Promise.withResolvers();
+    const first = exclusive(root, async () => {
+      started.resolve();
       order.push("first-start");
-      await firstCanFinish;
+      await firstCanFinish.promise;
       order.push("first-finish");
     });
-    while (!order.length) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    const { running: second, waited, fallbackFired } = watchLockWaits(t, () => runProjectSourceExclusive(root, async () => {
+    await started.promise;
+    const { running: second, waited, fallbackFired } = watchLockWaits(t, () => exclusive(root, async () => {
       order.push("second");
     }));
     // The second operation has found the lock held, begun watching it, found it held again and waits: not started.
     await Promise.race([waited, second]);
     assert.deepEqual(order, ["first-start"]);
-    releaseFirst();
+    firstCanFinish.resolve();
     await Promise.all([first, second]);
     assert.deepEqual(order, ["first-start", "first-finish", "second"]);
     assert.equal(fallbackFired(), false, "the release woke the wait through the folder watch, not the fallback timer");
-  } finally {
-    await rm(root, { force: true, recursive: true });
-  }
-});
+  });
+}
 
-test("separate processes contend on the same project source lock", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-project-lock-process-"));
-  let holder;
-  let contender;
-  try {
-    holder = lockChild(root, "hold");
+for (const { exportName, process: lockName } of EXCLUSIVE_LOCKS) {
+  test(`separate processes contend on ${lockName}`, async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-project-lock-process-"));
+    const holder = lockChild(root, "hold", exportName);
+    let contender;
+    t.after(async () => {
+      holder.kill("SIGTERM");
+      contender?.kill("SIGTERM");
+      await rm(root, { force: true, recursive: true });
+    });
     await waitForOutput(holder, "READY");
-    contender = lockChild(root, "acquire");
+    contender = lockChild(root, "acquire", exportName);
     let contenderAcquired = false;
     let contenderOutput = "";
     const acquired = waitForOutput(contender, "ACQUIRED").then((output) => {
@@ -187,17 +179,9 @@ test("separate processes contend on the same project source lock", async () => {
     holder.stdin.end("release\n");
     const [holderOutput] = await Promise.all([released, acquired]);
     assert.equal(contenderAcquired, true);
-    const releaseToAcquireMs = stampOf(contenderOutput, "ACQUIRED") - stampOf(holderOutput, "RELEASED");
-    assert.ok(
-      releaseToAcquireMs < RELEASE_TO_ACQUIRE_MAX_MS,
-      `the release woke the wait through the folder watch, not the fallback timer: acquired ${releaseToAcquireMs} ms after it`
-    );
-  } finally {
-    holder?.kill("SIGTERM");
-    contender?.kill("SIGTERM");
-    await rm(root, { force: true, recursive: true });
-  }
-});
+    assertWokenByFolderWatch(contenderOutput, holderOutput);
+  });
+}
 
 test("session policy operations use a distinct lock from source mutations", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-project-lock-distinct-"));
@@ -207,70 +191,6 @@ test("session policy operations use a distinct lock from source mutations", asyn
     }));
     assert.deepEqual(held.sort(), ["session-policy.lock", "source-mutation.lock"]);
   } finally {
-    await rm(root, { force: true, recursive: true });
-  }
-});
-
-test("session policy operations serialize in one process", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-session-policy-lock-"));
-  const order = [];
-  let releaseFirst;
-  const firstCanFinish = new Promise((resolve) => {
-    releaseFirst = resolve;
-  });
-  try {
-    const first = runProjectSessionPolicyExclusive(root, async () => {
-      order.push("first-start");
-      await firstCanFinish;
-      order.push("first-finish");
-    });
-    while (!order.length) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    const { running: second, waited, fallbackFired } = watchLockWaits(t, () => runProjectSessionPolicyExclusive(root, async () => {
-      order.push("second");
-    }));
-    // The second operation has found the lock held, begun watching it, found it held again and waits: not started.
-    await Promise.race([waited, second]);
-    assert.deepEqual(order, ["first-start"]);
-    releaseFirst();
-    await Promise.all([first, second]);
-    assert.deepEqual(order, ["first-start", "first-finish", "second"]);
-    assert.equal(fallbackFired(), false, "the release woke the wait through the folder watch, not the fallback timer");
-  } finally {
-    await rm(root, { force: true, recursive: true });
-  }
-});
-
-test("separate processes contend on the same project session policy lock", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-session-policy-lock-process-"));
-  let holder;
-  let contender;
-  try {
-    holder = sessionPolicyLockChild(root, "hold");
-    await waitForOutput(holder, "READY");
-    contender = sessionPolicyLockChild(root, "acquire");
-    let contenderAcquired = false;
-    let contenderOutput = "";
-    const acquired = waitForOutput(contender, "ACQUIRED").then((output) => {
-      contenderAcquired = true;
-      contenderOutput = output;
-    });
-    // The contender has found the lock held, begun watching it, found it held again and waits: not acquired.
-    await Promise.race([waitForOutput(contender, "WAITING 1"), acquired]);
-    assert.equal(contenderAcquired, false);
-    const released = waitForOutput(holder, "RELEASED");
-    holder.stdin.end("release\n");
-    const [holderOutput] = await Promise.all([released, acquired]);
-    assert.equal(contenderAcquired, true);
-    const releaseToAcquireMs = stampOf(contenderOutput, "ACQUIRED") - stampOf(holderOutput, "RELEASED");
-    assert.ok(
-      releaseToAcquireMs < RELEASE_TO_ACQUIRE_MAX_MS,
-      `the release woke the wait through the folder watch, not the fallback timer: acquired ${releaseToAcquireMs} ms after it`
-    );
-  } finally {
-    holder?.kill("SIGTERM");
-    contender?.kill("SIGTERM");
     await rm(root, { force: true, recursive: true });
   }
 });
@@ -377,4 +297,32 @@ test("a lock whose owner's pid names no process is taken over, and each release 
   } finally {
     await rm(root, { force: true, recursive: true });
   }
+});
+
+// A process that dies between taking `<lock>.reclaim` and removing it leaves the file behind: an old one is cleared
+// (else every later contender would wait out its time limit), a fresh one is a contender still at work.
+test("an abandoned reclaim file of a gone owner's lock is cleared, and a fresh one is left to its contender", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-project-lock-abandoned-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const lockPath = path.join(root, "locks", "source-mutation.lock");
+  const reclaimPath = `${lockPath}.reclaim`;
+  await mkdir(path.dirname(lockPath), { recursive: true });
+  const plant = async (reclaimAgeMs) => {
+    await writeFile(lockPath, `${JSON.stringify({ operation: "crashed", pid: GONE_PID, token: "gone" })}\n`);
+    await writeFile(reclaimPath, "");
+    const at = new Date(Date.now() - reclaimAgeMs);
+    await utimes(reclaimPath, at, at);
+  };
+
+  await plant(60_000);
+  assert.equal(await runProjectSourceExclusive(root, async () => "ran", { timeoutMs: 5000 }), "ran");
+  assert.deepEqual(await readdir(path.join(root, "locks")), [], "the abandoned claim and the gone owner's lock are both removed");
+
+  await plant(0);
+  await assert.rejects(
+    runProjectSourceExclusive(root, async () => "must not run", { timeoutMs: 300 }),
+    { code: "vibe64_project_source_lock_timeout" }
+  );
+  assert.deepEqual((await readdir(path.join(root, "locks"))).sort(), ["source-mutation.lock", "source-mutation.lock.reclaim"],
+    "a contender's fresh claim is not taken from it");
 });

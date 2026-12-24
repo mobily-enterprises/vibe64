@@ -16,6 +16,7 @@ import {
   directChatSessionPayload
 } from "./support/base-shell-data";
 import { mockDirectChatSession } from "./support/base-shell-mocks";
+import { SMALLEST_PHONE, atOtherWidths } from "./support/other-widths";
 import {
   apiEndpointPattern,
   fulfillJson,
@@ -137,19 +138,21 @@ const COMPONENT_ENTRY = "entry:component:src/components/SessionList.vue";
 for (const viewport of [
   { width: 1280, height: 800, chat: "open" },
   { width: 1280, height: 800, chat: "collapsed" },
-  { width: 390, height: 844 },
-  { width: 360, height: 780 }
+  { width: 390, height: 844 }
 ]) {
   const phone = viewport.width <= 600;
   const rows = phone || viewport.chat === "open";
   const name = viewport.chat ? `${viewport.width}px with the chat ${viewport.chat}` : `${viewport.width}px`;
   test(`Usage shows what one entry reaches, keeps its address and lists recorded requests at ${name}`, async ({ page }) => {
-    test.setTimeout(90_000);
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const usageRequests = await mockProject(page);
-    const shot = (level: string) => capture(page, `${[viewport.width, viewport.chat].filter(Boolean).join("-chat-")}-${level}`);
+    // At each level a phone's screen is also checked at SMALLEST_PHONE, in place, for sideways scroll.
+    const shot = async (level: string) => {
+      await capture(page, `${[viewport.width, viewport.chat].filter(Boolean).join("-chat-")}-${level}`);
+      if (phone) await atOtherWidths(page, SMALLEST_PHONE, () => expectNoSidewaysScroll(page));
+    };
 
     await page.goto(`${DEVELOPMENT_PATH}/dashboard/system`);
     if (viewport.chat === "collapsed") await page.getByRole("button", { name: "Collapse chat", exact: true }).click();

@@ -333,11 +333,9 @@ test("the person lends their real browser to a local editor's session: pair from
   assert.match(status.stderr, /No browser is lent to this session/u);
   const next = await browser("tabs");
   assert.equal(next.exit, REFUSED_EXIT, next.stdout);
-  let extensionStatus;
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    extensionStatus = await popup.evaluate(() => globalThis.chrome.runtime.sendMessage({ type: "status" }));
-    if (!extensionStatus.connected) break;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+  // The extension lets go once its socket closes: the popup asks it until it says so (the context's 15 s default bounds it).
+  await popup.waitForFunction(async () => !(await globalThis.chrome.runtime.sendMessage({ type: "status" })).connected,
+    undefined, { polling: 100 });
+  const extensionStatus = await popup.evaluate(() => globalThis.chrome.runtime.sendMessage({ type: "status" }));
   assert.deepEqual(extensionStatus, { connected: false, endsAt: null, tabs: 0 }, "the extension let go of the loan");
 });

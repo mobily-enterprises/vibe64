@@ -117,16 +117,17 @@ function parsePayload(input = "") {
   return payload;
 }
 
-function readStdin() {
+// `read` and `now` stand for the file read and the clock, so a test can make standard input answer EAGAIN.
+function readStdin({ now = Date.now, read = readSync } = {}) {
   const chunks = [];
   const buffer = Buffer.allocUnsafe(STDIN_READ_BUFFER_BYTES);
   const retrySignal = new Int32Array(new SharedArrayBuffer(4));
-  const deadline = Date.now() + STDIN_READ_TIMEOUT_MS;
+  const deadline = now() + STDIN_READ_TIMEOUT_MS;
   let totalBytes = 0;
 
   while (true) {
     try {
-      const bytesRead = readSync(0, buffer, 0, buffer.length, null);
+      const bytesRead = read(0, buffer, 0, buffer.length, null);
       if (bytesRead === 0) {
         break;
       }
@@ -141,7 +142,7 @@ function readStdin() {
       }
       if (
         (error?.code === "EAGAIN" || error?.code === "EWOULDBLOCK") &&
-        Date.now() < deadline
+        now() < deadline
       ) {
         Atomics.wait(retrySignal, 0, 0, STDIN_READ_RETRY_DELAY_MS);
         continue;
@@ -162,5 +163,6 @@ export {
   ensureManagedExecutionPayloadFolder,
   managedExecutionPayloadFolderLines,
   INPUT_LIMIT_BYTES,
-  readPayload
+  readPayload,
+  readStdin
 };

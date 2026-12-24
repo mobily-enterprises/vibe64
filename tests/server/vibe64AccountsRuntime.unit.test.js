@@ -35,7 +35,8 @@ import {
   markCodexAuthReconnecting,
   markCodexReconnectRequired,
   readCodexAuthStatus,
-  readCodexLoginId
+  readCodexLoginId,
+  readCodexSignInKind
 } from "@local/vibe64-core/server/codexAuthState";
 import {
   closeTerminalSessionsForNamespacePrefix,
@@ -79,6 +80,13 @@ import {
 import { readClaudeCodeAuthStatus } from "@local/studio-terminal-core/server/claudeRuntime";
 import { configureVibe64Host, GITHUB_ACCOUNT_MODE_USER } from "@local/vibe64-execution/server";
 import process from "node:process";
+
+// None of the shell's Vibe64 settings (roots, commands, tokens) reaches these tests: this file's own process, which the
+// runner's HOME and Git settings already isolate, is stripped of them before anything reads its environment, and each
+// test names the roots it needs. A test that wants one sets it itself (`withEnv`, or the `env` it passes).
+for (const name of Object.keys(process.env)) {
+  if (name.startsWith("VIBE64_")) delete process.env[name];
+}
 
 // The server configures the Studio project context before any feature reads it.
 configureStudioProjectContext({ env: process.env });
@@ -276,7 +284,9 @@ async function writeReadyAccounts({
 }
 
 async function waitForAccountRuntimeCondition(predicate, message = "Timed out waiting for account runtime condition.") {
-  const deadline = Date.now() + 1000;
+  // These flows start a real Node child that must start, close and finalize: on a loaded test machine that takes more
+  // than a second, so the cap only catches a real hang, under the test's own 10 s limit.
+  const deadline = Date.now() + 8000;
   while (Date.now() < deadline) {
     if (await predicate()) {
       return;
@@ -567,7 +577,8 @@ test("Accounts, assistant readiness and Claude conversations share one Claude Co
       const reads = (await readFile(statusReads, "utf8")).split("\n").filter(Boolean).length;
       assert.equal(reads, 1, "one account is read once per status cache period");
     } finally {
-      process.env.HOME = previousHome;
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
       await feature.runtime.shutdown();
       await terminals.close();
       await rm(MANAGED_CLAUDE_COMMAND, { force: true });
@@ -2125,13 +2136,17 @@ test("cancelled Codex auth sessions do not clear reconnect-required state", asyn
       accountId: "codex",
       mode: "device"
     });
-    assert.equal(session.ok, true);
-    assert.equal(session.status, "authenticating");
-    assert.equal(terminalRequests[0].purpose, "account");
-
-    const cancel = await service.cancelAuthSession({
-      sessionId: session.id
-    });
+    let cancel;
+    try {
+      assert.equal(session.ok, true);
+      assert.equal(session.status, "authenticating");
+      assert.equal(terminalRequests[0].purpose, "account");
+    } finally {
+      // The sign-in's terminal runs for 60 s: it ends here whether or not the checks above held.
+      cancel = await service.cancelAuthSession({
+        sessionId: session.id
+      });
+    }
     assert.equal(cancel.ok, true);
     const cancelled = published.find((entry) => entry.reason === "cancelled");
     assert.deepEqual([cancelled?.id, cancelled?.account?.id, cancelled?.status], [session.id, "codex", "cancelled"],
@@ -2659,6 +2674,97 @@ test("without runtime packs a missing Claude Code is reported with its installer
   }
 });
 
+test("Codex API-key sign-in refuses an empty key and hands the key to the login only through its environment", async () => {
+  await withTempDir(async (root) => {
+    const systemRoot = path.join(root, "system");
+    await writeReadyCodexMarker(systemRoot);
+    const apiKey = "sk-fixture-codex-key-0123456789";
+    const requests = [];
+    const published = [];
+    const service = createTestService({ logger: silentLogger,
+      publishAccountChanged: async () => null,
+      accountRuntime: createAccountsRuntime({ env: process.env, daemonHome: path.join(root, "daemon"), systemRoot }),
+      project: { currentTargetRoot: () => root },
+      invalidateAgentRuntimes: async () => ({ ok: true }),
+      runHostToolCommand: async () => ({ ok: true, output: "Logged in using an API key" }),
+      publishAuthSessionChanged: async (session) => { published.push(session); },
+      // The stand-in login echoes the key it was given, as a CLI that printed it would.
+      runAuthTerminalCommand: (input) => {
+        requests.push(input);
+        return startGatewayAuthTestTerminal(input, {
+          args: ["-e", "process.stdout.write('key ' + process.env.VIBE64_CODEX_API_KEY);"],
+          command: process.execPath,
+          commandPreview: "fixture Codex login",
+          env: { VIBE64_CODEX_API_KEY: input.env.VIBE64_CODEX_API_KEY }
+        });
+      }
+    });
+
+    for (const blank of [undefined, "", "   "]) {
+      const refused = await service.startAuth({ accountId: "codex", mode: "api_key", apiKey: blank });
+      assert.equal(refused.ok, false);
+      assert.equal(refused.code, "codex_api_key_required");
+      assert.equal(refused.error, "OpenAI API key is required.");
+    }
+    assert.equal(requests.length, 0, "a refused start launches no login");
+
+    const started = await service.startAuth({ accountId: "codex", mode: "api_key", apiKey: `  ${apiKey}  ` });
+    assert.equal(started.ok, true, JSON.stringify(started));
+    assert.equal(requests.length, 1);
+    const [request] = requests;
+    assert.equal(request.env.VIBE64_CODEX_API_KEY, apiKey, "the key reaches the login through its environment, trimmed");
+    assert.equal(JSON.stringify({ args: request.args, command: request.command, preview: request.terminal.commandPreview })
+      .includes(apiKey), false, "the key is in no argument and not in the command preview");
+    assert.match(request.args.join("\n"), /login --with-api-key/u);
+    assert.equal(JSON.stringify(started).includes(apiKey), false, "nor in what the caller reads");
+    assert.equal(request.terminal.reuseRunning({ metadata: { accountId: "codex", mode: "api_key" } }), false,
+      "a running API-key login is never taken for a new key's");
+    assert.equal(request.terminal.reuseRunning({ metadata: { accountId: "codex", mode: "device" } }), false);
+
+    await waitForAccountRuntimeCondition(
+      () => published.some((session) => session.id === started.id && session.terminalStatus === "exited"),
+      "The Codex API-key sign-in did not finalize."
+    );
+    const finished = await service.readAuthSession({ sessionId: started.id });
+    assert.match(finished.output, /key \[redacted-openai-api-key\]/u);
+    assert.equal(JSON.stringify(finished).includes(apiKey), false, "the finished session shows no key");
+    assert.equal(await readCodexSignInKind(systemRoot), "api-key", "who the sign-in is open to follows from the way it was made");
+  });
+});
+
+test("a Codex sign-in mode the host does not allow is refused before any login starts", async () => {
+  await withTempDir(async (root) => {
+    const systemRoot = path.join(root, "system");
+    await writeReadyCodexMarker(systemRoot);
+    const requests = [];
+    const service = createTestService({ logger: silentLogger,
+      publishAccountChanged: async () => null,
+      publishAuthSessionChanged: async () => null,
+      accountRuntime: createAccountsRuntime({
+        allowedCodexAuthModes: ["browser"],
+        daemonHome: path.join(root, "daemon"),
+        env: process.env,
+        systemRoot
+      }),
+      project: { currentTargetRoot: () => root },
+      invalidateAgentRuntimes: async () => ({ ok: true }),
+      runAuthTerminalCommand: async (input) => {
+        requests.push(input);
+        return { ok: false, code: "fixture_terminal", error: "Captured native login request." };
+      }
+    });
+    for (const input of [{ mode: "device" }, { mode: "api_key", apiKey: "sk-fixture-codex-key-0123456789" }]) {
+      const refused = await service.startAuth({ accountId: "codex", ...input });
+      assert.equal(refused.ok, false, input.mode);
+      assert.equal(refused.code, "unsupported_auth_mode", input.mode);
+    }
+    assert.equal(requests.length, 0, "no login started for a mode the host disallows");
+    assert.equal((await service.startAuth({ accountId: "codex", mode: "browser" })).code, "fixture_terminal",
+      "the allowed mode still starts");
+    assert.equal(requests.length, 1);
+  });
+});
+
 test("Claude authentication is owner-only and launches native login after runtime cleanup", async () => {
   await withTempDir(async (root) => {
     const requests = [];
@@ -2765,11 +2871,10 @@ test("Claude login receives its browser link as JSON and accepts code input only
     assert.equal(started.ok, true);
     try {
       let session;
-      for (let attempt = 0; attempt < 100; attempt++) {
+      await waitForAccountRuntimeCondition(async () => {
         session = await service.readAuthSession({ sessionId: started.id, vibe64User: owner });
-        if (session.authUrl) break;
-        await delay(10);
-      }
+        return Boolean(session.authUrl);
+      }, "The Claude sign-in link was not read.");
       assert.equal(session.authUrl, manualUrl.href);
       assert.equal(session.output.includes(authUrl), false);
       assert.equal(session.status, "authenticating");

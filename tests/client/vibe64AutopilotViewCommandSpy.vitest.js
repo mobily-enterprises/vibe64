@@ -3,7 +3,6 @@ import path from "node:path";
 import { compileScript, compileTemplate, parse } from "@vue/compiler-sfc";
 import { transformSync } from "esbuild";
 import * as vue from "vue";
-import { renderToString } from "@vue/server-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAssistantMessageDelivery } from "@jskit-ai/assistant-core/client/conversation-delivery";
 import { VoiceConversationControls } from "@jskit-ai/assistant-voice/client";
@@ -13,9 +12,8 @@ import { conversationTurnPresentation, conversationTurnsPresentation } from "../
 import { useVibe64ConversationVoice } from "../../src/composables/useVibe64ConversationVoice.js";
 import { readRefOrGetterValue } from "../../src/lib/vueRefOrGetterValue.js";
 import { readAutopilotViewSource } from "./helpers/autopilotViewSource.js";
+import { renderConnectionRow } from "./helpers/connectionRow.js";
 
-// The view's own file; its whole source comes from readAutopilotViewSource().
-const componentPath = path.resolve("src/components/studio/vibe64-session/Vibe64AutopilotView.vue");
 // The Autopilot view's composable and the composables it is built from.
 const composablePaths = [
   "src/composables/useVibe64AutopilotView.js",
@@ -432,7 +430,7 @@ describe("Vibe64 direct session view", () => {
       expect(current.narration.eligible).toBe(false);
       browserDocument.visibilityState = "hidden";
       browserDocument.dispatchEvent(new Event("visibilitychange"));
-      expect(main.state.pageVisible.value).toBe(true, "unmount removes the original page listener");
+      expect(main.state.pageVisible.value, "unmount removes the original page listener").toBe(true);
     } finally { if (!unmounted) main.app.unmount(); vi.unstubAllGlobals(); }
   });
 
@@ -1256,25 +1254,11 @@ const connectionRowMessages = {
 };
 for (const state of ["failed", "reconciling", "disconnected", "reconnecting", "reconnect-failed", "account-unavailable"]) {
   it(`renders the compact ${state} connection row with recovery before the explanation`, async () => {
-    const source = readAutopilotViewSource();
-    const template = source.match(/<v-sheet\s+v-if="connectionRecoveryVisible"[\s\S]*?<\/v-sheet>/u)?.[0];
-    expect(template).toBeTruthy();
-    const compiled = compileTemplate({ source: template, filename: componentPath, id: "compact-connection" });
-    expect(compiled.errors).toEqual([]);
-    const module = { exports: {} };
-    new Function("require", "module", "exports", transformSync(compiled.code, { format: "cjs" }).code)(
-      name => { expect(name).toBe("vue"); return vue; }, module, module.exports
-    );
-    const app = vue.createSSRApp({ setup: () => ({ connectionRecoveryVisible: true,
-      assistantAccountUnavailable: state === "account-unavailable", assistantAccountMessage: "Connect your AI account.",
-      requestVibe64AccountConnectionsDialog() {}, requestSessionRenewal() {},
+    const html = await renderConnectionRow({ assistantAccountUnavailable: state === "account-unavailable",
+      assistantAccountMessage: "Connect your AI account.",
       props: { agentConnectionStatus: state === "reconnect-failed" ? "disconnected" : state,
         agentConnectionError: ["failed", "reconnect-failed"].includes(state) ? connectionRowMessages[state] : "",
-        retryAgentConnection() {} }
-    }), render: module.exports.render });
-    for (const name of ["v-sheet", "v-btn"]) app.component(name, { setup: (_, { attrs, slots }) =>
-      () => vue.h(name === "v-btn" ? "button" : "section", attrs, slots.default?.()) });
-    const html = await renderToString(app);
+        retryAgentConnection() {} } });
     const label = state === "account-unavailable" ? "Go to AI Accounts"
       : ["disconnected", "reconnecting", "reconnect-failed"].includes(state) ? "Reconnect" : "Retry connection";
     expect(html).toContain(label);

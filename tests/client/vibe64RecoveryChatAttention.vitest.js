@@ -312,10 +312,10 @@ describe("Vibe64 recovery chat attention", () => {
     recoveryAction.props.onClick();
     await nextTick();
 
+    // The page's own setChatCollapsed, and what it does to the real chat state, are tested with the real page
+    // (vibe64ProjectOpening.vitest.js); here the event travels from the recovery action up to that call.
     expect(setChatCollapsed).toHaveBeenCalledTimes(1);
     expect(setChatCollapsed).toHaveBeenCalledWith(false);
-    expect(chatCollapsed.value).toBe(false);
-
     app.unmount();
   });
 });

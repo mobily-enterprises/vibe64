@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-const PACKAGES_ROOT = "packages";
+// Public's own folder, whatever folder the test runs from, and the package files as paths relative to it ("packages/...").
+const PUBLIC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const PACKAGES_ROOT = path.join(PUBLIC_ROOT, "packages");
 
 // What starts a process itself (child_process, node-pty, execa) is listed once, with its counts and reasons, in
 // commandSpawnerOwnership.unit.test.js. Here: the calls that run a command around the command gateway, which applies
@@ -111,6 +114,11 @@ async function listJavaScriptFiles(root) {
   return files;
 }
 
+/** Every package source file, as a path relative to public's folder, with "/" as its separator. */
+async function packageFiles() {
+  return (await listJavaScriptFiles(PACKAGES_ROOT)).map((file) => path.relative(PUBLIC_ROOT, file).split(path.sep).join("/"));
+}
+
 function directExecutionMatches(source = "", filePath = "") {
   return DIRECT_EXECUTION_PATTERNS.flatMap(({ id, pattern }) => {
     const matches = [...source.matchAll(pattern)];
@@ -165,33 +173,33 @@ function assertAllowedMatches(actual = [], allowlist = new Map()) {
 }
 
 test("the package root exports no command starter but runCaptureCommand: spawnCommand and execFileCommand have their own subpath", async () => {
-  const index = await readFile("packages/vibe64-execution/src/server/index.js", "utf8");
-  const manifest = JSON.parse(await readFile("packages/vibe64-execution/package.json", "utf8"));
+  const index = await readFile(path.join(PUBLIC_ROOT, "packages/vibe64-execution/src/server/index.js"), "utf8");
+  const manifest = JSON.parse(await readFile(path.join(PUBLIC_ROOT, "packages/vibe64-execution/package.json"), "utf8"));
   assert.doesNotMatch(index, /engines\/commandSpawner\.js/u);
   assert.equal(manifest.exports["./server/commandSpawner"], "./src/server/engines/commandSpawner.js");
 });
 
 test("commands run around the gateway only from the files listed here, each with its reason", async () => {
-  const files = await listJavaScriptFiles(PACKAGES_ROOT);
+  const files = await packageFiles();
   const actual = [];
   for (const filePath of files) {
     if (filePath.startsWith("packages/vibe64-execution/")) {
       continue;
     }
-    actual.push(...directExecutionMatches(await readFile(filePath, "utf8"), filePath));
+    actual.push(...directExecutionMatches(await readFile(path.join(PUBLIC_ROOT, filePath), "utf8"), filePath));
   }
 
   assertAllowedMatches(actual, DIRECT_EXECUTION_ALLOWLIST);
 });
 
 test("direct HOME, XDG, and PATH policy bypasses stay explicit while migrating to vibe64-execution", async () => {
-  const files = await listJavaScriptFiles(PACKAGES_ROOT);
+  const files = await packageFiles();
   const actual = [];
   for (const filePath of files) {
     if (filePath.startsWith("packages/vibe64-execution/")) {
       continue;
     }
-    actual.push(...patternMatches(ENV_POLICY_PATTERNS, await readFile(filePath, "utf8"), filePath));
+    actual.push(...patternMatches(ENV_POLICY_PATTERNS, await readFile(path.join(PUBLIC_ROOT, filePath), "utf8"), filePath));
   }
 
   assertAllowedMatches(actual, ENV_POLICY_ALLOWLIST);

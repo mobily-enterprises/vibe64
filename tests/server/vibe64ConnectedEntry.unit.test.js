@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { appendFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -20,36 +20,60 @@ const repository = "https://github.com/example/lib";
  * declares npm as the Default package type, listing one connected repository and installing the published
  * @proof/lib 1.0.0) and, beside it at ../connected/lib, its copy of that repository: @proof/lib 1.1.0, whose
  * lib/message.js holds a change not yet committed.
+ *
+ * The folders (a real `npm install`, a Genesis project and two Git repositories) are built once for the file, with
+ * one registry; each test starts from its own copy of them.
  */
-async function fixture(t) {
+const base = await buildBase();
+after(async () => {
+  await base.registry.close();
+  await rm(base.root, { recursive: true, force: true });
+});
+
+async function buildBase() {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-connected-entry-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
   const registry = await startFakeNpmRegistry(root);
-  t.after(() => registry.close());
-  const published = path.join(root, "published", "lib");
-  await writePackage(published, { name: "@proof/lib", version: "1.0.0", main: "index.js" }, { "index.js": "exports.message = 'published';\n" });
-  await registry.publish(published);
+  try {
+    const published = path.join(root, "published", "lib");
+    await writePackage(published, { name: "@proof/lib", version: "1.0.0", main: "index.js" }, { "index.js": "exports.message = 'published';\n" });
+    await registry.publish(published);
 
+    const source = path.join(root, "session", "source");
+    await writePackage(source, { name: "app", version: "1.0.0", private: true, dependencies: { "@proof/lib": "1.0.0" } },
+      { ".gitignore": "node_modules/\n", "vibe64.connections.json": `${JSON.stringify({ repositories: [{ name: "Lib", repository, relationship: "dependency" }] })}\n` });
+    await exec("git", ["init", "-q", "--initial-branch=main"], { cwd: source });
+    await initializeGenesisProject({ projectRoot: source });
+    await appendFile(path.join(source, "genesis/stack.md"), "\n## Connected development\n\n- Default package type: `npm`\n");
+    await exec("npm", ["install"], { cwd: source, env: registry.env });
+    await exec("git", ["add", "--all"], { cwd: source });
+    await exec("git", ["-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "app"], { cwd: source });
+
+    const copy = path.join(root, "session", "connected", "lib");
+    await writePackage(copy, { name: "@proof/lib", version: "1.1.0", main: "index.js", files: ["index.js", "lib/"] }, {
+      "index.js": "exports.message = require('./lib/message');\n",
+      "lib/message.js": "module.exports = 'committed';\n",
+      "notes.md": "Not published.\n"
+    });
+    await exec("git", ["init", "-q", "--initial-branch=main"], { cwd: copy });
+    await exec("git", ["add", "--all"], { cwd: copy });
+    await exec("git", ["-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "lib"], { cwd: copy });
+    await writeFile(path.join(copy, "lib/message.js"), "module.exports = 'not committed yet';\n");
+    return { root, registry, session: path.join(root, "session") };
+  } catch (error) {
+    await registry.close();
+    await rm(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** This test's own copy of the session's folders. */
+async function fixture(t) {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-connected-entry-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await cp(base.session, path.join(root, "session"), { recursive: true, verbatimSymlinks: true });
+  const { registry } = base;
   const source = path.join(root, "session", "source");
-  await writePackage(source, { name: "app", version: "1.0.0", private: true, dependencies: { "@proof/lib": "1.0.0" } },
-    { ".gitignore": "node_modules/\n", "vibe64.connections.json": `${JSON.stringify({ repositories: [{ name: "Lib", repository, relationship: "dependency" }] })}\n` });
-  await exec("git", ["init", "-q", "--initial-branch=main"], { cwd: source });
-  await initializeGenesisProject({ projectRoot: source });
-  await appendFile(path.join(source, "genesis/stack.md"), "\n## Connected development\n\n- Default package type: `npm`\n");
-  await exec("npm", ["install"], { cwd: source, env: registry.env });
-  await exec("git", ["add", "--all"], { cwd: source });
-  await exec("git", ["-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "app"], { cwd: source });
-
   const copy = path.join(root, "session", "connected", "lib");
-  await writePackage(copy, { name: "@proof/lib", version: "1.1.0", main: "index.js", files: ["index.js", "lib/"] }, {
-    "index.js": "exports.message = require('./lib/message');\n",
-    "lib/message.js": "module.exports = 'committed';\n",
-    "notes.md": "Not published.\n"
-  });
-  await exec("git", ["init", "-q", "--initial-branch=main"], { cwd: copy });
-  await exec("git", ["add", "--all"], { cwd: copy });
-  await exec("git", ["-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "lib"], { cwd: copy });
-  await writeFile(path.join(copy, "lib/message.js"), "module.exports = 'not committed yet';\n");
 
   /** The step's argv as the recipe gives it, run in the session's source; `env` adds to the registry's. */
   const run = (args, env = {}) => new Promise(resolve => {
@@ -71,7 +95,7 @@ async function filesBelow(dir, prefix = "") {
   return files.sort();
 }
 
-test("vibe64-connected runs a typed connected step from the session's folders: npm installs what the copy would publish, uncommitted work included", { timeout: 180_000 }, async t => {
+test("vibe64-connected runs a typed connected step from the session's folders: npm installs what the copy would publish, uncommitted work included", async t => {
   const f = await fixture(t);
   // As a host whose machines share project files through one group runs it.
   const applied = await f.run(["npm", "apply", repository], { VIBE64_HOST_PROFILE: JSON.stringify({ sharedGroupAccess: true }) });
@@ -102,7 +126,7 @@ test("vibe64-connected runs a typed connected step from the session's folders: n
   assert.match(proved.stdout, /Lib is in effect/u);
 });
 
-test("vibe64-connected fails with the adapter's own message, and refuses a step its session does not hold", { timeout: 180_000 }, async t => {
+test("vibe64-connected fails with the adapter's own message, and refuses a step its session does not hold", async t => {
   const f = await fixture(t);
   const unproved = await f.run(["npm", "proof", repository]);
   assert.equal(unproved.code, 1);

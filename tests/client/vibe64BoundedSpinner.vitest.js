@@ -1,7 +1,3 @@
-import { readFileSync } from "node:fs";
-import { compileTemplate } from "@vue/compiler-sfc";
-import { renderToString } from "@vue/server-renderer";
-import { transformSync } from "esbuild";
 import * as vue from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -14,6 +10,7 @@ vi.mock("@/components/studio/Vibe64TemporaryActionTerminal.vue", () => ({ defaul
 
 import { VIBE64_AI_TASKS_KEY } from "@local/vibe64-ai-tasks/client";
 import { useVibe64BoundedSpinner } from "../../src/composables/useVibe64BoundedSpinner.js";
+import { renderConnectionRow } from "./helpers/connectionRow.js";
 import Vibe64AutopilotActivity from "../../src/components/studio/vibe64-session/Vibe64AutopilotActivity.vue";
 
 const apps = [];
@@ -102,25 +99,3 @@ function mountActivity(view) {
   return app._instance.setupState;
 }
 
-// The session activity's connection row from its own template, with stand-ins that show each button's attributes.
-const activityPath = new URL("../../src/components/studio/vibe64-session/Vibe64AutopilotActivity.vue", import.meta.url).pathname;
-const connectionRowRender = (() => {
-  const source = readFileSync(activityPath, "utf8").match(/<v-sheet\s+v-if="connectionRecoveryVisible"[\s\S]*?<\/v-sheet>/u)?.[0];
-  const compiled = compileTemplate({ source, filename: activityPath, id: "reconnect-row" });
-  if (compiled.errors.length) throw new Error(String(compiled.errors[0]));
-  const module = { exports: {} };
-  new Function("require", "module", "exports", transformSync(compiled.code, { format: "cjs" }).code)(() => vue, module, module.exports);
-  return module.exports.render;
-})();
-
-function renderConnectionRow(state) {
-  const app = vue.createSSRApp({
-    setup: () => ({ connectionRecoveryVisible: true, assistantAccountUnavailable: false,
-      requestVibe64AccountConnectionsDialog() {}, requestSessionRenewal() {}, ...state }),
-    render: connectionRowRender
-  });
-  for (const name of ["v-sheet", "v-btn"]) {
-    app.component(name, { setup: (_, { attrs, slots }) => () => vue.h(name === "v-btn" ? "button" : "section", attrs, slots.default?.()) });
-  }
-  return renderToString(app);
-}

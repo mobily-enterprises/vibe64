@@ -3,17 +3,40 @@
   "lingerMs": 3000,
   "files": {
     "tests/server/agentPlaywrightCommand.unit.test.js": 90000,
-    "tests/server/agentPreviewCommand.unit.test.js": 110000,
-    "tests/server/agentSessionSave.integration.test.js": 90000,
-    "tests/server/agentSessionSaveMessage.integration.test.js": { "ms": 90000, "reason": "Split on 23 Dec 2026 from agentSessionSave.integration.test.js, whose bound it keeps: its five tests are real Saves over real Git, each starting about a dozen session work child processes." },
-    "tests/server/agentSessionUpdate.integration.test.js": 45000,
+    "tests/server/agentPreviewCommand.unit.test.js": {
+      "ms": 110000,
+      "measuredMs": 42000,
+      "reason": "About 38 to 42 s on 2-CPU test machines (24 Dec 2026, tf43): about 38 serial tests, several on real 1 to 4.5 s Preview timers; splitting it is on the owner list."
+    },
+    "tests/server/agentSessionSave.integration.test.js": {
+      "ms": 60000,
+      "measuredMs": 21000,
+      "reason": "About 19 to 21 s on 2-CPU test machines (24 Dec 2026, tf43) after the 23 Dec split; its tests are real Saves over real Git."
+    },
+    "tests/server/agentSessionSaveMessage.integration.test.js": {
+      "ms": 90000,
+      "reason": "Split on 23 Dec 2026 from agentSessionSave.integration.test.js, whose bound it keeps: its five tests are real Saves over real Git, each starting about a dozen session work child processes."
+    },
+    "tests/server/agentSessionUpdate.integration.test.js": {
+      "ms": 45000,
+      "measuredMs": 17000,
+      "reason": "About 15 to 17 s on 2-CPU test machines (24 Dec 2026, tf43): real Updates over real Git."
+    },
     "tests/server/aiTaskRunner.unit.test.js": 85000,
     "tests/server/assistantChangeover.unit.test.js": 20000,
     "tests/server/assistantPlanLifecycle.test.js": 30000,
     "tests/server/assistantRoutingConfigurationUpgrade.unit.test.js": 30000,
     "tests/server/chatTranscriptLog.unit.test.js": 55000,
-    "tests/server/claudeGoalRestart.unit.test.js": 65000,
-    "tests/server/claudeGoalUsageLimit.unit.test.js": 45000,
+    "tests/server/claudeGoalRestart.unit.test.js": {
+      "ms": 65000,
+      "measuredMs": 35800,
+      "reason": "12.0 s alone, 35.8 s on a shared machine (24 Dec 2026, tf45): each test starts the real terminals service and synthetic Claude processes."
+    },
+    "tests/server/claudeGoalUsageLimit.unit.test.js": {
+      "ms": 45000,
+      "measuredMs": 22500,
+      "reason": "14.1 s alone, 22.5 s on a shared machine (24 Dec 2026, tf45)."
+    },
     "tests/server/claudeRoutingStates.native.test.js": {
       "ms": 1800000,
       "reason": "eleven cases against a real Claude Code on Haiku (15 to 20 s background commands whose notices wake their turns, two 15 to 20 s foreground commands, a restart, a 30 s quiet window, an Auto request's Router turn, a turn woken after its request closed, three ways), each case bounded at 300 s; it runs only when VIBE64_LIVE_CLAUDE_PROOF=1 asks for it with Claude Code signed in, so it has no measured time yet"
@@ -22,8 +45,21 @@
     "tests/server/clientBuildId.integration.test.js": 85000,
     "tests/server/clonedDefaultBranchUpgrade.unit.test.js": 40000,
     "tests/server/codexAppServerProvider.unit.test.js": 65000,
-    "tests/server/codexGitCommand.unit.test.js": 135000,
-    "tests/server/codexTemporaryConversationLifecycle.unit.test.js": 325000,
+    "tests/server/codexGitCommand.unit.test.js": {
+      "ms": 45000,
+      "measuredMs": 20600,
+      "reason": "15.0 s and 20.6 s on two 2-CPU test machines (24 Dec 2026, tf46) after its split into three files."
+    },
+    "tests/server/codexPaginatedHistory.native.test.js": {
+      "ms": 30000,
+      "measuredMs": 12400,
+      "reason": "7.2 to 12.4 s where Codex runs (24 Dec 2026, tf47); skipped on test machines (the host path guard blocks Codex's native binary)."
+    },
+    "tests/server/codexTemporaryConversationLifecycle.unit.test.js": {
+      "ms": 150000,
+      "measuredMs": 74000,
+      "reason": "48 to 74 s on 2-CPU test machines (24 Dec 2026, tf47); splitting the 14,701-line file is on the owner list."
+    },
     "tests/server/colleagueConversationRuntimeUpgrade.unit.test.js": 20000,
     "tests/server/commandSpawner.unit.test.js": 50000,
     "tests/server/crashRecordsServer.integration.test.js": 45000,
@@ -35,7 +71,11 @@
     "tests/server/editorSecurityHeaders.unit.test.js": 85000,
     "tests/server/gitTurnCheckpoint.unit.test.js": 30000,
     "tests/server/helperCommandGroups.unit.test.js": 25000,
-    "tests/server/launchPreviewProxy.unit.test.js": 20000,
+    "tests/server/launchPreviewProxy.unit.test.js": {
+      "ms": 20000,
+      "measuredMs": 7200,
+      "reason": "7.2 s on a test machine (24 Dec 2026, tf50): one test waits 6.2 s past Node's 5 s pooled-socket timeout."
+    },
     "tests/server/localRepositoryRemote.unit.test.js": 40000,
     "tests/server/opencodeReasoningSummaries.unit.test.js": 30000,
     "tests/server/opencodeTemporaryConversationLifecycle.unit.test.js": 30000,
@@ -47,8 +87,16 @@
     "tests/server/previewPreparation.integration.test.js": 105000,
     "tests/server/previewRestartPrepare.integration.test.js": 60000,
     "tests/server/previewTestTarget.integration.test.js": 420000,
+    "tests/server/privateStoresBounds.unit.test.js": {
+      "ms": 120000,
+      "measuredMs": 19000,
+      "reason": "11 to 19 s alone, 86 s on a loaded 2-CPU machine (24 Dec 2026, tf52, tf53): seven realistic-size upgrade tests with GBs of sparse archives and thousands of files."
+    },
     "tests/server/projectRuntimeDormancySweep.unit.test.js": 25000,
-    "tests/server/releaseServerBoot.integration.test.js": { "ms": 45000, "reason": "Builds the editor's whole server bundle minified, as a release does (about 4 s), and starts it in a process of its own (about 8 s more): 15 s measured alone on 23 Dec 2026." },
+    "tests/server/releaseServerBoot.integration.test.js": {
+      "ms": 45000,
+      "reason": "Builds the editor's whole server bundle minified, as a release does (about 4 s), and starts it in a process of its own (about 8 s more): 15 s measured alone on 23 Dec 2026."
+    },
     "tests/server/runtimePackage.unit.test.js": 120000,
     "tests/server/serverShutdown.unit.test.js": 40000,
     "tests/server/sessionRenewal.unit.test.js": 20000,
@@ -63,12 +111,22 @@
     "tests/server/testFileStops.unit.test.js": 30000,
     "tests/server/turnResumeAfterKill.integration.test.js": 25000,
     "tests/server/vibe64AgentMessageHeld.unit.test.js": 35000,
-    "tests/server/vibe64CaptureCommand.unit.test.js": 20000,
     "tests/server/vibe64Colleague.unit.test.js": 220000,
-    "tests/server/vibe64ConnectedAdapterProofs.unit.test.js": { "ms": 900000, "reason": "the toolchain proof run (npm run test:connected-proofs, VIBE64_CONNECTED_TOOLCHAIN_PROOFS=1) runs ten example proofs one after another with real toolchains; measured 288 s on a test machine on 23 Dec 2026 (gradle 199 s, maven 62 s with its cache filled online, cargo and nuget skipped for old toolchains); every suite run skips them in milliseconds" },
+    "tests/server/vibe64ConnectedAdapterProofs.unit.test.js": {
+      "ms": 900000,
+      "reason": "the toolchain proof run (npm run test:connected-proofs, VIBE64_CONNECTED_TOOLCHAIN_PROOFS=1) runs ten example proofs one after another with real toolchains; measured 288 s on a test machine on 23 Dec 2026 (gradle 199 s, maven 62 s with its cache filled online, cargo and nuget skipped for old toolchains); every suite run skips them in milliseconds"
+    },
     "tests/server/vibe64ConnectedCopies.unit.test.js": 75000,
-    "tests/server/vibe64ConnectedNodeConsumption.unit.test.js": 70000,
-    "tests/server/vibe64ConnectedNpmAdapter.unit.test.js": 170000,
+    "tests/server/vibe64ConnectedNodeConsumption.unit.test.js": {
+      "ms": 40000,
+      "measuredMs": 16600,
+      "reason": "15.8 to 16.6 s on test machines (24 Dec 2026, tf58)."
+    },
+    "tests/server/vibe64ConnectedNpmAdapter.unit.test.js": {
+      "ms": 110000,
+      "measuredMs": 52900,
+      "reason": "49.9 to 52.9 s on test machines (24 Dec 2026, tf58): a fake registry, npm install and Git per test."
+    },
     "tests/server/vibe64ConnectedSavePins.unit.test.js": 75000,
     "tests/server/vibe64FileTransfers.unit.test.js": 25000,
     "tests/server/vibe64Genesis.unit.test.js": 40000,
@@ -77,8 +135,11 @@
     "tests/server/vibe64ProjectOnboarding.unit.test.js": 70000,
     "tests/server/vibe64ProjectService.unit.test.js": 45000,
     "tests/server/vibe64ProjectStackInspection.unit.test.js": 20000,
-    "tests/server/vibe64SessionFiles.unit.test.js": 65000,
-    "tests/server/vibe64SessionRenewalArchive.unit.test.js": 115000,
+    "tests/server/vibe64SessionRenewalArchive.unit.test.js": {
+      "ms": 60000,
+      "measuredMs": 27000,
+      "reason": "About 27 s on a test machine (24 Dec 2026, tf60) since the committed base project is built once and cloned per scenario."
+    },
     "tests/server/vibe64SessionSourceGit.unit.test.js": 25000,
     "tests/server/vibe64SessionStore.unit.test.js": 60000,
     "tests/server/vibe64SessionWorkSave.unit.test.js": 205000,
@@ -101,7 +162,11 @@
     "tests/server/vibe64TrainingStepProgress.unit.test.js": 35000,
     "tests/server/vibe64TrainingStepReview.unit.test.js": 20000,
     "tests/server/vibe64UsageNodeTracer.unit.test.js": 30000,
-    "tests/server/vibe64UsagePythonTracer.unit.test.js": 30000,
+    "tests/server/vibe64UsagePythonTracer.unit.test.js": {
+      "ms": 30000,
+      "measuredMs": 11200,
+      "reason": "Measured 11.2 s on a 2-CPU test machine (24 Dec 2026, tf64): eleven python-process tests, six processes of them the CPU-ratio benchmark (45 timed steps); the bound leaves about 2.7x for a loaded host."
+    },
     "tests/server/zombieLeaderProcess.unit.test.js": 20000
   },
   "browser": {

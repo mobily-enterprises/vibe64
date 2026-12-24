@@ -16,7 +16,7 @@ import {
 } from "../../packages/vibe64-packaging/src/server/toolchains/androidSdk.js";
 import { downloadVerified, unpackInto } from "../../packages/vibe64-packaging/src/server/toolchains/download.js";
 import { archiveLimitMs } from "../../packages/vibe64-execution/src/server/archiveProgress.js";
-import { describeJdk, findJdk } from "../../packages/vibe64-packaging/src/server/toolchains/jdk.js";
+import { describeJdk, findJdk, installJdk } from "../../packages/vibe64-packaging/src/server/toolchains/jdk.js";
 import { fakeAndroidSdk, fakeToolchains } from "./packagingAndroidTestTools.js";
 import { temporaryFolder } from "./packagingRegistryTestTools.js";
 
@@ -373,4 +373,124 @@ test("no link of an installed zip leads out of its folder, whatever order the ar
     );
     assert.equal(await stat(out).catch(() => null), null, `${name} installed nothing`);
   }
+});
+
+// What a person reads when an archive is not what the pin promised: each refusal names its code, and nothing is
+// installed (the unpacking folder is removed and the destination never appears).
+test("a malformed or unsupported zip is refused with its own code, and installs nothing", async (t) => {
+  const root = await temporaryFolder(t, "vibe64-zip-malformed-");
+  const good = zipOf([{ name: "cmdline-tools/bin/sdkmanager", data: "#!/bin/sh\n", mode: 0o100755 }]);
+  const centralAt = good.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+  assert.ok(centralAt > 0, "the fixture holds a central directory");
+  const damaged = Buffer.from(good);
+  damaged.writeUInt32LE(0, centralAt);
+  const unsupported = Buffer.from(good);
+  unsupported.writeUInt16LE(12, centralAt + 10);
+  const noInnerFolder = zipOf([{ name: "other/file", data: "x" }]);
+  for (const [name, bytes, code, message] of [
+    ["notzip.zip", Buffer.from("this is not a zip archive"), "VIBE64_PUBLISH_TOOLCHAIN_ZIP_INVALID", /notzip\.zip is not a zip archive/u],
+    ["damaged.zip", damaged, "VIBE64_PUBLISH_TOOLCHAIN_ZIP_DAMAGED", /damaged\.zip has a damaged central directory/u],
+    ["method12.zip", unsupported, "VIBE64_PUBLISH_TOOLCHAIN_COMPRESSION_UNSUPPORTED", /unsupported compression for cmdline-tools\/bin\/sdkmanager/u],
+    ["nofolder.zip", noInnerFolder, "VIBE64_PUBLISH_TOOLCHAIN_ARCHIVE_FOLDER_ABSENT", /nofolder\.zip has no cmdline-tools folder/u]
+  ]) {
+    await writeFile(path.join(root, name), bytes);
+    const out = path.join(root, `out-${name}`);
+    await assert.rejects(
+      unpackInto(path.join(root, name), out, { inner: "cmdline-tools", kind: "zip", baseEnvironment: process.env }),
+      (error) => error.code === code && message.test(error.message),
+      name
+    );
+    assert.equal(await stat(out).catch(() => null), null, `${name} installed nothing`);
+  }
+  assert.deepEqual((await readdir(root)).filter((entry) => entry.includes("unpacking")), [], "no unpacking folder is left behind");
+});
+
+test("a download needs a full pin, and says whether the network or the server failed", async (t) => {
+  const directory = await temporaryFolder(t, "vibe64-download-refusals-");
+  const sha256 = "a".repeat(64);
+  const url = "https://dl.invalid/tool.zip";
+  const neverFetched = async () => { throw new Error("nothing may be fetched without a full pin"); };
+  for (const archive of [
+    { url, file: "tool.zip" },
+    { url, file: "tool.zip", sha256: "abc123" },
+    { url, file: "tool.zip", sha256: "G".repeat(64) },
+    { file: "tool.zip", sha256 },
+    { url, sha256 }
+  ]) {
+    await assert.rejects(
+      downloadVerified(archive, directory, { fetchImpl: neverFetched }),
+      (error) => error.code === "VIBE64_PUBLISH_TOOLCHAIN_PIN_INVALID" && /needs a pinned URL, file name and checksum/u.test(error.message),
+      JSON.stringify(archive)
+    );
+  }
+  await assert.rejects(
+    downloadVerified({ url, file: "tool.zip", sha256 }, directory, {
+      fetchImpl: async () => { throw new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } }); }
+    }),
+    (error) => error.code === "VIBE64_PUBLISH_TOOLCHAIN_DOWNLOAD_UNREACHABLE" && error.message === "Could not download tool.zip: ENOTFOUND."
+  );
+  await assert.rejects(
+    downloadVerified({ url, file: "tool.zip", sha256 }, directory, { fetchImpl: async () => new Response("down", { status: 500 }) }),
+    (error) => error.code === "VIBE64_PUBLISH_TOOLCHAIN_DOWNLOAD_FAILED" && error.message === "Downloading tool.zip failed with HTTP 500."
+  );
+  assert.deepEqual(await readdir(directory), [], "no failed download leaves a file");
+});
+
+const ACCEPTED_AT = "2026-12-03T00:00:00Z";
+
+test("a Java that is too old is never used, and the JDK and SDK installs refuse a platform with no pin", async (t) => {
+  const { javaHome } = await fakeToolchains(await temporaryFolder(t, "vibe64-old-java-"));
+  const javaSays = (text) => async () => ({ ok: true, exitCode: 0, stdout: "", stderr: text });
+  const old = await describeJdk({ baseEnvironment: process.env, javaHome }, { runCommand: javaSays("openjdk version \"17.0.2\" 2022-01-18\n") });
+  assert.deepEqual(old, {
+    ok: false, javaHome, version: "17.0.2", major: 17, message: "Java 17.0.2 is too old; Android builds need Java 21 or newer."
+  });
+  const found = await findJdk({ directory: null, baseEnvironment: { JAVA_HOME: javaHome, PATH: "/nonexistent" } }, {
+    runCommand: javaSays("openjdk version \"17.0.2\" 2022-01-18\n")
+  });
+  assert.equal(found.ok, false);
+  assert.equal(found.javaHome, null);
+  assert.match(found.message, /Java 17\.0\.2 is too old/u);
+  assert.equal((await describeJdk({ baseEnvironment: process.env, javaHome }, { runCommand: javaSays("openjdk version \"21.0.9\"\n") })).ok, true);
+
+  const directory = await temporaryFolder(t, "vibe64-jdk-unsupported-");
+  await assert.rejects(
+    installJdk({ directory, platform: "freebsd-x64", baseEnvironment: process.env }, { fetchImpl: async () => { throw new Error("no download"); } }),
+    (error) => error.code === "VIBE64_PUBLISH_JDK_PLATFORM_UNSUPPORTED" && /no pinned JDK for freebsd-x64/u.test(error.message)
+  );
+  assert.deepEqual(await readdir(directory), []);
+
+  // A JDK folder that is already installed but reports Java 17 is refused, not handed back as ready.
+  // The pin's own archive name and folder, read from the address the install asks for.
+  let pinnedUrl = "";
+  await assert.rejects(
+    installJdk({ directory, platform: "linux-x64", baseEnvironment: process.env }, {
+      fetchImpl: async (url) => { pinnedUrl = decodeURIComponent(url); throw new Error("offline"); }
+    }),
+    (error) => error.code === "VIBE64_PUBLISH_TOOLCHAIN_DOWNLOAD_UNREACHABLE"
+  );
+  const archiveName = pinnedUrl.split("/").at(-1);
+  const folder = /\/(jdk-[^/]+)\//u.exec(pinnedUrl)[1];
+  await writeFile(path.join(directory, "downloads", archiveName), "archive");
+  await mkdir(path.join(directory, folder, "bin"), { recursive: true });
+  await writeFile(path.join(directory, folder, "bin", "java"), "");
+  await assert.rejects(
+    installJdk({ directory, platform: "linux-x64", baseEnvironment: process.env }, { runCommand: javaSays("openjdk version \"17.0.2\"\n") }),
+    (error) => error.code === "VIBE64_PUBLISH_JDK_INSTALL_INVALID" && /Java 17\.0\.2 is too old/u.test(error.message)
+  );
+
+  const sdkDirectory = await temporaryFolder(t, "vibe64-sdk-unsupported-");
+  const licence = licenceFromRepository(REPOSITORY);
+  await assert.rejects(
+    installAndroidSdk({
+      baseEnvironment: process.env,
+      directory: sdkDirectory,
+      javaHome,
+      acceptance: { id: licence.id, hash: licence.hash, acceptedBy: "ada", acceptedAt: ACCEPTED_AT },
+      platform: "darwin-arm64",
+      repositoryUrl: "https://repo.invalid/r.xml"
+    }, { fetchImpl: fetchStub({ "https://repo.invalid/r.xml": REPOSITORY }), runCommand: async () => { throw new Error("no tool may run"); } }),
+    (error) => error.code === "VIBE64_PUBLISH_SDK_PLATFORM_UNSUPPORTED" && /not available on darwin-arm64/u.test(error.message)
+  );
+  assert.deepEqual(await readdir(sdkDirectory), []);
 });

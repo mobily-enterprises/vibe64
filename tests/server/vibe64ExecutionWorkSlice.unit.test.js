@@ -119,12 +119,18 @@ test("an execution run as the workspace daemon reuses the daemon already resolve
 
 test("creating an execution's receipt keeps the daemon's runtime directory with no process", async () => {
   const source = await execHelperSource();
-  const opening = source.slice(source.indexOf("function openWorkspaceExecutionReceipts"),
-    source.indexOf("const NO_EXECUTION_RECEIPTS"));
+  // A missing anchor would slice nothing, and a rule about what the slice lacks would pass on it.
+  const between = (from, to) => {
+    const first = source.indexOf(from);
+    const last = source.indexOf(to);
+    assert.ok(first >= 0 && last > first, `${from} is followed by ${to}`);
+    return source.slice(first, last);
+  };
+  const opening = between("function openWorkspaceExecutionReceipts", "const NO_EXECUTION_RECEIPTS");
+  assert.match(opening, /ensureWorkspaceRuntimeBase\(runtimeBase/u, "the slice is the opener");
   assert.doesNotMatch(opening, /runRootCommand|spawnSync|ensureGroup/u);
   // The managed execution start reads the shared group once and passes it on.
-  const start = source.slice(source.indexOf("function handleManagedExecutionOperation"),
-    source.indexOf("function runManagedExecutionPayload"));
+  const start = between("function handleManagedExecutionOperation", "function runManagedExecutionPayload");
   assert.equal(start.match(/ensureGroup\(VIBE64_GROUP\)/gu)?.length, 1);
   assert.match(start, /openWorkspaceExecutionReceipts\(owner, \{ create: true, gid: groupId \}\)/u);
 });

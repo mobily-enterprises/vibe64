@@ -1,7 +1,5 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { compile } from "@vue/compiler-dom";
-import { compileScript, parse } from "@vue/compiler-sfc";
 import { renderToString } from "@vue/server-renderer";
 import * as VueRuntime from "vue";
 import { createSSRApp, defineComponent, h } from "vue";
@@ -40,18 +38,13 @@ vi.mock("@jskit-ai/assistant-core/client/conversation", () => ({
 }));
 
 import Vibe64SourceExplanationPanel from "../../src/components/studio/vibe64-session/Vibe64SourceExplanationPanel.vue";
+import { allNodes, compileClientRender, createTreeRenderer } from "./helpers/compiledComponent.js";
 
 const panelPath = fileURLToPath(new URL(
   "../../src/components/studio/vibe64-session/Vibe64SourceExplanationPanel.vue",
   import.meta.url
 ));
-const { descriptor } = parse(readFileSync(panelPath, "utf8"), { filename: panelPath });
-const panelScript = compileScript(descriptor, { id: "source-explanation-ui-test" });
-Vibe64SourceExplanationPanel.render = new Function("Vue", compile(descriptor.template.content, {
-  bindingMetadata: panelScript.bindings,
-  mode: "function",
-  prefixIdentifiers: true
-}).code)(VueRuntime);
+compileClientRender(Vibe64SourceExplanationPanel, panelPath, "source-explanation-ui-test");
 
 function passthroughComponent(element) {
   return defineComponent({
@@ -68,6 +61,20 @@ async function renderExplanationPanel(props = {}) {
   app.component("VChip", passthroughComponent("span"));
   app.component("VAlert", passthroughComponent("div"));
   return renderToString(app);
+}
+
+// The panel mounted as a browser would, its nodes keeping their props, so a test presses a control and sees what the
+// panel tells its editor.
+async function mountExplanationPanel(props = {}) {
+  const app = createTreeRenderer().createApp(Vibe64SourceExplanationPanel, props);
+  app.component("VBtn", passthroughComponent("button"));
+  app.component("VChip", passthroughComponent("span"));
+  app.component("VAlert", passthroughComponent("div"));
+  app.provide(VueRuntime.ssrContextKey, { modules: new Set() });
+  const root = { tag: "root", children: [], props: {} };
+  app.mount(root);
+  await VueRuntime.nextTick();
+  return { app, find: (label) => allNodes(root).filter((node) => node.props["aria-label"] === label) };
 }
 
 const cachedExplanation = {
@@ -251,6 +258,7 @@ describe("source explanation Material interaction", () => {
     expect(html).not.toContain("No explanation was produced");
   });
 
+  // The editor's header is not rendered in this file, so its source is read.
   it("uses a stable pending action instead of a loading spinner", () => {
     const editor = readFileSync(new URL(
       "../../src/components/studio/vibe64-session/Vibe64SourceEditorHeader.vue",
@@ -268,6 +276,7 @@ describe("source explanation Material interaction", () => {
     expect(editor).toContain("min-inline-size: 6.25rem");
   });
 
+  // CSS, which nothing renders here: its source is read.
   it("honors reduced-motion preferences for the thinking status", () => {
     const panel = readFileSync(new URL(
       "../../src/components/studio/vibe64-session/Vibe64SourceExplanationPanel.vue",
@@ -278,79 +287,83 @@ describe("source explanation Material interaction", () => {
     expect(panel).toContain("animation: none");
   });
 
-  it("keeps every icon-only explanation action explicitly named", () => {
-    const panel = readFileSync(new URL(
-      "../../src/components/studio/vibe64-session/Vibe64SourceExplanationPanel.vue",
-      import.meta.url
-    ), "utf8");
-
-    expect(panel).toContain('aria-label="Close explanation"');
-    expect(panel.match(/aria-label="Stop explanation"/gu)).toHaveLength(2);
-    expect(panel).toContain('aria-label="Send follow-up"');
-    expect(panel).toContain('aria-label="Collapse explanation"');
-    // Its buttons keep JSKIT's sizes and touch targets, with none of their own.
-    expect(panel).not.toContain("vibe64-source-explanation__action-target");
+  it("names every icon-only explanation action, and keeps the answer's thread reachable by keyboard", async () => {
+    const ready = await renderExplanationPanel({ explanation: cachedExplanation, followup: "Why?" });
+    expect(ready).toContain('aria-label="Collapse explanation"');
+    expect(ready).toContain('aria-label="Close explanation"');
+    expect(ready).toContain('aria-label="Send follow-up"');
+    expect(ready).toMatch(/<section[^>]*aria-label="Explanation chat"[^>]*tabindex="0"/u);
+    // While busy, Stop is the one more icon, in the follow-up row and in the recovery row alike.
+    const busyFollowup = await renderExplanationPanel({ busy: true, explanation: cachedExplanation, followup: "Why?" });
+    expect(busyFollowup.match(/aria-label="Stop explanation"/gu)).toHaveLength(1);
+    const busyRecovery = await renderExplanationPanel({ busy: true, explanation: { ...cachedExplanation, body: "", status: "running" } });
+    expect(busyRecovery.match(/aria-label="Stop explanation"/gu)).toHaveLength(1);
   });
 
-  it("keeps cancellation available throughout a busy follow-up", () => {
-    const panel = readFileSync(new URL(
-      "../../src/components/studio/vibe64-session/Vibe64SourceExplanationPanel.vue",
-      import.meta.url
-    ), "utf8");
-    const followupFooter = panel.match(
-      /<div class="vibe64-source-explanation__followup-footer">[\s\S]*?<\/div>/u
-    )?.[0] || "";
-
-    expect(followupFooter).toContain('v-if="busy && !closing"');
-    expect(followupFooter).toContain('aria-label="Stop explanation"');
-    expect(followupFooter).toContain("!assistantAvailable");
-    expect(followupFooter).not.toContain('v-if="thinking"');
+  it("keeps cancellation available, and working, throughout a busy follow-up", async () => {
+    const onStop = vi.fn();
+    const { app, find } = await mountExplanationPanel({ busy: true, explanation: cachedExplanation, followup: "Why?", onStop });
+    try {
+      const [stop] = find("Stop explanation");
+      expect(stop).toBeDefined();
+      expect(stop.props.disabled).toBeUndefined();
+      stop.props.onClick();
+      expect(onStop).toHaveBeenCalledTimes(1);
+      // Send waits, as the box does, while Stop does not.
+      expect(find("Send follow-up")[0].props.disabled).toBe(true);
+    } finally {
+      app.unmount();
+    }
   });
 
-  it("keeps existing explanations readable while disabling new AI work", () => {
+  // The editor is not rendered in this file, so what it hands its panel is read from its source.
+  it("hands the panel an unavailable AI as a prop, so existing explanations stay readable while new AI work is disabled", () => {
     const editor = readFileSync(new URL(
       "../../src/components/studio/vibe64-session/Vibe64SessionSourceEditor.vue",
-      import.meta.url
-    ), "utf8");
-    const panel = readFileSync(new URL(
-      "../../src/components/studio/vibe64-session/Vibe64SourceExplanationPanel.vue",
       import.meta.url
     ), "utf8");
 
     // The dock sends no new AI work while the AI is unavailable (useVibe64SourceExplanationDock.vitest.js); the editor
-    // gives it the prop.
+    // gives it the prop. The panel's own behavior is 'keeps a cached answer readable when its assistant is unavailable'.
     expect(editor).toContain(':assistant-available="assistantAvailable"');
     expect(editor).toContain("assistantAvailable: () => props.assistantAvailable,");
-    expect(panel).toContain(':disabled="busy || closing || !assistantAvailable"');
-    expect(panel).toContain(':disabled="!followup.trim() || busy || closing || !assistantAvailable"');
-    expect(panel).not.toContain('v-if="assistantAvailable" class="vibe64-source-explanation__thread"');
   });
 
   // Where focus goes after a collapse, expand or close is the dock's, tested by using it
-  // (useVibe64SourceExplanationDock.vitest.js); the editor and panel hand it their root and events.
-  it("hands the explanation dock the editor's root and the panel's collapse and close events", () => {
+  // (useVibe64SourceExplanationDock.vitest.js); the panel hands it its collapse and close events.
+  it("tells its editor, with the press, that the person collapsed or closed the explanation", async () => {
+    const onCollapse = vi.fn();
+    const onClose = vi.fn();
+    const { app, find } = await mountExplanationPanel({ explanation: cachedExplanation, followup: "Why?", onClose, onCollapse });
+    try {
+      const press = { type: "click" };
+      find("Collapse explanation")[0].props.onClick(press);
+      expect(onCollapse).toHaveBeenCalledWith(press);
+      expect(onClose).not.toHaveBeenCalled();
+      find("Close explanation")[0].props.onClick(press);
+      expect(onClose).toHaveBeenCalledWith(press);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  // The editor is not rendered here either, so how it hands the dock its root and the panel's events is read from it.
+  it("hands the explanation dock the editor's root", () => {
     const editor = readFileSync(new URL(
       "../../src/components/studio/vibe64-session/Vibe64SessionSourceEditor.vue",
-      import.meta.url
-    ), "utf8");
-    const panel = readFileSync(new URL(
-      "../../src/components/studio/vibe64-session/Vibe64SourceExplanationPanel.vue",
       import.meta.url
     ), "utf8");
 
     expect(editor).toContain('ref="sourceEditorElement"');
     expect(editor).toContain('@close="closeExplanationPanel"');
-    expect(editor).toContain("useVibe64SourceExplanationDock({");
-    expect(editor).toContain("  sourceEditorElement\n});");
-    expect(panel).toContain("emit('collapse', $event)");
-    expect(panel).toContain("emit('close', $event)");
-    expect(panel).toContain('tabindex="0"');
-    expect(panel).toContain(".vibe64-source-explanation__thread:focus-visible");
+    expect(editor).toContain('@collapse="collapseExplanation"');
+    expect(editor).toMatch(/useVibe64SourceExplanationDock\(\{[\s\S]*?\bsourceEditorElement\s*\}\);/u);
   });
 });
 
 
 describe("embedded explanation document", () => {
+  // The editor is not rendered in this file, so its source is read.
   it("keeps the conversation dock out of the single-file reader's Code view", () => {
     const editor = readFileSync(new URL(
       "../../src/components/studio/vibe64-session/Vibe64SessionSourceEditor.vue",

@@ -91,7 +91,19 @@ async function stopServer(server) {
   if (!server || server.child.exitCode !== null || server.child.signalCode !== null) return;
   const exited = once(server.child, "exit");
   server.child.kill("SIGTERM");
-  await exited;
+  // A server that ignores SIGTERM is killed, so a stuck one never holds the test to its time limit.
+  const timer = setTimeout(() => server.child.kill("SIGKILL"), 5000);
+  try {
+    await exited;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// This computer's environment without anything that would record (or already records) a child: the unrecorded server
+// of the comparison must be unrecorded whatever shell the test runs in.
+function unrecordedEnvironment() {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("VIBE64_USAGE_") && name !== "NODE_OPTIONS"));
 }
 
 test("recorder code names no debugging or network endpoint", () => {
@@ -106,10 +118,10 @@ test("recorder code names no debugging or network endpoint", () => {
 test("a recorded web process listens on exactly what an unrecorded one does", { skip: !existsSync("/proc/self/net/unix") }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), "v64-node-usage-ports-"));
   roots.push(root);
-  const plainEnv = { ...process.env };
+  const plainEnv = unrecordedEnvironment();
   const tracedEnv = {
-    ...process.env,
-    NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --import=${pathToFileURL(PRELOAD).href}`.trim(),
+    ...unrecordedEnvironment(),
+    NODE_OPTIONS: `--import=${pathToFileURL(PRELOAD).href}`,
     VIBE64_USAGE_RECORDING_DIR: root,
     VIBE64_USAGE_SOURCE_ROOT: HTTP_FIXTURE,
     VIBE64_USAGE_TARGET_KIND: "web"

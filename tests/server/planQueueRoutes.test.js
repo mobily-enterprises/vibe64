@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import process from "node:process";
 import test from "node:test";
+import { configureIsolatedStudioProjectContext } from "./isolatedStudioContext.js";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { registerVibe64ActionContext, createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
-import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { runWithPracticeProjectContext } from "../../packages/vibe64-core/src/server/practiceContext.js";
 import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { fixture, publishPlanFixture } from "../fixtures/assistantRouting.js";
@@ -16,7 +15,7 @@ import { registerRoutes } from "../../packages/vibe64-terminals/src/server/regis
 import { findRegisteredRoute, routeProjectParams, testReply, testRouteApp, withRouteProject } from "./vibe64RouteTestHelpers.js";
 
 // The server configures the Studio project context before any feature reads it.
-configureStudioProjectContext({ env: process.env });
+await configureIsolatedStudioProjectContext();
 
 // The plan view's Queued tab reaches Main chat's plan queue through three routes of the person's own: Move up or down,
 // Remove and Resume queue, which only the workspace owner may use (a member's main-chat messages wait for the owner, and

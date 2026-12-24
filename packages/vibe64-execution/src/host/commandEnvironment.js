@@ -62,11 +62,11 @@ const HELPER_SETTINGS_LIMIT_BYTES = 16384;
 const SETUP_CACHE_ENV = "VIBE64_SETUP_CACHE_DIR";
 const STAGING_SETUP_CACHE_FOLDER = "cache";
 
-function runUserCommand(targetUser, command, args, options) {
+function runUserCommand(targetUser, command, args, options, spawn = spawnSync) {
   // The caller's command PATH must only take effect after runuser drops root.
   // No new privileges: sudo, su and other setuid programs cannot raise the
   // person's command back above that person.
-  return spawnSync("/usr/bin/setpriv", [
+  return spawn("/usr/bin/setpriv", [
     "--no-new-privs", "--", "/usr/sbin/runuser",
     "-u", targetUser.username, "--", "/usr/bin/env", "--",
     `PATH=${options.env.PATH}`, command, ...args

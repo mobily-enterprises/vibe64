@@ -14,7 +14,7 @@ import { createCourseLock, readPinnedTopic } from "../../packages/vibe64-trainin
 import { createTrainingContentInstaller } from "../../packages/vibe64-training/src/server/contentInstaller.js";
 import { createInstalledTrainingContent } from "../../packages/vibe64-training/src/server/installedContent.js";
 import { createInstalledTrainingCatalogue } from "@local/vibe64-training/server/installed-catalogue";
-import { failCleanupAfterRename, fixture, treeState } from "./vibe64TrainingLearnerStateTestHelpers.js";
+import { failCleanupAfterRename, fixture, isolatedEnv, treeState } from "./vibe64TrainingLearnerStateTestHelpers.js";
 
 async function catalogueInputs(f, { topicPin = f.pin.topic, release = "0.1.0", title = "Introduction" } = {}) {
   const topic = await createInstalledTrainingContent({ systemRoot: f.systemRoot }).readTopic(topicPin);
@@ -228,7 +228,7 @@ test("installed catalogue real cross-process locking and revision conflicts pres
   const before = await treeState(f.systemRoot);
   try {
     const script = 'import { createInstalledTrainingCatalogue } from "@local/vibe64-training/server/installed-catalogue";\nconst catalogue = createInstalledTrainingCatalogue({systemRoot: process.env.FIXTURE_SYSTEM_ROOT});\ntry { await catalogue.disableCourse({courseId:"intro-course",release:"0.1.0",expectedRevision:1}); process.exitCode=2; } catch(error) { if(error.code !== "VIBE64_TRAINING_CATALOGUE_BUSY" || error.statusCode !== 409) throw error; }\n';
-    await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { cwd: fileURLToPath(new URL("../../", import.meta.url)), env: { ...process.env, FIXTURE_SYSTEM_ROOT: f.systemRoot } });
+    await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { cwd: fileURLToPath(new URL("../../", import.meta.url)), env: isolatedEnv({ HOME: f.root, FIXTURE_SYSTEM_ROOT: f.systemRoot }) });
     await assert.rejects(() => catalogue.enableCourse({ ...input, expectedRevision: 1 }), error => error.code === "VIBE64_TRAINING_CATALOGUE_BUSY");
     assert.deepEqual(await treeState(f.systemRoot), before);
   } finally {

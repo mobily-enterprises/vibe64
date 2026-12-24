@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { after } from "node:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
@@ -13,10 +14,12 @@ import { registerLocalAiConnectionRoutes, registerRoutes } from "../../packages/
 import { configureStudioProjectContext, getStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { testReply, testRouteApp, findRegisteredRoute } from "./vibe64RouteTestHelpers.js";
-import process from "node:process";
 
-// The server configures the Studio project context before any feature reads it.
-configureStudioProjectContext({ env: process.env });
+// The server configures the Studio project context before any feature reads it: here from this file's own home,
+// never the host's environment or the account's home.
+const home = mkdtempSync(path.join(os.tmpdir(), "vibe64-account-routes-"));
+after(() => rmSync(home, { recursive: true, force: true }));
+configureStudioProjectContext({ env: {}, home });
 
 test("all account operations use project-independent canonical contracts and authenticated actors", async () => {
   const owner = { username: "owner", role: "owner" };

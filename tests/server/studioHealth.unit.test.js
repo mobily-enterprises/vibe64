@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -53,6 +54,16 @@ function successfulCommandResult(command = "", args = []) {
   };
 }
 
+// The environment Health reads, the test's own: no HOME, PATH or VIBE64_* of the machine that runs it changes a row. Its
+// PATH holds an `apt-get`, so every host shows the same install lines (Health picks them by finding apt-get on PATH).
+function healthEnv(studioRoot) {
+  const bin = path.join(studioRoot, "tools");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(path.join(bin, "apt-get"), "#!/bin/sh\n", { mode: 0o755 });
+  // The AI commands row writes its helper in this folder, which Health otherwise takes from the account's own home.
+  return { HOME: path.join(studioRoot, "home"), PATH: bin, VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(studioRoot, "attachments") };
+}
+
 // Health on a host with runtime packs checks the pinned tools.
 function withRuntimePacks(t, root) {
   configureVibe64Host({ runtimePackRoot: path.join(root, "runtime-packs") });
@@ -67,7 +78,7 @@ test("Studio Health reports explicit platform checks without repairs", async (t)
   withRuntimePacks(t, studioRoot);
   const commandCalls = [];
   const service = createService({
-    env: process.env,
+    env: healthEnv(studioRoot),
     connections: {
       checkCustomEndpoints: async () => [],
       async getStatus(input) {
@@ -133,7 +144,7 @@ test("a Genesis Vibe64 cannot locate fails only its own Health row", async (t) =
   await writeFile(path.join(studioRoot, "package.json"), "{}\n", "utf8");
   withRuntimePacks(t, studioRoot);
   const service = createService({
-    env: process.env,
+    env: healthEnv(studioRoot),
     connections: {
       checkCustomEndpoints: async () => [],
       async getStatus() {
@@ -168,7 +179,7 @@ test("Studio Health shows a stopped custom model endpoint as a warning that neve
   withRuntimePacks(t, studioRoot);
   let reads = 0;
   const service = createService({
-    env: process.env,
+    env: healthEnv(studioRoot),
     connections: {
       async checkCustomEndpoints() {
         reads += 1;
@@ -201,7 +212,7 @@ test("a saved custom endpoint Health cannot read warns in its own optional row a
   await writeFile(path.join(studioRoot, "package.json"), "{}\n", "utf8");
   withRuntimePacks(t, studioRoot);
   const service = createService({
-    env: process.env,
+    env: healthEnv(studioRoot),
     connections: {
       async checkCustomEndpoints() {
         throw new SyntaxError("Unexpected end of JSON input");
@@ -230,7 +241,7 @@ test("Studio Health reports unavailable checks without inventing readiness", asy
   await writeFile(path.join(studioRoot, "package.json"), "{}\n", "utf8");
   withRuntimePacks(t, studioRoot);
   const service = createService({
-    env: process.env,
+    env: healthEnv(studioRoot),
     connections: {
       checkCustomEndpoints: async () => [],
       async getStatus() {
@@ -279,7 +290,7 @@ test("without runtime packs Health counts only what is needed; one AI tool is en
   await writeFile(path.join(studioRoot, "package.json"), JSON.stringify({ engines: { node: "26.x" } }), "utf8");
   const versions = { node: "v26.12.1", git: "git version 2.53.0", codex: "codex-cli 0.163.0" };
   const service = createService({
-    env: process.env,
+    env: healthEnv(studioRoot),
     connections: { checkCustomEndpoints: async () => [], getStatus: async () => ({ ok: true, connections: [
       { connected: true, id: "ai", status: "connected" },
       { connected: false, required: false, id: "github", status: "signed_out" }
@@ -328,7 +339,7 @@ test("without runtime packs a tool that is there but fails is not counted as ins
   t.after(() => rm(studioRoot, { recursive: true, force: true }));
   await writeFile(path.join(studioRoot, "package.json"), JSON.stringify({ engines: { node: "26.x" } }), "utf8");
   const service = createService({
-    env: process.env,
+    env: healthEnv(studioRoot),
     connections: { checkCustomEndpoints: async () => [], getStatus: async () => ({ ok: true, connections: [] }) },
     project: { listProjects: async () => ({ ok: true, projects: [] }) },
     async runCommand({ args, command }) {
@@ -365,7 +376,7 @@ test("Health's AI commands row starts a helper where sessions keep theirs, and n
   const inspect = async ({ runCommand = run, mountTable } = {}) => {
     const service = createService({
       connections: { checkCustomEndpoints: async () => [], getStatus: async () => ({ ok: true, connections: [] }) },
-      env: { ...process.env, VIBE64_CODEX_ATTACHMENTS_ROOT: helpers },
+      env: { ...healthEnv(studioRoot), VIBE64_CODEX_ATTACHMENTS_ROOT: helpers },
       ...(mountTable ? { mountTable } : {}),
       project: { listProjects: async () => ({ ok: true, projects: [] }) },
       async runCommand(options) {
@@ -397,6 +408,20 @@ test("Health's AI commands row starts a helper where sessions keep theirs, and n
   // Refused on a mount that allows programs: the exit and the words, and no mount blamed.
   const other = await inspect({ runCommand: () => refused, mountTable: async () => table("exec") });
   assert.equal(other.observed, `exit 126 … sh: 1: ${call.args[2]}: Permission denied`);
+  // How the table is read: a mount blames the folder only on a whole path segment, its escaped characters are
+  // decoded, and a later mount at the same point is the one on top.
+  const mountLine = (point, options) => `33 22 0:30 / ${point} rw,nosuid,nodev,${options},relatime shared:2 - ext4 /dev/sda2 rw`;
+  const rootLine = "22 1 0:21 / / rw,relatime shared:1 - ext4 /dev/sda1 rw";
+  const observedWith = async (...lines) => (await inspect({
+    runCommand: () => refused,
+    mountTable: async () => [rootLine, ...lines].join("\n")
+  })).observed;
+  const blame = `${helpers} is on a noexec mount (${root}): no program starts there.`;
+  assert.ok(!(await observedWith(mountLine(`${root}-sibling`, "noexec"))).includes("noexec mount"), "a sibling that shares the prefix is not blamed");
+  assert.ok(!(await observedWith(mountLine(root.slice(0, -1), "noexec"))).includes("noexec mount"), "a prefix that ends inside a name is not blamed");
+  assert.ok((await observedWith(mountLine(root.replaceAll("-", "\\055"), "noexec"))).endsWith(blame), "escaped characters in a mount point are decoded");
+  assert.ok(!(await observedWith(mountLine(root, "noexec"), mountLine(root, "exec"))).includes("noexec mount"), "a later exec mount covers an earlier noexec one");
+  assert.ok((await observedWith(mountLine(root, "exec"), mountLine(root, "noexec"))).endsWith(blame), "a later noexec mount is the one on top");
   // A helper that starts but answers something else is not a pass.
   const wrong = await inspect({ runCommand: () => ({ ok: true, exitCode: 0, output: "something else" }) });
   assert.equal(wrong.status, "fail");
@@ -427,7 +452,7 @@ test("Health prioritizes a failed execution's reason ahead of incidental browser
   await writeFile(path.join(studioRoot, "package.json"), "{}\n", "utf8");
   withRuntimePacks(t, studioRoot);
   const service = createService({
-    env: process.env,
+    env: healthEnv(studioRoot),
     connections: { checkCustomEndpoints: async () => [], getStatus: async () => ({ ok: true, connections: [] }) },
     project: { listProjects: async () => ({ ok: true, projects: [] }) },
     async runCommand({ args, command }) {
@@ -466,7 +491,7 @@ test("without runtime packs Health shows the name commits get and how to set you
   const inspect = async (ident) => {
     const service = createService({
       connections: { checkCustomEndpoints: async () => [], getStatus: async () => ({ ok: true, connections: [] }) },
-      env: { HOME: path.join(studioRoot, "home"), PATH: path.join(studioRoot, "empty") },
+      env: { HOME: path.join(studioRoot, "home"), PATH: path.join(studioRoot, "empty"), VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(studioRoot, "attachments") },
       project: { listProjects: async () => ({ ok: true, projects: [] }) },
       async runCommand({ args, command }) {
         if (command === "git" && args.join(" ") === "var GIT_AUTHOR_IDENT") {

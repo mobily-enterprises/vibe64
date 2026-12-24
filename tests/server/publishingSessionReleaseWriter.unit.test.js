@@ -49,7 +49,7 @@ test("the prepared version change is written over the text it was made from", as
   await writer.prepareAndWrite({ sessionId: "s1", entry: ENTRY, version: "1.1.0", notes: "- Faster." });
   assert.equal(JSON.parse(await readFile(path.join(root, "package.json"), "utf8")).version, "1.1.0");
   assert.match(await readFile(path.join(root, "CHANGELOG.md"), "utf8"), /1\.1\.0/u);
-  assert.ok(saves.length >= 1);
+  assert.deepEqual(saves.map(({ file }) => file).sort(), ["CHANGELOG.md", "package.json"], "each file is saved once, over the text it was prepared from");
 });
 
 test("an edit made after the change was prepared is never overwritten", async (t) => {

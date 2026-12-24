@@ -12,7 +12,8 @@ import {
   vibe64SessionStatusIsHidden,
   vibe64SessionStatusIsOpen
 } from "@local/vibe64-runtime/server/sessionStore";
-import { assertVibe64SessionStatus } from "@local/vibe64-runtime/server/sessionRecordRules";
+import { assertVibe64SessionStatus, BACKGROUND_TASK_EVENT_LIMIT } from "@local/vibe64-runtime/server/sessionRecordRules";
+import { SESSION_LOCK_OWNER_GRACE_MS } from "@local/vibe64-runtime/server/sessionLocks";
 import { legacyTranscriptJson } from "@local/vibe64-runtime/server/sessionTranscriptLog";
 import {
   markHistoricalConversationRewound,
@@ -503,7 +504,7 @@ test("a session lock whose owner record a power cut lost is reclaimed once its f
         { acquired: false, value: null },
         `${sessionId}: a lock just made, whose owner may still be being written, stays held`
       );
-      const pastGrace = new Date(Date.now() - 3_000);
+      const pastGrace = new Date(Date.now() - SESSION_LOCK_OWNER_GRACE_MS - 1_000);
       await utimes(lockPath, pastGrace, pastGrace);
       assert.deepEqual(
         await store.runSessionRenewalWorkflowExclusive(sessionId, async () => "replacement-owner"),
@@ -1788,7 +1789,6 @@ test("renewed session archives retain bounded handoff provenance", async () => {
     });
     assert.equal(Object.hasOwn(archived[0].metadata, "private_not_indexed"), false);
     assert.equal((await store.readSession(fixture.sourceSessionId)).archived, true);
-    assert.equal((await store.readSession(fixture.sourceSessionId)).archived, true);
   });
 });
 
@@ -2449,11 +2449,26 @@ test("plain session store bounds durable background-task events at write time", 
   await withTemporaryRoot(async (targetRoot) => {
     const store = createStore(targetRoot);
     const sessionId = "bounded-background-task";
-    await store.createSession({
+    const session = await store.createSession({
       runtimeKind: "genesis",
       sessionId
     });
-    for (let index = 0; index < 220; index += 1) {
+    // The task already holds one event fewer than the cap (written as the store writes it, so this stays one file
+    // replace rather than a loop of hundreds); the store's own writes then cross the cap.
+    const checkpoint = (index) => ({
+      at: "2026-08-24T01:00:00.000Z",
+      kind: "checkpoint",
+      message: `checkpoint ${index}`,
+      status: "ready"
+    });
+    const taskFolder = path.join(session.sessionRoot, "background-tasks");
+    await mkdir(taskFolder, { recursive: true });
+    await writeFile(path.join(taskFolder, "checkpoint.json"), JSON.stringify({
+      events: Array.from({ length: BACKGROUND_TASK_EVENT_LIMIT - 1 }, (_unused, index) => checkpoint(index)),
+      id: "checkpoint",
+      status: "ready"
+    }));
+    for (let index = BACKGROUND_TASK_EVENT_LIMIT - 1; index < BACKGROUND_TASK_EVENT_LIMIT + 2; index += 1) {
       await store.writeBackgroundTaskEvent(sessionId, "checkpoint", {
         event: {
           kind: "checkpoint",
@@ -2465,9 +2480,9 @@ test("plain session store bounds durable background-task events at write time", 
       });
     }
     const task = await store.readBackgroundTask(sessionId, "checkpoint");
-    assert.equal(task.events.length, 200);
-    assert.equal(task.events[0].message, "checkpoint 20");
-    assert.equal(task.events.at(-1).message, "checkpoint 219");
+    assert.equal(task.events.length, BACKGROUND_TASK_EVENT_LIMIT);
+    assert.equal(task.events[0].message, "checkpoint 2");
+    assert.equal(task.events.at(-1).message, `checkpoint ${BACKGROUND_TASK_EVENT_LIMIT + 1}`);
   });
 });
 

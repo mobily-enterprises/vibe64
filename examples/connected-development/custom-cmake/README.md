@@ -104,8 +104,10 @@ bash prove.sh
 10. Asserts that `git status --porcelain` is clean.
 11. Cleans up.
 
-The proof runs fully offline: the connected configure never contacts the
-`https://github.com/acme/…` URL.
+The proof runs offline: the connected configure never contacts the
+`https://github.com/acme/…` URL, and the script closes every proxy and reads no
+Git user configuration, so a configure that tried the network would fail
+instead of reaching it.
 
 ## Tool versions
 

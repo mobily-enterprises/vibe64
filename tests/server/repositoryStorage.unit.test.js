@@ -22,16 +22,31 @@ const { CANONICAL_REPOSITORY_PUSH_OPTION, canonicalRepositoryBackupPath } = __te
 
 const execFileAsync = promisify(execFile);
 
+// Git and the scripts see only what they need to run (PATH, HOME, TMPDIR), never the shell's own Git settings or the
+// person's global Git config (a commit.gpgSign or a global hooksPath). The one thing taken from the process is
+// GIT_CONFIG_SYSTEM, which the first test sets to stand for a host's system config; without it no system config applies.
+function gitEnv() {
+  const env = Object.fromEntries(["PATH", "HOME", "TMPDIR"].filter((name) => process.env[name] !== undefined)
+    .map((name) => [name, process.env[name]]));
+  env.GIT_CONFIG_GLOBAL = "/dev/null";
+  env.GIT_TERMINAL_PROMPT = "0";
+  if (process.env.GIT_CONFIG_SYSTEM === undefined) env.GIT_CONFIG_NOSYSTEM = "1";
+  else env.GIT_CONFIG_SYSTEM = process.env.GIT_CONFIG_SYSTEM;
+  return env;
+}
+
 async function run(command, args = [], cwd = "") {
   const result = await execFileAsync(command, args, {
     cwd,
-    encoding: "utf8"
+    encoding: "utf8",
+    env: gitEnv()
   });
   return String(result.stdout || "").trim();
 }
 
+// A plain shell, not a login shell: the person's profile never runs here.
 function runScript(script = "", cwd = "") {
-  return run("bash", ["-lc", script], cwd);
+  return run("bash", ["-c", script], cwd);
 }
 
 async function createRepositoryWithCommit(repositoryRoot, contents = "one\n") {
@@ -330,4 +345,45 @@ test("GitHub mirror refresh rejects a symlinked storage role", async () => {
     await assert.rejects(() => run(command, args, root));
     await assert.rejects(() => access(path.join(externalRoot, "repository.git")));
   });
+});
+
+test("the canonical repository's guard refuses each push that is not one branch or tag update through the atomic path, saying why", async () => {
+  await withTemporaryRoot((root) => withSystemGitConfigWithoutHooks(root, async () => {
+    const sourceRoot = path.join(root, "source");
+    const canonicalPath = path.join(root, "canonical-repository", "repository.git");
+    const firstCommit = await createRepositoryWithCommit(sourceRoot);
+    await runScript(canonicalRepositoryInitializeScript({ defaultBranch: "main", repositoryPath: canonicalPath }), root);
+    await runScript(canonicalRepositoryInstallRefScript({
+      repositoryPath: canonicalPath,
+      sourceRef: "refs/heads/main",
+      sourceRepository: sourceRoot,
+      targetRef: "refs/heads/main"
+    }), root);
+    const worktreeRoot = path.join(root, "worktree");
+    await run("git", ["clone", canonicalPath, worktreeRoot], root);
+    const push = (...refspecs) => run("git", ["push", "--atomic", `--push-option=${CANONICAL_REPOSITORY_PUSH_OPTION}`, "origin", ...refspecs],
+      worktreeRoot);
+    const refused = async (attempt, expected) => {
+      await assert.rejects(attempt, (error) => {
+        assert.match(error.stderr, expected);
+        return true;
+      }, String(expected));
+    };
+    const refs = () => run("git", ["--git-dir", canonicalPath, "for-each-ref", "--format=%(refname)"], root);
+
+    // One branch update through the atomic path is the one thing it takes.
+    await push("HEAD:refs/heads/feature");
+    assert.equal(await run("git", ["--git-dir", canonicalPath, "rev-parse", "refs/heads/feature"], root), firstCommit);
+    const before = await refs();
+
+    await refused(push(":refs/heads/feature"), /Canonical repository refs cannot be deleted\./u);
+    await refused(push("HEAD:refs/vibe64/own"), /The canonical repository recovery namespace is managed by Vibe64\./u);
+    await refused(push("HEAD:refs/notes/own"), /Canonical repository pushes may update branches or tags only\./u);
+    await refused(push("HEAD:refs/heads/one", "HEAD:refs/tags/two"), /Canonical repository pushes must update exactly one ref per transaction\./u);
+    await refused(run("git", ["push", "origin", "HEAD:refs/heads/plain"], worktreeRoot),
+      /Canonical repository pushes must use the Vibe64 atomic mutation path\./u);
+    await refused(run("git", ["push", "--atomic", "--push-option=another", "origin", "HEAD:refs/heads/plain"], worktreeRoot),
+      /Canonical repository pushes must use the Vibe64 atomic mutation path\./u);
+    assert.equal(await refs(), before, "no refused push changed a ref");
+  }));
 });

@@ -171,7 +171,7 @@ async function confirm(orchestrator, plan, actor = PERSON) {
 }
 
 test("one confirmed plan builds each package once, fans out to every target and records the release", async (t) => {
-  const { orchestrator, calls, history, runtimeRoot } = await fixture(t);
+  const { orchestrator, calls, history } = await fixture(t);
   const suggestion = await orchestrator.suggestRelease();
   assert.deepEqual(suggestion.packages.find(({ id }) => id === "sdk").suggestions.map(({ version }) => version), ["1.2.1", "1.3.0", "2.0.0"]);
   assert.equal(suggestion.notes, "- Add offline drafts");
@@ -209,7 +209,6 @@ test("one confirmed plan builds each package once, fans out to every target and 
   assert.equal(state.targets.find(({ id }) => id === "sdk-npm").latest.version, "1.2.0");
   assert.equal((await orchestrator.suggestRelease()).packages.find(({ id }) => id === "sdk").released, true);
   assert.equal(state.releases[0].id, started.releaseId);
-  assert.ok(runtimeRoot);
 });
 
 test("a failing target leaves the release partial and the same confirmed plan resumes only what is left", async (t) => {
@@ -485,4 +484,34 @@ test("a long failure output keeps where tools say why: its first lines and its l
   assert.match(excerpt, /\n…\n/u);
   assert.match(excerpt, /A complete log of this run can be found in: ~\/debug\.log$/u);
   assert.equal(outputExcerpt("short"), "short");
+});
+
+test("a GitHub Releases target is blocked unless it names the repository this project's remote is on", async (t) => {
+  const { orchestrator, baseline, calls } = await fixture(t);
+  const check = async () => {
+    const plan = await orchestrator.plan();
+    return { plan, check: plan.preflight.checks.find(({ id }) => id === "github-release-repository") };
+  };
+  const matching = await check();
+  assert.equal(matching.check.ok, true);
+  assert.equal(matching.check.message, "The tag goes to ada/notes with the release.");
+  assert.equal(matching.plan.preflight.blocked, false);
+
+  baseline.remote.githubRepository = "ada/another";
+  const other = await check();
+  assert.equal(other.check.ok, false);
+  assert.equal(other.check.message, "sdk-github-releases publishes to another repository than this project's remote (ada/another).");
+  assert.equal(other.plan.preflight.blocked, true, "a release into another repository is blocked");
+  await assert.rejects(orchestrator.openConfirmation({ planHash: other.plan.planHash, actor: PERSON }), { code: "VIBE64_PUBLISH_PREFLIGHT_BLOCKED" });
+
+  baseline.remote.githubRepository = null;
+  const none = await check();
+  assert.equal(none.check.ok, false);
+  assert.equal(none.check.message, "GitHub Releases needs this project's remote on GitHub, so the release tag can be pushed there.");
+  assert.equal(none.plan.preflight.blocked, true);
+  assert.deepEqual([calls.tags, calls.publishes], [[], []], "nothing was tagged or published");
+
+  // A plan without a GitHub Releases target does not run the check.
+  const npmOnly = await orchestrator.plan({ targetIds: ["sdk-npm"] });
+  assert.equal(npmOnly.preflight.checks.some(({ id }) => id === "github-release-repository"), false);
 });

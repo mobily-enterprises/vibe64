@@ -189,6 +189,8 @@ function recorderEnvironment({ directory, environment = {}, sourceRoot, target, 
  * @param {UsageRecordingAdmission} dependencies.admission
  * @param {() => number} [dependencies.now]
  * @param {object} [dependencies.timing]
+ * @param {{ hitsBytesPerProcess: number, hitsBytesPerRecording: number }} [dependencies.limits] the trace-size caps
+ *   (the contract's); a caller that proves the caps cheaply gives smaller ones
  */
 function createService({
   project,
@@ -197,6 +199,7 @@ function createService({
   logger,
   admission,
   now = () => Date.now(),
+  limits = USAGE_RECORDING_LIMITS,
   timing = {}
 }) {
   const times = { ...DEFAULT_TIMING, ...timing };
@@ -248,7 +251,7 @@ function createService({
         await records.publish(entry);
       }
       if (entry.record.counts.requests >= USAGE_RECORDING_LIMITS.capturedRequests) await stopEntry(entry, "request-limit");
-      else if (entry.reader.hitsBytes() >= USAGE_RECORDING_LIMITS.hitsBytesPerRecording) await stopEntry(entry, "size-limit");
+      else if (entry.reader.hitsBytes() >= limits.hitsBytesPerRecording) await stopEntry(entry, "size-limit");
     } catch (error) {
       logger.warn({ error, recordingId: entry.record.id }, "Usage recording could not read its trace.");
       await stopEntry(entry, "error");
@@ -339,7 +342,7 @@ function createService({
     const running = [...live.values()].find((entry) => entry.directory === directory);
     if (running) return running.reader;
     if (!finishedReaders.has(directory)) {
-      const reader = createTraceReader(directory);
+      const reader = createTraceReader(directory, { limits });
       await reader.poll();
       rememberReader(directory, reader);
     }
@@ -354,7 +357,7 @@ function createService({
       lastEventAt: 0,
       polling: false,
       projectSlug: context.projectSlug,
-      reader: createTraceReader(directory),
+      reader: createTraceReader(directory, { limits }),
       record,
       requestSeq: 0,
       requestsLogged: 0,

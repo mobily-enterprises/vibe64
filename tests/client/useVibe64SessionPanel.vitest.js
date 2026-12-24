@@ -416,9 +416,13 @@ describe("repository work state presentation", () => {
     expect(repositoryWorkStateLabel({
       repositoryWorkState: { changedCount: 0, state: "unsaved", updateAvailable: true }
     })).toBe("Unsaved changes; update available");
-    for (const state of ["checking", "needs_help", "saved", "saving", "unavailable", "unsaved", "update_available", "updating"]) {
-      expect(repositoryWorkStateIcon({ repositoryWorkState: { state } })).toMatch(/^\$[a-z][A-Za-z0-9]*$/u);
-    }
+    // Each state's own icon: the chip tells the states apart by it.
+    const icons = Object.fromEntries(["checking", "fixing", "needs_help", "saved", "saving", "unavailable", "unsaved", "update_available", "updating"]
+      .map((state) => [state, repositoryWorkStateIcon({ repositoryWorkState: { state } })]));
+    expect(icons).toEqual({
+      checking: "$pending", fixing: "$pending", needs_help: "$error", saved: "$checkCircle", saving: "$pending",
+      unavailable: "$error", unsaved: "$saveAs", update_available: "$cloudDownload", updating: "$pending"
+    });
   });
 
   it("describes needs help with its reason and next step, and other states by their label", async () => {

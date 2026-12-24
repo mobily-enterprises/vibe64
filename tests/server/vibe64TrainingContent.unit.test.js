@@ -10,6 +10,14 @@ import { installVibe64ManagedExecutionProvider, runCaptureCommand } from "../../
 import { createCourseLock, readPinnedTopic } from "../../packages/vibe64-training/src/server/catalogue.js";
 import { splitStepBeats } from "../../packages/vibe64-training/src/shared/beats.js";
 
+// A fixture repository's Git, which reads neither the machine's global or system Git config nor runs any hook, and
+// signs nothing, whatever the host sets (gpgsign, a system hooks path, a template folder).
+function fixtureGit(root) {
+  const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  return (...args) => execFileSync("git", ["-C", root, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args],
+    { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-training-content-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -280,9 +288,9 @@ test("courses select complete ordered topics and cannot claim a preview is relea
 test("pinned topic reads require the repository root and committed exact inputs", async t => {
   const f = await fixture(t);
   await f.write("package.json", { name: "learn-test-topic", version: "0.1.0", repository: { type: "git", url: "https://github.com/example/learn-test-topic.git" }, vibe64Training: f.topic });
-  const git = (...args) => execFileSync("git", ["-C", f.root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const git = fixtureGit(f.root);
   git("init", "--initial-branch=main");
-  await assert.rejects(() => readPinnedTopic(f.root));
+  await assert.rejects(() => readPinnedTopic(f.root), /Git could not read the pinned topic/u, "a repository with no commit has nothing pinned");
   git("add", ".");
   git("-c", "user.name=Training fixture", "-c", "user.email=training@example.invalid", "commit", "-m", "Fixture topic");
   const commit = git("rev-parse", "HEAD");
@@ -301,7 +309,7 @@ test("pinned blob batches retain binary/newline identity, bounded execution and 
   await f.write("package.json", { name: "learn-test-topic", version: "0.1.0",
     repository: { url: "https://github.com/example/learn-test-topic.git" }, vibe64Training: f.topic });
   await writeFile(path.join(f.root, "training/exercises/app/binary\nasset.bin"), Buffer.from([0, 255, 10, 13, 128]));
-  const git = (...args) => execFileSync("git", ["-C", f.root, ...args], { encoding: "utf8" }).trim();
+  const git = fixtureGit(f.root);
   git("init", "--initial-branch=main"); git("add", ".");
   git("-c", "user.name=Training fixture", "-c", "user.email=training@example.invalid", "commit", "-m", "Pinned binary inputs");
   const requests = [];
@@ -356,7 +364,7 @@ test("publish-manifest writes a pinned whole-topic lock without changing source 
   const f = await stepsTopic(t);
   const course = { schemaVersion: 1, courseId: "first-course", title: "First", release: "0.1.0", status: "preview", topics: [{ topicId: "steps", release: "0.1.0" }] };
   await f.write("course.json", course);
-  const git = (...args) => execFileSync("git", ["-C", f.root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const git = fixtureGit(f.root);
   git("init", "--initial-branch=main"); git("add", ".");
   git("-c", "user.name=Training fixture", "-c", "user.email=training@example.invalid", "commit", "-m", "Fixture topic");
   const catalogue = await mkdtemp(path.join(os.tmpdir(), "vibe64-training-catalogue-"));
@@ -421,7 +429,7 @@ async function operatorFixture(t) {
   await f.write("training/exercises/app/server.mjs", "throw new Error('Installation must not launch the exercise');\n");
   await f.write("package.json", { name: "learn-test-topic", version: "0.1.0", repository: {
     type: "git", url: "https://github.com/example/learn-test-topic.git" }, vibe64Training: f.topic });
-  const git = (...args) => execFileSync("git", ["-C", f.root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const git = fixtureGit(f.root);
   git("init", "--initial-branch=main");
   git("add", ".");
   git("-c", "user.name=Training fixture", "-c", "user.email=training@example.invalid", "commit", "-m", "Fixture topic");
@@ -446,7 +454,7 @@ test("operator CLI separately installs exact committed content and enables, disa
   await assert.rejects(readFile(path.join(f.systemRoot, "training/catalogue.json")), { code: "ENOENT" });
   await assert.rejects(f.run("install-topic", f.root, f.systemRoot), { code: "ENOENT" });
   await mkdir(f.systemRoot);
-  await assert.rejects(f.run("enable-course", f.coursePath, f.lockPath, f.systemRoot, "0"));
+  await assert.rejects(f.run("enable-course", f.coursePath, f.lockPath, f.systemRoot, "0"), { code: "VIBE64_TRAINING_CONTENT_MISSING" });
   await f.run("install-topic", f.root, f.systemRoot);
   const first = f.outputs.at(-1);
   assert.equal(first.installed, true);
@@ -734,7 +742,7 @@ test("authoring CLI validates, bundles and publishes a course lock for a v3 topi
   assert.equal(bundled.lessons[0].hash, messages[0].lessons[0].hash);
   assert.equal(await readFile(path.join(output, "files/steps/which-side.md"), "utf8"),
     await readFile(path.join(f.root, "steps/which-side.md"), "utf8"));
-  const git = (...args) => execFileSync("git", ["-C", f.root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const git = fixtureGit(f.root);
   git("init", "--initial-branch=main"); git("add", ".");
   git("-c", "user.name=Training fixture", "-c", "user.email=training@example.invalid", "commit", "-m", "v3 topic");
   const catalogue = await mkdtemp(path.join(os.tmpdir(), "vibe64-training-catalogue-"));

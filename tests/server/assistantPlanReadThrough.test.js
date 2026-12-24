@@ -164,7 +164,16 @@ test("a whole Progress written without readThrough from a first page that cuts i
 // session command service, prints that page; the guard counts as seen only what it printed.
 async function printedFirstPage(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-printed-page-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // One hook, in the order that matters: the socket server and the command service close first, and only then is the
+  // folder they write in removed (hooks run in the order they were added).
+  const closers = [];
+  t.after(async () => {
+    try {
+      for (const close of closers.reverse()) await close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   const sessionId = "printed-page-session";
   const sessionRoot = path.join(root, sessionId);
   const source = path.join(root, "sessions", "active", sessionId, "source");
@@ -178,7 +187,7 @@ async function printedFirstPage(t) {
     createSessionStore: async () => store, readCurrentProject: async () => ({ slug: "project", projectRoot: root }),
     runInProjectContext: async (_slug, callback) => callback()
   }, publishSessionChanged: async () => {}, startPlan: async () => ({ ok: true, state: "building", started: true }) });
-  t.after(() => service.closeAllForSession(sessionId));
+  closers.push(() => service.closeAllForSession(sessionId));
   await service.bindSession(sessionId, { wrapperHostDir: path.join(root, "commands") });
   // The agent's plan command, its control answered by the session command service itself.
   const socketPath = path.join(root, "control.sock");
@@ -192,7 +201,7 @@ async function printedFirstPage(t) {
     });
   });
   await new Promise((resolve) => { server.listen(socketPath, resolve); });
-  t.after(() => new Promise((resolve) => { server.close(resolve); }));
+  closers.push(() => new Promise((resolve) => { server.close(resolve); }));
   const helper = path.join(root, "vibe64-plan.mjs");
   await writeFile(helper, planCommandSource("VIBE64_TEST_PLAN_CONTROL", ""));
   const run = (args, input = "") => new Promise((resolve, reject) => {

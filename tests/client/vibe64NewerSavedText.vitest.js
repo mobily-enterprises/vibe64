@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newerSavedText, savedClockText } from "../../src/lib/vibe64NewerSavedText.js";
 import { summaryDetail, updateDetail } from "../../src/lib/vibe64RepositoryStatusText.js";
 import {
@@ -38,6 +38,11 @@ function statusState(status, unsaved) {
 }
 
 describe("the newer saved versions message on the page", () => {
+  // The code reads the real clock for "today", so the clock stands at midday: a run across midnight never splits a
+  // fixture's savedAt from the code's now.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2026, 10, 25, 12, 0)); });
+  afterEach(() => { vi.useRealTimers(); });
+
   it("reads the time in the person's own clock: today's as a time, earlier ones with their date", () => {
     const now = new Date(2026, 10, 25, 8, 30);
     const today = new Date(2026, 10, 25, 8, 11);

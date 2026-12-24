@@ -18,16 +18,20 @@ declare -A probes=(
 declare -A probe_needs=([cargo]="Cargo 1.97 or newer" [nuget]="a .NET SDK 10 or newer")
 types=("$@")
 [ ${#types[@]} -gt 0 ] || for d in "$here"/*/prove.sh; do types+=("$(basename "$(dirname "$d")")"); done
+# One log folder for this run, so two runs (or two users) never write each other's logs: removed when every proof
+# passed or was skipped, and named on a FAIL.
+logs="$(mktemp -d "${TMPDIR:-/tmp}/connected-proofs.XXXXXX")"
 failed=0
 for type in "${types[@]}"; do
   missing=""
   for tool in ${needs[$type]:-}; do command -v "$tool" >/dev/null || missing="$missing $tool"; done
   if [ -n "$missing" ]; then echo "SKIP $type (missing:$missing)"; continue; fi
   if [ -n "${probes[$type]:-}" ] && ! bash -c "${probes[$type]}"; then echo "SKIP $type (needs ${probe_needs[$type]})"; continue; fi
-  if bash "$here/$type/prove.sh" > "${TMPDIR:-/tmp}/connected-$type.log" 2>&1; then
+  if bash "$here/$type/prove.sh" > "$logs/$type.log" 2>&1; then
     echo "PASS $type"
   else
-    echo "FAIL $type (log: ${TMPDIR:-/tmp}/connected-$type.log)"; failed=1
+    echo "FAIL $type (log: $logs/$type.log)"; failed=1
   fi
 done
+[ "$failed" -eq 0 ] && rm -rf "$logs"
 exit $failed

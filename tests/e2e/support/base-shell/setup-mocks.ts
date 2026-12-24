@@ -10,24 +10,11 @@ import {
   routeApiEndpoint
 } from "./http";
 
-async function mockAuthenticatedApp(page) {
-  // The editor is up, as its server answers: the page's client asks this while it waits for an editor that did
-  // not answer. A spec that wants the editor away routes it down itself.
-  await routeApiEndpoint(page, "/health", (route) => fulfillJson(route, { ok: true, app: "vibe64" }));
-  await page.route("**/api/auth/state", async (route) => {
-    await fulfillJson(route, {
-      authenticated: true,
-      ok: true,
-      setupRequired: false,
-      user: {
-        uid: "test-owner",
-        username: "test-owner",
-        email: "owner@example.com",
-        gravatarUrl: "https://www.gravatar.com/avatar/00000000000000000000000000000000?d=identicon",
-        role: "owner"
-      }
-    });
-  });
+/**
+ * The editor's browser-lifecycle socket answered as an active lifecycle, whatever the page connects to: every other
+ * WebSocket opens as it would. The one copy the specs share (mockAuthenticatedApp and the self-contained smoke).
+ */
+async function mockLifecycleSocket(page) {
   await page.addInitScript(() => {
     const OriginalWebSocket = window.WebSocket;
 
@@ -68,6 +55,27 @@ async function mockAuthenticatedApp(page) {
 
     window.WebSocket = MockLifecycleWebSocket as unknown as typeof WebSocket;
   });
+}
+
+async function mockAuthenticatedApp(page) {
+  // The editor is up, as its server answers: the page's client asks this while it waits for an editor that did
+  // not answer. A spec that wants the editor away routes it down itself.
+  await routeApiEndpoint(page, "/health", (route) => fulfillJson(route, { ok: true, app: "vibe64" }));
+  await page.route("**/api/auth/state", async (route) => {
+    await fulfillJson(route, {
+      authenticated: true,
+      ok: true,
+      setupRequired: false,
+      user: {
+        uid: "test-owner",
+        username: "test-owner",
+        email: "owner@example.com",
+        gravatarUrl: "https://www.gravatar.com/avatar/00000000000000000000000000000000?d=identicon",
+        role: "owner"
+      }
+    });
+  });
+  await mockLifecycleSocket(page);
 }
 
 async function mockProjectRuntime(page) {
@@ -245,6 +253,7 @@ async function mockSessionHistoryArchives(page, archiveRequests = []) {
 
 export {
   mockCurrentAppInspection,
+  mockLifecycleSocket,
   mockProjectGateReady,
   mockSessionHistoryArchives
 };

@@ -23,6 +23,9 @@ const SECRET_KEY = "S3cretAccessKey-never-printed";
 const SECRET_ID = "secret-id-never-printed";
 const SECRETS = [PASSWORD, SECRET_KEY, SECRET_ID, encodeURIComponent(PASSWORD)];
 const answers = [];
+// The longest the probe runner program may take to answer one request: it answers in milliseconds (the runner test takes
+// about 0.8 s on a test machine, 24 Dec 2026), so the limit only ends a runner that hangs.
+const RUNNER_LIMIT_MS = 8_000;
 
 /** Every answer is checked for its shape and for every credential, wherever the test made it. */
 async function probe(request) {
@@ -53,10 +56,31 @@ test.after(() => {
 
 /**
  * Runs `check` with every outbound connection, fetch and DNS lookup of this process refused and kept, and proves it
- * tried none. The loopback stand-ins of the other tests stay outside it.
+ * tried none. The loopback stand-ins of the other tests stay outside it. With `lookupRuns`, a connection that names its
+ * own `lookup` (as the probe's guarded one) has it run as Node does, so a name resolving to an internal address is
+ * refused by the probe itself; the connection is refused and kept only if that lookup accepts every address.
  */
-async function withoutNetwork(check) {
+async function withoutNetwork(check, { lookupRuns = false } = {}) {
   const network = refuseNetwork();
+  if (lookupRuns) {
+    net.Socket.prototype.connect = function connect(...args) {
+      // net.connect hands connect() its already normalized arguments, `[options, callback]`.
+      const [first, second] = args;
+      const given = Array.isArray(first) ? first[0] : first;
+      const options = typeof given === "object" && given !== null ? given : { port: given, host: second };
+      const end = (error) => process.nextTick(() => this.destroy(error));
+      if (typeof options.lookup !== "function" || !options.host) {
+        network.attempts.push(`connect ${options.host ?? options.path ?? "?"}:${options.port ?? ""}`);
+        end(Object.assign(new Error("A test reached for the network"), { code: "ENETUNREACH" }));
+        return this;
+      }
+      options.lookup(options.host, { all: true }, (error, addresses) => {
+        if (!error) network.attempts.push(`connect ${options.host} at ${addresses.map((one) => one.address).join(", ")}`);
+        end(error ?? Object.assign(new Error("A test reached for the network"), { code: "ENETUNREACH" }));
+      });
+      return this;
+    };
+  }
   try {
     await check();
   } finally {
@@ -91,7 +115,7 @@ test("an outside service addressed without TLS is refused as no_tls before anyth
   }
 }));
 
-test("an outside service at an internal address or name is refused as internal before anything connects, and a name resolving to one as it connects", async () => {
+test("an outside service at an internal address or name is refused as internal before anything connects, and a name resolving to one as it connects", () => withoutNetwork(async () => {
   const dbAt = (host) => ({ kind: "postgresql", values: { host, port: "5432", database: "app", username: "u", password: PASSWORD, url: "" } });
   const cases = [
     [dbAt("10.1.2.3"), "10.1.2.3 is a private network address"],
@@ -112,12 +136,10 @@ test("an outside service at an internal address or name is refused as internal b
     [dbAt("db"), "db is a name of one label, which only a local network answers"]
   ];
   for (const [request, words] of cases) {
-    const started = Date.now();
     const answer = await probe(request);
     assert.equal(answer.reason, "internal", answer.words);
     assert.ok(answer.words.startsWith(words), answer.words);
     assert.match(answer.words, /must be reached at a public address, so the check did not connect\.$/u);
-    assert.ok(Date.now() - started < 1000, "refused before it waited on any network");
   }
   // A public name resolving to an internal address is refused as the connection resolves it, never connected to.
   const asked = [];
@@ -135,11 +157,22 @@ test("an outside service at an internal address or name is refused as internal b
   const asRunner = await probeRequestText(JSON.stringify({ ...dbAt("10.1.2.3"), allowInternal: true }));
   assert.equal(asRunner.reason, "internal", asRunner.words);
   answers.push(asRunner);
-  // Any address of a network this machine is on (its host's other machines) is refused like the ranges above.
-  const own = Object.values(os.networkInterfaces()).flat().find((one) => one && !one.internal && one.family === "IPv4");
-  if (own) assert.notEqual(internalWhy(own.address), "");
-  // Public addresses and names pass; a host's own local service (requireTls false) is reached where it is.
+  // Public addresses and names pass.
   for (const host of ["8.8.8.8", "2606:4700:4700::1111", "64:ff9b:1::5db8:d822", "db.example.com", "eu-1.cache.example.net."]) assert.equal(internalWhy(host), "", host);
+}, { lookupRuns: true }));
+
+test("any address of a network this machine is on (its host's other machines) is refused like the internal ranges", (t) => {
+  // The machine's interfaces as the test says, so this holds on a machine with no network of its own.
+  t.mock.method(os, "networkInterfaces", () => ({
+    lo: [{ address: "127.0.0.1", family: "IPv4", internal: true, cidr: "127.0.0.1/8" }],
+    eth0: [{ address: "8.8.8.8", family: "IPv4", internal: false, cidr: "8.8.8.8/24" }]
+  }));
+  assert.equal(internalWhy("8.8.8.77"), "an address of a network this machine is on");
+  assert.equal(internalWhy("8.8.9.1"), "");
+});
+
+test("a host's own local service (requireTls false) is reached where it is, never refused as internal", async () => {
+  const dbAt = (host) => ({ kind: "postgresql", values: { host, port: "5432", database: "app", username: "u", password: PASSWORD, url: "" } });
   const local = await probe({ ...dbAt("127.0.0.1"), requireTls: false, values: { ...dbAt("127.0.0.1").values, port: "1" } });
   assert.notEqual(local.reason, "internal", local.words);
 });
@@ -330,7 +363,9 @@ async function privateCa(t) {
   const folder = await mkdtemp(path.join(os.tmpdir(), "vibe64-probe-ca-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const at = (name) => path.join(folder, name);
-  const openssl = (args) => execFileSync("openssl", args, { cwd: folder, stdio: ["ignore", "ignore", "pipe"] });
+  // Each openssl call takes milliseconds (the whole private CA is made in about 0.15 s on a test machine, 24 Dec 2026): the
+  // limit only ends one that hangs.
+  const openssl = (args) => execFileSync("openssl", args, { cwd: folder, stdio: ["ignore", "ignore", "pipe"], timeout: 8_000 });
   const ecKey = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"];
   openssl(["req", "-x509", ...ecKey, "-keyout", at("ca.key"), "-out", at("ca.pem"), "-days", "2", "-subj", "/CN=Probe test CA",
     "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign"]);
@@ -435,9 +470,17 @@ async function runRunner(input) {
   child.stderr.on("data", (chunk) => {
     stderr += chunk;
   });
-  child.stdin.end(input);
-  const code = await new Promise((resolve) => child.on("close", resolve));
-  return { code, stderr, stdout };
+  // The runner answers in milliseconds; one that doesn't is stopped and named, never left running.
+  const stopped = setTimeout(() => child.kill("SIGKILL"), RUNNER_LIMIT_MS);
+  try {
+    child.stdin.end(input);
+    const [code, signal] = await new Promise((resolve) => child.on("close", (...ended) => resolve(ended)));
+    assert.equal(signal, null, `the runner was stopped by ${signal} after ${RUNNER_LIMIT_MS} ms: ${stderr}`);
+    return { code, stderr, stdout };
+  } finally {
+    clearTimeout(stopped);
+    child.kill("SIGKILL");
+  }
 }
 
 test("the runner reads its request on stdin and prints one JSON line: exit 0 when the service passed, 1 when not", async () => {

@@ -63,7 +63,7 @@ describe("useVibe64Accounts account status cache", () => {
     expect(statusWithAccount(status, signedOut)).toEqual({ ...status, accounts: [signedOut, codex] });
     const codexOut = { ...codex, connected: false, message: "Sign in to Codex." };
     expect(statusWithAccount(status, codexOut)).toMatchObject({ ready: false, blockedReason: "Sign in to Codex." });
-    expect(statusWithAccount(status, { id: "github" })).toBe(status, "a row the status does not list waits for the reload");
+    expect(statusWithAccount(status, { id: "github" }), "a row the status does not list waits for the reload").toBe(status);
     expect(statusWithAccount(undefined, signedOut)).toBe(undefined);
   });
 });

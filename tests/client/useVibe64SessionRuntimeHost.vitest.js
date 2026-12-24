@@ -582,6 +582,12 @@ describe("host Save and Update answered once they start", () => {
     }
   }
 
+  // The started request has reached the server double, so "not done yet" is about the follow that comes after it.
+  async function requestSent(server, suffix) {
+    await vi.waitFor(() => expect(server.requests(suffix), `the ${suffix} request`).toHaveLength(1));
+    await settle();
+  }
+
   function tracked(promise) {
     const state = { done: false };
     state.result = promise.then((value) => { state.done = true; return value; },
@@ -606,7 +612,7 @@ describe("host Save and Update answered once they start", () => {
       await settle();
       await server.show({ id: "update-session", operationId: "update-1", startedAt: "2026-11-23T09:00:00.000Z", status: "ready" });
       const update = tracked(f.host.updateSessionWork());
-      await settle();
+      await requestSent(server, "/updates/apply");
       expect(update.done).toBe(false);
       await server.show({ ...running("update-session", "update-2"), events: [
         { kind: "update-started", status: "running" },
@@ -657,7 +663,7 @@ describe("host Save and Update answered once they start", () => {
     });
     try {
       const update = tracked(f.host.updateSessionWork());
-      await settle();
+      await requestSent(server, "/updates/apply");
       expect(update.done).toBe(false);
       await server.show({ ...running("update-session", "update-3"), status: "ready" });
       await expect(update.result).resolves.toMatchObject({ ok: true, operation: { operationId: "update-3" } });
@@ -698,7 +704,7 @@ describe("host Save and Update answered once they start", () => {
     });
     try {
       const save = tracked(f.host.saveSessionWork({ destinationReview: { sessionId: "working-one" } }));
-      await settle();
+      await requestSent(server, "/save");
       expect(save.done).toBe(false);
       await server.show({ ...running("save-work", "save-2"), code: "vibe64_session_save_update_required",
         events: [{ kind: "save-started", status: "running" },
@@ -729,12 +735,12 @@ describe("host Save and Update answered once they start", () => {
 
   it("stops following when the person opens another session; the work runs on at the server", async () => {
     const f = mountedHostFixture();
-    hostWorkServer(f, {
+    const server = hostWorkServer(f, {
       "/save": { ok: true, operation: running("save-work", "save-2"), operationId: "save-2", running: true }
     });
     try {
       const save = tracked(f.host.saveSessionWork());
-      await settle();
+      await requestSent(server, "/save");
       expect(save.done).toBe(false);
       f.props.sessionId = "another-session";
       await expect(save.result).resolves.toBe(false);

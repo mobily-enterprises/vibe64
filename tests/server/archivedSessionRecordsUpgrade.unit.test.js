@@ -153,8 +153,7 @@ test("the routing upgrades read, hold and take the same for one archived session
   const summary = JSON.stringify(runs);
   assert.ok(runs.large.read - runs.small.read < 2 * MiB, `read grows with what the upgrades leave: ${summary}`);
   assert.ok(runs.large.rssGrowth - runs.small.rssGrowth < 96 * MiB, `memory grows: ${summary}`);
-  // Well inside the 10 s this test gets, setup and the small run included (JSKIT's testMs: test-time-bounds.json gives
-  // this file no bound of its own), so a slow apply fails here with its summary instead of being stopped by name.
-  assert.ok(runs.large.ms < 5_000, `large check and apply time: ${summary}`);
+  // No wall-clock bound: what the upgrades read and the memory they grow prove they do no work for what they leave, and
+  // the time is in the diagnostic (a slow host must not fail this; the test's own limit still stops a hang).
   t.diagnostic(summary);
 });

@@ -18,6 +18,9 @@ import { goalHarness } from "./claudeGoalTestHelpers.js";
 // The server started again counts as the restarted one when it starts at or after a minute before the restart time,
 // and every server in this process starts at the process's start: the restart time is a minute after it.
 const RESTART_AT_MS = Math.round(performance.timeOrigin) + 60_000;
+// A machine without a boot id (not Linux) obeys no planned restart notice, so there is nothing to resume. The Linux test
+// machines run these tests (public's server tests, `npm --prefix online run verify:public`, on a test machine).
+const TEST_OPTIONS = { skip: !readBootId() && "this machine has no boot id, so no planned restart notice is obeyed; the Linux test machines' public server tests cover it" };
 const RESUME_NOTE = "Vibe64: Restarted at";
 
 /** The host gives the notice, and the server reads it now. */
@@ -68,7 +71,6 @@ async function sendWork(h, messageId) {
 /** The harness's session, its routing Senior's, on a server that has started its recovery (and so tells its chats). */
 async function preparedHarness(t) {
   const h = await goalHarness(t, { plannedRestart: true });
-  if (!readBootId()) return null;
   await h.inProject(async () => {
     await h.routeAsSenior();
     assert.equal((await h.service.recoverInterruptedTurns()).ok, true, JSON.stringify(h.warnings));
@@ -76,9 +78,8 @@ async function preparedHarness(t) {
   return h;
 }
 
-test("a turn the notice steered that ended before the restart is not resumed after it: the notice stopped nothing", { timeout: 60_000 }, async t => {
+test("a turn the notice steered that ended before the restart is not resumed after it: the notice stopped nothing", TEST_OPTIONS, async t => {
   const h = await preparedHarness(t);
-  if (!h) return t.skip("this machine has no boot id, so no planned restart notice is obeyed");
   await h.inProject(async () => {
     await sendWork(h, "before-notice");
     await giveNotice(h, "steered-then-ended");
@@ -101,9 +102,8 @@ test("a turn the notice steered that ended before the restart is not resumed aft
   });
 });
 
-test("a turn the person stopped during the notice is not resumed after the restart", { timeout: 60_000 }, async t => {
+test("a turn the person stopped during the notice is not resumed after the restart", TEST_OPTIONS, async t => {
   const h = await preparedHarness(t);
-  if (!h) return t.skip("this machine has no boot id, so no planned restart notice is obeyed");
   await h.inProject(async () => {
     await giveNotice(h, "stopped-by-person");
     // A turn that starts in the window is led by the note, then the person stops it.
@@ -123,9 +123,8 @@ test("a turn the person stopped during the notice is not resumed after the resta
   });
 });
 
-test("a turn the notice led that was still running at the restart is resumed once, with the restart's note", { timeout: 60_000 }, async t => {
+test("a turn the notice led that was still running at the restart is resumed once, with the restart's note", TEST_OPTIONS, async t => {
   const h = await preparedHarness(t);
-  if (!h) return t.skip("this machine has no boot id, so no planned restart notice is obeyed");
   await h.inProject(async () => {
     await giveNotice(h, "running-at-restart");
     await sendWork(h, "in-window");
@@ -148,9 +147,8 @@ test("a turn the notice led that was still running at the restart is resumed onc
 // A told AI may still end its turn before the restart, as it did on 7 Dec 2026. When the restart then doesn't happen
 // (the host cancels it, or it comes after the notice ran out), nothing was stopped, so nothing carries on: the chat
 // hears that the restart didn't happen with its next message, as a chat the person stopped does.
-test("a steered turn that ended before a restart that didn't happen is told so, and not carried on", { timeout: 60_000 }, async t => {
+test("a steered turn that ended before a restart that didn't happen is told so, and not carried on", TEST_OPTIONS, async t => {
   const h = await preparedHarness(t);
-  if (!h) return t.skip("this machine has no boot id, so no planned restart notice is obeyed");
   await h.inProject(async () => {
     await sendWork(h, "before-notice");
     await giveNotice(h, "steered-then-cancelled");
@@ -168,9 +166,8 @@ test("a steered turn that ended before a restart that didn't happen is told so, 
   });
 });
 
-test("a turn the person stopped is not carried on when the restart doesn't happen: the note waits for their next message", { timeout: 60_000 }, async t => {
+test("a turn the person stopped is not carried on when the restart doesn't happen: the note waits for their next message", TEST_OPTIONS, async t => {
   const h = await preparedHarness(t);
-  if (!h) return t.skip("this machine has no boot id, so no planned restart notice is obeyed");
   await h.inProject(async () => {
     await giveNotice(h, "stopped-then-cancelled");
     // A turn that starts in the window is led by the note, then the person stops it.

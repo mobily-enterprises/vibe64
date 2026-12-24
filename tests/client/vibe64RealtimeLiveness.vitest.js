@@ -49,6 +49,8 @@ beforeEach(() => {
 
 afterEach(() => {
   detach();
+  // The next test starts with nothing to detach, so a test that fails before it attaches detaches no other's socket.
+  detach = () => {};
   vi.useRealTimers();
   delete globalThis.window;
   delete globalThis.document;

@@ -97,6 +97,8 @@ async function reloadAndReadCrashes(page: Page) {
 }
 
 test("a crash shows the red banner on every page until the owner acknowledges it, and the next crash raises it again", async ({ context, page }) => {
+  // Measured 55.8 s in an 8-worker run on a test machine (24 Dec 2026): three server starts after real crashes, and a
+  // reload each. Past the 30 s default; the report of the Test pass lists it for test-time-bounds.json.
   test.setTimeout(240_000);
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-crash-banner-"));
   // The server starts again on this port after each crash, while the browser opens connections of its own: a port from

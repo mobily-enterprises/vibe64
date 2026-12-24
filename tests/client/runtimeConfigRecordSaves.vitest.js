@@ -68,7 +68,7 @@ describe("saving one Env row", () => {
 
     props.records = [{ ...API_URL, value: "https://refreshed.example.test" }, { ...SHOP_NAME }];
     await nextTick();
-    expect(rows.recordValueLabel(props.records[0])).toBe("https://refreshed.example.test", "the refreshed record replaces the saved value");
+    expect(rows.recordValueLabel(props.records[0]), "the refreshed record replaces the saved value").toBe("https://refreshed.example.test");
     expect(rows.draftValue(SHOP_NAME)).toBe("Books & more");
   });
 
@@ -179,13 +179,14 @@ describe("saving one Env row", () => {
     const markup = descriptor.template.content;
     const script = readFileSync(new URL("../../src/composables/useVibe64ProjectEnv.js", import.meta.url), "utf8");
     expect(markup).toContain('v-if="envInitialLoading || envLoadError"');
-    expect(script).toContain("const envInitialLoading = computed(() => envResource.isInitialLoading.value === true);");
+    expect(script).toMatch(/const envInitialLoading = computed\(\(\) =>\s*envResource\.isInitialLoading\.value\s*===\s*true\)/u);
     expect(script).not.toContain("isLoading.value");
     // Add is disabled without a key or while another save runs, and pending (not a spinner) while its own add saves: the
     // shared add row holds the button since 8 Dec 2026 (RuntimeConfigAddForm.vue), the panel what it may do.
     expect(markup).toMatch(/<RuntimeConfigAddForm[\s\S]*?:busy="addBusy"\s+:disabled="saveBusy && !addBusy"/u);
     const form = parse(readFileSync(new URL("../../src/components/studio/RuntimeConfigAddForm.vue", import.meta.url), "utf8")).descriptor.template.content;
-    expect(form).toMatch(/v-pending="busy"\s+:disabled="!entry\.key \|\| disabled"/u);
+    // Disabled without a key (envPanelAddRow.vitest.js renders that), pending while its own add saves.
+    expect(form).toMatch(/v-pending="busy"\s+:disabled="!(?:trimmedKey|entry\.key) \|\| disabled"/u);
     expect(markup).toMatch(/<v-btn\s+v-pending="refreshBusy"\s+prepend-icon="\$refresh"[\s\S]*?@click="refresh"\s+>\s+\{\{ refreshBusy \? "Refreshing…" : "Refresh" \}\}\s+<\/v-btn>/u);
     // The first load's skeleton keeps its loading state; no button draws a spinner.
     expect(markup).toMatch(/<Vibe64AsyncModuleState[^>]*?:loading="envInitialLoading"/u);

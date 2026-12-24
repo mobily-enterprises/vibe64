@@ -11,6 +11,10 @@ its tests by tag:
 - `npm run test:e2e:preview`: the managed-preview lifecycle tests, tagged `@preview-lifecycle`.
 - `npm run test:e2e:shell`: the Studio shell tests of `base-shell.spec.ts`, tagged `@base-shell`.
 
+In a Vibe64 session, never start any `npm run test:e2e` command above (or `playwright test`) yourself: every one runs
+through the managed browser runner, `vibe64-helper playwright` (for example
+`vibe64-helper playwright --target test-app npm-run test:e2e:smoke`). `vibe64-helper spec browser-tests` describes it.
+
 A test joins a run with Playwright's `{ tag: "@name" }` on its `test` or `test.describe`. The specs
 mock Studio API responses before loading the app.
 
@@ -71,5 +75,5 @@ In a session, the Stack declares the suite as the `browser` part of Verification
 check runs it on the test machines beside the other parts. A whole run's host sets
 `V64_TEST_MAX_FAILURES`, and the suite then stops at that many failed tests.
 
-The CI job needs no secrets and deploys nothing. Tests that need a local overview fixture or a composed
-Colleague host skip there, as they do in any run without those.
+The CI job needs no secrets and deploys nothing. Tests that need a composed Colleague host
+(`VIBE64_E2E_COLLEAGUE_HOST`, in `direct-chat.spec.ts`) skip there, as they do in any run without it.

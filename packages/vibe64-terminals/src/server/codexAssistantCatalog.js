@@ -214,4 +214,4 @@ function createCodexAssistantCatalog({
   });
 }
 
-export { createCodexAssistantCatalog };
+export { CODEX_APP_SERVER_DETACHED_TURN_TIMEOUT_MS, createCodexAssistantCatalog };

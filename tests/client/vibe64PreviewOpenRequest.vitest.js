@@ -15,6 +15,7 @@ vi.mock("@jskit-ai/realtime/client/composables/useRealtimeEvent", () => ({
 import { useVibe64OutputControlsSurface } from "../../src/composables/useVibe64OutputControlsSurface.js";
 import { VIBE64_LEARNING_KEY } from "../../src/lib/vibe64AssistantHost.js";
 import { idleLearning } from "./helpers/learningHostParts.js";
+import { outputsFixture } from "./helpers/outputControlsFixtures.js";
 
 // A page the AI opens in the person's Preview (`vibe64-helper preview open`):
 // the editor gets the session's request, opens it as the address box would,
@@ -31,22 +32,7 @@ afterEach(() => {
 });
 
 function mountPreview() {
-  const outputs = Object.fromEntries([
-    "launchButtonsDisabled", "loading", "loadError", "operationBusy", "launchError", "launchStarting", "launchWaiting",
-    "outputTargetsLoaded", "terminalDisplayed", "terminalDockVisible", "terminalExpanded", "terminalCanRestart",
-    "terminalCanRetry", "terminalCanStart", "terminalError", "terminalStatus", "terminalTitle", "terminalSubtitle",
-    "terminalCommandPreview", "terminalIndicatorLabel", "terminalIndicatorState", "terminalVisible", "terminalIsRunning",
-    "terminalPreviewRequiresProxy", "terminalWindowVisible", "terminalWindowStorageKey", "previewCanRestart", "previewCanShowLog",
-    "previewCanStart", "previewStoppedIntent", "previewMessage", "previewIdentity", "outputExecution", "outputResults", "outputRuns",
-    "visible", "launchStatusAttempt"
-  ].map(name => [name, ref(false)]));
-  const target = { id: "app", presentation: { kind: "web" } };
-  Object.assign(outputs, { activeOutputTarget: ref(target), activeOutputTargetId: ref("app"), outputTargets: ref([target]),
-    previewState: ref("ready"), previewTestNotice: ref(null), resourceAdmissionId: ref(""), testApproval: ref(null),
-    run: vi.fn(async () => ({ ok: true })), terminal: { metadata: ref({ outputTargetId: "app" }) }, terminalSessionId: ref("terminal-a"),
-    launchActions: ref([{ kind: "url", href: "http://127.0.0.1:4100/", previewHref: PREVIEW }]),
-    requestPreviewIdentityGrant: vi.fn(), publishPreviewState: vi.fn(), publishPreviewDiagnostic: vi.fn(async () => true),
-    refresh: vi.fn(async () => {}), restartTerminal: vi.fn(async () => ({ ok: true })) });
+  const outputs = outputsFixture({ launchActions: [{ kind: "url", href: "http://127.0.0.1:4100/", previewHref: PREVIEW }] });
   host.outputs = outputs;
   host.projectSlug = ref("notes");
   const windowObject = { innerWidth: 1280, innerHeight: 800, location: new URL(`${EDITOR}/app/project/notes`),

@@ -53,6 +53,8 @@ async function withPages(operation, { clock, savedProject = {}, ...dependencies 
   try {
     await operation({ pages, inProject, projectRuntimeRoot, root });
   } finally {
+    // Stops the scheduler and waits for a run under way (a second close is harmless), so a failed test leaves no timer or run behind.
+    await pages.closeRefreshes();
     await rm(root, { force: true, recursive: true });
   }
 }
@@ -588,4 +590,18 @@ test("a command refresh's new data.json is announced with the page's new version
   } finally {
     await rm(source, { force: true, recursive: true });
   }
+});
+
+test("a page needs a title: a blank one is refused, and nothing is published", async () => {
+  await withPages(async ({ pages, inProject, projectRuntimeRoot }) => {
+    // The title is read from the request, never from the page's own <title> or the fallback name.
+    for (const title of ["   ", "\n\t"]) {
+      await assert.rejects(
+        inProject(() => pages.publishPage({ title, fallbackTitle: "status board", files: files("<title>Board</title><p>x</p>"), by: alice, sessionId: "s" })),
+        { code: "vibe64_pages_title_required", status: 400, message: "A page needs a title." }
+      );
+    }
+    const list = await readdir(path.join(projectRuntimeRoot, "pages")).catch((error) => (error.code === "ENOENT" ? [] : Promise.reject(error)));
+    assert.deepEqual(list, [], "no page folder was made");
+  });
 });

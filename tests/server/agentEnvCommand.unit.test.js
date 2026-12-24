@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -18,7 +17,7 @@ import { NO_STAGING_ENVIRONMENT } from "../../packages/vibe64-terminals/src/serv
 import { NO_SAVED_ENV_VALUE_LINKS } from "../../packages/vibe64-terminals/src/server/savedEnvValueLinks.js";
 import { currentProjectRequestContext, runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
-import { endChildInput } from "./childInputTestHelpers.js";
+import { runCollecting as runWithInput } from "./childInputTestHelpers.js";
 import { AGENT_ENV_CONTROL_TIMEOUT_MS, agentEnvWrapperSource } from "../../packages/vibe64-execution/src/server/runtime/agentEnvWrapperSource.js";
 
 const {
@@ -140,36 +139,6 @@ function createStagingProvider({
       };
     }
   };
-}
-
-function runWithInput(command, args, {
-  env = process.env,
-  input = ""
-} = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      env,
-      stdio: ["pipe", "pipe", "pipe"]
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    child.once("error", reject);
-    child.once("close", (code, signal) => resolve({
-      code,
-      signal,
-      stderr,
-      stdout
-    }));
-    endChildInput(child, input);
-  });
 }
 
 test("agent Env status reports both scopes without exposing values", async () => {
@@ -1135,6 +1104,46 @@ test("vibe64-helper staging status reaches the session's Env command socket", as
     assert.match(executed.stdout, /^Staging: published$/mu);
     assert.doesNotMatch(executed.stdout, /host-secret-value/u);
     assert.deepEqual(staging.state.stagingStatusReads, [{ actor: null, projectSlug: "demo" }]);
+  } finally {
+    await command.closeAllForSession(sessionId);
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+// A project's tests often blank every *_TOKEN for their children, and a command the agent starts may run with nothing
+// but PATH: those children are still the session's, and the control file the server wrote names the same control.
+test("the agent Env wrapper reaches its control through the control file when its environment is blanked or gone", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-env-control-file-"));
+  const command = createAgentEnvCommandService({ logger: silentLogger,
+    stagingEnvironmentProvider: NO_STAGING_ENVIRONMENT, savedEnvValueLinks: NO_SAVED_ENV_VALUE_LINKS,
+    project: createProjectService({ records: [{
+      editable: true, key: "FILE_FALLBACK", owner: "user", requiredFor: [], scope: "dev", secret: false, source: "user",
+      value: "x", valuePresent: true
+    }] })
+  });
+  const sessionId = "env-control-file-session";
+  try {
+    const prepared = await prepareAgentEnvCommand({ commandService: command, sessionId, wrapperHostDir: root });
+    const controlFile = path.join(root, "controls", "env.json");
+    assert.equal((await stat(controlFile)).mode & 0o777, 0o600, "only the session's own account reads the control file");
+    const named = JSON.parse(await readFile(controlFile, "utf8"));
+    assert.equal(named.sessionId, sessionId);
+    assert.equal(named.socketPath, prepared.hostSocketPath);
+    assert.equal(named.token, prepared.env[VIBE64_AGENT_ENV_COMMAND_TOKEN_ENV]);
+
+    const keys = (env) => runWithInput(prepared.hostWrapperPath, ["status", "development", "--json"], { env });
+    const blanked = await keys({ ...process.env, ...prepared.env, [VIBE64_AGENT_ENV_COMMAND_TOKEN_ENV]: "" });
+    assert.equal(blanked.code, 0, blanked.stderr);
+    assert.deepEqual(JSON.parse(blanked.stdout).scopes.development.records.map((record) => record.key), ["FILE_FALLBACK"]);
+    const bare = await keys({ PATH: process.env.PATH });
+    assert.equal(bare.code, 0, bare.stderr);
+    assert.deepEqual(JSON.parse(bare.stdout).scopes.development.records.map((record) => record.key), ["FILE_FALLBACK"]);
+
+    // With no file and no environment the control is unavailable.
+    await rm(controlFile);
+    const refused = await keys({ PATH: process.env.PATH });
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /^vibe64_agent_control_unavailable: Managed Env control identity is unavailable\./u);
   } finally {
     await command.closeAllForSession(sessionId);
     await rm(root, { force: true, recursive: true });

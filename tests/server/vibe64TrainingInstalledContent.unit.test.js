@@ -439,9 +439,12 @@ test("exercise metadata reads verify fresh content without hydrating unused file
       `${relative} is still validated, but not hydrated again`);
   }
   assert.deepEqual(await f.reader.readExercise(request), full, "preparation still receives every original byte");
-  for (const changed of [{ lessonHash: "f".repeat(64) }, { topicHash: "f".repeat(64) },
-    { lessonCode: "LESSON-02", lessonHash: bundle.lessons[1].hash }]) {
-    await assert.rejects(f.reader.readExercise({ ...request, ...changed, metadataOnly: true }));
+  for (const [changed, expected] of [
+    [{ lessonHash: "f".repeat(64) }, { message: /content hash changed/u }],
+    [{ topicHash: "f".repeat(64) }, { code: "VIBE64_TRAINING_CONTENT_INVALID", message: /differs from the trusted course or attempt pin/u }],
+    [{ lessonCode: "LESSON-02", lessonHash: bundle.lessons[1].hash }, { message: /is draft and cannot be taught/u }]
+  ]) {
+    await assert.rejects(f.reader.readExercise({ ...request, ...changed, metadataOnly: true }), expected, JSON.stringify(changed));
   }
   await writeFile(path.join(snapshotRoot, "files", full.sourcePath, "server.mjs"), "Changed after admission.");
   await assert.rejects(f.reader.readExercise({ ...request, metadataOnly: true }),

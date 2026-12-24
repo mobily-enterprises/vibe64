@@ -53,7 +53,15 @@ it("reads each connected tool's model list once while Custom AI opens, reopens a
   });
   app.mount({});
   const state = app._instance.setupState;
-  const settled = () => vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  const notFetching = () => vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  // isFetching() is 0 before a read has started too, so it is read again after a macrotask: a read an opening starts a
+  // tick late is then counted in modelListReads before anything is asserted about it.
+  const settled = async () => {
+    await notFetching();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTick();
+    await notFetching();
+  };
 
   state.menuOpen = true;
   await vi.waitFor(() => expect(state.canSave).toBe(true));

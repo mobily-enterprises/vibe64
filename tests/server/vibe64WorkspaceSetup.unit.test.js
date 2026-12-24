@@ -332,9 +332,7 @@ test("a requested connected preparation returns at once and records each progres
     assert.equal(runner.isRunning(session.sessionId), true);
     const again = await runner.start({ retry: true, runtime, session });
     assert.equal(again.completion, started.completion, "a repeated start joins the running preparation");
-    while ((await stored()).currentLabel !== "Copying connected repository jskit") {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await waitForStoredLabel(stored, "Copying connected repository jskit");
     assert.equal((await stored()).status, "running");
 
     release();
@@ -398,9 +396,7 @@ test("a failed connected preparation names its repository and reason, and its re
     });
     assert.equal(lastLine(retried.state.transcript), "[Preparing connected repositories] Running.",
       "a retry's first progress is its own, never the earlier attempt's failure");
-    while ((await stored()).currentLabel !== "Copying connected repository vibe64") {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await waitForStoredLabel(stored, "Copying connected repository vibe64");
     assert.equal(lastLine((await stored()).transcript), "[Preparing connected repositories] Running.");
     release();
     const succeeded = await retried.completion;
@@ -1882,6 +1878,17 @@ test("a Cancel before preparation is admitted runs no step and leaves no workflo
     assert.deepEqual(workflows, []);
   });
 });
+
+// Waits, up to a deadline, until the stored setup state shows `label`, and fails naming it.
+async function waitForStoredLabel(stored, label) {
+  const deadline = Date.now() + 8000;
+  let current = (await stored()).currentLabel;
+  while (current !== label) {
+    assert.ok(Date.now() < deadline, `The stored setup never showed "${label}"; it showed "${current}".`);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    current = (await stored()).currentLabel;
+  }
+}
 
 async function waitForCondition(condition) {
   for (let attempt = 0; attempt < 400; attempt += 1) {

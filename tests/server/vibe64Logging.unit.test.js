@@ -10,6 +10,7 @@ import {
 } from "../../packages/vibe64-core/src/server/logging.js";
 import {
   __testables as sharedLoggingTestables,
+  isVibe64BrowserFlagEnabled,
   isVibe64DebugLoggingEnabled,
   resolveVibe64LogLevel
 } from "../../packages/vibe64-core/src/shared/logging.js";
@@ -292,4 +293,39 @@ test("Vibe64 debug streams are opt-in", () => {
   }
   assert.equal(lines.length, 1);
   assert.match(lines[0], /test\.on/u);
+});
+
+test("a browser flag is on from its query parameter or its stored value, and a page whose storage throws leaves it off", () => {
+  const flag = (search, storage, extra = {}) => isVibe64BrowserFlagEnabled({
+    globalObject: { location: { search }, localStorage: storage },
+    queryParam: "debug",
+    storageKey: "debugFlag",
+    ...extra
+  });
+  const storing = (value) => ({ getItem: (key) => (key === "debugFlag" ? value : null) });
+  const throwing = { getItem() { throw new Error("storage is blocked"); } };
+
+  assert.equal(flag("?debug", storing(null)), true, "the bare parameter turns it on");
+  assert.equal(flag("?debug=", storing(null)), true, "an empty value turns it on");
+  assert.equal(flag("?debug=1", storing(null)), true);
+  assert.equal(flag("?x=1&debug=true", storing(null)), true);
+  for (const off of ["0", "false", "off", "no"]) {
+    assert.equal(flag(`?debug=${off}`, storing(null)), false, `?debug=${off}`);
+  }
+  assert.equal(flag("?other=1", storing(null)), false, "another parameter leaves it off");
+  assert.equal(flag("", undefined), false);
+
+  assert.equal(flag("", storing("1")), true, "a stored 1 turns it on");
+  assert.equal(flag("", storing("off")), false, "a stored off leaves it off");
+  assert.equal(flag("", storing(null)), false);
+  assert.equal(flag("?debug=0", storing("1")), true, "the stored value still counts when the parameter says off");
+
+  assert.equal(flag("", throwing), false, "blocked storage does not throw from the reader");
+  assert.equal(flag("?debug", throwing), true, "the parameter is read before storage is touched");
+
+  assert.equal(flag("?debug", storing("1"), { queryParam: "" }), true, "no parameter name falls back to storage");
+  assert.equal(flag("?debug", storing(null), { queryParam: "" }), false);
+  assert.equal(flag("", storing("1"), { storageKey: "" }), false, "no storage key reads no storage");
+  assert.equal(isVibe64BrowserFlagEnabled({ globalObject: { window: { location: { search: "?debug" } } }, queryParam: "debug" }), true, "a window's location counts");
+  assert.equal(isVibe64BrowserFlagEnabled({ globalObject: {}, queryParam: "debug", storageKey: "debugFlag" }), false);
 });

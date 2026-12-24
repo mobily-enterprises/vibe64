@@ -14,6 +14,7 @@ import {
   directChatSessionPayload
 } from "./support/base-shell-data";
 import { mockDirectChatSession } from "./support/base-shell-mocks";
+import { SMALLEST_PHONE, atOtherWidths, sidewaysScroll } from "./support/other-widths";
 import {
   apiEndpointPattern,
   fulfillJson,
@@ -128,16 +129,17 @@ async function openRecording(page: Page) {
   return page.getByRole("region", { name: "Usage" });
 }
 
+// At each shot a phone's screen is also checked at SMALLEST_PHONE, in place, for sideways scroll.
 const shot = async (page: Page, name: string) => {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  expect(await sidewaysScroll(page)).toBeLessThanOrEqual(0);
   if (screenshots) await page.screenshot({ path: `${screenshots}/${name}${theme ? `-${theme}` : ""}.png` });
+  if (page.viewportSize()!.width <= 600) await atOtherWidths(page, SMALLEST_PHONE, async () => expect(await sidewaysScroll(page)).toBeLessThanOrEqual(0));
 };
 const scrollTop = (list) => list.evaluate((element: HTMLElement) => element.scrollTop);
 
-for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 360, height: 780 }]) {
+for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
   const phone = viewport.width <= 600;
   test(`a long recording's requests scroll, page and name the chosen request at ${viewport.width}px`, async ({ page }) => {
-    test.setTimeout(90_000);
     await page.setViewportSize(viewport);
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -203,8 +205,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 }
 
 test("a live recording lists its newest requests first and adds new ones on top, with the chat open or collapsed", async ({ page }) => {
-  test.setTimeout(90_000);
   await page.setViewportSize({ width: 1280, height: 800 });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
   try {
     const server = await mockProject(page);
     Object.assign(server.recording, { state: "recording", stoppedAt: null, stopReason: null });
@@ -229,6 +232,7 @@ test("a live recording lists its newest requests first and adds new ones on top,
     await expect.poll(() => scrollTop(list)).toBeGreaterThan(0);
     expect((await rail.boundingBox())!.y + (await rail.boundingBox())!.height).toBeLessThanOrEqual(800);
     await shot(page, "1280-6-live-chat-collapsed");
+    expect(errors).toEqual([]);
   } finally {
     await page.close().catch(() => {});
   }

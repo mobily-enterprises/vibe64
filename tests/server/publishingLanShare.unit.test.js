@@ -229,3 +229,49 @@ async function waitFor(check, description) {
     await delay(25);
   }
 }
+
+// With no addresses given, the share points a phone at an address of this computer's own network interfaces: not a
+// loopback, a container or virtual bridge, a VPN tunnel or an IPv6 address, and a home network (192.168.*) first.
+const entry = (address, { family = "IPv4", internal = false } = {}) => ({ address, family, internal });
+const VIRTUAL_AND_LOOPBACK = {
+  lo: [entry("127.0.0.1", { internal: true })],
+  docker0: [entry("172.17.0.1")],
+  "br-1a2b3c": [entry("172.18.0.1")],
+  veth9f8e: [entry("172.19.0.2")],
+  virbr0: [entry("192.168.122.1")],
+  incusbr0: [entry("10.10.10.1")],
+  lxdbr0: [entry("10.20.20.1")],
+  tun0: [entry("10.8.0.2")],
+  tap0: [entry("10.9.0.2")],
+  eth9: [entry("fe80::1", { family: "IPv6" })]
+};
+
+async function sharedUrlWithInterfaces(t, interfaces) {
+  const base = await mkdtemp(path.join(os.tmpdir(), "vibe64-lan-share-interfaces-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const file = path.join(base, "app.apk");
+  await writeFile(file, Buffer.alloc(1024, 1));
+  t.mock.method(os, "networkInterfaces", () => interfaces);
+  const share = createLanShare({ host: "127.0.0.1", logger: quietLogger });
+  t.after(() => share.stop());
+  return share.start({ key: "r-1/app", file, fileName: "app.apk" });
+}
+
+test("the share's address is a real network address, a home network's first, never a virtual or loopback one", async (t) => {
+  const mixed = await sharedUrlWithInterfaces(t, {
+    ...VIRTUAL_AND_LOOPBACK,
+    eth0: [entry("10.0.0.5")],
+    wlan0: [entry("fe80::2", { family: "IPv6" }), entry("192.168.1.20")]
+  });
+  assert.match(mixed.url, /^http:\/\/192\.168\.1\.20:\d+\//u, "the home network's address comes first");
+
+  const office = await sharedUrlWithInterfaces(t, { ...VIRTUAL_AND_LOOPBACK, eth0: [entry("10.0.0.5")] });
+  assert.match(office.url, /^http:\/\/10\.0\.0\.5:\d+\//u, "no virtual interface's address is offered");
+});
+
+test("a computer on no network a phone can reach refuses to share, and shares nothing", async (t) => {
+  await assert.rejects(
+    sharedUrlWithInterfaces(t, VIRTUAL_AND_LOOPBACK),
+    (error) => error.code === "vibe64_publishing_no_network" && /not on a network a phone can reach/u.test(error.message)
+  );
+});

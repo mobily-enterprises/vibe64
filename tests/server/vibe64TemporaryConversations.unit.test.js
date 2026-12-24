@@ -23,7 +23,7 @@ import { createSessionAttachments } from "../../packages/vibe64-terminals/src/se
 import { createMainBrowserConversations } from "../../packages/vibe64-sessions/src/server/mainBrowserConversations.js";
 import { mainConversationId, temporaryConversationId } from "../../packages/vibe64-sessions/src/shared/conversationIdentity.js";
 import { ACTION_READ_CONVERSATION_CONTEXT } from "../../packages/vibe64-sessions/src/server/sessionActions.js";
-import { projectRuntimeRoot, sourceMetadata, withTemporaryRoot } from "./vibe64TestHelpers.js";
+import { projectRuntimeRoot, sourceMetadata, withTemporaryRoot as withSharedTemporaryRoot } from "./vibe64TestHelpers.js";
 import { eventually } from "./eventually.js";
 
 import {
@@ -77,50 +77,53 @@ test("temporary conversation actions use durable conversation ownership", async 
   const terminals = {
     async createTemporaryConversation(...args) {
       calls.push(["create", ...args]);
-      return { conversationId: "temporary-1", ok: true };
+      return { via: "create", conversationId: "temporary-1", ok: true };
     },
     async deleteTemporaryConversation(...args) {
       calls.push(["delete", ...args]);
-      return { ok: true };
+      return { via: "delete", ok: true };
     },
     async readTemporaryConversation(...args) {
       calls.push(["read", ...args]);
-      return { ok: true };
+      return { via: "read", ok: true };
     },
     async startTemporaryConversationTurn(...args) {
       calls.push(["start", ...args]);
-      return { ok: true };
+      return { via: "start", ok: true };
     },
     async stopTemporaryConversation(...args) {
       calls.push(["stop", ...args]);
-      return { ok: true };
+      return { via: "stop", ok: true };
     }
   };
   const actions = createTerminalActions({ terminals });
 
-  await actionById(actions, ACTION_CREATE_TEMPORARY_CONVERSATION).execute({
+  const results = [];
+  results.push(await actionById(actions, ACTION_CREATE_TEMPORARY_CONVERSATION).execute({
     presentation: { title: "Investigate" },
     sessionId: "session-1"
-  });
-  await actionById(actions, ACTION_READ_TEMPORARY_CONVERSATION).execute({
+  }));
+  results.push(await actionById(actions, ACTION_READ_TEMPORARY_CONVERSATION).execute({
     conversationId: "temporary-1",
     sessionId: "session-1"
-  });
-  await actionById(actions, ACTION_START_TEMPORARY_CONVERSATION_TURN).execute({
+  }));
+  results.push(await actionById(actions, ACTION_START_TEMPORARY_CONVERSATION_TURN).execute({
     conversationId: "temporary-1",
     message: "Resolve the conflict.",
     sessionId: "session-1"
-  });
-  await actionById(actions, ACTION_STOP_TEMPORARY_CONVERSATION).execute({
+  }));
+  results.push(await actionById(actions, ACTION_STOP_TEMPORARY_CONVERSATION).execute({
     conversationId: "temporary-1",
     runId: "turn-1",
     sessionId: "session-1"
-  });
+  }));
 
-  await actionById(actions, ACTION_DELETE_TEMPORARY_CONVERSATION).execute({
+  results.push(await actionById(actions, ACTION_DELETE_TEMPORARY_CONVERSATION).execute({
     conversationId: "temporary-1",
     sessionId: "session-1"
-  });
+  }));
+  // Each action answers with its own service method's result, so none can be wired to another's.
+  assert.deepEqual(results.map((result) => result.via), ["create", "read", "start", "stop", "delete"]);
 
   assert.equal(calls[0][0], "create");
   assert.equal(calls[0][1], "session-1");
@@ -154,6 +157,23 @@ test("one attachment cleanup action targets only its exact attachment", async ()
     sessionId: "session-1"
   }]]);
 }));
+
+// Every service a fixture makes, by the folder it works in.
+const servicesByRoot = new Map();
+
+// The shared helper's folder, whose services are all closed when the test ends, passed or failed: a service left
+// running (save-delay and retry timers) could write into the folder as it is removed.
+async function withTemporaryRoot(operation) {
+  return withSharedTemporaryRoot(async (root) => {
+    try {
+      return await operation(root);
+    } finally {
+      const services = servicesByRoot.get(root) || [];
+      servicesByRoot.delete(root);
+      await Promise.allSettled(services.map((service) => service.close()));
+    }
+  });
+}
 
 async function conversationFixture(root, engineId = "codex") {
   const selection = { engineId, modelProviderId: engineId === "opencode" ? "deepseek" : "openai",
@@ -256,6 +276,8 @@ async function conversationFixture(root, engineId = "codex") {
       logger: silentLogger,
       ...overrides
     });
+    if (!servicesByRoot.has(root)) servicesByRoot.set(root, []);
+    servicesByRoot.get(root).push(service);
     return service;
   };
   return { attachments, events, locks, native, restart, service: restart(), runtime, store, selection, sessionAgent, capabilities };
@@ -1184,11 +1206,13 @@ test("Close retains a retryable record until stop, native deletion and attachmen
   });
 });
 
-test("an old repair chat the state upgrade hands to Close goes with its Codex thread after Codex's next turn in the session", async () => {
+test("an old repair chat the state upgrade hands to Close goes with its Codex thread after Codex's next turn in the session", async (t) => {
   await withTemporaryRoot(async (root) => {
     // The chat is made, and the upgrade runs, on state from before 20261203-trusted-records, which kept a
     // chat's record in its folder; that upgrade then moves it into the private state, and the editor starts.
     const leave = enterTrustedRecordsFormerPlace();
+    // The count is module-wide: a failure before the explicit leave() below must not leave it raised for every later test.
+    t.after(leave);
     const f = await conversationFixture(root);
     const service = f.restart();
     // An Update repair chat from before AI tasks, with its Codex thread and an attachment.
@@ -1708,7 +1732,7 @@ test("temporary replies retain their routed identity across multiple native mess
   });
 });
 
-test("completed temporary output is saved while the run stays active, skipping a busy lease until the next message", { timeout: 15_000 }, async () => {
+test("completed temporary output is saved while the run stays active, skipping a busy lease until the next message", async () => {
   await withTemporaryRoot(async (root) => {
     const f = await temporaryChangeoverFixture(root);
     // The test follows each save as it happens instead of sleeping past the
@@ -1726,13 +1750,14 @@ test("completed temporary output is saved while the run stays active, skipping a
       }
       return exclusive.value;
     } });
-    // Resolves once matches() holds, checking again after each save, or after 10 s.
-    const untilSave = async (matches) => {
-      const deadline = AbortSignal.timeout(10_000);
+    // Resolves once matches() holds, checking again after each save; fails, naming what it waited for, after 8 s.
+    const untilSave = async (matches, waitedFor) => {
+      const deadline = AbortSignal.timeout(8_000);
       const expired = new Promise(resolve => deadline.addEventListener("abort", resolve, { once: true }));
       for (;;) {
         const next = saved.promise;
-        if (await matches() || deadline.aborted) return;
+        if (await matches()) return;
+        assert.equal(deadline.aborted, false, `timed out waiting for ${waitedFor}`);
         await Promise.race([next, expired]);
       }
     };
@@ -1748,7 +1773,7 @@ test("completed temporary output is saved while the run stays active, skipping a
     const row = f.native.get(record.providerConversationId);
     const savedIds = async () => (await f.store.readConversationLog({ sessionId: "one", conversationId: "chat" }))
       .flatMap(turn => turn.messages.map(message => message.messageId));
-    const untilSaved = (expected) => untilSave(async () => isDeepStrictEqual(await savedIds(), expected));
+    const untilSaved = (expected) => untilSave(async () => isDeepStrictEqual(await savedIds(), expected), `the saved messages ${JSON.stringify(expected)}`);
     const emit = async (message) => {
       row.messages.push(message);
       await onEvent({ type: "message", message, threadId: row.id, turnId: row.runId });
@@ -1771,7 +1796,7 @@ test("completed temporary output is saved while the run stays active, skipping a
     await holding;
     const savesBeforeHold = saves.length;
     await emit({ role: "commentary", id: "progress", text: "Grouping the results.", complete: true });
-    await untilSave(() => saves.slice(savesBeforeHold).includes(false));
+    await untilSave(() => saves.slice(savesBeforeHold).includes(false), "a save that found the lease busy");
     assert.ok(saves.slice(savesBeforeHold).includes(false), "the save ran and found the lease busy");
     release();
     assert.equal((await held).acquired, true);
@@ -1784,7 +1809,7 @@ test("completed temporary output is saved while the run stays active, skipping a
   });
 });
 
-test("a session's temporary chats save completed output with one write per burst and never refuse each other", { timeout: 15_000 }, async () => {
+test("a session's temporary chats save completed output with one write per burst and never refuse each other", async () => {
   await withTemporaryRoot(async (root) => {
     const f = await conversationFixture(root);
     // The test follows each save as it happens instead of sleeping past the
@@ -1827,14 +1852,16 @@ test("a session's temporary chats save completed output with one write per burst
     };
     const savedIds = async (conversationId) => (await f.store.readConversationLog({ sessionId: "one", conversationId }))
       .flatMap(turn => turn.messages.map(message => message.messageId));
-    // Resolves once `count` saves ran and both chats hold their ids, checking again after each save, or after 10 s.
+    // Resolves once `count` saves ran and both chats hold their ids, checking again after each save; fails, naming
+    // what it waited for, after 8 s.
     const untilSaved = async (count, chatId, chat2Id) => {
-      const deadline = AbortSignal.timeout(10_000);
+      const deadline = AbortSignal.timeout(8_000);
       const expired = new Promise(resolve => deadline.addEventListener("abort", resolve, { once: true }));
       for (;;) {
         const next = saved.promise;
-        if (deadline.aborted || (attempts.length >= count &&
-          (await savedIds("chat")).includes(chatId) && (await savedIds("chat-2")).includes(chat2Id))) return;
+        if (attempts.length >= count &&
+          (await savedIds("chat")).includes(chatId) && (await savedIds("chat-2")).includes(chat2Id)) return;
+        assert.equal(deadline.aborted, false, `timed out waiting for ${count} saves holding ${chatId} and ${chat2Id}`);
         await Promise.race([next, expired]);
       }
     };
@@ -1909,7 +1936,7 @@ for (const role of ["owner", "member"]) {
   });
 }
 
-test("temporary HTTP Fix it with AI input records its actor and never starts a review", async () => {
+test("temporary HTTP Fix it with AI input records its actor", async () => {
   await withTemporaryRoot(async (root) => {
     const member = { role: "member", username: "collaborator" };
     const f = await temporaryChangeoverFixture(root, member);
@@ -1921,13 +1948,13 @@ test("temporary HTTP Fix it with AI input records its actor and never starts a r
     assert.equal(f.calls.starts[0].selection.engineId, "opencode");
     f.options.vibe64User = { role: "owner", username: "owner" };
     await f.finish("Implemented using the shared AI");
-    assert.equal(f.calls.starts.length, 1);
+    // That no review starts after a Fix it with AI finish is proved once, by the read-completion test above.
     assert.equal(JSON.parse((await f.record()).routingMetadata.assistant_routing_request).review, false);
     assert.deepEqual(JSON.parse((await f.record()).routingMetadata.assistant_routing_request).submittedBy, member);
   });
 });
 
-test("a member's Fix it with AI turns share one foreign conversation without automatic review", async () => {
+test("a member's Fix it with AI turns share one foreign conversation", async () => {
   await withTemporaryRoot(async (root) => {
     const f = await temporaryChangeoverFixture(root, { role: "member", username: "collaborator" });
     await f.send("fix", "member-code", "Implement the agreed design");
@@ -1936,7 +1963,6 @@ test("a member's Fix it with AI turns share one foreign conversation without aut
     assert.equal(f.manager.binding("one"), "codex");
     assert.equal(f.manager.binding("one", { routingConversationId: "chat" }), "opencode");
     await f.finish("Implemented using the shared AI");
-    assert.equal(f.calls.starts.length, 1);
     await f.send("fix", "member-plan", "Discuss the next change");
     assert.equal(f.calls.starts[1].conversationId, id);
     assert.equal((await f.store.readConversationLog("one")).length, 0);

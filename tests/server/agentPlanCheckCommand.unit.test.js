@@ -5,7 +5,6 @@
 // says so in the lines an agent reads first.
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import http from "node:http";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -14,6 +13,7 @@ import test from "node:test";
 
 import { planCommandSource } from "../../packages/vibe64-terminals/src/server/agentPlanCommand.js";
 import { PLAN_CHECK_ANSWER_MS } from "../../packages/vibe64-terminals/src/server/planCheckRuns.js";
+import { runCollecting, startPlanControl } from "./childInputTestHelpers.js";
 
 const CONTROL_ENV = "VIBE64_TEST_PLAN_CONTROL";
 
@@ -22,44 +22,24 @@ test.after(() => rm(root, { force: true, recursive: true }));
 const helper = path.join(root, "vibe64-plan.mjs");
 const source = planCommandSource(CONTROL_ENV, "");
 await writeFile(helper, source);
-// The same helper with its request deadlines cut to a moment, so a control that never answers reaches them: a short
-// answer time (planCommandSource's answerMs), and the check's deadline swapped in the one expression that fixes both.
-const hurried = planCommandSource(CONTROL_ENV, "", { answerMs: 300 });
-const DEADLINES = `checking ? ${PLAN_CHECK_ANSWER_MS + 60_000} : 300)`;
-assert.equal(hurried.split(DEADLINES).length, 2, "the generated plan command has its request deadlines in one place");
+// The same helper with its request deadlines cut to a moment, so a control that never answers reaches them: the wait of
+// an ordinary command is an option of the generated source, and a check's own is swapped, as the one expression that
+// holds it and nothing else.
+const HURRIED_MS = 300;
+const hurriedSource = planCommandSource(CONTROL_ENV, "", { answerMs: HURRIED_MS });
+const CHECK_DEADLINE = `checking ? ${PLAN_CHECK_ANSWER_MS + 60_000} : ${HURRIED_MS}`;
+assert.equal(hurriedSource.split(CHECK_DEADLINE).length, 2, "the generated plan command has its check's request deadline in one place");
 const hurriedHelper = path.join(root, "vibe64-plan-hurried.mjs");
-await writeFile(hurriedHelper, hurried.replace(DEADLINES, "checking ? 300 : 300)"));
+await writeFile(hurriedHelper, hurriedSource.replace(CHECK_DEADLINE, `checking ? ${HURRIED_MS} : ${HURRIED_MS}`));
 
-function runHelper(args, env = {}, file = helper) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [file, ...args], { cwd: root, env: { PATH: process.env.PATH, ...env }, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
-    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
-    child.once("error", reject);
-    child.once("close", (exitCode) => resolve({ exitCode, stdout, stderr }));
-  });
+async function runHelper(args, env = {}, file = helper) {
+  const { code, stderr, stdout } = await runCollecting(process.execPath, [file, ...args], { cwd: root, env: { PATH: process.env.PATH, ...env }, ignoreInput: true });
+  return { exitCode: code, stdout, stderr };
 }
 
-let controls = 0;
 /** A session control on a socket of its own that answers every plan command with `answer`, keeping each request. */
-async function control(t, answer) {
-  controls += 1;
-  const socketPath = path.join(root, `c${controls}.sock`);
-  const requests = [];
-  const server = http.createServer((request, response) => {
-    let body = "";
-    request.setEncoding("utf8").on("data", (chunk) => { body += chunk; });
-    request.on("end", () => {
-      requests.push({ path: request.url, body: JSON.parse(body) });
-      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer));
-    });
-  });
-  await new Promise((resolve) => { server.listen(socketPath, resolve); });
-  t.after(() => new Promise((resolve) => { server.close(resolve); }));
-  const env = { [CONTROL_ENV]: JSON.stringify({ socketPath, token: "token-1", sessionId: "session-1", generationId: "generation-1" }) };
-  return { env, requests };
+function control(t, answer) {
+  return startPlanControl(t, { answer, directory: root, envName: CONTROL_ENV });
 }
 
 test("plan check whose item's check goes on prints the answer with the check it runs and exits 76, as a host's check does", async (t) => {
@@ -85,10 +65,10 @@ test("plan check whose item's check ended prints its result and exits 0", async 
   assert.deepEqual(JSON.parse(result.stdout), answer);
 });
 
+let stalls = 0;
 /** A session control that takes each plan command and never answers it. */
 async function stalledControl(t) {
-  controls += 1;
-  const socketPath = path.join(root, `c${controls}.sock`);
+  const socketPath = path.join(root, `stalled${++stalls}.sock`);
   const server = http.createServer(() => {});
   await new Promise((resolve) => { server.listen(socketPath, resolve); });
   t.after(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }));

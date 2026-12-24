@@ -1,6 +1,7 @@
 import path from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { assistantStatusServer, relayConversation } from "./support/assistant-status-server";
+import { answerColleagueModel, colleaguePanel } from "./support/colleague-model";
 import { BASE_URL, DASHBOARD_PATH, directChatSessionId, directChatSessionPayload } from "./support/base-shell-data";
 import { mockDirectChatSession } from "./support/base-shell-mocks";
 import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
@@ -10,7 +11,8 @@ import { openMenu } from "./support/settled-ui";
 // Links to files in a chat open the file in Files, in the area it is in: the
 // session's Repo, Session Dropzone and Session (the owner's), and the project's
 // Dropzone and Backups. The server's locate answer is mocked here as the
-// server gives it (tests/server/fileAreaLinks.unit.test.js proves the server).
+// server gives it (tests/server/fileAreaLinks.unit.test.js proves the server, its own refusal text and code: the
+// refusal here is the double's own words, shown as the server sent them).
 
 const SESSION = directChatSessionId;
 const STATE = "/srv/vibe64-state/example";
@@ -39,6 +41,12 @@ function kind(area: string, filePath: string) {
   return filePath in FILES[area] ? "file" : "missing";
 }
 
+// The refusal the server's locate sends for a path outside every area. The page shows the server's own `error` text as
+// it gets it, so this double sends words of its own, never a copy of the server's: what the real refusal says and its
+// code are the server's to prove (tests/server/fileAreaLinks.unit.test.js), and a test that echoed a copy here would
+// pass whatever the server said.
+const refusalFor = (name: string) => `The server refused “${name}” as outside this session's and this project's Files.`;
+
 // What the server answers: the area the path really lands in, among those the caller may open.
 function locate(value: string, { session = true, owner = true } = {}) {
   const variable = /^\$(?:\{([A-Z0-9_]+)\}|([A-Z0-9_]+))(?=\/|$)(.*)$/u.exec(value);
@@ -54,7 +62,7 @@ function locate(value: string, { session = true, owner = true } = {}) {
     .sort(([, left], [, right]) => right.length - left.length);
   if (!areas.length) {
     const name = path.posix.basename(value) || value;
-    return { status: 404, body: { ok: false, code: "vibe64_files_link_outside", error: `“${name}” is not in this session's or this project's Files, so Vibe64 cannot open it.` } };
+    return { status: 404, body: { ok: false, code: "vibe64_files_link_outside", error: refusalFor(name) } };
   }
   const [area, root] = areas[0];
   const filePath = target.slice(root.length).replace(/^\//u, "");
@@ -186,6 +194,11 @@ const shown = (locator: Locator) => poll(() => locator.first().isVisible()).toBe
 const attached = (locator: Locator) => poll(() => locator.count()).toBeGreaterThan(0);
 const atUrl = (page: Page, address: RegExp) => poll(() => page.url()).toMatch(address);
 
+// What a link opens does not depend on the colour scheme or, but for how the page lays out the Files and the chats (one
+// pane when narrow, two when wide), on the width. Each test therefore runs at one width in one scheme, and the two pairs
+// cover each width and each scheme once: the phone in light, the wide screen in dark.
+const WIDTH_AND_SCHEME = [[390, "light"], [1280, "dark"]] as const;
+
 const reply = Object.values(LINKS).map(([label, href]) => `- [${label}](${href})`).join("\n");
 
 async function showChat(page: Page) {
@@ -293,7 +306,7 @@ const CASES: { name: string; owner?: boolean; run: (page: Page) => Promise<void>
     // The Session area is the owner's: for anyone else a link into it is outside their Files, and stays put.
     const before = page.url();
     await clickLink(page, LINKS.session);
-    const refusal = page.getByText("“private.txt” is not in this session's or this project's Files, so Vibe64 cannot open it.", { exact: true });
+    const refusal = page.getByText(refusalFor("private.txt"), { exact: true });
     await shown(refusal);
     await expect(refusal).toBeVisible();
     expect(page.url()).toBe(before);
@@ -329,7 +342,7 @@ const CASES: { name: string; owner?: boolean; run: (page: Page) => Promise<void>
     // A path outside every area says so and stays put.
     const before = page.url();
     await clickLink(page, LINKS.outside);
-    const refusal = page.getByText("“passwd” is not in this session's or this project's Files, so Vibe64 cannot open it.", { exact: true });
+    const refusal = page.getByText(refusalFor("passwd"), { exact: true });
     await shown(refusal);
     await expect(refusal).toBeVisible();
     expect(page.url()).toBe(before);
@@ -337,32 +350,29 @@ const CASES: { name: string; owner?: boolean; run: (page: Page) => Promise<void>
 ];
 const COPIED_FOLDER = `${ROOTS["drop-zone"]}/reports`;
 
-for (const width of [390, 1280]) {
-  for (const scheme of ["light", "dark"] as const) {
-    for (const { name, owner = true, run } of CASES) {
-      mainChatTest(`@file-links ${name} at ${width}px in ${scheme}`, async ({ page, context, mainChatServer }, testInfo) => {
-        page.setDefaultTimeout(15_000);
-        await page.setViewportSize({ width, height: 900 });
-        await page.emulateMedia({ colorScheme: scheme });
-        await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
-        await mockSession(page, { owner });
-        await mainChat(page, mainChatServer, `Here is everything:\n\n${reply}\n- [the copied folder](${COPIED_FOLDER})`);
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
-        try {
-          await page.goto(`${BASE_URL}${DASHBOARD_PATH}`);
-          await expect(page.locator(`.v-theme--${scheme}`).first()).toBeAttached();
-          await attached(page.getByLabel("Message AI assistant"));
-          await expect(page.getByLabel("Message AI assistant")).toBeAttached();
-          await run(page);
-          await expectNoSidewaysScroll(page);
-          expect(errors).toEqual([]);
-        } catch (error) {
-          await page.screenshot({ path: testInfo.outputPath(`${name}-${width}-${scheme}-failed.png`), animations: "disabled" }).catch(() => {});
-          throw error;
-        }
-      });
-    }
+for (const [width, scheme] of WIDTH_AND_SCHEME) {
+  for (const { name, owner = true, run } of CASES) {
+    mainChatTest(`@file-links ${name} at ${width}px in ${scheme}`, async ({ page, context, mainChatServer }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
+      await mockSession(page, { owner });
+      await mainChat(page, mainChatServer, `Here is everything:\n\n${reply}\n- [the copied folder](${COPIED_FOLDER})`);
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      try {
+        await page.goto(`${BASE_URL}${DASHBOARD_PATH}`);
+        await expect(page.locator(`.v-theme--${scheme}`).first()).toBeAttached();
+        await attached(page.getByLabel("Message AI assistant"));
+        await expect(page.getByLabel("Message AI assistant")).toBeAttached();
+        await run(page);
+        await expectNoSidewaysScroll(page);
+        expect(errors).toEqual([]);
+      } catch (error) {
+        await page.screenshot({ path: testInfo.outputPath(`${name}-${width}-${scheme}-failed.png`), animations: "disabled" }).catch(() => {});
+        throw error;
+      }
+    });
   }
 }
 
@@ -370,19 +380,6 @@ for (const width of [390, 1280]) {
 // temporary chat. The AI's reply in each holds a Session Dropzone link, which
 // opens the file in Files, in front of the chat it was clicked in.
 const OTHER_CHAT_REPLY = `The report is ready: [the Q3 report](${ROOTS["drop-zone"]}/reports/q3.csv).`;
-
-// Colleague's model at colleague.invalid answers here, in this process, with
-// the reply; every other request is the original fetch's.
-function answerColleagueModel(reply: string) {
-  const original = globalThis.fetch;
-  const frame = (delta: Record<string, unknown>, finishReason: string | null = null) =>
-    `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
-  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (new URL(input instanceof Request ? input.url : String(input)).origin !== "http://colleague.invalid") return original(input, init);
-    return new Response(frame({ role: "assistant", content: reply }) + frame({}, "stop"), { headers: { "content-type": "text/event-stream" } });
-  };
-  return () => { globalThis.fetch = original; };
-}
 
 const OTHER_CHATS: {
   name: string;
@@ -394,10 +391,7 @@ const OTHER_CHATS: {
 }[] = [
   { name: "colleague", server: { colleague: true }, async reply(page, _server, width) {
     await clickWhenShown(page.getByRole("button", { name: "Open Colleague", exact: true }));
-    // Below 600px a full-screen dialog, from 600px a drawer beside the page.
-    const panel = width < 600
-      ? page.getByRole("dialog", { name: "Colleague conversation", exact: true })
-      : page.locator(".v-navigation-drawer--active").filter({ has: page.locator(".vibe64-colleague") });
+    const panel = colleaguePanel(page, width);
     await shown(panel.getByLabel("Message Colleague", { exact: true }));
     await panel.getByLabel("Message Colleague", { exact: true }).fill("Where is the Q3 report?");
     await panel.getByRole("button", { name: "Send to Colleague", exact: true }).click();
@@ -446,129 +440,120 @@ const OTHER_CHATS: {
   } }
 ];
 
-for (const width of [390, 1280]) {
-  for (const scheme of ["light", "dark"] as const) {
-    for (const chat of OTHER_CHATS) {
-      test(`@file-links ${chat.name} a Session Dropzone link in this chat opens the file at ${width}px in ${scheme}`, async ({ page }, testInfo) => {
-        page.setDefaultTimeout(15_000);
-        await page.setViewportSize({ width, height: 900 });
-        await page.emulateMedia({ colorScheme: scheme });
-        await mockSession(page);
-        const server = await realConversation(page, "Nothing here.", chat.server);
-        const restoreModel = chat.server.colleague ? answerColleagueModel(OTHER_CHAT_REPLY) : () => {};
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
-        try {
-          const query = await chat.prepare?.(server) || "";
-          await page.goto(`${BASE_URL}${DASHBOARD_PATH}${query}`);
-          await expect(page.locator(`.v-theme--${scheme}`).first()).toBeAttached();
-          const where = await chat.reply(page, server, width);
-          await clickWhenShown(where.locator(".assistant-transcript").getByRole("link", { name: "the Q3 report", exact: true }));
-          await expectSelectedTab(page, "Session Dropzone");
-          await expectAreaFile(dropZone(page), "q3.csv", FILES["drop-zone"]["reports/q3.csv"]);
-          // In front: nothing covers the file it opened.
-          await dropZone(page).getByRole("heading", { name: "q3.csv", exact: true }).click({ trial: true, timeout: 5_000 });
-          await expect(page).not.toHaveURL(/[?&](?:area|path)=/u);
-          await expectNoSidewaysScroll(page);
-          expect(errors).toEqual([]);
-        } catch (error) {
-          await page.screenshot({ path: testInfo.outputPath(`${chat.name}-link-${width}-${scheme}-failed.png`), animations: "disabled" }).catch(() => {});
-          throw error;
-        } finally {
-          restoreModel();
-        }
-      });
-    }
+for (const [width, scheme] of WIDTH_AND_SCHEME) {
+  for (const chat of OTHER_CHATS) {
+    test(`@file-links ${chat.name} a Session Dropzone link in this chat opens the file at ${width}px in ${scheme}`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockSession(page);
+      const server = await realConversation(page, "Nothing here.", chat.server);
+      const restoreModel = chat.server.colleague ? answerColleagueModel(OTHER_CHAT_REPLY) : () => {};
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      try {
+        const query = await chat.prepare?.(server) || "";
+        await page.goto(`${BASE_URL}${DASHBOARD_PATH}${query}`);
+        await expect(page.locator(`.v-theme--${scheme}`).first()).toBeAttached();
+        const where = await chat.reply(page, server, width);
+        await clickWhenShown(where.locator(".assistant-transcript").getByRole("link", { name: "the Q3 report", exact: true }));
+        await expectSelectedTab(page, "Session Dropzone");
+        await expectAreaFile(dropZone(page), "q3.csv", FILES["drop-zone"]["reports/q3.csv"]);
+        // In front: nothing covers the file it opened.
+        await dropZone(page).getByRole("heading", { name: "q3.csv", exact: true }).click({ trial: true, timeout: 5_000 });
+        await expect(page).not.toHaveURL(/[?&](?:area|path)=/u);
+        await expectNoSidewaysScroll(page);
+        expect(errors).toEqual([]);
+      } catch (error) {
+        await page.screenshot({ path: testInfo.outputPath(`${chat.name}-link-${width}-${scheme}-failed.png`), animations: "disabled" }).catch(() => {});
+        throw error;
+      } finally {
+        restoreModel();
+      }
+    });
   }
 }
 
 // Colleague's Previous conversations cover the page (full screen on a phone,
 // a dialog beside it): a file link in an earlier conversation opens the file
 // in front, and Previous conversations reopen where the person was.
-for (const width of [390, 1280]) {
-  for (const scheme of ["light", "dark"] as const) {
-    test(`@file-links colleague-history a Session Dropzone link in Colleague's previous conversations opens the file at ${width}px in ${scheme}`, async ({ page }, testInfo) => {
-      page.setDefaultTimeout(15_000);
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: scheme });
-      await mockSession(page);
-      await realConversation(page, "Nothing here.", { colleague: true });
-      // The earlier conversation, read-only, as Colleague's history routes answer it.
-      await page.route(/\/api\/vibe64\/colleague\/conversations\/history(?:\/page)?(?:\?|$)/u, (route) => {
-        const url = new URL(route.request().url());
-        return route.fulfill({ json: url.pathname.endsWith("/page")
-          ? { ok: true, id: "earlier", readOnly: true, pagination: { hasMoreBefore: false, nextBeforeTurnId: "" }, unconfirmedMessages: [],
-            conversationLog: [{ turnId: "earlier-1", assistant: { at: "2026-11-30T09:00:00.000Z", role: "assistant", text: OTHER_CHAT_REPLY } }] }
-          : { ok: true, conversations: [{ conversationId: "earlier", archivedAt: "2026-11-30T09:00:00Z", unconfirmedCount: 0 }], nextOffset: null, hasMore: false } });
-      });
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      const launcher = page.getByRole("button", { name: /^(?:Open|Reopen) Colleague/u });
-      const history = page.getByRole("dialog", { name: "Previous conversations conversation", exact: true });
-      const earlierLink = history.locator(".assistant-transcript").getByRole("link", { name: "the Q3 report", exact: true });
-      try {
-        await page.goto(`${BASE_URL}${DASHBOARD_PATH}`);
-        await expect(page.locator(`.v-theme--${scheme}`).first()).toBeAttached();
-        await clickWhenShown(launcher);
-        await clickWhenShown(page.getByRole("button", { name: "Previous conversations", exact: true }));
-        await clickWhenShown(history.getByRole("button", { name: /0 unconfirmed/u }));
-        await clickWhenShown(earlierLink);
-        await expectSelectedTab(page, "Session Dropzone");
-        await expectAreaFile(dropZone(page), "q3.csv", FILES["drop-zone"]["reports/q3.csv"]);
-        // In front: nothing covers the file it opened.
-        await dropZone(page).getByRole("heading", { name: "q3.csv", exact: true }).click({ trial: true, timeout: 5_000 });
-        await expectNoSidewaysScroll(page);
-        // Back in Colleague, Previous conversations open on the same earlier conversation.
-        if (width < 600) await clickWhenShown(launcher);
-        await clickWhenShown(page.getByRole("button", { name: "Previous conversations", exact: true }));
-        await shown(earlierLink);
-        await expect(earlierLink).toBeVisible();
-        expect(errors).toEqual([]);
-      } catch (error) {
-        await page.screenshot({ path: testInfo.outputPath(`colleague-history-link-${width}-${scheme}-failed.png`), animations: "disabled" }).catch(() => {});
-        throw error;
-      }
+for (const [width, scheme] of WIDTH_AND_SCHEME) {
+  test(`@file-links colleague-history a Session Dropzone link in Colleague's previous conversations opens the file at ${width}px in ${scheme}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockSession(page);
+    await realConversation(page, "Nothing here.", { colleague: true });
+    // The earlier conversation, read-only, as Colleague's history routes answer it.
+    await page.route(/\/api\/vibe64\/colleague\/conversations\/history(?:\/page)?(?:\?|$)/u, (route) => {
+      const url = new URL(route.request().url());
+      return route.fulfill({ json: url.pathname.endsWith("/page")
+        ? { ok: true, id: "earlier", readOnly: true, pagination: { hasMoreBefore: false, nextBeforeTurnId: "" }, unconfirmedMessages: [],
+          conversationLog: [{ turnId: "earlier-1", assistant: { at: "2026-11-30T09:00:00.000Z", role: "assistant", text: OTHER_CHAT_REPLY } }] }
+        : { ok: true, conversations: [{ conversationId: "earlier", archivedAt: "2026-11-30T09:00:00Z", unconfirmedCount: 0 }], nextOffset: null, hasMore: false } });
     });
-  }
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const launcher = page.getByRole("button", { name: /^(?:Open|Reopen) Colleague/u });
+    const history = page.getByRole("dialog", { name: "Previous conversations conversation", exact: true });
+    const earlierLink = history.locator(".assistant-transcript").getByRole("link", { name: "the Q3 report", exact: true });
+    try {
+      await page.goto(`${BASE_URL}${DASHBOARD_PATH}`);
+      await expect(page.locator(`.v-theme--${scheme}`).first()).toBeAttached();
+      await clickWhenShown(launcher);
+      await clickWhenShown(page.getByRole("button", { name: "Previous conversations", exact: true }));
+      await clickWhenShown(history.getByRole("button", { name: /0 unconfirmed/u }));
+      await clickWhenShown(earlierLink);
+      await expectSelectedTab(page, "Session Dropzone");
+      await expectAreaFile(dropZone(page), "q3.csv", FILES["drop-zone"]["reports/q3.csv"]);
+      // In front: nothing covers the file it opened.
+      await dropZone(page).getByRole("heading", { name: "q3.csv", exact: true }).click({ trial: true, timeout: 5_000 });
+      await expectNoSidewaysScroll(page);
+      // Back in Colleague, Previous conversations open on the same earlier conversation.
+      if (width < 600) await clickWhenShown(launcher);
+      await clickWhenShown(page.getByRole("button", { name: "Previous conversations", exact: true }));
+      await shown(earlierLink);
+      await expect(earlierLink).toBeVisible();
+      expect(errors).toEqual([]);
+    } catch (error) {
+      await page.screenshot({ path: testInfo.outputPath(`colleague-history-link-${width}-${scheme}-failed.png`), animations: "disabled" }).catch(() => {});
+      throw error;
+    }
+  });
 }
 
-for (const width of [390, 1280]) {
-  for (const scheme of ["light", "dark"] as const) {
-    mainChatTest(`@file-links archived-chat a link in an archived session's chat opens the project's file at ${width}px in ${scheme}`, async ({ page, mainChatServer }, testInfo) => {
-      page.setDefaultTimeout(15_000);
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: scheme });
-      await mockSession(page);
-      await mainChat(page, mainChatServer, "Nothing here.");
-      const archived = { ...directChatSessionPayload, sessionId: "archived-1", status: "archived", archivedAt: "2026-11-30T10:00:00.000Z", sourcePath: "" };
-      await routeApiEndpoint(page, "/vibe64/sessions/archived-1", (route) => fulfillJson(route, archived));
-      // An archived session's own areas went with its archive: only the project's remain.
-      await routeApiEndpoint(page, "/vibe64/sessions/archived-1/files/locate", (route) => {
-        const answer = locate(new URL(route.request().url()).searchParams.get("path") || "", { session: false });
-        return route.fulfill({ status: answer.status, json: answer.body });
-      });
-      await routeApiEndpoint(page, "/vibe64/sessions/archived-1/conversation-log", (route) => fulfillJson(route, {
-        ok: true, pagination: { count: 1, totalTurnCount: 1 },
-        conversationLog: [{ turnId: "old", assistant: { at: "2026-11-30T09:00:00.000Z", role: "assistant", text: `See [the brief](${ROOTS["project-drop-zone"]}/brief.md).` } }]
-      }));
-      // Listening before the page loads, so an error while History loads the archived chat fails the test too.
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      try {
-        await page.goto(`${BASE_URL}${DASHBOARD_PATH}/history/archived-1`);
-        // On a phone the chat stays in front; History is on the project side.
-        if (width < 600) await clickWhenShown(page.getByRole("button", { name: "Show project", exact: true }));
-        await clickWhenShown(page.locator(".studio-archived-session-detail__conversation .assistant-transcript").getByRole("link", { name: "the brief", exact: true }));
-        await atUrl(page, /\/dashboard\/project-files(?:\?|$)/u);
-        await expect(page).toHaveURL(/\/dashboard\/project-files(?:\?|$)/u);
-        await expectSelectedTab(page, "Project Dropzone");
-        await expectAreaFile(page.getByLabel("Project files", { exact: true }).getByLabel("Project Dropzone", { exact: true }), "brief.md", FILES["project-drop-zone"]["brief.md"]);
-        await expectNoSidewaysScroll(page);
-        expect(errors).toEqual([]);
-      } catch (error) {
-        await page.screenshot({ path: testInfo.outputPath(`archived-chat-link-${width}-${scheme}-failed.png`), animations: "disabled" }).catch(() => {});
-        throw error;
-      }
+for (const [width, scheme] of WIDTH_AND_SCHEME) {
+  mainChatTest(`@file-links archived-chat a link in an archived session's chat opens the project's file at ${width}px in ${scheme}`, async ({ page, mainChatServer }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockSession(page);
+    await mainChat(page, mainChatServer, "Nothing here.");
+    const archived = { ...directChatSessionPayload, sessionId: "archived-1", status: "archived", archivedAt: "2026-11-30T10:00:00.000Z", sourcePath: "" };
+    await routeApiEndpoint(page, "/vibe64/sessions/archived-1", (route) => fulfillJson(route, archived));
+    // An archived session's own areas went with its archive: only the project's remain.
+    await routeApiEndpoint(page, "/vibe64/sessions/archived-1/files/locate", (route) => {
+      const answer = locate(new URL(route.request().url()).searchParams.get("path") || "", { session: false });
+      return route.fulfill({ status: answer.status, json: answer.body });
     });
-  }
+    await routeApiEndpoint(page, "/vibe64/sessions/archived-1/conversation-log", (route) => fulfillJson(route, {
+      ok: true, pagination: { count: 1, totalTurnCount: 1 },
+      conversationLog: [{ turnId: "old", assistant: { at: "2026-11-30T09:00:00.000Z", role: "assistant", text: `See [the brief](${ROOTS["project-drop-zone"]}/brief.md).` } }]
+    }));
+    // Listening before the page loads, so an error while History loads the archived chat fails the test too.
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+      await page.goto(`${BASE_URL}${DASHBOARD_PATH}/history/archived-1`);
+      // On a phone the chat stays in front; History is on the project side.
+      if (width < 600) await clickWhenShown(page.getByRole("button", { name: "Show project", exact: true }));
+      await clickWhenShown(page.locator(".studio-archived-session-detail__conversation .assistant-transcript").getByRole("link", { name: "the brief", exact: true }));
+      await atUrl(page, /\/dashboard\/project-files(?:\?|$)/u);
+      await expect(page).toHaveURL(/\/dashboard\/project-files(?:\?|$)/u);
+      await expectSelectedTab(page, "Project Dropzone");
+      await expectAreaFile(page.getByLabel("Project files", { exact: true }).getByLabel("Project Dropzone", { exact: true }), "brief.md", FILES["project-drop-zone"]["brief.md"]);
+      await expectNoSidewaysScroll(page);
+      expect(errors).toEqual([]);
+    } catch (error) {
+      await page.screenshot({ path: testInfo.outputPath(`archived-chat-link-${width}-${scheme}-failed.png`), animations: "disabled" }).catch(() => {});
+      throw error;
+    }
+  });
 }

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
  * `intervalMs` until it answers truthy, and returns that answer; fails with `message` once `timeoutMs` has passed
  * without one. The interval is a poll's, so the test takes as long as the condition does, never a guessed time.
  */
-async function eventually(check, message, { timeoutMs = 10_000, intervalMs = 10 } = {}) {
+async function eventually(check, message, { timeoutMs = 8_000, intervalMs = 10 } = {}) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const answer = await check();

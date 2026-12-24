@@ -231,10 +231,13 @@ test("failed reads are unavailable, never zero or a turn failure", async () => {
     assert.equal(result.balances?.length || 0, 0);
     assert.equal(JSON.stringify(result).includes("secret"), false);
   }
-  const usage = createProviderUsage({ logger: silentLogger, resolveConnection: async () => { throw new Error("Credentials unavailable"); } });
+  let fetches = 0;
+  const usage = createProviderUsage({ logger: silentLogger, resolveConnection: async () => { throw new Error("Credentials unavailable"); },
+    fetchImpl: async () => { fetches += 1; return balanceResponse(); } });
   usage.observe("project", "one", event(selection(), true));
   await setImmediate();
   assert.equal((await usage.read(selection())).status, "unavailable");
+  assert.equal(fetches, 0, "no provider is asked without a connection to ask it with");
 });
 
 test("unsupported providers and non-turn events never query; session tracking is scoped and releasable", async () => {

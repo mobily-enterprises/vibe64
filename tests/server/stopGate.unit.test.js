@@ -37,6 +37,11 @@ test("once the stop begins, a request runs nothing and says it may be sent again
   registerStopGate(app);
   const handled = [];
   let releaseSlow;
+  let slowEntered = false;
+  let enterSlow;
+  const slowHandlerRuns = new Promise((resolve) => {
+    enterSlow = resolve;
+  });
   const slowHeld = new Promise((resolve) => {
     releaseSlow = resolve;
   });
@@ -46,6 +51,8 @@ test("once the stop begins, a request runs nothing and says it may be sent again
   });
   app.get("/slow", async () => {
     handled.push("slow");
+    slowEntered = true;
+    enterSlow();
     await slowHeld;
     return { ok: true };
   });
@@ -63,7 +70,10 @@ test("once the stop begins, a request runs nothing and says it may be sent again
   assert.equal(before.statusCode, 200);
   assert.equal(before.headers[STOPPING_HEADER], undefined);
   const slow = get(port, "/slow", keptAlive);
-  while (!handled.includes("slow")) await new Promise((resolve) => setTimeout(resolve, 5));
+  // The held request is in its handler; a request that is answered without reaching it fails here, by that.
+  await Promise.race([slowHandlerRuns, slow.then((answer) => {
+    if (!slowEntered) assert.fail(`GET /slow was answered ${answer.status} without reaching its handler`);
+  })]);
 
   assert.equal(beginServerStop("SIGTERM"), true);
   assert.equal(beginServerStop("SIGTERM"), false, "the stop begins once");

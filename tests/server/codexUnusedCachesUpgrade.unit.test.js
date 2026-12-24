@@ -72,7 +72,10 @@ test("check reports and apply removes plugin and app caches everywhere and a rem
 // reported and left, and the upgrade still completes, rather than stopping every apply after its first change.
 test("an unused cache the apply cannot remove is reported and left where it is, and the rest are removed", async (t) => {
   if (process.getuid?.() === 0) {
-    t.skip("root removes entries whatever their folder's mode");
+    // Only a run as an ordinary account can make a folder refuse its owner's removal, so the "reported and left" path
+    // is proved by every server test run on a test machine (public's `test:full`, part of `verify:public`), which
+    // runs as the machine's unprivileged account; a run as root, which this skips, does not prove it.
+    t.skip("root removes entries whatever their folder's mode; the unprivileged server test run of public's test:full covers this case");
     return;
   }
   const f = await fixture(t);

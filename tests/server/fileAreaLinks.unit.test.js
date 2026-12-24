@@ -118,7 +118,7 @@ test("without a session, a link opens only in the project's areas", async (t) =>
     assert.equal((await locate(value, { sessionId: "" })).code, "vibe64_files_link_outside", value);
   }
   const unknown = await locate("src/app.js", { sessionId: "../one-state" });
-  assert.equal(unknown.ok, false);
+  assert.deepEqual([unknown.ok, unknown.statusCode, unknown.code], [false, 400, "vibe64_invalid_session_id"], JSON.stringify(unknown));
 });
 
 test("an archived session's chat links open in the project's areas; its own went with the archive", async (t) => {

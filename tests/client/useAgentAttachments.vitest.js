@@ -49,6 +49,13 @@ function uploadedAttachment(sessionId, file) {
   };
 }
 
+// Ends a test whose uploads never answered: disposing aborts them, and each held request then ends as aborted.
+async function disposeWithHeldUploads(attachments, held) {
+  const disposing = attachments.disposeAttachments();
+  for (const request of held) request.reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+  await disposing;
+}
+
 async function flushPromises() {
   await Promise.resolve();
   await Promise.resolve();
@@ -428,7 +435,11 @@ describe("useAgentAttachments", () => {
   });
 
   it("retains visible size failures and enforces ten non-cancelled items", async () => {
-    const uploadAttachment = vi.fn(() => deferred().promise);
+    const held = [];
+    const uploadAttachment = vi.fn(() => {
+      held.push(deferred());
+      return held.at(-1).promise;
+    });
     const attachments = useAgentAttachments({
       sessionId: ref("session-1"),
       uploadAttachment
@@ -453,6 +464,7 @@ describe("useAgentAttachments", () => {
     expect(attachments.atCapacity.value).toBe(true);
     expect(attachments.status.value).toContain("at most 10 attachments");
     expect(uploadAttachment).toHaveBeenCalledTimes(1);
+    await disposeWithHeldUploads(attachments, held);
   });
 
   it("keeps file failures independent and retries only the failed file", async () => {
@@ -547,6 +559,7 @@ describe("useAgentAttachments", () => {
     expect(retrySettled).toBe(false);
     requests[1].resolve(uploadedAttachment("session-1", testFile("retry.txt")));
     expect(await retry).toMatchObject({ fileName: "retry.txt" });
+    await attachments.disposeAttachments();
   });
 
   it("retries a failed consumer handoff without uploading the bytes again", async () => {
@@ -685,6 +698,7 @@ describe("useAgentAttachments", () => {
     expect(await attachments.retryAttachment(cancelled)).toBe(null);
     expect(cancelled.phase).toBe("cancelled");
     expect(attachments.status.value).toContain("at most 10 attachments");
+    await disposeWithHeldUploads(attachments, requests);
   });
 
   it("removes uploaded attachment records by id", async () => {

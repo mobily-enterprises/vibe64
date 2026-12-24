@@ -94,7 +94,7 @@ async function fixture(t, { script = originalCheck, assets = false, lessonVersio
     async createRuntimeWithoutSource() {
       return { store, async getSessionWithoutSource(id) { assert.equal(id, sessionId); return session; } }; } };
   const terminals = { async outputTargetStatus(id) { assert.equal(id, sessionId); return structuredClone(status); } };
-  const owner = runCommand => createTrainingDeclaredCheckOwner({ learners, content, project, terminals,
+  const owner = (runCommand, options = {}) => createTrainingDeclaredCheckOwner({ learners, content, project, terminals, ...options,
     runCommand: async command => { calls.push(command); return (runCommand || runVibe64Command)(command); } });
   const learnerFiles = ["progress.json", "active-lesson.json"].map(file => path.join(systemRoot, "training/users/NDI", file));
   const saved = () => Promise.all(learnerFiles.map(async file => ({ bytes: await readFile(file), mtime: (await stat(file)).mtimeMs })));
@@ -199,16 +199,18 @@ test("corrupt pinned check and artifact aliases fail before process dispatch", a
   assert.deepEqual(await readdir(aliased), []);
 });
 
-// The response check's 5 s bound is fixed (declaredCheck.js), so the timeout case waits it out in its own test.
+// The response check's bound is the owner's `orientationTimeoutMs` (5 s by default, which the first test above pins on
+// the command), so the timeout case runs under a short one and a real run is stopped at it.
 test("original capture refuses a check that outlives its bound or overruns its output, naming the capture's refusal", async t => {
-  for (const [script, code] of [['setInterval(() => {}, 1000);', "vibe64_command_capture_timed_out"],
-    ['console.log("x".repeat(10000));', "vibe64_command_capture_output_too_large"]]) {
+  for (const [script, code, options] of [['setInterval(() => {}, 1000);', "vibe64_command_capture_timed_out", { orientationTimeoutMs: 300 }],
+    ['console.log("x".repeat(10000));', "vibe64_command_capture_output_too_large", {}]]) {
     const f = await fixture(t, { script });
-    await assert.rejects(f.owner().runOrientationCheck(f.input), error => {
+    await assert.rejects(f.owner(undefined, options).runOrientationCheck(f.input), error => {
       assert.equal(error.code, code);
       assert.match(error.message, /did not return a bounded successful execution result/u);
       return true;
     }, script);
+    assert.equal(f.calls[0].timeout, options.orientationTimeoutMs ?? 5000, "the owner's bound is the one the command runs under");
     assert.deepEqual(await readdir(f.paths.artifactsRoot), []);
   }
 });

@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import getPlacements, {
   uniqueDashboardSectionPlacements
@@ -13,11 +12,24 @@ import {
 } from "../../src/lib/vibe64SessionToolDefinitions.js";
 
 describe("Vibe64 dashboard placements", () => {
-  it("adds the placements a composed app supplies through its extension module, and ships none itself", () => {
+  it("ships no placements of its own through its extension module", () => {
     expect(extensionPlacements).toEqual([]);
-    const source = readFileSync(new URL("../../src/placement.js", import.meta.url), "utf8");
-    expect(source).toMatch(/import extensionPlacements from "\.\/placementExtensions\.js";/u);
-    expect(source).toMatch(/for \(const placement of extensionPlacements\) addPlacement\(placement\);/u);
+  });
+
+  it("adds the placements a composed app supplies through its extension module", async () => {
+    const supplied = { id: "composed.app.status", kind: "component", order: 960, surfaces: ["*"], target: "shell.status",
+      componentToken: "composed.app.status" };
+    vi.resetModules();
+    vi.doMock("../../src/placementExtensions.js", () => ({ default: [supplied] }));
+    try {
+      const { default: composedPlacements } = await import("../../src/placement.js");
+      expect(composedPlacements().find((placement) => placement.id === "composed.app.status"))
+        .toMatchObject({ componentToken: "composed.app.status", target: "shell.status" });
+      expect(getPlacements().find((placement) => placement.id === "composed.app.status")).toBeUndefined();
+    } finally {
+      vi.doUnmock("../../src/placementExtensions.js");
+      vi.resetModules();
+    }
   });
 
   it("links dashboard tabs through the public project route namespace", () => {

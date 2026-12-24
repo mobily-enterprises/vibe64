@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { effectScope, nextTick, ref } from "vue";
 
@@ -248,21 +247,6 @@ describe("useVibe64SourceEditorFileSync", () => {
     }
   });
 
-  it("keeps the parent and Files active bindings as source contracts", () => {
-    const autopilot = readFileSync(new URL(
-      "../../src/components/studio/vibe64-session/Vibe64AutopilotProjectPanel.vue",
-      import.meta.url
-    ), "utf8");
-    const files = readFileSync(new URL(
-      "../../src/components/studio/vibe64-session/Vibe64SessionFiles.vue",
-      import.meta.url
-    ), "utf8");
-    // Check the declared bindings; this does not mount or exercise the parent components.
-    expect(autopilot).toMatch(
-      /<Vibe64SessionFiles\b[^>]*:active="props\.active && props\.projectPane === 'dashboard' && rightPaneTab === 'editor'"/u
-    );
-    expect(files).toMatch(
-      /<Vibe64SessionSourceEditor\b[^>]*:active="active && area === 'repo'"/u
-    );
-  });
+  // The `active` the editor receives is proven rendered: the project panel to Files in vibe64SessionFilesActiveBinding.vitest.js,
+  // and Files to the editor in vibe64FilesUi.vitest.js.
 });

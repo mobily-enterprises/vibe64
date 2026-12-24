@@ -26,9 +26,10 @@ const nodeOps = {
 const unmounts = [];
 afterEach(() => { for (const unmount of unmounts.splice(0)) unmount(); });
 
-const settle = async () => {
-  for (let round = 0; round < 10; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
-};
+// Waits on the state a step must reach (vi.waitFor fails naming what it waited for), never on a fixed number of ticks.
+const query = (route, expected) => vi.waitFor(() => expect(route.value.query).toEqual(expected));
+const BACK_TO_MAIN = { session: "s1", chat: "main" };
+const SHOWING_TASK = { session: "s1", conversation: "task-1", aiTask: "task-1" };
 
 /** A browser's history: Back arrives as a later task, after the navigations the page starts in this one. */
 function browserLikeHistory() {
@@ -88,50 +89,52 @@ async function mountSession(start = "/app/project/demo?session=s1", { task = TAS
   provideShellContext(app, { learning: reactive({}) });
   app.mount({});
   unmounts.push(() => app.unmount());
-  await settle();
+  // The task is read, and the shared navigation has put the selected conversation in the address.
+  await vi.waitFor(() => expect(session.host.task?.id).toBe(task.id));
+  await vi.waitFor(() => expect(router.currentRoute.value.query.chat || router.currentRoute.value.query.conversation).toBeTruthy());
   return { host: session.host, route: router.currentRoute, router };
 }
 
 describe("an AI task window in a host that keeps the conversation in the URL", () => {
   it("opens from a Fix it with AI button on the Main chat and stays open", async () => {
     const { host, route } = await mountSession();
-    expect(route.value.query).toEqual({ session: "s1", chat: "main" });
+    await query(route, BACK_TO_MAIN);
     expect(host.task?.id).toBe("task-1");
 
     const shown = [];
     const stop = watch(() => host.open, open => shown.push(open), { flush: "sync" });
-    host.show(null);
-    await settle();
-    stop();
+    try {
+      host.show(null);
+      await query(route, SHOWING_TASK);
+    } finally {
+      stop();
+    }
 
     expect(shown).toEqual([true]);
     expect(host.open).toBe(true);
-    expect(route.value.query).toEqual({ session: "s1", conversation: "task-1", aiTask: "task-1" });
   });
 
   it("Hide goes back to the Main chat", async () => {
     const { host, route } = await mountSession();
     host.show(null);
-    await settle();
+    await query(route, SHOWING_TASK);
     expect(host.open).toBe(true);
     host.hide();
-    await settle();
+    await query(route, BACK_TO_MAIN);
     expect(host.open).toBe(false);
-    expect(route.value.query).toEqual({ session: "s1", chat: "main" });
   });
 
   it("a navigation to the task's conversation, as Colleague's, opens its window", async () => {
     const { host, route, router } = await mountSession();
     await router.push({ path: "/app/project/demo", query: { session: "s1", conversation: "task-1" } });
-    await settle();
+    await query(route, SHOWING_TASK);
     expect(host.open).toBe(true);
-    expect(route.value.query).toEqual({ session: "s1", conversation: "task-1", aiTask: "task-1" });
   });
 
   it("a reload at the window's address keeps it open", async () => {
     const { host, route } = await mountSession("/app/project/demo?session=s1&conversation=task-1&aiTask=task-1");
-    expect(host.open).toBe(true);
-    expect(route.value.query).toEqual({ session: "s1", conversation: "task-1", aiTask: "task-1" });
+    await vi.waitFor(() => expect(host.open).toBe(true));
+    expect(route.value.query).toEqual(SHOWING_TASK);
   });
 });
 
@@ -151,12 +154,12 @@ describe("a Fix Save waiting for the main chat's AI", () => {
     const mainChat = { focus: vi.fn() };
     const { host, route } = await mountSession(undefined, { task: waitingSave, requests, mainChat });
     host.show(null);
-    await settle();
+    await vi.waitFor(() => expect(host.open).toBe(true));
     expect(host.projection.actions.map(({ id }) => id)).toEqual(["wait-for-ai", "run-now"]);
     host.run("wait-for-ai");
-    await settle();
+    await query(route, BACK_TO_MAIN);
+    await vi.waitFor(() => expect(mainChat.focus).toHaveBeenCalled());
     expect(host.open).toBe(false);
-    expect(route.value.query).toEqual({ session: "s1", chat: "main" });
     expect(mainChat.focus).toHaveBeenCalledWith({ preventScroll: true });
     expect(requests).toEqual([]);
   });
@@ -165,9 +168,8 @@ describe("a Fix Save waiting for the main chat's AI", () => {
     const requests = [];
     const { host } = await mountSession(undefined, { task: waitingSave, requests });
     host.show(null);
-    await settle();
+    await vi.waitFor(() => expect(host.open).toBe(true));
     host.run("run-now");
-    await settle();
-    expect(requests).toEqual([{ path: "/api/vibe64/sessions/s1/ai-tasks/task-1/check", body: { whileAiWorks: true } }]);
+    await vi.waitFor(() => expect(requests).toEqual([{ path: "/api/vibe64/sessions/s1/ai-tasks/task-1/check", body: { whileAiWorks: true } }]));
   });
 });

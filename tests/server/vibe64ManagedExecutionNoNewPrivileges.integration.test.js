@@ -22,10 +22,10 @@ import { NO_NEW_PRIVILEGES_COMMAND } from "../../packages/vibe64-execution/src/h
 
 function skipReason() {
   if (spawnSync("systemd-run", ["--user", "--quiet", "--wait", "--collect", "true"]).status !== 0) {
-    return "it needs a user systemd manager (systemd-run --user) to start the agent's unit";
+    return "it needs a user systemd manager (systemd-run --user) to start the agent's unit; no declared run is known to have one, so run this file on a machine that has one (npm test -- tests/server/vibe64ManagedExecutionNoNewPrivileges.integration.test.js)";
   }
   if (spawnSync("sudo", ["-n", "true"]).status !== 0) {
-    return "it needs passwordless sudo, which stands for the daemon's sudo rule";
+    return "it needs passwordless sudo, which stands for the daemon's sudo rule; no declared run is known to have it, so run this file on a machine that has it (npm test -- tests/server/vibe64ManagedExecutionNoNewPrivileges.integration.test.js)";
   }
   return false;
 }

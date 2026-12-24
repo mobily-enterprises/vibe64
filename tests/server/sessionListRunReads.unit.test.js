@@ -97,9 +97,18 @@ async function listCounts(t, sessionCount, { historyCount = 1 } = {}) {
   });
 }
 
+// Each fixture is built and measured once for the file (the first test to ask pays), because both tests read the same
+// 2- and 20-session measurements. The tests run one after the other, so their fs mocks never overlap.
+const measured = new Map();
+function countsOnce(t, sessionCount, { historyCount = 1 } = {}) {
+  const key = `${sessionCount}/${historyCount}`;
+  if (!measured.has(key)) measured.set(key, listCounts(t, sessionCount, { historyCount }));
+  return measured.get(key);
+}
+
 test("the open-sessions list reads each session's runs once, and a refresh reads none at 2 and at 20 sessions", async (t) => {
-  const small = await listCounts(t, 2);
-  const large = await listCounts(t, 20);
+  const small = await countsOnce(t, 2);
+  const large = await countsOnce(t, 20);
   assert.equal(small.firstReads, 2 * RUNS_PER_SESSION, "the first list reads each run file once");
   assert.equal(large.firstReads, 20 * RUNS_PER_SESSION, "the first list reads each run file once");
   assert.deepEqual([small.secondReads, large.secondReads], [0, 0], "a refresh must not read run files again");
@@ -111,9 +120,9 @@ test("the open-sessions list reads each session's runs once, and a refresh reads
 });
 
 test("the open-sessions list reads one plan record per session, at 2 and at 20 sessions, however long the plan history", async (t) => {
-  const small = await listCounts(t, 2, { historyCount: 1 });
-  const large = await listCounts(t, 20, { historyCount: 1 });
-  const longHistory = await listCounts(t, 20, { historyCount: 12 });
+  const small = await countsOnce(t, 2);
+  const large = await countsOnce(t, 20);
+  const longHistory = await countsOnce(t, 20, { historyCount: 12 });
   assert.deepEqual([small.firstPlanReads, small.secondPlanReads], [2, 2], "each list reads each session's plan state once");
   assert.deepEqual([large.firstPlanReads, large.secondPlanReads], [20, 20], "each list reads each session's plan state once");
   assert.deepEqual(

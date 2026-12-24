@@ -1,5 +1,6 @@
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { createMemoryHistory, createRouter } from "vue-router";
 
 // Actual Learning Courses and shell-context setup/templates; only the courses
 // adapter and presentation widgets are bounded fixtures.
@@ -9,42 +10,14 @@ import * as LearningEnvironment from "../../src/lib/vibe64Learning.js";
 import * as PageActivity from "../../src/lib/vibe64PageActivity.js";
 import * as ColleagueModels from "../../src/lib/vibe64ColleagueModelBridge.js";
 import { idleLearning } from "./helpers/learningHostParts.js";
-import { compileScript, compileTemplate, parse } from "@vue/compiler-sfc";
-import { transformSync } from "esbuild";
-import { readFileSync } from "node:fs";
+import { allNodes, compiledUi, createTreeRenderer } from "./helpers/compiledComponent.js";
+import { provideShellContext } from "./helpers/shellContext.js";
+import { useVibe64ColleagueNavigation } from "../../src/composables/useVibe64ColleagueNavigation.js";
+import { requestStudio } from "../../src/lib/studioUrls.js";
 
-function compiledUi(filename, imports) {
-  const descriptor = parse(readFileSync(filename, "utf8"), { filename }).descriptor;
-  const script = compileScript(descriptor, { id: "learning-ui" });
-  const compiled = compileTemplate({ source: descriptor.template.content, filename, id: "learning-ui",
-    compilerOptions: { bindingMetadata: script.bindings } });
-  expect(compiled.errors).toEqual([]);
-  const module = { exports: {} };
-  new Function("require", "module", "exports", transformSync(script.content, { format: "cjs" }).code)(name => {
-    expect(imports[name], name).toBeTruthy();
-    return imports[name].default ? { __esModule: true, ...imports[name] } : imports[name];
-  }, module, module.exports);
-  const template = { exports: {} };
-  new Function("require", "module", "exports", transformSync(compiled.code, { format: "cjs" }).code)(() => Vue, template, template.exports);
-  module.exports.default.render = template.exports.render;
-  return module.exports.default;
-}
+vi.mock("@jskit-ai/realtime/client/composables/useRealtimeEvent", () => ({ useRealtimeEvent: () => {} }));
 
-function uiRenderer() {
-  return Vue.createRenderer({
-    createElement: tag => ({ tag, props: {}, style: {}, children: [] }),
-    createText: text => ({ text, children: [] }), createComment: text => ({ comment: text, children: [] }),
-    insert(node, parent, anchor) { if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1);
-      node.parent = parent; const at = anchor ? parent.children.indexOf(anchor) : -1;
-      parent.children.splice(at < 0 ? parent.children.length : at, 0, node); },
-    remove(node) { node.parent?.children.splice(node.parent.children.indexOf(node), 1); node.parent = null; },
-    parentNode: node => node.parent, nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1],
-    patchProp(node, key, _old, value) { node.props[key] = value; },
-    setElementText(node, text) { node.text = text; node.children = []; }, setText(node, text) { node.text = text; }
-  });
-}
 const uiWidget = { setup: (_props, { attrs, slots }) => () => Vue.h("div", attrs, slots.default?.()) };
-function nodes(root) { return [root, ...root.children.flatMap(nodes)]; }
 
 async function mountCourses({ slot = null, accounts = { aiOnboardingAvailable: Vue.ref(true), aiOnboardingNeeded: Vue.ref(false),
   requestVibe64AiOnboarding: vi.fn(() => true) } } = {}) {
@@ -73,7 +46,7 @@ async function mountCourses({ slot = null, accounts = { aiOnboardingAvailable: V
     "@local/vibe64-accounts/client": accounts, "@/lib/vibe64Learning.js": LearningEnvironment
   });
   const root = { children: [] };
-  const app = uiRenderer().createApp({ render: () => Vue.h(component, { courses: owner }, slot ? { default: slot } : undefined) });
+  const app = createTreeRenderer().createApp({ render: () => Vue.h(component, { courses: owner }, slot ? { default: slot } : undefined) });
   for (const tag of ["v-btn", "v-alert", "v-skeleton-loader"]) app.component(tag, uiWidget);
   app.mount(root); await Vue.nextTick();
   return { app, root, owner, calls, route, accounts };
@@ -83,12 +56,12 @@ it("starts a lesson through the supplied courses owner and opens its actual retu
   const view = await mountCourses();
   try {
     expect(view.calls.pickerProps.canStart).toBe(true);
-    nodes(view.root).find(node => node.props?.["data-test"] === "start-lesson").props.onClick();
+    allNodes(view.root).find(node => node.props?.["data-test"] === "start-lesson").props.onClick();
     await Vue.nextTick(); await Vue.nextTick();
     expect(view.calls.start).toEqual({ courseId: "course", release: "0.1.7", lessonCode: "V64-START-00", expectedRevision: 3 });
     await vi.waitFor(() => expect(view.calls.opened).toEqual([{ attemptId: "attempt", current: true }]));
     view.owner.startLesson = async () => ({ attemptId: "stale", current: false });
-    nodes(view.root).find(node => node.props?.["data-test"] === "start-lesson").props.onClick();
+    allNodes(view.root).find(node => node.props?.["data-test"] === "start-lesson").props.onClick();
     await Vue.nextTick(); await Vue.nextTick();
     await vi.waitFor(() => expect(view.calls.opened, "a start that is no longer current goes to the shared open step, which decides")
       .toEqual([{ attemptId: "attempt", current: true }, { attemptId: "stale", current: false }]));
@@ -99,10 +72,10 @@ it("starts a lesson through the supplied courses owner and opens its actual retu
 
 it("retires local lesson errors when Learning closes, the route or the learner changes, including late failures", async () => {
   const view = await mountCourses();
-  const messages = () => nodes(view.root).map(node => node.text || "").join(" ");
+  const messages = () => allNodes(view.root).map(node => node.text || "").join(" ");
   // The start passes through the shared controller, a few promise hops.
   const settle = async () => { for (let index = 0; index < 4; index += 1) await Vue.nextTick(); };
-  const start = () => nodes(view.root).find(node => node.props?.["data-test"] === "start-lesson").props.onClick();
+  const start = () => allNodes(view.root).find(node => node.props?.["data-test"] === "start-lesson").props.onClick();
   try {
     let reject;
     view.owner.startLesson = () => new Promise((_resolve, fail) => { reject = fail; });
@@ -126,12 +99,12 @@ it("retires local lesson errors when Learning closes, the route or the learner c
 
 it("tells a learner with no AI to set it up, before a start and when a start's practice project waits for their AI", async () => {
   const view = await mountCourses();
-  const notice = () => nodes(view.root).find(node => node.props?.["data-test"] === "learning-ai-notice");
+  const notice = () => allNodes(view.root).find(node => node.props?.["data-test"] === "learning-ai-notice");
   const settle = async () => { for (let index = 0; index < 4; index += 1) await Vue.nextTick(); };
   try {
     expect(notice(), "nothing to say while AI is set up").toBeUndefined();
     view.accounts.aiOnboardingNeeded.value = true; await Vue.nextTick();
-    expect(nodes(notice()).map(node => node.text || "").join(" ")).toContain("Lessons use your AI");
+    expect(allNodes(notice()).map(node => node.text || "").join(" ")).toContain("Lessons use your AI");
     // The start reserved the lesson, then its practice project refused for lack of AI.
     const waiting = "This lesson's practice project needs your AI, which isn't set up yet.";
     let reloaded = 0;
@@ -141,18 +114,18 @@ it("tells a learner with no AI to set it up, before a start and when a start's p
         active: { attemptId: "attempt", preparation: { phase: "preparing", failure: { code: LearningEnvironment.VIBE64_LEARNING_AI_REQUIRED_CODE, message: waiting } } } };
     };
     view.owner.startLesson = async () => { throw Object.assign(new Error(waiting), { code: LearningEnvironment.VIBE64_LEARNING_AI_REQUIRED_CODE }); };
-    nodes(view.root).find(node => node.props?.["data-test"] === "start-lesson").props.onClick();
+    allNodes(view.root).find(node => node.props?.["data-test"] === "start-lesson").props.onClick();
     await settle();
     view.route.fullPath = "/app/project/training-attempt"; await Vue.nextTick();
     expect(reloaded, "the saved lesson is read again").toBe(1);
-    const texts = nodes(view.root).map(node => node.text || "").join(" ");
+    const texts = allNodes(view.root).map(node => node.text || "").join(" ");
     expect(texts, "the saved lesson's reason stays after the start's navigation").toContain(waiting);
     expect(texts.split(waiting)).toHaveLength(2);
     expect(texts).not.toContain("Lessons use your AI");
-    nodes(notice()).find(node => node.props?.onClick).props.onClick();
+    allNodes(notice()).find(node => node.props?.onClick).props.onClick();
     expect(view.accounts.requestVibe64AiOnboarding).toHaveBeenCalledTimes(1);
     view.accounts.aiOnboardingAvailable.value = false; await Vue.nextTick();
-    expect(nodes(notice()).some(node => node.props?.onClick), "no Set up your AI for a viewer who cannot set it up").toBe(false);
+    expect(allNodes(notice()).some(node => node.props?.onClick), "no Set up your AI for a viewer who cannot set it up").toBe(false);
   } finally { view.app.unmount(); }
 });
 
@@ -162,14 +135,13 @@ it("gives a host's Courses content the courses owner, its request state and the 
     onClick: () => value.opened(owner => owner.resumeLesson("saved-lesson")) })]; } });
   try {
     expect([scope.courses, scope.busy, scope.canRequest]).toEqual([view.owner, false, true]);
-    nodes(view.root).find(node => node.props?.["data-test"] === "host-resume").props.onClick();
+    allNodes(view.root).find(node => node.props?.["data-test"] === "host-resume").props.onClick();
     await Vue.nextTick(); await Vue.nextTick();
     expect(view.calls.resume).toBe("saved-lesson");
     await vi.waitFor(() => expect(view.calls.opened).toEqual([{ attemptId: "saved-lesson", current: true }]));
   } finally { view.app.unmount(); }
 });
 
-const appSource = () => readFileSync(path.resolve("src/App.vue"), "utf8");
 it("shared original shell refs are per mount and only local composition supplies the established local display identity", () => {
   // Each shell's file link handler reads that shell's own session slots.
   const fileLinkShells = [];
@@ -181,7 +153,7 @@ it("shared original shell refs are per mount and only local composition supplies
     let captured;
     const probe = { setup() { captured = Object.fromEntries(Object.entries(HostKeys).map(([name, key]) => [name, Vue.inject(key, null)]));
       captured.colleagueModels = Vue.inject(ColleagueModels.VIBE64_COLLEAGUE_MODEL_KEY, null); return () => Vue.h("aside"); } };
-    const root = { children: [] }, app = uiRenderer().createApp({ setup: () => () => Vue.h(context, { local }, { default: () => Vue.h(probe) }) });
+    const root = { children: [] }, app = createTreeRenderer().createApp({ setup: () => () => Vue.h(context, { local }, { default: () => Vue.h(probe) }) });
     app.mount(root); return { app, captured };
   };
   const local = mount(true), nonLocal = mount(false);
@@ -208,19 +180,89 @@ it("shared original shell refs are per mount and only local composition supplies
     expect(local.captured.VIBE64_LEARNING_KEY.state.open).toBe(false);
     expect(local.captured.VIBE64_LEARNING_KEY.state.actorKey).toBe("");
     expect(local.captured.VIBE64_LEARNING_KEY).not.toBe(nonLocal.captured.VIBE64_LEARNING_KEY);
-    expect(appSource()).toContain("<Vibe64LearningOverlay />");
-    expect(appSource()).toContain("<Vibe64AssistantShellContext local>");
-    expect(appSource()).toContain("<Vibe64LocalColleagueHost />");
-    const localSource = readFileSync(path.resolve("src/components/Vibe64LocalColleagueHost.vue"), "utf8");
-    expect(localSource).toContain('import { Vibe64Colleague } from "@local/vibe64-colleague/client"');
-    expect(localSource).toContain("const { focus, navigate } = useVibe64ColleagueNavigation();");
-    const navigationSource = readFileSync(path.resolve("src/composables/useVibe64ColleagueNavigation.js"), "utf8");
-    expect(navigationSource).toContain("  browserNavigation.value = navigate;");
-    // Show me's view replaces the shown one from a clean query, the lesson's ?lesson=1 dropped: pageAddress.vitest.js.
-    // A template auto-unwraps the injected ref, so Colleague receives the local navigator itself.
-    expect(localSource).toContain(':navigate="navigate"');
-    expect(localSource).not.toContain("createConversationRuntime");
   } finally { local.app.unmount(); nonLocal.app.unmount(); }
+});
+
+// A stand-in that is one element named for what it stands for, with the props it was given (declared as the real
+// component declares them, so a bare attribute reads as the real one reads it) and its slot inside.
+const stubPart = (name, props = {}) => ({ inheritAttrs: false, props,
+  setup: (given, { attrs, slots }) => () => Vue.h("div", { "data-stub": name, "data-props": given, ...attrs }, slots.default?.()) });
+const stubbed = (root, name) => allNodes(root).filter(node => node.props?.["data-stub"] === name);
+const insideStub = (node, name) => { for (let parent = node.parent; parent; parent = parent.parent) if (parent.props?.["data-stub"] === name) return true; return false; };
+
+it("builds the local shell from its context, voice host, Colleague host and Learning overlay, with the page held and its sign-in prompt waiting", () => {
+  const none = () => {};
+  const component = compiledUi(path.resolve("src/App.vue"), {
+    vue: Vue,
+    "./components/Vibe64AssistantShellContext.vue": { default: stubPart("shell-context", { local: Boolean }) },
+    "./components/Vibe64LocalColleagueHost.vue": { default: stubPart("colleague-host") },
+    "./components/Vibe64LocalVoiceHost.vue": { default: stubPart("voice-host") },
+    "./components/learning/Vibe64LearningOverlay.vue": { default: stubPart("learning-overlay") },
+    "./components/learning/Vibe64LearningRouteHold.vue": { default: stubPart("route-hold") },
+    "vue-router": { RouterView: stubPart("router-view") },
+    "@jskit-ai/shell-web/client/components/ShellErrorHost": { default: stubPart("error-host") },
+    "@local/vibe64-accounts/client": { AiOnboardingHost: stubPart("ai-onboarding", { canConfigure: Boolean, actorKey: String }) },
+    "./composables/useVibe64HiddenTabAnimationPause.js": { useVibe64HiddenTabAnimationPause: none },
+    "./composables/useVibe64InAppLinks.js": { useVibe64InAppLinks: none }
+  });
+  const root = { children: [] };
+  const app = createTreeRenderer().createApp({ render: () => Vue.h(component) });
+  for (const tag of ["v-app"]) app.component(tag, uiWidget);
+  app.mount(root);
+  try {
+    const [context] = stubbed(root, "shell-context");
+    expect(context.props["data-props"], "the shell's context is the local one").toEqual({ local: true });
+    const [voice] = stubbed(root, "voice-host");
+    for (const name of ["colleague-host", "learning-overlay"]) {
+      const [part] = stubbed(root, name);
+      expect(insideStub(part, "voice-host"), `${name} sits in the voice host`).toBe(true);
+    }
+    expect(insideStub(voice, "shell-context")).toBe(true);
+    const [view] = stubbed(root, "router-view");
+    expect(insideStub(view, "route-hold"), "the page waits behind the route hold").toBe(true);
+    expect(insideStub(view, "voice-host")).toBe(true);
+    const [onboarding] = stubbed(root, "ai-onboarding");
+    expect(insideStub(onboarding, "route-hold"), "its account reads wait with the page").toBe(true);
+    expect(insideStub(onboarding, "shell-context")).toBe(true);
+    expect(onboarding.props["data-props"]).toEqual({ canConfigure: true, actorKey: "local" });
+    expect(stubbed(root, "error-host")).toHaveLength(1);
+  } finally { app.unmount(); }
+});
+
+it("gives Colleague the page focus, the studio request and the shell's browser navigator, which the shell loses with the host", async () => {
+  const given = [];
+  const colleague = { props: ["focus", "navigate", "request"], setup(props) { given.push(props); return () => Vue.h("div", { "data-stub": "colleague" }); } };
+  const host = compiledUi(path.resolve("src/components/Vibe64LocalColleagueHost.vue"), {
+    vue: Vue,
+    "@local/vibe64-colleague/client": { Vibe64Colleague: colleague },
+    "@local/vibe64-voice/client": { Vibe64ColleagueAvatar: stubPart("avatar") },
+    "@/composables/useVibe64LocalAvatarPreferences.js": { useVibe64LocalAvatarPreferences: () => ({ avatars: { colleague: "robot" } }) },
+    "@/composables/useVibe64ColleagueNavigation.js": { useVibe64ColleagueNavigation },
+    "@/lib/studioUrls.js": { requestStudio }
+  });
+  const router = createRouter({ history: createMemoryHistory(),
+    routes: [{ path: "/app/project/:slug/:rest(.*)*", component: { render: () => null } }] });
+  await router.push("/app/project/demo");
+  const root = { children: [] };
+  // Mounted with nothing but the shell's context: the host needs no conversation runtime of its own.
+  const app = createTreeRenderer().createApp({ render: () => Vue.h(host) });
+  app.use(router);
+  const slots = provideShellContext(app, { learning: Vue.reactive({}) });
+  app.mount(root);
+  let mounted = true;
+  try {
+    await Vue.nextTick();
+    expect(given).toHaveLength(1);
+    const [props] = given;
+    expect(typeof props.navigate).toBe("function");
+    expect(slots.browserNavigation.value, "the navigator the shell holds is the one Colleague drives").toBe(props.navigate);
+    expect(props.request).toBe(requestStudio);
+    expect(props.focus).toMatchObject({ projectSlug: "demo", route: "/app/project/demo" });
+    expect(slots.pageFocus.value, "the page focus is published to the shell as Colleague gets it").toBe(props.focus);
+    app.unmount(); mounted = false;
+    expect(slots.browserNavigation.value).toBeNull();
+    expect(slots.pageFocus.value).toBeNull();
+  } finally { if (mounted) app.unmount(); }
 });
 
 // Local /app has no Projects page: it resolves by mode once the mode is read.
@@ -242,7 +284,7 @@ describe("local /app mode resolver", () => {
       "@/composables/useVibe64Learning.js": { useVibe64Learning: () => learning }
     });
     const root = { children: [] };
-    const app = uiRenderer().createApp({ render: () => Vue.h(page) });
+    const app = createTreeRenderer().createApp({ render: () => Vue.h(page) });
     for (const tag of ["v-btn", "v-skeleton-loader"]) app.component(tag, uiWidget);
     app.mount(root);
     const settle = async () => { for (let index = 0; index < 4; index += 1) { await Promise.resolve(); await Vue.nextTick(); } };
@@ -275,9 +317,9 @@ describe("local /app mode resolver", () => {
     const view = await resolveApp({ startedUrl: "http://127.0.0.1:4531/app" });
     try {
       expect(view.replace).not.toHaveBeenCalled();
-      const notice = nodes(view.root).find(node => node.props?.["data-stub"] === "error");
+      const notice = allNodes(view.root).find(node => node.props?.["data-stub"] === "error");
       expect(notice.props.error).toContain("no started project");
-      expect(nodes(view.root).some(node => node.props?.["data-stub"] === "account-settings")).toBe(true);
+      expect(allNodes(view.root).some(node => node.props?.["data-stub"] === "account-settings")).toBe(true);
     } finally { view.app.unmount(); vi.unstubAllGlobals(); }
   });
 });
@@ -287,7 +329,7 @@ describe("local /app mode resolver", () => {
 it("renders /app/learning as the project page", () => {
   const page = compiledUi(path.resolve("src/pages/app/learning.vue"), { "./project/[slug].vue": { default: { render: () => Vue.h("main", { "data-stub": "project-page" }) } } });
   const root = { children: [] };
-  const app = uiRenderer().createApp({ render: () => Vue.h(page) });
+  const app = createTreeRenderer().createApp({ render: () => Vue.h(page) });
   app.mount(root);
-  try { expect(nodes(root).some(node => node.props?.["data-stub"] === "project-page")).toBe(true); } finally { app.unmount(); }
+  try { expect(allNodes(root).some(node => node.props?.["data-stub"] === "project-page")).toBe(true); } finally { app.unmount(); }
 });

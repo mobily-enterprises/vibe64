@@ -14,7 +14,8 @@ const INHERITED = 40;
 
 test("an editor's boot closes each descriptor it inherited open across exec, so no child it starts itself gets one, and its Node children close an open terminal's pty master as they start", {
   skip: process.platform !== "linux",
-  timeout: 120_000
+  // Measured 7.8 s on a test machine (2 CPUs); below the 30 s at which the file itself is stopped, so a hang fails under this test's name.
+  timeout: 25_000
 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-inherited-descriptors-"));
   const stdio = Array.from({ length: INHERITED + 1 }, () => "ignore");

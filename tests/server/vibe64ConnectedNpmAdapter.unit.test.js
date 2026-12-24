@@ -131,7 +131,7 @@ async function filesBelow(dir, prefix = "") {
 // says which files it publishes: a published file that is a link out of the
 // copy (the editor's own state, another project) must not be copied into the
 // session's node_modules.
-test("npm: a published file that is a link out of the connected copy is not copied into the session", { timeout: 120_000 }, async t => {
+test("npm: a published file that is a link out of the connected copy is not copied into the session", async t => {
   const f = await fixture(t);
   const secret = path.join(f.root, "editor-private.txt");
   await writeFile(secret, "SECRET editor key\n");
@@ -158,7 +158,7 @@ test("npm: a published file that is a link out of the connected copy is not copi
 
 // An installed package's package.json is a file of the session's tree: one that is a link out of it
 // (the editor's own files) is not read, so nothing of it reaches the proof's reason.
-test("npm: an installed package.json that is a link out of the session's tree is never read into the proof", { timeout: 120_000 }, async t => {
+test("npm: an installed package.json that is a link out of the session's tree is never read into the proof", async t => {
   const f = await fixture(t);
   assert.equal((await f.step("apply")).ok, true);
   const secret = path.join(f.root, "editor-private.json");
@@ -171,7 +171,7 @@ test("npm: an installed package.json that is a link out of the session's tree is
   assert.doesNotMatch(JSON.stringify(proof), /SECRET/u);
 });
 
-test("npm: every installed copy, nested ones included, becomes exactly what the connected package publishes, sharing the app's dependencies", { timeout: 120_000 }, async t => {
+test("npm: every installed copy, nested ones included, becomes exactly what the connected package publishes, sharing the app's dependencies", async t => {
   const f = await fixture(t);
   const before = await f.tracked();
   assert.equal((await f.proof()).inEffect, false);
@@ -221,7 +221,7 @@ test("npm: every installed copy, nested ones included, becomes exactly what the 
   assert.equal((await f.proof()).inEffect, true);
 });
 
-test("npm: the proof fails the moment a swap is undone, and applying again puts it back", { timeout: 120_000 }, async t => {
+test("npm: the proof fails the moment a swap is undone, and applying again puts it back", async t => {
   const f = await fixture(t);
   assert.equal((await f.step("apply")).ok, true);
   const top = path.join(f.app, "node_modules", "@proof", "lib");
@@ -247,7 +247,7 @@ test("npm: the proof fails the moment a swap is undone, and applying again puts 
   assert.equal((await f.proof()).inEffect, true);
 });
 
-test("npm: keep runs nothing while the swap is in effect, and puts back what an install undid", { timeout: 120_000 }, async t => {
+test("npm: keep runs nothing while the swap is in effect, and puts back what an install undid", async t => {
   const f = await fixture(t);
   assert.equal((await f.step("apply")).ok, true);
   const top = path.join(f.app, "node_modules", "@proof", "lib");
@@ -265,7 +265,7 @@ test("npm: keep runs nothing while the swap is in effect, and puts back what an 
   assert.equal((await f.proof()).inEffect, true);
 });
 
-test("npm: a disconnected repository's packages are the published copies again", { timeout: 120_000 }, async t => {
+test("npm: a disconnected repository's packages are the published copies again", async t => {
   const f = await fixture(t);
   assert.equal((await f.step("apply")).ok, true);
   const lines = await restoreDisconnected({ repositories: [], sessionSourceRoot: f.app });
@@ -276,7 +276,7 @@ test("npm: a disconnected repository's packages are the published copies again",
   assert.equal((await f.proof()).inEffect, false);
 });
 
-test("npm: a saved file reaches every installed copy while the session runs; a new file puts the connection in effect again", { timeout: 120_000 }, async t => {
+test("npm: a saved file reaches every installed copy while the session runs; a new file puts the connection in effect again", async t => {
   const f = await fixture(t);
   assert.equal((await f.step("apply")).ok, true);
   const events = [];
@@ -322,7 +322,7 @@ test("npm: a saved file reaches every installed copy while the session runs; a n
   assert.match(stale.reason, /changed in the connected copy and is not synced yet/u);
 });
 
-test("npm: Vibe64 refuses to swap a copy Git tracks", { timeout: 120_000 }, async t => {
+test("npm: Vibe64 refuses to swap a copy Git tracks", async t => {
   const f = await fixture(t);
   await exec("git", ["add", "--force", "node_modules/@proof/lib"], { cwd: f.app });
   const applied = await f.step("apply");
@@ -332,7 +332,7 @@ test("npm: Vibe64 refuses to swap a copy Git tracks", { timeout: 120_000 }, asyn
   assert.equal(await installedVersion(path.join(f.app, "node_modules", "@proof", "lib")), "1.0.0");
 });
 
-test("npm: a tree that does not ignore node_modules gets it excluded before the swap", { timeout: 120_000 }, async t => {
+test("npm: a tree that does not ignore node_modules gets it excluded before the swap", async t => {
   const f = await fixture(t);
   await writeFile(path.join(f.app, ".gitignore"), "");
   await exec("git", ["-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qam", "no ignore"], { cwd: f.app });
@@ -341,7 +341,7 @@ test("npm: a tree that does not ignore node_modules gets it excluded before the 
   assert.equal((await exec("git", ["status", "--porcelain"], { cwd: f.app })).stdout, "");
 });
 
-test("npm: a Save after the swap commits none of it, so Production's package (and Staging's clone) holds only published inputs", { timeout: 120_000 }, async t => {
+test("npm: a Save after the swap commits none of it, so Production's package (and Staging's clone) holds only published inputs", async t => {
   const f = await fixture(t);
   // The worst case: a tree that does not ignore node_modules.
   await writeFile(path.join(f.app, ".gitignore"), "");
@@ -367,7 +367,7 @@ test("npm: a Save after the swap commits none of it, so Production's package (an
   assert.equal(await installedVersion(path.join(fresh, "node_modules", "@proof", "lib")), "1.0.0");
 });
 
-test("npm: Save moves the project to the connected version once it is published, never before, and the swap stays", { timeout: 120_000 }, async t => {
+test("npm: Save moves the project to the connected version once it is published, never before, and the swap stays", async t => {
   const f = await fixture(t);
   assert.equal((await f.step("apply")).ok, true);
   const before = await f.tracked();
@@ -408,7 +408,7 @@ test("npm: Save moves the project to the connected version once it is published,
   assert.deepEqual(again.bumped, []);
 });
 
-test("npm: at the published version the gap shows unreleased changes in the connected copy, and disconnecting gives back the version the lockfile names", { timeout: 120_000 }, async t => {
+test("npm: at the published version the gap shows unreleased changes in the connected copy, and disconnecting gives back the version the lockfile names", async t => {
   const f = await fixture(t);
   assert.equal((await f.step("apply")).ok, true);
   await f.registry.publish(f.libDir);
@@ -432,7 +432,7 @@ test("npm: at the published version the gap shows unreleased changes in the conn
   assert.equal(await f.node("console.log(require('@proof/lib').message)"), "connected 1.1.0");
 });
 
-test("npm: when Save cannot keep the newly locked published copy aside it says so, and claims nothing about unreleased changes", { timeout: 120_000 }, async t => {
+test("npm: when Save cannot keep the newly locked published copy aside it says so, and claims nothing about unreleased changes", async t => {
   const f = await fixture(t);
   assert.equal((await f.step("apply")).ok, true);
   await f.registry.publish(f.libDir);
@@ -447,7 +447,7 @@ test("npm: when Save cannot keep the newly locked published copy aside it says s
   assert.deepEqual((await f.proof()).published, [{ package: "@proof/lib", connected: "1.1.0", locked: "1.1.0" }]);
 });
 
-test("npm: a download Save cannot read or unpack still reports the move it made, and keeps the published copy it had aside", { timeout: 120_000 }, async t => {
+test("npm: a download Save cannot read or unpack still reports the move it made, and keeps the published copy it had aside", async t => {
   const f = await fixture(t);
   assert.equal((await f.step("apply")).ok, true);
   await f.registry.publish(f.libDir);
@@ -477,7 +477,7 @@ test("npm: a download Save cannot read or unpack still reports the move it made,
   assert.equal(await installedVersion(path.join(f.app, "node_modules", "@proof", "lib")), "1.0.0");
 });
 
-test("npm: unpacking the newly locked published copy is bounded by its size, never by a fixed ten minutes", { timeout: 120_000 }, async t => {
+test("npm: unpacking the newly locked published copy is bounded by its size, never by a fixed ten minutes", async t => {
   const f = await fixture(t);
   assert.equal((await f.step("apply")).ok, true);
   await f.registry.publish(f.libDir);
@@ -503,7 +503,7 @@ test("npm: unpacking the newly locked published copy is bounded by its size, nev
   assert.ok(unpacks[0].request.timeout > 10 * 60_000);
 });
 
-test("npm: a dependency no registry version satisfies refuses the swap and says which", { timeout: 120_000 }, async t => {
+test("npm: a dependency no registry version satisfies refuses the swap and says which", async t => {
   const f = await fixture(t, { libDependencies: { shared: "^2.0.0" } });
   const before = await f.tracked();
   const applied = await f.step("apply");
@@ -534,7 +534,7 @@ function versionFromLib(f, name) {
   return f.node(`console.log(require('node:module').createRequire(require.resolve('@proof/lib'))('${name}/package.json').version)`);
 }
 
-test("npm: what npm nests in the published copy for its own exact pin goes aside with that copy, so the connected package reaches the version it needs", { timeout: 120_000 }, async t => {
+test("npm: what npm nests in the published copy for its own exact pin goes aside with that copy, so the connected package reaches the version it needs", async t => {
   // As a published JSKIT package pinning json-rest-api 3.3.2 exactly, where the connected one pins
   // 3.3.3: the install of 1.1.0 at the top makes npm nest 1.0.0 in the published copy, and in the
   // app's `consumer`, which pins 1.0.0 too and keeps it. `kept` is nested for both, and stays.
@@ -572,7 +572,7 @@ test("npm: what npm nests in the published copy for its own exact pin goes aside
   assert.equal(await fromConsumer(), "1.0.0");
 });
 
-test("npm: the live shape, a published copy holding its own nested old pin beside the newer version at the top and an app workspace's own pin, takes the swap; the workspace keeps its pin", { timeout: 120_000 }, async t => {
+test("npm: the live shape, a published copy holding its own nested old pin beside the newer version at the top and an app workspace's own pin, takes the swap; the workspace keeps its pin", async t => {
   // As a hosted session's tree: json-rest-api 3.3.3 at the top, the published
   // @jskit-ai/resource-runtime 0.2.47 with its own nested 3.3.2, and packages/apps' own nested 3.3.2
   // (apps pins it exactly). The adapter's install makes that shape, and a disconnection leaves it.
@@ -611,7 +611,7 @@ test("npm: the live shape, a published copy holding its own nested old pin besid
   assert.equal((await f.proof()).inEffect, true);
 });
 
-test("npm: when the connected package stops accepting a version nested in its copy, applying again moves it aside without an install", { timeout: 120_000 }, async t => {
+test("npm: when the connected package stops accepting a version nested in its copy, applying again moves it aside without an install", async t => {
   // The app's own pinned 1.1.0 is at the top, so npm nested the published copy's 1.0.0 from the start.
   const f = await fixture(t, {
     published: [["pinned", "1.0.0"], ["pinned", "1.1.0"]],
@@ -643,7 +643,7 @@ test("npm: when the connected package stops accepting a version nested in its co
   assert.equal(await versionFromLib(f, "pinned"), "1.0.0");
 });
 
-test("npm: a version another package's own pin keeps beside a copy still refuses the swap after the install, and says to align the versions", { timeout: 120_000 }, async t => {
+test("npm: a version another package's own pin keeps beside a copy still refuses the swap after the install, and says to align the versions", async t => {
   // @proof/other pins pinned 1.0.0 itself: npm keeps that one beside the copy nested in @proof/other,
   // where the swapped package would still load it.
   const f = await fixture(t, {
@@ -663,7 +663,7 @@ test("npm: a version another package's own pin keeps beside a copy still refuses
   assert.equal((await f.proof()).inEffect, false);
 });
 
-test("npm: a version another package nested in the same published copy still needs stays there, and the swap refuses", { timeout: 120_000 }, async t => {
+test("npm: a version another package nested in the same published copy still needs stays there, and the swap refuses", async t => {
   // `user` 1.0.0 is nested in the published copy beside the pinned 1.0.0 it needs: moving that aside
   // would give it the app's 1.1.0, so it stays, and the connected package cannot reach 1.1.0.
   const f = await fixture(t, {
@@ -683,7 +683,7 @@ test("npm: a version another package nested in the same published copy still nee
   assert.equal(await installedVersion(path.join(top, "node_modules", "pinned")), "1.0.0");
 });
 
-test("npm: a connected package nested beside a published copy's old pin is judged as the connected package the swap puts there, not by the published pin it replaces", { timeout: 120_000 }, async t => {
+test("npm: a connected package nested beside a published copy's old pin is judged as the connected package the swap puts there, not by the published pin it replaces", async t => {
   // npm nests the published @proof/other 1.0.0 in the published @proof/lib 1.0.0 (the app's is 2.0.0),
   // beside the pinned 1.0.0 both published versions pin. The swap replaces both with the connected
   // packages, which need pinned 1.1.0 (the app's): no package left there needs the 1.0.0.
@@ -716,7 +716,7 @@ test("npm: a connected package nested beside a published copy's old pin is judge
   assert.equal(await versionFromLib(f, "pinned"), "1.0.0");
 });
 
-test("npm: a save after an install put the published copies back puts the connection in effect again, its dependencies included", { timeout: 120_000 }, async t => {
+test("npm: a save after an install put the published copies back puts the connection in effect again, its dependencies included", async t => {
   const f = await fixture(t);
   assert.equal((await f.step("apply")).ok, true);
   // An ordinary install puts the lockfile's published copies back and removes extra, which it never saved.
@@ -742,7 +742,7 @@ test("npm: a save after an install put the published copies back puts the connec
   assert.equal((await f.proof()).inEffect, true);
 });
 
-test("npm: a connection no tree installs leaves preparation going, and status says to remove or install it", { timeout: 60_000 }, async t => {
+test("npm: a connection no tree installs leaves preparation going, and status says to remove or install it", async t => {
   const f = await fixture(t);
   await writeFile(path.join(f.libDir, "package.json"), JSON.stringify({ name: "@proof/unused", version: "1.0.0" }));
   const said = "Lib is connected, but nothing here installs it: remove it or install it. " +
@@ -817,7 +817,7 @@ test("npm: a swap record naming a source outside the connection's packages is ne
     sourceFiles: ["editor.key", "package.json"]
   }]);
   const connection = { name: "Lib", repository, sourceRoot: copy };
-  await syncNpmCopies({ connection, repository, sourceDir: secret, trees: [tree] }).catch(() => null);
+  assert.equal(await syncNpmCopies({ connection, repository, sourceDir: secret, trees: [tree] }), 0, "the sync copies nothing from a source the connection does not hold");
   assert.equal(await readFile(path.join(installed, "editor.key"), "utf8").catch(() => null), null, "the editor copies nothing from it");
   assert.equal((await swappedNpmSources([tree], connection)).has(secret), false, "nor watches it");
 });
@@ -829,7 +829,10 @@ test("npm: Vite's cache is cleaned only inside the tree, never through a link ou
   await writeFile(path.join(vite, "deps", "_metadata.json"), "SECRET");
   await symlink(vite, path.join(tree, "node_modules", ".vite"));
   await writeState([{ repository: "https://github.com/example/gone", name: "gone", path: path.join("node_modules", "gone"), backup: "originals/000000000000000000000000", files: {} }]);
-  await restoreNpm({ keep: [], trees: [tree] }).catch(() => null);
+  // The restore goes on to its end (the record is taken back, the cache left alone), as the lines it returns show.
+  assert.deepEqual(await restoreNpm({ keep: [], trees: [tree] }), [
+    `[Connected] Removed the connected copy of gone at ${path.join(tree, "node_modules", "gone")}: npm's published copy was not kept, so install the project's dependencies again.`
+  ]);
   assert.equal(await readFile(path.join(vite, "deps", "_metadata.json"), "utf8").catch(error => error.code), "SECRET");
 });
 
@@ -845,7 +848,8 @@ test("npm: the swap state is read and written only inside the tree, never throug
   await writeFile(path.join(elsewhere, "npm-swaps.json"), forged);
   await rm(stateDir, { recursive: true });
   await symlink(elsewhere, stateDir);
-  await restoreNpm({ keep: [], trees: [tree] }).catch(() => null);
+  // The state behind the link is never read, so the record it holds is no record of this tree: nothing is restored.
+  assert.deepEqual(await restoreNpm({ keep: [], trees: [tree] }), []);
   assert.equal(await readFile(path.join(elsewhere, "npm-swaps.json"), "utf8"), forged);
 });
 

@@ -150,6 +150,8 @@ mv .cargo/config.toml "$WORK/config.saved"
 if node "$ADAPTER" proof .development/connected.json 2>"$WORK/neg.err"; then
   fail "the proof passed without .cargo/config.toml"
 fi
+# Refused for this reason: a crash of the proof itself would also exit nonzero.
+grep -q 'is missing in the session source' "$WORK/neg.err" || { cat "$WORK/neg.err"; fail "the proof was refused for another reason"; }
 echo "proof refused: $(tail -n1 "$WORK/neg.err")"
 mv "$WORK/config.saved" .cargo/config.toml
 
@@ -159,6 +161,7 @@ if node "$ADAPTER" apply .development/connected.json >"$WORK/neg2.out" 2>"$WORK/
    node "$ADAPTER" proof .development/connected.json 2>>"$WORK/neg2.err"; then
   fail "the proof passed with an unusable patch"
 fi
+grep -q 'must meet the requirement' "$WORK/neg2.err" || { cat "$WORK/neg2.err"; fail "the unusable patch was refused for another reason"; }
 echo "refused: $(grep '^connected ' "$WORK/neg2.err" | tail -n1)"
 git diff --exit-code HEAD -- Cargo.toml Cargo.lock >/dev/null || fail "Cargo.toml or Cargo.lock changed"
 

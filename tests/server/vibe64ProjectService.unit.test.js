@@ -37,12 +37,14 @@ import {
 } from "./vibe64TestHelpers.js";
 
 const execFileAsync = promisify(execFile);
+// The machine's own Git configuration (signing, hooks, template folders) takes no part in these tests.
+const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 
 function project(targetRoot, options = {}) {
   return createService({ ...projectServiceCollaborators(), logger: console,
     env: {},
     projectContext: createStudioProjectContext({
-      env: process.env,
+      env: {},
       explicitManagedSourceRoot: path.join(path.dirname(targetRoot), "managed-source"),
       explicitSystemRoot: path.join(path.dirname(targetRoot), "system"),
       explicitTargetRoot: targetRoot,
@@ -271,7 +273,7 @@ test("a catalog project can be created and selected without project-type setup",
   await withTemporaryRoot(async (temporaryRoot) => {
     const projectsRoot = path.join(temporaryRoot, "projects");
     const projectContext = createStudioProjectContext({
-      env: process.env,
+      env: {},
       explicitManagedSourceRoot: path.join(temporaryRoot, "managed-source"),
       explicitProjectsRoot: projectsRoot,
       explicitSystemRoot: path.join(temporaryRoot, "system"),
@@ -297,7 +299,7 @@ test("a catalog project without a baseline checkout does not inspect its metadat
   await withTemporaryRoot(async (temporaryRoot) => {
     const projectsRoot = path.join(temporaryRoot, "projects");
     const projectContext = createStudioProjectContext({
-      env: process.env,
+      env: {},
       explicitManagedSourceRoot: path.join(temporaryRoot, "managed-source"),
       explicitProjectsRoot: projectsRoot,
       explicitSystemRoot: path.join(temporaryRoot, "system"),
@@ -331,7 +333,7 @@ test("a catalog project without a baseline checkout does not inspect its metadat
 test("repository identities require a real project source", async () => {
   await withTemporaryRoot(async (temporaryRoot) => {
     const projectContext = createStudioProjectContext({
-      env: process.env,
+      env: {},
       explicitManagedSourceRoot: path.join(temporaryRoot, "managed-source"),
       explicitProjectsRoot: path.join(temporaryRoot, "projects"),
       explicitSystemRoot: path.join(temporaryRoot, "system"),
@@ -356,7 +358,7 @@ test("repository identities require a real project source", async () => {
 test("catalogue engineering settings follow the selected session source and save through Genesis", async () => {
   await withTemporaryRoot(async (temporaryRoot) => {
     const projectContext = createStudioProjectContext({
-      env: process.env,
+      env: {},
       explicitManagedSourceRoot: path.join(temporaryRoot, "managed-source"),
       explicitProjectsRoot: path.join(temporaryRoot, "projects"),
       explicitSystemRoot: path.join(temporaryRoot, "system"),
@@ -448,7 +450,7 @@ test("managed database defaults persist an explicit shared scope and provider-ow
   await withTemporaryRoot(async (temporaryRoot) => {
     const projectsRoot = path.join(temporaryRoot, "projects");
     const projectContext = createStudioProjectContext({
-      env: process.env,
+      env: {},
       explicitManagedSourceRoot: path.join(temporaryRoot, "managed-source"),
       explicitProjectsRoot: projectsRoot,
       explicitSystemRoot: path.join(temporaryRoot, "system"),
@@ -524,7 +526,7 @@ test("managed development database scope is project state: a shared database swi
   await withTemporaryRoot(async (temporaryRoot) => {
     const projectsRoot = path.join(temporaryRoot, "projects");
     const projectContext = createStudioProjectContext({
-      env: process.env,
+      env: {},
       explicitManagedSourceRoot: path.join(temporaryRoot, "managed-source"),
       explicitProjectsRoot: projectsRoot,
       explicitSystemRoot: path.join(temporaryRoot, "system"),
@@ -694,7 +696,7 @@ test("managed development database scope is project state: a shared database swi
 test("scope saving and session creation share one project policy boundary", async (t) => {
   await withTemporaryRoot(async (temporaryRoot) => {
     const projectContext = createStudioProjectContext({
-      env: process.env,
+      env: {},
       explicitManagedSourceRoot: path.join(temporaryRoot, "managed-source"),
       explicitProjectsRoot: path.join(temporaryRoot, "projects"),
       explicitSystemRoot: path.join(temporaryRoot, "system"),
@@ -929,7 +931,7 @@ test("project settings saves report the project's slug, not its raw directory na
 test("settings read reports no repository workflow, not a request failure, while the catalogue has no current project", async () => {
   await withTemporaryRoot(async (targetRoot) => {
     const realContext = createStudioProjectContext({
-      env: process.env,
+      env: {},
       explicitManagedSourceRoot: path.join(path.dirname(targetRoot), "managed-source"),
       explicitSystemRoot: path.join(path.dirname(targetRoot), "system"),
       explicitTargetRoot: targetRoot,
@@ -996,7 +998,7 @@ test("collaboration validation errors come from Genesis rather than a Vibe64 par
 test("project settings still load when Genesis cannot read the session's collaboration approach", async () => {
   await withTemporaryRoot(async (temporaryRoot) => {
     const projectContext = createStudioProjectContext({
-      env: process.env,
+      env: {},
       explicitManagedSourceRoot: path.join(temporaryRoot, "managed-source"),
       explicitProjectsRoot: path.join(temporaryRoot, "projects"),
       explicitSystemRoot: path.join(temporaryRoot, "system"),
@@ -1041,7 +1043,7 @@ test("catalogue collaboration follows the selected session source while prompt h
   await withTemporaryRoot(async (temporaryRoot) => {
     const projectsRoot = path.join(temporaryRoot, "projects");
     const projectContext = createStudioProjectContext({
-      env: process.env,
+      env: {},
       explicitManagedSourceRoot: path.join(temporaryRoot, "managed-source"),
       explicitProjectsRoot: projectsRoot,
       explicitSystemRoot: path.join(temporaryRoot, "system"),
@@ -1141,7 +1143,7 @@ for (const setting of ["collaboration", "engineering"]) {
       const siblingSource = sourcePath(targetRoot, siblingSessionId);
       for (const projectRoot of [targetRoot, sessionSource, siblingSource]) {
         await mkdir(projectRoot, { recursive: true });
-        await execFileAsync("git", ["init"], { cwd: projectRoot });
+        await execFileAsync("git", ["init"], { cwd: projectRoot, env: GIT_ENV });
         await initializeGenesisProject({ projectRoot });
       }
       for (const id of [sessionId, siblingSessionId]) {
@@ -1376,7 +1378,7 @@ test("standalone collaboration is keyed to the exact local source folder", async
       ...collaboration,
       env: {},
       projectContext: createStudioProjectContext({
-        env: process.env,
+        env: {},
         explicitManagedSourceRoot: path.join(temporaryRoot, "managed-source"),
         explicitSystemRoot: systemRoot,
         explicitTargetRoot: targetRoot,
@@ -2019,7 +2021,7 @@ test("current-app inspection resolves Env without materializing session files", 
     });
     const inspected = [];
     const currentApp = createCurrentAppService({
-      env: process.env,
+      env: {},
       inspectOutputs(input) {
         assert.equal(input.environment.CURRENT_APP_VALUE, "active-value");
         inspected.push(input.projectRoot);
@@ -2400,159 +2402,91 @@ test("a host maps semantic database values onto exact Laravel-style Stack bindin
   });
 });
 
-test("the installed JSKIT MySQL Stack materializes its declared names without exposing the reader", async () => {
-  await withTemporaryRoot(async (targetRoot) => {
-    const sessionId = "jskit-resource-session";
-    const sessionSource = sourcePath(targetRoot, sessionId);
-    await mkdir(path.join(sessionSource, ".git", "info"), { recursive: true });
-    await execFileAsync("git", ["init"], { cwd: sessionSource });
-    await initializeGenesisProject({ projectRoot: sessionSource });
-    await addGenesisStack({
-      pieces: ["jskit-mysql"],
-      projectRoot: sessionSource
-    });
+const JSKIT_DATABASE_STACKS = [
+  { title: "MySQL", sessionId: "jskit-resource-session", piece: "jskit-mysql", kind: "mysql", port: 23060, scheme: "mysql",
+    extraValues: { testDatabase: "jskit_catalogue_test" },
+    environment: { DB_CLIENT: "mysql2", DB_PORT: "23060", TEST_DB_NAME: "jskit_catalogue_test" } },
+  { title: "PostgreSQL", sessionId: "jskit-postgresql-resource-session", piece: "jskit-postgresql", kind: "postgresql", port: 33060, scheme: "postgresql",
+    extraValues: {},
+    environment: { DB_CLIENT: "pg", DB_PORT: "33060" } }
+];
 
-    const service = project(targetRoot, {
-      resourceEnvironmentProvider: {
-        managedDevelopmentDatabase: true,
-        async environmentForResources({ resources }) {
-          const [{ component, resource }] = resources;
-          return {
-            contract: "vibe64.resource-environment.v2",
-            databaseToolEnvironment: {
-              contract: "vibe64.database-tool-environment.v1",
-              kind: "mysql",
-              read: {
-                database: "jskit_catalogue",
-                host: "127.0.0.1",
-                password: "reader-private",
-                port: 23060,
-                username: "jskit_reader"
+for (const { title, sessionId, piece, kind, port, scheme, extraValues, environment } of JSKIT_DATABASE_STACKS) {
+  test(`the installed JSKIT ${title} Stack materializes its declared names without exposing the reader`, async () => {
+    await withTemporaryRoot(async (targetRoot) => {
+      const sessionSource = sourcePath(targetRoot, sessionId);
+      await mkdir(path.join(sessionSource, ".git", "info"), { recursive: true });
+      await execFileAsync("git", ["init"], { cwd: sessionSource, env: GIT_ENV });
+      await initializeGenesisProject({ projectRoot: sessionSource });
+      await addGenesisStack({
+        pieces: [piece],
+        projectRoot: sessionSource
+      });
+
+      const service = project(targetRoot, {
+        resourceEnvironmentProvider: {
+          managedDevelopmentDatabase: true,
+          async environmentForResources({ resources }) {
+            const [{ component, resource }] = resources;
+            return {
+              contract: "vibe64.resource-environment.v2",
+              databaseToolEnvironment: {
+                contract: "vibe64.database-tool-environment.v1",
+                kind,
+                read: {
+                  database: "jskit_catalogue",
+                  host: "127.0.0.1",
+                  password: "reader-private",
+                  port,
+                  username: "jskit_reader"
+                },
+                write: {
+                  database: "jskit_catalogue",
+                  host: "127.0.0.1",
+                  password: "writer-private",
+                  port,
+                  username: "jskit_writer"
+                }
               },
-              write: {
-                database: "jskit_catalogue",
-                host: "127.0.0.1",
-                password: "writer-private",
-                port: 23060,
-                username: "jskit_writer"
-              }
-            },
-            resourceValues: [{
-              declaration: {
-                component,
-                id: resource.id,
-                kind: resource.kind
-              },
-              values: {
-                database: "jskit_catalogue",
-                host: "127.0.0.1",
-                password: "writer-private",
-                port: 23060,
-                testDatabase: "jskit_catalogue_test",
-                url: "mysql://jskit_writer:writer-private@127.0.0.1:23060/jskit_catalogue",
-                username: "jskit_writer"
-              }
-            }]
-          };
+              resourceValues: [{
+                declaration: {
+                  component,
+                  id: resource.id,
+                  kind: resource.kind
+                },
+                values: {
+                  database: "jskit_catalogue",
+                  host: "127.0.0.1",
+                  password: "writer-private",
+                  port,
+                  ...extraValues,
+                  url: `${scheme}://jskit_writer:writer-private@127.0.0.1:${port}/jskit_catalogue`,
+                  username: "jskit_writer"
+                }
+              }]
+            };
+          }
         }
-      }
-    });
-    const store = await service.createSessionStore();
-    await store.createSession({
-      metadata: sourceMetadata(targetRoot, sessionId),
-      runtimeKind: "genesis",
-      sessionId
-    });
+      });
+      const store = await service.createSessionStore();
+      await store.createSession({
+        metadata: sourceMetadata(targetRoot, sessionId),
+        runtimeKind: "genesis",
+        sessionId
+      });
 
-    assert.deepEqual(await service.projectExecutionEnvironment({ sessionId }), {
-      DB_CLIENT: "mysql2",
-      DB_HOST: "127.0.0.1",
-      DB_NAME: "jskit_catalogue",
-      DB_PASSWORD: "writer-private",
-      DB_PORT: "23060",
-      DB_USER: "jskit_writer",
-      TEST_DB_NAME: "jskit_catalogue_test"
+      assert.deepEqual(await service.projectExecutionEnvironment({ sessionId }), {
+        DB_HOST: "127.0.0.1",
+        DB_NAME: "jskit_catalogue",
+        DB_PASSWORD: "writer-private",
+        DB_USER: "jskit_writer",
+        ...environment
+      });
+      const dotenv = await readFile(path.join(sessionSource, ".env"), "utf8");
+      assert.doesNotMatch(dotenv, /jskit_reader|reader-private/u);
     });
-    const dotenv = await readFile(path.join(sessionSource, ".env"), "utf8");
-    assert.doesNotMatch(dotenv, /jskit_reader|reader-private/u);
   });
-});
-
-test("the installed JSKIT PostgreSQL Stack materializes its declared names without exposing the reader", async () => {
-  await withTemporaryRoot(async (targetRoot) => {
-    const sessionId = "jskit-postgresql-resource-session";
-    const sessionSource = sourcePath(targetRoot, sessionId);
-    await mkdir(path.join(sessionSource, ".git", "info"), { recursive: true });
-    await execFileAsync("git", ["init"], { cwd: sessionSource });
-    await initializeGenesisProject({ projectRoot: sessionSource });
-    await addGenesisStack({
-      pieces: ["jskit-postgresql"],
-      projectRoot: sessionSource
-    });
-
-    const service = project(targetRoot, {
-      resourceEnvironmentProvider: {
-        managedDevelopmentDatabase: true,
-        async environmentForResources({ resources }) {
-          const [{ component, resource }] = resources;
-          return {
-            contract: "vibe64.resource-environment.v2",
-            databaseToolEnvironment: {
-              contract: "vibe64.database-tool-environment.v1",
-              kind: "postgresql",
-              read: {
-                database: "jskit_catalogue",
-                host: "127.0.0.1",
-                password: "reader-private",
-                port: 33060,
-                username: "jskit_reader"
-              },
-              write: {
-                database: "jskit_catalogue",
-                host: "127.0.0.1",
-                password: "writer-private",
-                port: 33060,
-                username: "jskit_writer"
-              }
-            },
-            resourceValues: [{
-              declaration: {
-                component,
-                id: resource.id,
-                kind: resource.kind
-              },
-              values: {
-                database: "jskit_catalogue",
-                host: "127.0.0.1",
-                password: "writer-private",
-                port: 33060,
-                url: "postgresql://jskit_writer:writer-private@127.0.0.1:33060/jskit_catalogue",
-                username: "jskit_writer"
-              }
-            }]
-          };
-        }
-      }
-    });
-    const store = await service.createSessionStore();
-    await store.createSession({
-      metadata: sourceMetadata(targetRoot, sessionId),
-      runtimeKind: "genesis",
-      sessionId
-    });
-
-    assert.deepEqual(await service.projectExecutionEnvironment({ sessionId }), {
-      DB_CLIENT: "pg",
-      DB_HOST: "127.0.0.1",
-      DB_NAME: "jskit_catalogue",
-      DB_PASSWORD: "writer-private",
-      DB_PORT: "33060",
-      DB_USER: "jskit_writer"
-    });
-    const dotenv = await readFile(path.join(sessionSource, ".env"), "utf8");
-    assert.doesNotMatch(dotenv, /jskit_reader|reader-private/u);
-  });
-});
+}
 
 test("managed app identities are stored in the repository source", async () => {
   await withTemporaryRoot(async (targetRoot) => {

@@ -86,7 +86,11 @@ async function mountRows(initialProps = {}, { picker = false } = {}) {
       onSavedValueChanged: () => events.push(["saved-value-changed"])
     })
   });
-  app.config.warnHandler = () => {};
+  // The plain-node renderer leaves Vuetify's elements unresolved, which Vue warns of; any other warning (a missing
+  // prop, a bad emit) fails the test.
+  app.config.warnHandler = (message) => {
+    if (!/Failed to resolve component: v-/u.test(message)) throw new Error(`Unexpected Vue warning: ${message}`);
+  };
   app.provide(Vue.ssrContextKey, { modules: new Set() });
   if (picker) {
     const Picker = Vue.defineComponent({

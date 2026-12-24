@@ -6,6 +6,7 @@ import test from "node:test";
 import { PREVIEW_PROXY_TOKEN_QUERY_PARAM } from "../../packages/vibe64-terminals/src/shared/launchPreviewProtocol.js";
 import { createLaunchPreviewProxyRegistry } from "../../packages/vibe64-terminals/src/server/launchPreviewProxy.js";
 import { configureVibe64SessionDebugLog } from "../../packages/vibe64-runtime/src/shared/sessionDebugLog.js";
+import { portBelowEphemeralRange } from "../fixtures/portBelowEphemeralRange.js";
 
 // How long the app may take to learn its visitor left once the browser's connection to the Preview closes.
 const GONE_BOUND_MS = 1000;
@@ -36,15 +37,16 @@ async function appBehindPreview(t, sessionId, handle, registryOptions = {}) {
     handle(request, response);
   });
   app.on("connection", (socket) => appConnections.push(socket));
-  let port = 0;
+  // The app listens on this port again after it stops, so it is one below the ephemeral range, where no other process's
+  // listen(0) or outgoing connection is given it meanwhile.
+  const port = await portBelowEphemeralRange();
   const listen = () => new Promise((resolve) => app.listen(port, "127.0.0.1", resolve));
   const stop = () => {
     app.closeAllConnections();
     return new Promise((resolve) => app.close(resolve));
   };
   await listen();
-  port = app.address().port;
-  const registry = createLaunchPreviewProxyRegistry({ env: process.env, ...registryOptions });
+  const registry = createLaunchPreviewProxyRegistry({ env: {}, ...registryOptions });
   t.after(async () => {
     await registry.closeAll();
     if (app.listening) await stop();

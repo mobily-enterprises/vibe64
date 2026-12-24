@@ -14,19 +14,34 @@ import { createCodexAppServerAgentProvider } from "../fixtures/codexAppServerAge
 const version = spawnSync("codex", ["--version"], { encoding: "utf8", timeout: 5000 });
 
 test("native Codex Stop kills current and late commands while preserving other work and its thread", {
-  skip: version.status !== 0 ? "Codex CLI is not installed" : false, timeout: 60000
+  // No declared run starts this: the GitHub CI runners have no `codex`, and on a test machine the run's host path guard
+  // (tooling/test-host-path-guard.mjs) refuses to start the one its runtime pack keeps under /opt, so `codex --version`
+  // fails and the test skips. Run it where `codex` is on PATH, with `node --test tests/server/codexCommandStop.native.test.js` in public/.
+  skip: version.status !== 0 ? "Codex CLI cannot be started: no declared run covers this test (CI runners have no codex; the test machines' host path guard refuses the one under /opt). Run `node --test tests/server/codexCommandStop.native.test.js` in public/ where codex is on PATH" : false
 }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-command-stop-"));
   const home = path.join(root, "home");
   const cwd = path.join(root, "work");
   const socket = path.join(root, "s.sock");
-  await mkdir(home);
-  await mkdir(cwd);
   const notifications = [];
   const delayedStarts = [];
   const threads = [];
   const provider = createCodexAppServerAgentProvider({});
-  let child, client, sequence = 0, stderr = "", delayCommandStart = false;
+  let api, child, client, sequence = 0, stderr = "", delayCommandStart = false;
+  // Registered right after the folder exists, so a failure in any later step still stops what started and removes it.
+  t.after(async () => {
+    for (const threadId of threads) await client?.request("thread/backgroundTerminals/clean", { threadId }).catch(() => null);
+    client?.close();
+    await stopProcessGroup(child);
+    provider.close();
+    if (api?.listening) {
+      api.closeAllConnections();
+      await new Promise((resolve) => api.close(resolve));
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(home);
+  await mkdir(cwd);
   const exists = (file) => access(path.join(cwd, file)).then(() => true, () => false);
   // Whether a process still runs; a zombie, which its parent has yet to reap, has ended.
   const running = (pid) => readFile(`/proc/${pid}/stat`, "utf8").then((stat) => !/^\d+ \(.*\) Z /su.test(stat), () => false);
@@ -39,7 +54,7 @@ test("native Codex Stop kills current and late commands while preserving other w
   }
   // Only the model transport is controlled. Codex really starts and stops these
   // processes through its ordinary exec_command tool, including code-mode calls.
-  const api = createServer(async (request, response) => {
+  api = createServer(async (request, response) => {
     try {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -87,15 +102,6 @@ test("native Codex Stop kills current and late commands while preserving other w
     }
   });
   await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
-  t.after(async () => {
-    for (const threadId of threads) await client?.request("thread/backgroundTerminals/clean", { threadId }).catch(() => null);
-    client?.close();
-    await stopProcessGroup(child);
-    provider.close();
-    api.closeAllConnections();
-    await new Promise((resolve) => api.close(resolve));
-    await rm(root, { recursive: true, force: true });
-  });
   await writeFile(path.join(home, "config.toml"), [
     'model_provider="probe"', 'model="gpt-6-astra"', 'check_for_update_on_startup=false', 'web_search="disabled"',
     '[model_providers.probe]', 'name="probe"', `base_url="http://127.0.0.1:${api.address().port}/v1"`,

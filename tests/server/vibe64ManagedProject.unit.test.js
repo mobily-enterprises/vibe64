@@ -17,7 +17,14 @@ import { projectServiceCollaborators } from "./vibe64TestHelpers.js";
 
 const execFileAsync = promisify(execFile);
 
-async function directCommand({ args = [], command = "", cwd = "", env = process.env, input, maxBuffer, outputEncoding } = {}) {
+// Git and the project scripts run with an environment of their own, not the machine's: its global and system Git config
+// (init.defaultBranch, commit.gpgsign, core.hooksPath, safe.directory, identity) and its profile change what they do.
+const TEST_ENV = Object.freeze({
+  GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", HOME: os.tmpdir(), PATH: process.env.PATH ?? ""
+});
+const execGit = (args, options = {}) => execFileAsync("git", args, { env: TEST_ENV, ...options });
+
+async function directCommand({ args = [], command = "", cwd = "", env = TEST_ENV, input, maxBuffer, outputEncoding } = {}) {
   try {
     const execution = execFileAsync(command, args, {
       cwd,
@@ -67,7 +74,7 @@ test("initial project materialization publishes one authoritative commit through
     publish: async ({ branch, commit, sourceRoot }) => {
       calls.push(["publish", commit]);
       assert.equal(branch, "main");
-      assert.equal((await execFileAsync("git", [
+      assert.equal((await execGit([
         "-C", sourceRoot, "rev-list", "--count", "HEAD"
       ])).stdout.trim(), "1");
       return {
@@ -107,17 +114,17 @@ test("managed projects begin as one canonical technology-neutral Genesis commit"
     projectRuntimeRoot,
     runCommand: directCommand
   });
-  const files = (await execFileAsync("git", [
+  const files = (await execGit([
     "--git-dir", initialized.repositoryPath, "ls-tree", "-r", "--name-only", "main"
   ])).stdout.trim().split("\n");
-  const stack = (await execFileAsync("git", [
+  const stack = (await execGit([
     "--git-dir", initialized.repositoryPath, "show", "main:genesis/stack.md"
   ])).stdout;
 
-  assert.equal((await execFileAsync("git", [
+  assert.equal((await execGit([
     "--git-dir", initialized.repositoryPath, "rev-list", "--count", "main"
   ])).stdout.trim(), "1");
-  assert.equal((await execFileAsync("git", [
+  assert.equal((await execGit([
     "--git-dir", initialized.repositoryPath, "show", "main:genesis/version"
   ])).stdout, "3\n");
   assert.match(stack, /## Components/u);
@@ -125,7 +132,7 @@ test("managed projects begin as one canonical technology-neutral Genesis commit"
   assert.equal(files.includes("genesis/engineering.md"), true);
   // Genesis's own Agent Skill copies are regenerated in every working copy, like node_modules: the commit carries
   // the ignore block, never the copies.
-  const ignore = (await execFileAsync("git", [
+  const ignore = (await execGit([
     "--git-dir", initialized.repositoryPath, "show", "main:.gitignore"
   ])).stdout.split("\n");
   for (const line of [
@@ -184,6 +191,8 @@ test("managed project initialization removes its temporary checkout after every 
         : directCommand(request);
     };
 
+    // Each stage's rejection is the failure injected at it: its code, or the message the double gives.
+    const injected = stage === "genesis" ? "simulated Genesis failure" : `simulated ${stage} failure`;
     await assert.rejects(
       () => initializeManagedProject({
         ...(stage === "genesis" ? {
@@ -195,7 +204,7 @@ test("managed project initialization removes its temporary checkout after every 
         projectRuntimeRoot,
         runCommand,
       }),
-      undefined,
+      (error) => error?.code === `vibe64_test_${stage}_failed` || String(error?.message).includes(injected),
       stage
     );
 
@@ -320,7 +329,7 @@ test("a canonical listing past its bound is an inventory mismatch, as composing 
 
 test("managed source proof refuses executable, symlink, gitlink, non-UTF-8 and extra empty-tree entries", async (t) => {
   const fixture = await pinnedSourceFixture(t, [{ path: "app.txt", bytes: Buffer.from("hello") }]);
-  const blob = (await execFileAsync("git", ["--git-dir", fixture.repositoryPath, "rev-parse", "main:app.txt"])).stdout.trim();
+  const blob = (await execGit(["--git-dir", fixture.repositoryPath, "rev-parse", "main:app.txt"])).stdout.trim();
   for (const [mode, type, objectId] of [
     ["100755", "blob", blob], ["120000", "blob", blob], ["160000", "commit", fixture.commit]
   ]) {
@@ -421,8 +430,8 @@ test("managed source proof refuses canonical storage aliases, non-bare repositor
   }
   const preserved = `${fixture.repositoryPath}-preserved`;
   await rename(fixture.repositoryPath, preserved);
-  await execFileAsync("git", ["init", "--bare", "--template=", fixture.repositoryPath]);
-  await execFileAsync("git", ["--git-dir", fixture.repositoryPath, "config", "core.bare", "false"]);
+  await execGit(["init", "--bare", "--template=", fixture.repositoryPath]);
+  await execGit(["--git-dir", fixture.repositoryPath, "config", "core.bare", "false"]);
   const nonBareBefore = await repositorySnapshot(fixture.repositoryPath);
   await assert.rejects(() => verifyManagedProjectSource({ ...fixture, runCommand: directCommand }),
     { code: "vibe64_managed_project_source_not_bare" });
@@ -449,7 +458,7 @@ test("managed source proof returns the resolved immutable commit when canonical 
   });
   assert.notEqual(laterCommit, fixture.commit);
   assert.deepEqual(proof, { branch: "main", commit: fixture.commit });
-  assert.equal((await execFileAsync("git", ["--git-dir", fixture.repositoryPath,
+  assert.equal((await execGit(["--git-dir", fixture.repositoryPath,
     "rev-parse", "refs/heads/main"])).stdout.trim(), laterCommit);
   const before = await repositorySnapshot(fixture.repositoryPath);
   await assert.rejects(() => verifyManagedProjectSource({ ...fixture, runCommand: directCommand }),
@@ -494,7 +503,7 @@ test("shared managed repository owner provisions and clones a real private pract
       assert.match(proof.commit, /^[0-9a-f]{40}$/u);
       assert.equal(proof.branch, "main");
       const canonical = path.join(state.projectRuntimeRoot, "canonical-repository", "repository.git");
-      assert.equal((await execFileAsync("git", ["--git-dir", canonical, "rev-list", "--count", proof.commit])).stdout.trim(), "1");
+      assert.equal((await execGit(["--git-dir", canonical, "rev-list", "--count", proof.commit])).stdout.trim(), "1");
       await project.runInProjectContext(slug, async () => {
         const runtime = await project.createRuntimeWithoutSource({ createSessionSource: context =>
           project.runProjectSourceExclusive(async () => createSessionSource({ env: process.env, ...context, project: await project.readCurrentProject(),
@@ -505,7 +514,7 @@ test("shared managed repository owner provisions and clones a real private pract
         const source = sessionSourcePath(session);
         assert.equal(source, path.join(state.projectContextRoot, "sessions", "active", session.sessionId, "source"));
         assert.deepEqual(await readFile(path.join(source, files[0].path)), files[0].bytes);
-        assert.equal((await execFileAsync("git", ["-C", source, "rev-parse", "HEAD"])).stdout.trim(), proof.commit);
+        assert.equal((await execGit(["-C", source, "rev-parse", "HEAD"])).stdout.trim(), proof.commit);
         assert.equal((await runtime.getSessionWithoutSource(session.sessionId)).sessionId, session.sessionId);
       });
     });
@@ -558,7 +567,7 @@ test("an empty canonical repository is created bare on the requested branch for 
   assert.equal(requests.length, 1);
   assert.equal(requests[0].actor, "daemon");
   assert.deepEqual(requests[0].allowedRoots, [path.dirname(repositoryPath)]);
-  const git = (args) => execFileAsync("git", ["--git-dir", repositoryPath, ...args]).then((result) => result.stdout.trim());
+  const git = (args) => execGit(["--git-dir", repositoryPath, ...args]).then((result) => result.stdout.trim());
   assert.equal(await git(["rev-parse", "--is-bare-repository"]), "true");
   assert.equal(await git(["symbolic-ref", "HEAD"]), "refs/heads/trunk");
   assert.equal(await git(["for-each-ref"]), "");
@@ -612,4 +621,34 @@ test("the canonical repository's scripts keep their safe directories whatever a 
     assert.ok(line.slice("git:".length).split(" ").includes(path.resolve(projectRuntimeRoot)),
       `git saw these safe directories: "${line.slice("git:".length).trim()}"`);
   }
+});
+
+test("a managed project is never created on top of a namespace that already holds something", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-managed-namespace-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const namespaceRoot = path.join(root, "namespace");
+  const projectRuntimeRoot = path.join(root, "runtime");
+  await Promise.all([mkdir(namespaceRoot), mkdir(projectRuntimeRoot)]);
+  await writeFile(path.join(namespaceRoot, "notes.txt"), "the person's file\n");
+  const untouched = async () => {
+    assert.deepEqual(await readdir(namespaceRoot), ["notes.txt"]);
+    assert.equal(await readFile(path.join(namespaceRoot, "notes.txt"), "utf8"), "the person's file\n");
+    assert.deepEqual(await readdir(projectRuntimeRoot), [], "nothing was made for the project");
+  };
+  const nothingMayRun = async () => { throw new Error("a refused namespace runs nothing"); };
+
+  await assert.rejects(
+    initializeManagedProject({ projectContextRoot: namespaceRoot, projectRuntimeRoot, initializeProject: nothingMayRun, runCommand: nothingMayRun }),
+    (error) => error.code === "vibe64_managed_project_namespace_not_empty"
+      && error.message === "A new managed project must start from an empty project namespace."
+  );
+  await untouched();
+
+  for (const [projectContextRoot, runtime] of [["namespace", projectRuntimeRoot], [namespaceRoot, "runtime"], ["", projectRuntimeRoot]]) {
+    await assert.rejects(
+      initializeManagedProject({ projectContextRoot, projectRuntimeRoot: runtime, initializeProject: nothingMayRun, runCommand: nothingMayRun }),
+      { code: "vibe64_managed_project_root_invalid" }
+    );
+  }
+  await untouched();
 });

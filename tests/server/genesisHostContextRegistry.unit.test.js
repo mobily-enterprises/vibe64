@@ -64,10 +64,9 @@ test("a chat agent answers a message sent while it works in visible text, not on
 // takes the room raises Genesis's bound again; it never moves detail out of the guidance to fit.
 const GENESIS_SESSION_BOUND = genesisCompiler.HOST_CONTEXT_MAX_BYTES?.session;
 
-test("every session capability combination stays 2 KiB under Genesis's host contribution bound, with 4 KiB of room for new rules", {
-  skip: Number.isInteger(GENESIS_SESSION_BOUND) ? false
-    : "the installed genesis-compiler exports no HOST_CONTEXT_MAX_BYTES; a host's release pins one that does"
-}, () => {
+test("every session capability combination stays 2 KiB under Genesis's host contribution bound, with 4 KiB of room for new rules", () => {
+  assert.ok(Number.isInteger(GENESIS_SESSION_BOUND),
+    "the installed genesis-compiler must export HOST_CONTEXT_MAX_BYTES.session (releases after 1.10.27 do): without it nothing guards Genesis's bound");
   const bound = GENESIS_SESSION_BOUND;
   const SPARE = 2 * 1024;
   const ROOM = 4 * 1024;

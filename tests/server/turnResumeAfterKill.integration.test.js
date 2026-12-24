@@ -33,7 +33,7 @@ async function startKillableServer(t, root) {
   return { server, exited };
 }
 
-test("a Main chat turn whose server was killed mid-turn ends its request until the person's next message, whose turn carries on through an orderly restart", { timeout: 60_000 }, async t => {
+test("a Main chat turn whose server was killed mid-turn ends its request until the person's next message, whose turn carries on through an orderly restart", async t => {
   // This harness's server only sets the session up; the server process it starts runs the turn and is killed.
   const h = await goalHarness(t);
   const { server, exited } = await startKillableServer(t, h.root);
@@ -103,7 +103,7 @@ test("a Main chat turn whose server was killed mid-turn ends its request until t
   });
 });
 
-test("a Main chat turn no attempt after a restart could recover stops once, saying why in red, and no later restart tries it again", { timeout: 60_000 }, async t => {
+test("a Main chat turn no attempt after a restart could recover stops once, saying why in red, and no later restart tries it again", async t => {
   const h = await goalHarness(t);
   const request = async () => assistantRoutingRequestForDisplay((await h.store.readSession("test")).metadata);
   const notices = async () => (await h.store.readConversationLog("test"))

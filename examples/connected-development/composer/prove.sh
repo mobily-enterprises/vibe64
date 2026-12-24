@@ -62,5 +62,7 @@ node "$adapter" proof .development/connected.json
 # Undo the connection as an ordinary `composer install` would: the published package in place of the link.
 rm vendor/acme/library && cp -R "$here/library" vendor/acme/library
 if node "$adapter" proof .development/connected.json 2>"$work/refused.log"; then echo "FAIL: the proof passed with the connection undone"; exit 1; fi
+# Refused for this reason: a crash of the proof itself would also exit nonzero.
+grep -q 'is not a link to the connected copy' "$work/refused.log" || { echo "FAIL: the proof was refused for another reason:"; cat "$work/refused.log"; exit 1; }
 echo "proof refused: $(tail -n1 "$work/refused.log")"
 echo "PASS composer"

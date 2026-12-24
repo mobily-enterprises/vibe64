@@ -169,3 +169,60 @@ test("an event during a new watch's first reading waits for it: one reading at a
   assert.equal(connection.events[0].reason, "live");
   assert.deepEqual(mcp.list(connection), []);
 });
+
+test("a watch that names too little, or a chat condition that does not exist, is refused before anything is read", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reads = [];
+  const { mcp } = mcpWatchesOf([releaseSource({ read: async ({ projectSlug }) => { reads.push(projectSlug); return releaseReading("running"); } })]);
+  t.after(() => mcp.close());
+  const connection = newConnection();
+  const refused = (args, message) => assert.rejects(mcp.create(connection, ACCESS, args), { statusCode: 422, code: "vibe64_colleague_mcp_watch", message });
+  await refused({ condition: "reply", sessionId: "s1" }, /^Name the watch's project \(projectSlug\)/u);
+  await refused({ source: "release", condition: "live" }, /^Name the watch's project \(projectSlug\)/u);
+  await refused({ projectSlug: "shop", condition: "save" }, /^A save watch names its session \(sessionId\)\./u);
+  await refused({ projectSlug: "shop", condition: "reply" }, /^A chat's watch names its session \(sessionId\)\./u);
+  await refused({ projectSlug: "shop", sessionId: "s1", condition: "applause" }, /^A chat's watch reports reply, question, finished, failure or save\./u);
+  await refused({ projectSlug: "shop", sessionId: "s1", condition: "" }, /^A chat's watch reports reply, question, finished, failure or save\./u);
+  // Only the chat conditions the door names count, never a property every object has.
+  for (const condition of ["constructor", "toString", "__proto__"]) {
+    await refused({ projectSlug: "shop", sessionId: "s1", condition }, /^A chat's watch reports reply, question, finished, failure or save\./u);
+  }
+  assert.deepEqual(reads, []);
+  assert.equal(connection.watchIds.size, 0);
+  assert.deepEqual(mcp.list(connection), []);
+});
+
+test("a connection keeps at most 32 watches, and ending one makes room", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { mcp } = mcpWatchesOf([releaseSource({ read: async () => releaseReading("running") })]);
+  t.after(() => mcp.close());
+  const connection = newConnection();
+  const watch = () => mcp.create(connection, ACCESS, { projectSlug: "shop", source: "release", condition: "live", once: false });
+  const first = await watch();
+  for (let index = 1; index < 32; index += 1) await watch();
+  assert.equal(mcp.list(connection).length, 32);
+  await assert.rejects(watch(), { statusCode: 409, code: "vibe64_colleague_mcp_watch", message: "End a watch first (unwatch): a connection keeps at most 32." });
+  assert.equal(mcp.list(connection).length, 32);
+  const other = newConnection();
+  await mcp.create(other, ACCESS, { projectSlug: "shop", source: "release", condition: "live", once: false });
+  assert.equal(mcp.list(other).length, 1, "the limit is each connection's own");
+  assert.equal(mcp.cancel(connection, first.watchId), true);
+  await watch();
+  assert.equal(mcp.list(connection).length, 32);
+});
+
+test("only the connection that made a watch can end it", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { mcp } = mcpWatchesOf([releaseSource({ read: async () => releaseReading("running") })]);
+  t.after(() => mcp.close());
+  const mine = newConnection();
+  const theirs = newConnection();
+  const own = await mcp.create(mine, ACCESS, { projectSlug: "shop", source: "release", condition: "live" });
+  assert.equal(mcp.cancel(theirs, own.watchId), false, "another connection cannot end it");
+  assert.equal(mcp.cancel(mine, "w_unknown"), false);
+  assert.deepEqual(mcp.list(mine).map(item => item.watchId), [own.watchId]);
+  assert.equal(mine.watchIds.has(own.watchId), true);
+  assert.equal(mcp.cancel(mine, own.watchId), true);
+  assert.deepEqual(mcp.list(mine), []);
+  assert.equal(mcp.cancel(mine, own.watchId), false, "an ended watch is gone");
+});

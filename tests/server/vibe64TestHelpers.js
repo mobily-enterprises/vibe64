@@ -163,13 +163,14 @@ function renderTestGenesisPrompt({ action = {} } = {}) {
 }
 
 /**
- * The project service's collaborators as a standalone server's project feature supplies them: this process's env,
+ * The project service's collaborators as a standalone server's project feature supplies them: this process's env
+ * (or the `env` a test names, to keep the shell's own settings out),
  * no project-change announcements, local resources and no saved values. Tests spread it first and override what
  * they exercise.
  */
-function projectServiceCollaborators() {
+function projectServiceCollaborators({ env = process.env } = {}) {
   return {
-    env: process.env,
+    env,
     publishProjectChanged: async () => null,
     resourceEnvironmentProvider: LOCAL_PROJECT_RESOURCES,
     savedEnvValues: NO_SAVED_ENV_VALUES

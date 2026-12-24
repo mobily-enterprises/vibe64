@@ -17,19 +17,11 @@ import {
   stopVibe64Execution,
   stopVibe64RestoredService
 } from "@local/vibe64-execution/server";
+import { processGroupExists } from "../fixtures/processGroupMembers.js";
 
 const executionIndex = fileURLToPath(new URL("../../packages/vibe64-execution/src/server/index.js", import.meta.url));
 const reaperPath = fileURLToPath(new URL("../../packages/vibe64-execution/src/server/engines/detachedReaper.js", import.meta.url));
 const posix = process.platform !== "win32";
-
-function groupExists(pgid) {
-  try {
-    process.kill(-pgid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-}
 
 async function waitFor(predicate, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
@@ -87,10 +79,11 @@ test("a local detached service ends with the server that started it, even when i
     started = await startServiceInAnotherServer(root);
     assert.equal(started.ok, true);
     assert.equal(Number.isSafeInteger(started.pid), true);
-    // The reaper sends SIGTERM, waits 3 s for the group and then sends SIGKILL.
+    // The reaper sends SIGTERM, waits 3 s for the group and then sends SIGKILL; the wait is 6 s, so that with the server's
+    // start it ends inside the test's own 10 s and its message, not an anonymous timeout, reports a hang.
     // A member that has ended counts for nothing though nobody has reaped it: the earlier server's service is an orphan,
     // which waits for its init, and a host's may never reap one (12 Dec 2026: the group stayed listed there).
-    assert.equal(await waitFor(async () => !await processGroupHasLiveMember(started.pid), 8_000), true,
+    assert.equal(await waitFor(async () => !await processGroupHasLiveMember(started.pid), 6_000), true,
       "the earlier server's service is still running after that server ended");
 
     // A restarted server never saw this ID. A restored service stop proves it
@@ -100,7 +93,7 @@ test("a local detached service ends with the server that started it, even when i
     const conversation = createVibe64ConversationExecution({});
     assert.equal((await conversation.stop(started.executionId)).scopeEmpty, true);
   } finally {
-    if (started?.pid && groupExists(started.pid)) process.kill(-started.pid, "SIGKILL");
+    if (started?.pid && processGroupExists(started.pid)) process.kill(-started.pid, "SIGKILL");
     await rm(root, { force: true, recursive: true });
   }
 });
@@ -154,7 +147,7 @@ test("a detached execution its caller saw end leaves no record behind, whether i
       });
       assert.equal(result.ok, true, result.output);
       started.push(result);
-      const exited = async () => !groupExists(result.pid) && (await inspectVibe64Service(result.execution.id)).running === false;
+      const exited = async () => !processGroupExists(result.pid) && (await inspectVibe64Service(result.execution.id)).running === false;
       if (endsBeforeItsCaller) assert.equal(await waitFor(exited, 5_000), true, "the command did not exit");
       assert.deepEqual(await endVibe64Execution(result.execution.id, { exitCode: 0 }), { ok: true, closed: false });
       assert.equal(await waitFor(exited, 5_000), true, "the command did not exit");
@@ -163,7 +156,7 @@ test("a detached execution its caller saw end leaves no record behind, whether i
         `the ended execution's record stayed (${endsBeforeItsCaller ? "it exited before" : "it exited after"} its caller saw it end)`);
     }
   } finally {
-    for (const result of started) if (groupExists(result.pid)) process.kill(-result.pid, "SIGKILL");
+    for (const result of started) if (processGroupExists(result.pid)) process.kill(-result.pid, "SIGKILL");
     await rm(root, { force: true, recursive: true });
   }
 });

@@ -69,12 +69,13 @@ test("the native JSKIT catalogue exposes bounded conversation contracts without 
   const catalog = createServiceToolCatalog(actions, { maxDirectTools: 100 });
   const context = { surface: "app" };
   const toolSet = catalog.resolveToolSet(context);
-  // 45 actions (Save is the person's, asked for with a confirmation card, never a tool; the plan queue is read, never
-  // changed), then the catalogue's reader of a cut result, which is no action.
-  assert.equal(toolSet.tools.length, 46);
+  // Save is the person's, asked for with a confirmation card, never a tool; the plan queue is read, never changed. The
+  // catalogue's reader of a cut result, which is no action, comes last; every other tool is one registered action, once.
   assert.equal(toolSet.tools.some(tool => tool.actionId === "vibe64.sessions.work.save"), false);
   assert.equal(toolSet.tools.at(-1).name, "assistant_result_read");
   const actionTools = toolSet.tools.slice(0, -1);
+  assert.deepEqual(actionTools.filter(tool => !actions.getDefinition(tool.actionId)).map(tool => tool.name), [], "each tool is a registered action");
+  assert.equal(new Set(actionTools.map(tool => tool.actionId)).size, actionTools.length, "each action is offered once");
   // Main's goal controls; the host offers them only to Main Claude's admitted turns.
   assert.deepEqual(actionTools.filter(tool => tool.actionId.startsWith("vibe64.terminals.main-goal.")).map(tool => tool.actionId).sort(),
     ["vibe64.terminals.main-goal.block", "vibe64.terminals.main-goal.pause", "vibe64.terminals.main-goal.resume"]);

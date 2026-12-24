@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { compile } from "@vue/compiler-dom";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
@@ -164,7 +164,7 @@ vi.mock("vuetify/components/VTextarea", () => ({
 
 import ProjectSettingsPanel from "../../src/components/studio/ProjectSettingsPanel.vue";
 
-const componentPath = path.resolve("src/components/studio/ProjectSettingsPanel.vue");
+const componentPath = fileURLToPath(new URL("../../src/components/studio/ProjectSettingsPanel.vue", import.meta.url));
 const componentSource = fs.readFileSync(componentPath, "utf8");
 const { descriptor } = parse(componentSource, {
   filename: componentPath
@@ -396,6 +396,8 @@ function testRenderer() {
 
 // Every request a live fixture refused, by method and address: each test ends with none.
 const unexpectedRequests = [];
+// Every panel mounted, so the suite unmounts the ones a failed assertion left mounted before the next test.
+const mountedApps = [];
 
 function mountPanel({ liveQueries = false, liveCommands = false } = {}) {
   const container = { children: [], parent: null, props: {}, type: "root" };
@@ -462,6 +464,15 @@ function mountPanel({ liveQueries = false, liveCommands = false } = {}) {
       })
     : ProjectSettingsPanel;
   const app = testRenderer().createApp(root);
+  // A test may unmount its panel itself, and the suite then does not unmount it again.
+  const unmountApp = app.unmount.bind(app);
+  let unmounted = false;
+  app.unmount = () => {
+    if (unmounted) return;
+    unmounted = true;
+    unmountApp();
+  };
+  mountedApps.push(app);
   app.component("VBtn", passthroughComponent("button"));
   app.component("VCheckbox", passthroughComponent("input"));
   app.component("VRadio", passthroughComponent("input"));
@@ -581,6 +592,7 @@ describe("ProjectSettingsPanel AI behaviour", () => {
   });
 
   afterEach(() => {
+    for (const app of mountedApps.splice(0)) app.unmount();
     configureHttpWebClient();
     const unexpected = unexpectedRequests.splice(0);
     expect(unexpected).toEqual([]);

@@ -8,11 +8,16 @@ import { LABEL, labelsFor } from "../../packages/vibe64-deploy/src/record.js";
 import { deleteResource, takeOffline } from "../../packages/vibe64-deploy/src/offline.js";
 import { WORKERS_RESOURCES, workersStack } from "../fixtures/deployWorkersApp.js";
 import { DOMAIN, ENV, ENV_RECORDS, awsWorld, releaseOf } from "./deployAwsHelpers.js";
+import { refuseNetwork } from "./deployNoNetwork.js";
 
 // The two-service app deployed to AWS through the engine alone, against AWS's stand-in: web on Fargate behind the
 // deployment's Application Load Balancer, workers (gVisor and FUSE sandboxes, reached at each instance) on whole
 // machines of their own in an Auto Scaling group, PostgreSQL as RDS and the bucket as private S3. The stand-in's
 // request log is what AWS was asked.
+
+// Every outbound connection of this process is refused and kept from here on: a path that ignores the stand-in it was
+// given fails, and the file ends by proving it tried none.
+const network = refuseNetwork();
 
 const READS = /^(Describe|List|Get|BatchGet)|^GET |^HEAD /u;
 const isWrite = (request) => !READS.test(String(request.action));
@@ -575,4 +580,95 @@ test("a public service made beside the one serving its target group is refused a
   assert.match(refused.message, /web's Ready when path changes from \/api\/old to \/api\/health\. /u);
   assert.deepEqual(standIn.view().targetGroups.map((one) => [one.arn, one.healthPath]), [[group.arn, "/api/old"]]);
   assert.equal(standIn.view().services.some((one) => one.name === "shop-web-2"), false);
+});
+
+const region = (standIn) => standIn.region;
+// A second machine service made of the release the first Deploy built.
+const SERVICE_AGAIN = (record, version, name = "workers-again", app = "shop-workers", size = "m7i.xlarge") => ({
+  name: app, exposure: "internal", size, instances: 1, app, version, settings: {}, secrets: {}, secretRefs: [], connections: [],
+  labels: labelsFor(record, { kind: "service", name })
+});
+const BUCKET_SPEC = (adapter, record) => ({ name: adapter.hostedName("shop", "files"), kind: "bucket", size: "standard", labels: labelsFor(record, { kind: "resource", name: "files" }) });
+
+test("a region with fewer than two open zones is refused for the deployment's network, naming the region, not tried again", async () => {
+  const { standIn, adapter, record } = awsWorld();
+  const only = { zoneName: `${region(standIn)}a`, zoneState: "available", regionName: region(standIn), zoneType: "availability-zone" };
+  standIn.handlers.ec2.DescribeAvailabilityZones = () => ({ availabilityZoneInfo: { item: [only] } });
+  const refused = await settled(standIn, () => adapter.createResource(BUCKET_SPEC(adapter, record))).catch((error) => error);
+  assert.deepEqual([refused.code, refused.retryable], ["aws_zones_unavailable", false]);
+  assert.equal(refused.message, `${region(standIn)} has fewer than two availability zones open to this account; deploy in another region.`);
+  assert.deepEqual(standIn.requests().filter((request) => request.action === "CreateSubnet"), [], "no subnet was made in the one zone");
+});
+
+test("private names AWS failed to make are refused with AWS's reason, not tried again", async () => {
+  const { standIn, adapter, record } = awsWorld();
+  standIn.handlers.servicediscovery.GetOperation = () => ({ Operation: { Status: "FAIL", ErrorCode: "NAMESPACE_LIMIT", ErrorMessage: "The namespace limit of this account is reached." } });
+  const refused = await settled(standIn, () => adapter.createResource(BUCKET_SPEC(adapter, record))).catch((error) => error);
+  assert.deepEqual([refused.code, refused.retryable], ["aws_names_failed", false]);
+  assert.equal(refused.message, "AWS could not make the deployment's private names: The namespace limit of this account is reached.");
+});
+
+test("a group's machines still taking a version are asked again at the next step: a refresh under way, or one that began since the read", async () => {
+  const { standIn, adapter, run, record } = awsWorld();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const id = first.record.items["service.workers"].id;
+  const name = `v64-${shortOf(record)}-service-workers`;
+  const before = standIn.requests().length;
+  const { DescribeInstanceRefreshes, StartInstanceRefresh } = standIn.handlers.autoscaling;
+
+  standIn.handlers.autoscaling.DescribeInstanceRefreshes = (params) => ({
+    InstanceRefreshes: { member: [{ InstanceRefreshId: "refresh-1", AutoScalingGroupName: params.AutoScalingGroupName, Status: "InProgress" }] }
+  });
+  const reading = await adapter.changeService(id, { size: "m7i.2xlarge" }).catch((error) => error);
+  assert.deepEqual([reading.code, reading.retryable], ["aws_machines_busy", true]);
+  assert.equal(reading.message, `${name}'s machines are taking a version already.`);
+  assert.deepEqual(standIn.requests().slice(before).filter(isWrite), [], "nothing was changed while the refresh ran");
+
+  standIn.handlers.autoscaling.DescribeInstanceRefreshes = DescribeInstanceRefreshes;
+  standIn.handlers.autoscaling.StartInstanceRefresh = () => {
+    throw fault(400, "InstanceRefreshInProgress", "An Instance Refresh is already in progress and blocks the execution of this Instance Refresh.");
+  };
+  const starting = await adapter.changeService(id, { size: "m7i.2xlarge" }).catch((error) => error);
+  assert.deepEqual([starting.code, starting.retryable], ["aws_machines_busy", true]);
+
+  standIn.handlers.autoscaling.StartInstanceRefresh = StartInstanceRefresh;
+  assert.match(await adapter.changeService(id, { size: "m7i.2xlarge" }), /^size:/u, "once nothing blocks it, the refresh starts");
+});
+
+test("a service made right after its role is waited for until AWS sees the role, then made", async () => {
+  const { standIn, adapter, run, record } = awsWorld();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const service = SERVICE_AGAIN(record, first.record.run.services.workers.version);
+  const waiting = await adapter.createService(service, { idempotencyKey: "k1" }).catch((error) => error);
+  assert.deepEqual([waiting.code, waiting.retryable], ["aws_role_propagating", true]);
+  assert.equal(waiting.message, "Waiting for AWS to see workers-again's new machine role.");
+  const made = await settled(standIn, () => adapter.createService(service, { idempotencyKey: "k1" }));
+  assert.equal(typeof made.id, "string");
+  assert.equal(standIn.view().scalingGroups.some((group) => group.name.endsWith("-service-workers-again")), true);
+});
+
+test("a service of a release AWS no longer keeps is refused, whether its declaration or its source is gone, not tried again", async () => {
+  const { standIn, client, adapter, run, record } = awsWorld();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const before = standIn.requests().length;
+  const gone = await settled(standIn, () => adapter.createService(SERVICE_AGAIN(record, "e".repeat(32)), { idempotencyKey: "k1" })).catch((error) => error);
+  assert.deepEqual([gone.code, gone.retryable], ["aws_release_missing", false]);
+  assert.equal(gone.message, `shop-workers's release ${"e".repeat(32)} isn't kept at AWS any more: deploy again.`);
+
+  // Its declaration is kept, but its source and its image are not (and no build is): built again from nothing, it can't be.
+  const tag = "d".repeat(32);
+  const declaration = releaseOf("c1", workersStack()).declarations.workers;
+  await client.s3("PUT", `v64-${shortOf(record)}-releases`, `releases/shop-workers/${tag}.json`, { body: JSON.stringify(declaration), headers: { "content-type": "application/json" } });
+  const unbuilt = await settled(standIn, () => adapter.createService(SERVICE_AGAIN(record, tag), { idempotencyKey: "k2" })).catch((error) => error);
+  assert.deepEqual([unbuilt.code, unbuilt.retryable], ["aws_release_missing", false]);
+  assert.equal(unbuilt.message, `shop-workers's release ${tag} isn't kept at AWS any more: deploy again.`);
+  assert.deepEqual(standIn.requests().slice(before).filter((request) => request.action === "StartBuild"), [], "no build was started");
+  assert.equal(standIn.view().scalingGroups.some((group) => group.name.endsWith("-service-workers-again")), false);
+});
+
+test("nothing here reached for the network", () => {
+  assert.deepEqual(network.attempts, []);
 });

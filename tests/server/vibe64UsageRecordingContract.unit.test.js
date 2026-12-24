@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -17,6 +17,7 @@ import {
   usageRecordingEnvironment,
   usageTracersForRuntimes
 } from "@local/vibe64-usage-recording/server/tracers";
+import { PHP_USAGE_INI_NAME, phpUsageScanDirectory } from "../../packages/vibe64-usage-recording/runtime/php/module.js";
 import { Vibe64UsageRecordingFeature } from "../../packages/vibe64-usage-recording/src/server/Vibe64UsageRecordingFeature.js";
 import {
   __testables,
@@ -96,27 +97,42 @@ test("recording directories sit beside the session and accept only recording ids
 test("each runtime tracer follows the tracer interface", async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "vibe64-usage-tracers-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
+  // PHP's module cache is this test's own: an empty one first (nothing built), then one holding a built module's ini,
+  // so both answers are checked whatever the person running the test has built.
+  const savedCache = process.env.VIBE64_USAGE_PHP_MODULE_CACHE;
+  t.after(() => {
+    if (savedCache === undefined) delete process.env.VIBE64_USAGE_PHP_MODULE_CACHE;
+    else process.env.VIBE64_USAGE_PHP_MODULE_CACHE = savedCache;
+  });
+  process.env.VIBE64_USAGE_PHP_MODULE_CACHE = path.join(directory, "php-cache");
   const tracers = usageTracersForRuntimes(USAGE_TRACER_RUNTIMES);
   assert.deepEqual(tracers.map((tracer) => tracer.runtime), USAGE_TRACER_RUNTIMES);
-  for (const tracer of tracers) {
-    assert.equal(typeof tracer.label, "string");
-    const unset = tracer.unsetEnvironment({ PATH: "" });
-    assert.ok(Object.values(unset).every((value) => typeof value === "string"), `${tracer.runtime} unsetEnvironment`);
-    for (const targetKind of ["web", "terminal"]) {
-      const result = await tracer.prepare({ recordingDirectory: directory, sourceRoot: directory, recordingId: "rec_abcdefghijklmnopqrst", targetKind });
-      if (result.available === false) {
-        assert.deepEqual(Object.keys(result).sort(), ["available", "reason"], tracer.runtime);
-        assert.ok(result.reason.length > 0);
-        continue;
+  const checkTracers = async (builtPhp) => {
+    for (const tracer of tracers) {
+      assert.equal(typeof tracer.label, "string");
+      const unset = tracer.unsetEnvironment({ PATH: "" });
+      assert.ok(Object.values(unset).every((value) => typeof value === "string"), `${tracer.runtime} unsetEnvironment`);
+      for (const targetKind of ["web", "terminal"]) {
+        const result = await tracer.prepare({ recordingDirectory: directory, sourceRoot: directory, recordingId: "rec_abcdefghijklmnopqrst", targetKind });
+        if (tracer.runtime === "php") assert.equal(result.available, builtPhp, `php with${builtPhp ? "" : "out"} a built module`);
+        if (result.available === false) {
+          assert.deepEqual(Object.keys(result).sort(), ["available", "reason"], tracer.runtime);
+          assert.ok(result.reason.length > 0);
+          continue;
+        }
+        assert.equal(result.available, true, tracer.runtime);
+        for (const name of ["environment", "prependEnvironment"]) {
+          assert.ok(Object.values(result[name]).every((value) => typeof value === "string"), `${tracer.runtime} ${name}`);
+        }
+        assert.ok(result.nodePreload === undefined || path.isAbsolute(result.nodePreload), tracer.runtime);
+        assert.equal(Object.hasOwn(result.environment, "NODE_OPTIONS"), false, "nodePreload never travels as NODE_OPTIONS");
       }
-      assert.equal(result.available, true, tracer.runtime);
-      for (const name of ["environment", "prependEnvironment"]) {
-        assert.ok(Object.values(result[name]).every((value) => typeof value === "string"), `${tracer.runtime} ${name}`);
-      }
-      assert.ok(result.nodePreload === undefined || path.isAbsolute(result.nodePreload), tracer.runtime);
-      assert.equal(Object.hasOwn(result.environment, "NODE_OPTIONS"), false, "nodePreload never travels as NODE_OPTIONS");
     }
-  }
+  };
+  await checkTracers(false);
+  await mkdir(phpUsageScanDirectory(), { recursive: true });
+  await writeFile(path.join(phpUsageScanDirectory(), PHP_USAGE_INI_NAME), "extension=/nowhere/vibe64_usage.so\n");
+  await checkTracers(true);
 });
 
 test("a target records only through tracers for its declared runtimes", () => {

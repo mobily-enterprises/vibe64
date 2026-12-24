@@ -91,7 +91,8 @@ test("the real chat helper renames only its bound session and cannot use the she
   // close them first, so nothing is removed while it is still in use.
   try {
     const prepared = await prepareAgentSessionCommand({ commandService: service, sessionId: "one", wrapperHostDir });
-    await prepareAgentHelperCommand({ env: process.env, wrapperHostDir });
+    // The builder gets a declared environment, never the shell's: the app it writes wrappers for is public's own root.
+    await prepareAgentHelperCommand({ env: { PATH: process.env.PATH, VIBE64_APP_ROOT: path.resolve(import.meta.dirname, "../..") }, wrapperHostDir });
     // A managed child has the rename capability, never the shell transport token.
     const env = { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL };
     const result = await execFileAsync(path.join(wrapperHostDir, "vibe64-helper"), ["session", "rename", "My renamed session"], { env });

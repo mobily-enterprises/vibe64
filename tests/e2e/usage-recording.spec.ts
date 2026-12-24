@@ -101,7 +101,14 @@ for (const viewport of [{ name: "desktop", width: 1280, height: 800 }, { name: "
 
     // A phone's header has no room for it: there it is a full-width strip below the header.
     test("the recording indicator stays in the header across panes, chat and reload", async ({ page }) => {
-      test.setTimeout(90_000);
+      // Any page error fails the test but one, named: mockRealtime acknowledges every emit with { ok: true }, so the
+      // chat's conversation subscription gets no state snapshot and reads `.streaming` of undefined. The chat is not
+      // what this test is about; a different error, or this one from anything else, is still a failure.
+      const CHAT_SUBSCRIPTION_WITHOUT_SNAPSHOT = "Cannot read properties of undefined (reading 'streaming')";
+      const errors: string[] = [];
+      page.on("pageerror", (error) => {
+        if (error.message !== CHAT_SUBSCRIPTION_WITHOUT_SNAPSHOT) errors.push(error.message);
+      });
       const shot = async (step: string) => {
         if (SCREENSHOTS) await page.screenshot({ path: `${SCREENSHOTS}/usage-recording-${viewport.name}-${step}.png` });
       };
@@ -200,6 +207,7 @@ for (const viewport of [{ name: "desktop", width: 1280, height: 800 }, { name: "
         await expect.poll(() => recordings.calls).toContain(`POST /${RECORDING_ID}/dismiss`);
         await expect(host.locator(".usage-recording-indicator__pill")).toHaveCount(0);
         await shot("6-opened");
+        expect(errors).toEqual([]);
       } finally {
         await page.close().catch(() => {});
       }

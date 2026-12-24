@@ -60,11 +60,13 @@ async function onlyRootChanges(file) {
 /**
  * The first python3 on the editor's PATH that only root can change, by its real path.
  * @param {RuntimeEnv} env the editor's environment
+ * @param {(file: string) => Promise<boolean>} trusts whether only root can change a file (a test stands in for a host
+ *   whose python3 is not root's)
  */
-async function rootPython(env) {
+async function rootPython(env, trusts) {
   for (const folder of String(env.PATH || "").split(path.delimiter).filter((entry) => path.isAbsolute(entry))) {
     const real = await realpath(path.join(folder, "python3")).catch(() => "");
-    if (real && await onlyRootChanges(real).catch(() => false)) return real;
+    if (real && await trusts(real).catch(() => false)) return real;
   }
   throw new Error("No python3 that only root can change is on the editor's PATH.");
 }
@@ -73,10 +75,11 @@ async function rootPython(env) {
  * The process at the other end of a connected Unix socket, and its cgroup.
  * @param {import("node:net").Socket} socket
  * @param {RuntimeEnv} env the editor's environment, whose PATH names python3
+ * @param {(file: string) => Promise<boolean>} trusts
  * @returns {Promise<{ pid: number, cgroup: string }>}
  */
-async function socketPeerProcess(socket, env) {
-  python ??= rootPython(env).catch((error) => {
+async function socketPeerProcess(socket, env, trusts) {
+  python ??= rootPython(env, trusts).catch((error) => {
     python = null;
     throw error;
   });
@@ -107,12 +110,13 @@ function executionOfCgroup(cgroup = "") {
  * a process in a unit of one of that session's executions (or of an engine runtime that serves every session).
  * @param {import("node:net").Socket} socket
  * @param {string} sessionId
- * @param {{ env: RuntimeEnv }} options the editor's environment, whose PATH names python3
+ * @param {{ env: RuntimeEnv, trusts?: (file: string) => Promise<boolean> }} options the editor's environment, whose PATH
+ *   names python3; `trusts` defaults to "only root can change the file and every folder above it"
  * @returns {Promise<{ admitted: boolean, executionId?: string, pid?: number }>} throws when the caller cannot be read
  */
-async function admitSessionControlCaller(socket, sessionId, { env }) {
+async function admitSessionControlCaller(socket, sessionId, { env, trusts = onlyRootChanges }) {
   if (!vibe64ManagedExecutionProvider()) return { admitted: true };
-  const peer = await socketPeerProcess(socket, env);
+  const peer = await socketPeerProcess(socket, env, trusts);
   if (peer.pid === process.pid) return { admitted: true, pid: peer.pid };
   const executionId = executionOfCgroup(peer.cgroup);
   return { admitted: vibe64ExecutionServesSession(executionId, sessionId), executionId, pid: peer.pid };

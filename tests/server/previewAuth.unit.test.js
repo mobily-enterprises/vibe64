@@ -311,5 +311,8 @@ test("a preview identity grant names the browser-test worker it signs in on, sig
   // A grant whose worker was changed after signing is refused.
   const [prefix, , signature] = first.split(".");
   const changed = Buffer.from(JSON.stringify({ ...payload(first), worker: 1 })).toString("base64url");
-  assert.throws(() => verifyPreviewIdentityGrant(`${prefix}.${changed}.${signature}`, previewAuth, { nowSeconds: 110 }));
+  assert.equal(verifyPreviewIdentityGrant(`${prefix}.${first.split(".")[1]}.${signature}`, previewAuth, { nowSeconds: 110 }).worker, 0,
+    "the same grant, rebuilt from its parts, still verifies");
+  assert.throws(() => verifyPreviewIdentityGrant(`${prefix}.${changed}.${signature}`, previewAuth, { nowSeconds: 110 }),
+    /grant is invalid/u);
 });

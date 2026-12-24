@@ -92,10 +92,19 @@ async function controllerHarness({
   const streams = createConversationStreams();
   const sourceRoot = path.join(root, "sessions", "active", "session-1", "source");
   const sessionRoot = path.join(root, "session-state", "session-1");
-  await Promise.all([
+  // The harness is returned only when setup finished, so the caller's teardown never sees one that failed to start.
+  const removeRootOnFailure = async (step) => {
+    try {
+      return await step();
+    } catch (error) {
+      await rm(root, { force: true, recursive: true });
+      throw error;
+    }
+  };
+  await removeRootOnFailure(() => Promise.all([
     mkdir(sourceRoot, { recursive: true }),
     mkdir(sessionRoot, { recursive: true })
-  ]);
+  ]));
   const selection = {
     agentId: "build",
     catalogRevision: `sha256:${"a".repeat(64)}`,
@@ -125,8 +134,10 @@ async function controllerHarness({
   const agentRuns = new Map();
   const checkpoints = [];
   const git = (...args) => execFileSync("git", args, { cwd: sourceRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  git("init", "--initial-branch=main");
-  git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "Initial");
+  await removeRootOnFailure(async () => {
+    git("init", "--initial-branch=main");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "Initial");
+  });
   const renderPromptCalls = [];
   let runStartedAt = "";
   let queuedMessagesErrorAfterPrompt = messagesErrorAfterPrompt;

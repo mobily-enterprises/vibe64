@@ -15,7 +15,8 @@ import { useModelRouting } from "../../packages/vibe64-accounts/src/client/compo
 let app;
 let queryClient;
 afterEach(() => { app?.unmount(); queryClient?.clear(); request.mockReset(); configureHttpWebClient(originalClient); });
-const flush = async () => { await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0)); await nextTick(); };
+// For a claim that something did NOT happen: lets the pending work run first. A positive claim waits on its condition.
+const letPendingWorkRun = async () => { await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0)); await nextTick(); };
 
 it("keeps owner, member and project routing responses in separate real query caches", async () => {
   configureHttpWebClient({ request });
@@ -31,22 +32,18 @@ it("keeps owner, member and project routing responses in separate real query cac
   app.use(VueQueryPlugin, { queryClient });
   app.provide(VIBE64_ASSISTANT_VIEWER_KEY, viewer);
   app.mount({});
-  await flush();
-  expect(routing.resource.data.value.canConfigure).toBe(true);
+  await vi.waitFor(() => expect(routing.resource.data.value?.canConfigure).toBe(true));
   viewer.value = { actorKey: "member", projectSlug: "first" };
-  await flush();
+  await vi.waitFor(() => expect(routing.resource.data.value).toBeUndefined());
   expect(routing.engines.value).toEqual([]);
-  expect(routing.resource.data.value).toBeUndefined();
   memberReply.resolve({ ok: true, canConfigure: false, engines: [{ engineId: "member-view" }] });
-  await flush();
-  expect(routing.resource.data.value.canConfigure).toBe(false);
+  await vi.waitFor(() => expect(routing.resource.data.value?.canConfigure).toBe(false));
   expect(routing.engines.value[0].engineId).toBe("member-view");
   viewer.value = { actorKey: "member", projectSlug: "second" };
-  await flush();
-  expect(routing.engines.value[0].engineId).toBe("second-project");
+  await vi.waitFor(() => expect(routing.engines.value[0]?.engineId).toBe("second-project"));
   viewer.value = null;
-  await flush();
-  expect(routing.engines.value).toEqual([]);
+  await vi.waitFor(() => expect(routing.engines.value).toEqual([]));
+  await letPendingWorkRun();
   expect(request).toHaveBeenCalledTimes(3);
 });
 
@@ -63,7 +60,7 @@ it("shares one query and derives the setups, viewer decisions, team and connecte
   app.use(VueQueryPlugin, { queryClient });
   app.provide(VIBE64_ASSISTANT_VIEWER_KEY, ref({ actorKey: "owner", projectSlug: "first" }));
   app.mount({});
-  await flush();
+  await vi.waitFor(() => expect(first.team.value?.memberCount).toBe(2));
   expect(first.scopeKey.value).toBe(second.scopeKey.value);
   expect(request).toHaveBeenCalledTimes(1);
   expect(first.connectedEngines.value.map(({ engineId }) => engineId)).toEqual(["codex"]);
@@ -84,12 +81,10 @@ it("gives main chat the owner's Senior, falling back to its recommendation", asy
   app.use(VueQueryPlugin, { queryClient });
   app.provide(VIBE64_ASSISTANT_VIEWER_KEY, ref({ actorKey: "owner", projectSlug: "first" }));
   app.mount({});
-  await flush();
-  expect(routing.mainChatSelection.value).toEqual(recommended);
+  await vi.waitFor(() => expect(routing.mainChatSelection.value).toEqual(recommended));
   queryClient.setQueryData(JSON.parse(routing.scopeKey.value),
     { ok: true, setups: { owner: { roles: { senior: { effective: saved, recommendation: recommended } } } } });
-  await flush();
-  expect(routing.mainChatSelection.value).toEqual(saved);
+  await vi.waitFor(() => expect(routing.mainChatSelection.value).toEqual(saved));
 });
 
 it("reads only main chat's selection in its own cache for the main view", async () => {
@@ -103,11 +98,10 @@ it("reads only main chat's selection in its own cache for the main view", async 
   app.use(VueQueryPlugin, { queryClient });
   app.provide(VIBE64_ASSISTANT_VIEWER_KEY, ref({ actorKey: "owner", projectSlug: "first" }));
   app.mount({});
-  await flush();
+  await vi.waitFor(() => expect(main.mainChatSelection.value).toEqual(saved));
   expect(request).toHaveBeenCalledTimes(1);
   expect(request.mock.calls[0][0]).toBe("/api/accounts/model-routing?view=main");
   expect(JSON.parse(main.scopeKey.value).at(-1)).toBe("main");
-  expect(main.mainChatSelection.value).toEqual(saved);
 });
 
 it("lets an open session read only main chat's view, leaving the full read to Models", async () => {
@@ -135,11 +129,9 @@ it("lets an open session read only main chat's view, leaving the full read to Mo
   app.use(VueQueryPlugin, { queryClient });
   app.provide(VIBE64_ASSISTANT_VIEWER_KEY, ref({ actorKey: "owner", projectSlug: "first" }));
   app.mount({});
-  await flush();
+  await vi.waitFor(() => expect(session.resource.data.value?.canConfigure).toBe(true));
   expect(request.mock.calls.map(([path]) => path)).toEqual(["/api/accounts/model-routing?view=main"]);
-  expect(session.resource.data.value.canConfigure).toBe(true);
   expect(dialog.scopeKey.value).toBe(session.scopeKey.value);
   modelsOpen.value = true;
-  await flush();
-  expect(request.mock.calls.map(([path]) => path)).toEqual(["/api/accounts/model-routing?view=main", "/api/accounts/model-routing"]);
+  await vi.waitFor(() => expect(request.mock.calls.map(([path]) => path)).toEqual(["/api/accounts/model-routing?view=main", "/api/accounts/model-routing"]));
 });

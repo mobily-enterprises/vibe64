@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import fsPromises, { mkdir, mkdtemp, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import process from "node:process";
 import test from "node:test";
 import { promisify } from "node:util";
 import {
@@ -185,14 +185,27 @@ test("the plan's update record: each AI change records when and the source then;
   await symlink(path.join(f.root, "elsewhere.json"), markFile);
   await assert.rejects(readWorkPlanMark(f.context), { code: "vibe64_work_plan_mark_invalid" });
   assert.equal((await readWorkPlanPage(f.context)).current.updatedHow, "");
-  // And so is a record Vibe64 is not allowed to read (another account's, or one whose permissions changed).
-  if (process.getuid?.() !== 0) {
-    await unlink(markFile);
-    await writeFile(markFile, JSON.stringify(mark) + "\n");
-    await chmod(markFile, 0o000);
+  // And so is a record Vibe64 is not allowed to read (another account's, or one whose permissions changed). The read is
+  // refused as the system refuses it (EACCES), because a chmod does not stop root, who runs the test machines.
+  await unlink(markFile);
+  await writeFile(markFile, JSON.stringify(mark) + "\n");
+  const realOpen = fsPromises.open;
+  const refused = [];
+  const denied = t.mock.method(fsPromises, "open", async (target, ...rest) => {
+    if (String(target) === markFile) {
+      refused.push(markFile);
+      throw Object.assign(new Error(`EACCES: permission denied, open '${markFile}'`), { code: "EACCES" });
+    }
+    return realOpen(target, ...rest);
+  });
+  syncBuiltinESMExports();
+  try {
     page = await readWorkPlanPage(f.context);
     assert.deepEqual([page.current.updatedAt, page.current.updatedHow], ["", ""]);
-    await chmod(markFile, 0o600);
+    assert.ok(refused.length > 0, "the plan's read reached the record the system refused");
+  } finally {
+    denied.mock.restore();
+    syncBuiltinESMExports();
   }
   await unlink(markFile);
   // The AI's next change, Junior's tick, writes a new record.

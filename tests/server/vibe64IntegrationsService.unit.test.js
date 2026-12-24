@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, writeFile, symlink, rm } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, writeFile, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
@@ -25,8 +25,39 @@ const configuration = () => ({
   extensions: { unrelated: { keep: true } }
 });
 
+// The Git and Genesis setup every `setup: true` test starts from is made once for the file, by a real `git init` and
+// `initializeGenesisProject` with a Stack that has an "## Integration setup" section, and copied for each test.
+const GIT_ENV = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", PATH: process.env.PATH };
+let setupTemplate;
+function setupTemplateFolder() {
+  setupTemplate ??= (async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "vibe64-integrations-template-"));
+    try {
+      await promisify(execFile)("git", ["init", "--quiet"], { cwd: folder, env: { ...GIT_ENV, HOME: folder } });
+      await initializeGenesisProject({ projectRoot: folder });
+      const stack = path.join(folder, "genesis/stack.md");
+      await writeFile(stack, `${await readFile(stack, "utf8")}
+## Integration setup
+
+- Command with \`nodejs\` in \`.\`: \`node\` \`scripts/integrations.js\`
+`);
+    } catch (error) {
+      await rm(folder, { recursive: true, force: true });
+      throw error;
+    }
+    return folder;
+  })();
+  return setupTemplate;
+}
+after(async () => {
+  if (setupTemplate) await setupTemplate.then((folder) => rm(folder, { recursive: true, force: true }), () => {});
+});
+
 async function fixture(t, { locked = false, setup = false, prepareEnvironment, executeCommand = false, conversation = false, authorize, commandResult, duringCommand, integrationDiscoveryFetch, envRecords = [], saveRegistrationEnv } = {}) {
+  // Registered the moment the folder exists, and closes the service before it removes the folder.
+  let service;
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-integrations-"));
+  t.after(async () => { await service?.close(); await rm(root, { recursive: true, force: true }); });
   const source = path.join(root, "sessions", "active", "one", "source");
   await mkdir(source, { recursive: true });
   const store = conversation ? createVibe64SessionStore({
@@ -36,17 +67,8 @@ async function fixture(t, { locked = false, setup = false, prepareEnvironment, e
   const notifications = [];
   const calls = [];
   const environmentCalls = [];
-  if (setup) {
-    await promisify(execFile)("git", ["init", "--quiet"], { cwd: source });
-    await initializeGenesisProject({ projectRoot: source });
-    const stack = path.join(source, "genesis/stack.md");
-    await writeFile(stack, `${await readFile(stack, "utf8")}
-## Integration setup
-
-- Command with \`nodejs\` in \`.\`: \`node\` \`scripts/integrations.js\`
-`);
-  }
-  const service = createService({ logger: console,
+  if (setup) await cp(await setupTemplateFolder(), source, { recursive: true });
+  service = createService({ logger: console,
     integrationDiscoveryFetch,
     publishSessionChanged: async (...args) => { notifications.push(args); },
     terminals: authorize ? { requireAssistantAccess: authorize } : undefined,
@@ -83,7 +105,6 @@ async function fixture(t, { locked = false, setup = false, prepareEnvironment, e
     }),
       createRuntimeWithoutSource(options) { return this.createRuntime(options); } }
   });
-  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
   return { root, source, service, calls, environmentCalls, store, notifications };
 }
 
@@ -669,15 +690,19 @@ test("n8n OAuth discovery reads only public metadata and leaves project source a
 
 
 // The paths Find in files reports for `query` once its index has caught up with every write it was told of.
+// It gives up after 8 s, inside the test's own 10 s, and says what the index was doing.
 async function searchedPaths(service, query) {
-  for (let attempt = 0; attempt < 750; attempt += 1) {
+  const deadline = Date.now() + 8000;
+  let state = "none";
+  do {
     const found = await service.search({ sessionId: "one", query });
     assert.equal(found.ok, true, JSON.stringify(found));
     assert.notEqual(found.index.state, "error", found.index.error);
     if (found.index.state === "ready") return found.results.map((result) => result.path);
+    state = found.index.state;
     await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  assert.fail("Find in files did not finish indexing.");
+  } while (Date.now() < deadline);
+  assert.fail(`Find in files did not finish indexing within 8 s (its index was "${state}").`);
 }
 
 test("n8n client registration saves private Env before public source and rejects replay", async (t) => {
@@ -738,16 +763,18 @@ test("n8n client registration saves private Env before public source and rejects
   assert.equal(posts.length, 2);
 });
 
-test("n8n registration uses real project Env and nested session locking", { timeout: 15000 }, async (t) => {
+test("n8n registration uses real project Env and nested session locking", async (t) => {
   const { createService: createProjectService } = await import("../../packages/vibe64-project/src/server/service.js");
   const { createStudioProjectContext } = await import("../../packages/vibe64-core/src/server/studioProjectContext.js");
+  let service;
   const root = await mkdtemp(path.join(tmpdir(), "n8n-real-env-"));
+  t.after(async () => { await service?.close(); await rm(root, { recursive: true, force: true }); });
   const target = path.join(root, "project");
   const source = path.join(root, "managed-source", "project", "sessions", "active", "one", "source");
   await mkdir(target, { recursive: true }); await mkdir(source, { recursive: true });
-  await promisify(execFile)("git", ["init", "--quiet"], { cwd: source });
+  await promisify(execFile)("git", ["init", "--quiet"], { cwd: source, env: { ...GIT_ENV, HOME: root } });
   const project = createProjectService({ ...projectServiceCollaborators(), env: {},
-    projectContext: createStudioProjectContext({ env: process.env, explicitManagedSourceRoot: path.join(root, "managed-source"),
+    projectContext: createStudioProjectContext({ env: { HOME: root }, explicitManagedSourceRoot: path.join(root, "managed-source"),
       explicitSystemRoot: path.join(root, "system"), explicitTargetRoot: target, home: root }),
     inspectEnvironment: async () => ({ status: "ready", components: [], resources: [], environmentDefaults: [],
       files: [{ format: "dotenv", path: ".env" }] })
@@ -759,7 +786,7 @@ test("n8n registration uses real project Env and nested session locking", { time
   const resource = "https://tools.example/mcp-server/http";
   const issuer = "https://auth.example";
   let posts = 0;
-  const service = createService({ logger: console, project, temporaryRoot: path.join(root, "temporary"),
+  service = createService({ logger: console, project, temporaryRoot: path.join(root, "temporary"),
     integrationDiscoveryFetch: async (url, options) => {
       if (options.method === "POST") {
         posts++;
@@ -773,7 +800,6 @@ test("n8n registration uses real project Env and nested session locking", { time
         code_challenge_methods_supported: ["S256"] });
     }
   });
-  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
   const discovered = await service.discoverN8nIntegration({ sessionId: "one", serverUrl: resource });
   assert.equal(discovered.ok, true, JSON.stringify(discovered));
   const result = await service.registerOAuthIntegration({ sessionId: "one", integrationId: "n8n", baseHash: null,
@@ -840,317 +866,73 @@ test("payment management binds saved merchant configuration and refuses non-owne
 });
 
 
-test("Amplitude registration uses the selected regional authority and saves secrets only to development Env", async t => {
-  for (const region of ["us", "eu"]) {
-    const posts = [];
-    const writes = [];
-    const { service, source } = await fixture(t, {
-      integrationDiscoveryFetch: async (url, options) => {
-        posts.push({ url: String(url), options });
-        return Response.json({ ...JSON.parse(options.body), client_id: "registered-amplitude", client_secret: "amplitude-private-fixture" });
-      }, saveRegistrationEnv: async request => { writes.push(request); return { ok: true }; }
-    });
-    const configuration = { schemaVersion: 1, registrations: { amplitude: {
-      source: "own", clientId: "", clientSecretRef: "env:AMPLITUDE_CLIENT_SECRET", callbackUrlRef: "env:AMPLITUDE_CALLBACK_URL"
-    } }, integrations: { amplitude: { provider: "amplitude", accountMode: "assistant", scopes: ["mcp:read", "offline_access"],
-      authentication: { method: "oauth2", registrationRef: "amplitude" }, settings: { region } } } };
-    const input = { sessionId: "one", integrationId: "amplitude", baseHash: null, configuration,
-      callbackUrl: "https://app.example/integrations/amplitude/callback", vibe64User: { role: "owner" } };
-    assert.equal((await service.registerOAuthIntegration({ ...input, vibe64User: { role: "member" } })).code, "vibe64_owner_required");
-    assert.equal(posts.length, 0);
-    const result = await service.registerOAuthIntegration(input);
-    assert.equal(result.ok, true, JSON.stringify(result));
-    assert.equal(posts.length, 1);
-    assert.equal(posts[0].url, region === "eu" ? "https://mcp.eu.amplitude.com/register" : "https://mcp.amplitude.com/register");
-    assert.equal(posts[0].options.redirect, "error");
-    assert.equal(writes.length, 1);
-    assert.equal(writes[0].environment, "dev");
-    assert.deepEqual(writes[0].values.AMPLITUDE_CLIENT_SECRET, { value: "amplitude-private-fixture", secret: true });
-    const saved = await readFile(path.join(source, "integrations.json"), "utf8");
-    assert.equal(saved.includes("amplitude-private-fixture"), false);
-    assert.equal(JSON.stringify(result).includes("amplitude-private-fixture"), false);
-    assert.equal(JSON.parse(saved).registrations.amplitude.clientId, "registered-amplitude");
-    assert.deepEqual(JSON.parse(saved).integrations.amplitude.settings, { region });
-    assert.equal((await service.registerOAuthIntegration(input)).ok, false);
-    assert.equal(posts.length, 1);
-  }
-});
+// Providers whose OAuth client registration goes to an authority Vibe64 fixes (or, for some, one of a few the provider's
+// settings choose). Each registration: refused to a member, one POST to that authority that refuses redirects, the client
+// secret saved to the development Env alone (never to integrations.json nor to what the caller gets back), the client id
+// saved in the file, and a second registration refused without a second POST.
+const FIXED_AUTHORITY_REGISTRATIONS = [
+  { title: "Amplitude registration uses the selected regional authority", id: "amplitude", scopes: ["mcp:read", "offline_access"],
+    cases: [{ settings: { region: "us" }, url: "https://mcp.amplitude.com/register" },
+      { settings: { region: "eu" }, url: "https://mcp.eu.amplitude.com/register" }] },
+  { title: "Atlassian registration uses its fixed v2 authority", id: "atlassian", scopes: ["read:me", "read:jira:agent-interface", "offline_access"],
+    cases: [{ settings: {}, url: "https://auth.atlassian.com/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3/dcr/register" }] },
+  { title: "Confidence Exp registration uses its fixed MCP authority", id: "confidence-exp", prefix: "confidence", scopes: ["openid", "profile", "offline_access"],
+    cases: [{ settings: {}, url: "https://mcp.confidence.dev/register" }] },
+  { title: "Sanity registration uses its fixed MCP authority", id: "sanity", scopes: ["global"],
+    cases: [{ settings: {}, url: "https://mcp.sanity.io/register" }] },
+  { title: "Sentry registration uses its fixed MCP authority", id: "sentry", scopes: ["org:read"],
+    cases: [{ settings: { organizationSlug: "example", projectSlug: "web" }, url: "https://mcp.sentry.dev/oauth/register" }] },
+  { title: "Confidence Flags registration uses its fixed MCP authority", id: "confidence-flags", prefix: "confidence", scopes: ["openid", "profile", "offline_access"],
+    cases: [{ settings: {}, url: "https://mcp.confidence.dev/register" }] },
+  { title: "Granola registration uses its fixed MCP authority", id: "granola", scopes: ["openid", "profile", "email", "offline_access"],
+    cases: [{ settings: {}, url: "https://mcp-auth.granola.ai/oauth2/register" }] },
+  { title: "HeyGen registration uses its fixed MCP authority", id: "heygen", scopes: ["openid", "profile", "email"],
+    cases: [{ settings: {}, url: "https://api2.heygen.com/v1/oauth/register" }] },
+  { title: "Hex registration preserves each endpoint", id: "hex", scopes: ["openid", "profile", "offline_access"],
+    cases: [["standard", "app.hex.tech"], ["eu", "eu.hex.tech"], ["hipaa", "hc.hex.tech"]]
+      .map(([endpoint, host]) => ({ settings: { endpoint }, url: `https://auth.${host}/oauth2/register` })) }
+];
 
-test("Atlassian registration uses its fixed v2 authority and saves secrets only to development Env", async t => {
-    const posts = [];
-    const writes = [];
-    const { service, source } = await fixture(t, {
-      integrationDiscoveryFetch: async (url, options) => {
-        posts.push({ url: String(url), options });
-        return Response.json({ ...JSON.parse(options.body), client_id: "registered-atlassian", client_secret: "atlassian-private-fixture" });
-      }, saveRegistrationEnv: async request => { writes.push(request); return { ok: true }; }
-    });
-    const configuration = { schemaVersion: 1, registrations: { atlassian: {
-      source: "own", clientId: "", clientSecretRef: "env:ATLASSIAN_CLIENT_SECRET", callbackUrlRef: "env:ATLASSIAN_CALLBACK_URL"
-    } }, integrations: { atlassian: { provider: "atlassian", accountMode: "assistant", scopes: ["read:me", "read:jira:agent-interface", "offline_access"],
-      authentication: { method: "oauth2", registrationRef: "atlassian" }, settings: {} } } };
-    const input = { sessionId: "one", integrationId: "atlassian", baseHash: null, configuration,
-      callbackUrl: "https://app.example/integrations/atlassian/callback", vibe64User: { role: "owner" } };
-    assert.equal((await service.registerOAuthIntegration({ ...input, vibe64User: { role: "member" } })).code, "vibe64_owner_required");
-    assert.equal(posts.length, 0);
-    const result = await service.registerOAuthIntegration(input);
-    assert.equal(result.ok, true, JSON.stringify(result));
-    assert.equal(posts.length, 1);
-    assert.equal(posts[0].url, "https://auth.atlassian.com/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3/dcr/register");
-    assert.equal(posts[0].options.redirect, "error");
-    assert.equal(writes.length, 1);
-    assert.equal(writes[0].environment, "dev");
-    assert.deepEqual(writes[0].values.ATLASSIAN_CLIENT_SECRET, { value: "atlassian-private-fixture", secret: true });
-    const saved = await readFile(path.join(source, "integrations.json"), "utf8");
-    assert.equal(saved.includes("atlassian-private-fixture"), false);
-    assert.equal(JSON.stringify(result).includes("atlassian-private-fixture"), false);
-    assert.equal(JSON.parse(saved).registrations.atlassian.clientId, "registered-atlassian");
-    assert.deepEqual(JSON.parse(saved).integrations.atlassian.settings, {});
-    assert.equal((await service.registerOAuthIntegration(input)).ok, false);
-    assert.equal(posts.length, 1);
-});
-
-test("Confidence Exp registration uses its fixed MCP authority and saves secrets only to development Env", async t => {
-    const posts = [];
-    const writes = [];
-    const { service, source } = await fixture(t, {
-      integrationDiscoveryFetch: async (url, options) => {
-        posts.push({ url: String(url), options });
-        return Response.json({ ...JSON.parse(options.body), client_id: "registered-confidence", client_secret: "confidence-private-fixture" });
-      }, saveRegistrationEnv: async request => { writes.push(request); return { ok: true }; }
-    });
-    const configuration = { schemaVersion: 1, registrations: { "confidence-exp": {
-      source: "own", clientId: "", clientSecretRef: "env:CONFIDENCE_EXP_CLIENT_SECRET", callbackUrlRef: "env:CONFIDENCE_EXP_CALLBACK_URL"
-    } }, integrations: { "confidence-exp": { provider: "confidence-exp", accountMode: "assistant", scopes: ["openid", "profile", "offline_access"],
-      authentication: { method: "oauth2", registrationRef: "confidence-exp" }, settings: {} } } };
-    const input = { sessionId: "one", integrationId: "confidence-exp", baseHash: null, configuration,
-      callbackUrl: "https://app.example/integrations/confidence-exp/callback", vibe64User: { role: "owner" } };
-    assert.equal((await service.registerOAuthIntegration({ ...input, vibe64User: { role: "member" } })).code, "vibe64_owner_required");
-    assert.equal(posts.length, 0);
-    const result = await service.registerOAuthIntegration(input);
-    assert.equal(result.ok, true, JSON.stringify(result));
-    assert.equal(posts.length, 1);
-    assert.equal(posts[0].url, "https://mcp.confidence.dev/register");
-    assert.equal(posts[0].options.redirect, "error");
-    assert.equal(writes.length, 1);
-    assert.equal(writes[0].environment, "dev");
-    assert.deepEqual(writes[0].values.CONFIDENCE_EXP_CLIENT_SECRET, { value: "confidence-private-fixture", secret: true });
-    const saved = await readFile(path.join(source, "integrations.json"), "utf8");
-    assert.equal(saved.includes("confidence-private-fixture"), false);
-    assert.equal(JSON.stringify(result).includes("confidence-private-fixture"), false);
-    assert.equal(JSON.parse(saved).registrations["confidence-exp"].clientId, "registered-confidence");
-    assert.deepEqual(JSON.parse(saved).integrations["confidence-exp"].settings, {});
-    assert.equal((await service.registerOAuthIntegration(input)).ok, false);
-    assert.equal(posts.length, 1);
-});
-
-test("Sanity registration uses its fixed MCP authority and saves secrets only to development Env", async t => {
-    const posts = [];
-    const writes = [];
-    const { service, source } = await fixture(t, {
-      integrationDiscoveryFetch: async (url, options) => {
-        posts.push({ url: String(url), options });
-        return Response.json({ ...JSON.parse(options.body), client_id: "registered-sanity", client_secret: "sanity-private-fixture" });
-      }, saveRegistrationEnv: async request => { writes.push(request); return { ok: true }; }
-    });
-    const configuration = { schemaVersion: 1, registrations: { "sanity": {
-      source: "own", clientId: "", clientSecretRef: "env:SANITY_CLIENT_SECRET", callbackUrlRef: "env:SANITY_CALLBACK_URL"
-    } }, integrations: { "sanity": { provider: "sanity", accountMode: "assistant", scopes: ["global"],
-      authentication: { method: "oauth2", registrationRef: "sanity" }, settings: {} } } };
-    const input = { sessionId: "one", integrationId: "sanity", baseHash: null, configuration,
-      callbackUrl: "https://app.example/integrations/sanity/callback", vibe64User: { role: "owner" } };
-    assert.equal((await service.registerOAuthIntegration({ ...input, vibe64User: { role: "member" } })).code, "vibe64_owner_required");
-    assert.equal(posts.length, 0);
-    const result = await service.registerOAuthIntegration(input);
-    assert.equal(result.ok, true, JSON.stringify(result));
-    assert.equal(posts.length, 1);
-    assert.equal(posts[0].url, "https://mcp.sanity.io/register");
-    assert.equal(posts[0].options.redirect, "error");
-    assert.equal(writes.length, 1);
-    assert.equal(writes[0].environment, "dev");
-    assert.deepEqual(writes[0].values.SANITY_CLIENT_SECRET, { value: "sanity-private-fixture", secret: true });
-    const saved = await readFile(path.join(source, "integrations.json"), "utf8");
-    assert.equal(saved.includes("sanity-private-fixture"), false);
-    assert.equal(JSON.stringify(result).includes("sanity-private-fixture"), false);
-    assert.equal(JSON.parse(saved).registrations["sanity"].clientId, "registered-sanity");
-    assert.deepEqual(JSON.parse(saved).integrations["sanity"].settings, {});
-    assert.equal((await service.registerOAuthIntegration(input)).ok, false);
-    assert.equal(posts.length, 1);
-});
-
-test("Sentry registration uses its fixed MCP authority and saves secrets only to development Env", async t => {
-    const posts = [];
-    const writes = [];
-    const { service, source } = await fixture(t, {
-      integrationDiscoveryFetch: async (url, options) => {
-        posts.push({ url: String(url), options });
-        return Response.json({ ...JSON.parse(options.body), client_id: "registered-sentry", client_secret: "sentry-private-fixture" });
-      }, saveRegistrationEnv: async request => { writes.push(request); return { ok: true }; }
-    });
-    const configuration = { schemaVersion: 1, registrations: { "sentry": {
-      source: "own", clientId: "", clientSecretRef: "env:SENTRY_CLIENT_SECRET", callbackUrlRef: "env:SENTRY_CALLBACK_URL"
-    } }, integrations: { "sentry": { provider: "sentry", accountMode: "assistant", scopes: ["org:read"],
-      authentication: { method: "oauth2", registrationRef: "sentry" }, settings: { organizationSlug: "example", projectSlug: "web" } } } };
-    const input = { sessionId: "one", integrationId: "sentry", baseHash: null, configuration,
-      callbackUrl: "https://app.example/integrations/sentry/callback", vibe64User: { role: "owner" } };
-    assert.equal((await service.registerOAuthIntegration({ ...input, vibe64User: { role: "member" } })).code, "vibe64_owner_required");
-    assert.equal(posts.length, 0);
-    const result = await service.registerOAuthIntegration(input);
-    assert.equal(result.ok, true, JSON.stringify(result));
-    assert.equal(posts.length, 1);
-    assert.equal(posts[0].url, "https://mcp.sentry.dev/oauth/register");
-    assert.equal(posts[0].options.redirect, "error");
-    assert.equal(writes.length, 1);
-    assert.equal(writes[0].environment, "dev");
-    assert.deepEqual(writes[0].values.SENTRY_CLIENT_SECRET, { value: "sentry-private-fixture", secret: true });
-    const saved = await readFile(path.join(source, "integrations.json"), "utf8");
-    assert.equal(saved.includes("sentry-private-fixture"), false);
-    assert.equal(JSON.stringify(result).includes("sentry-private-fixture"), false);
-    assert.equal(JSON.parse(saved).registrations["sentry"].clientId, "registered-sentry");
-    assert.deepEqual(JSON.parse(saved).integrations["sentry"].settings, { organizationSlug: "example", projectSlug: "web" });
-    assert.equal((await service.registerOAuthIntegration(input)).ok, false);
-    assert.equal(posts.length, 1);
-});
-
-test("Confidence Flags registration uses its fixed MCP authority and saves secrets only to development Env", async t => {
-    const posts = [];
-    const writes = [];
-    const { service, source } = await fixture(t, {
-      integrationDiscoveryFetch: async (url, options) => {
-        posts.push({ url: String(url), options });
-        return Response.json({ ...JSON.parse(options.body), client_id: "registered-confidence", client_secret: "confidence-private-fixture" });
-      }, saveRegistrationEnv: async request => { writes.push(request); return { ok: true }; }
-    });
-    const configuration = { schemaVersion: 1, registrations: { "confidence-flags": {
-      source: "own", clientId: "", clientSecretRef: "env:CONFIDENCE_FLAGS_CLIENT_SECRET", callbackUrlRef: "env:CONFIDENCE_FLAGS_CALLBACK_URL"
-    } }, integrations: { "confidence-flags": { provider: "confidence-flags", accountMode: "assistant", scopes: ["openid", "profile", "offline_access"],
-      authentication: { method: "oauth2", registrationRef: "confidence-flags" }, settings: {} } } };
-    const input = { sessionId: "one", integrationId: "confidence-flags", baseHash: null, configuration,
-      callbackUrl: "https://app.example/integrations/confidence-flags/callback", vibe64User: { role: "owner" } };
-    assert.equal((await service.registerOAuthIntegration({ ...input, vibe64User: { role: "member" } })).code, "vibe64_owner_required");
-    assert.equal(posts.length, 0);
-    const result = await service.registerOAuthIntegration(input);
-    assert.equal(result.ok, true, JSON.stringify(result));
-    assert.equal(posts.length, 1);
-    assert.equal(posts[0].url, "https://mcp.confidence.dev/register");
-    assert.equal(posts[0].options.redirect, "error");
-    assert.equal(writes.length, 1);
-    assert.equal(writes[0].environment, "dev");
-    assert.deepEqual(writes[0].values.CONFIDENCE_FLAGS_CLIENT_SECRET, { value: "confidence-private-fixture", secret: true });
-    const saved = await readFile(path.join(source, "integrations.json"), "utf8");
-    assert.equal(saved.includes("confidence-private-fixture"), false);
-    assert.equal(JSON.stringify(result).includes("confidence-private-fixture"), false);
-    assert.equal(JSON.parse(saved).registrations["confidence-flags"].clientId, "registered-confidence");
-    assert.deepEqual(JSON.parse(saved).integrations["confidence-flags"].settings, {});
-    assert.equal((await service.registerOAuthIntegration(input)).ok, false);
-    assert.equal(posts.length, 1);
-});
-
-test("Granola registration uses its fixed MCP authority and saves secrets only to development Env", async t => {
-    const posts = [];
-    const writes = [];
-    const { service, source } = await fixture(t, {
-      integrationDiscoveryFetch: async (url, options) => {
-        posts.push({ url: String(url), options });
-        return Response.json({ ...JSON.parse(options.body), client_id: "registered-granola", client_secret: "granola-private-fixture" });
-      }, saveRegistrationEnv: async request => { writes.push(request); return { ok: true }; }
-    });
-    const configuration = { schemaVersion: 1, registrations: { granola: {
-      source: "own", clientId: "", clientSecretRef: "env:GRANOLA_CLIENT_SECRET", callbackUrlRef: "env:GRANOLA_CALLBACK_URL"
-    } }, integrations: { granola: { provider: "granola", accountMode: "assistant", scopes: ["openid", "profile", "email", "offline_access"],
-      authentication: { method: "oauth2", registrationRef: "granola" }, settings: {} } } };
-    const input = { sessionId: "one", integrationId: "granola", baseHash: null, configuration,
-      callbackUrl: "https://app.example/integrations/granola/callback", vibe64User: { role: "owner" } };
-    assert.equal((await service.registerOAuthIntegration({ ...input, vibe64User: { role: "member" } })).code, "vibe64_owner_required");
-    assert.equal(posts.length, 0);
-    const result = await service.registerOAuthIntegration(input);
-    assert.equal(result.ok, true, JSON.stringify(result));
-    assert.equal(posts.length, 1);
-    assert.equal(posts[0].url, "https://mcp-auth.granola.ai/oauth2/register");
-    assert.equal(posts[0].options.redirect, "error");
-    assert.equal(writes.length, 1);
-    assert.equal(writes[0].environment, "dev");
-    assert.deepEqual(writes[0].values.GRANOLA_CLIENT_SECRET, { value: "granola-private-fixture", secret: true });
-    const saved = await readFile(path.join(source, "integrations.json"), "utf8");
-    assert.equal(saved.includes("granola-private-fixture"), false);
-    assert.equal(JSON.stringify(result).includes("granola-private-fixture"), false);
-    assert.equal(JSON.parse(saved).registrations.granola.clientId, "registered-granola");
-    assert.deepEqual(JSON.parse(saved).integrations.granola.settings, {});
-    assert.equal((await service.registerOAuthIntegration(input)).ok, false);
-    assert.equal(posts.length, 1);
-});
-
-
-test("HeyGen registration uses its fixed MCP authority and saves secrets only to development Env", async t => {
-    const posts = [];
-    const writes = [];
-    const { service, source } = await fixture(t, {
-      integrationDiscoveryFetch: async (url, options) => {
-        posts.push({ url: String(url), options });
-        return Response.json({ ...JSON.parse(options.body), client_id: "registered-heygen", client_secret: "heygen-private-fixture" });
-      }, saveRegistrationEnv: async request => { writes.push(request); return { ok: true }; }
-    });
-    const configuration = { schemaVersion: 1, registrations: { heygen: {
-      source: "own", clientId: "", clientSecretRef: "env:HEYGEN_CLIENT_SECRET", callbackUrlRef: "env:HEYGEN_CALLBACK_URL"
-    } }, integrations: { heygen: { provider: "heygen", accountMode: "assistant", scopes: ["openid", "profile", "email"],
-      authentication: { method: "oauth2", registrationRef: "heygen" }, settings: {} } } };
-    const input = { sessionId: "one", integrationId: "heygen", baseHash: null, configuration,
-      callbackUrl: "https://app.example/integrations/heygen/callback", vibe64User: { role: "owner" } };
-    assert.equal((await service.registerOAuthIntegration({ ...input, vibe64User: { role: "member" } })).code, "vibe64_owner_required");
-    assert.equal(posts.length, 0);
-    const result = await service.registerOAuthIntegration(input);
-    assert.equal(result.ok, true, JSON.stringify(result));
-    assert.equal(posts.length, 1);
-    assert.equal(posts[0].url, "https://api2.heygen.com/v1/oauth/register");
-    assert.equal(posts[0].options.redirect, "error");
-    assert.equal(writes.length, 1);
-    assert.equal(writes[0].environment, "dev");
-    assert.deepEqual(writes[0].values.HEYGEN_CLIENT_SECRET, { value: "heygen-private-fixture", secret: true });
-    const saved = await readFile(path.join(source, "integrations.json"), "utf8");
-    assert.equal(saved.includes("heygen-private-fixture"), false);
-    assert.equal(JSON.stringify(result).includes("heygen-private-fixture"), false);
-    assert.equal(JSON.parse(saved).registrations.heygen.clientId, "registered-heygen");
-    assert.deepEqual(JSON.parse(saved).integrations.heygen.settings, {});
-    assert.equal((await service.registerOAuthIntegration(input)).ok, false);
-    assert.equal(posts.length, 1);
-});
-
-
-test("Hex registration preserves each endpoint and saves secrets only to development Env", async t => {
-  for (const [endpoint, host] of [["standard", "app.hex.tech"], ["eu", "eu.hex.tech"], ["hipaa", "hc.hex.tech"]]) {
-    const posts = [];
-    const writes = [];
-    const { service, source } = await fixture(t, {
-      integrationDiscoveryFetch: async (url, options) => {
-        posts.push({ url: String(url), options });
-        return Response.json({ ...JSON.parse(options.body), client_id: "registered-hex", client_secret: "hex-private-fixture" });
-      }, saveRegistrationEnv: async request => { writes.push(request); return { ok: true }; }
-    });
-    const configuration = { schemaVersion: 1, registrations: { hex: {
-      source: "own", clientId: "", clientSecretRef: "env:HEX_CLIENT_SECRET", callbackUrlRef: "env:HEX_CALLBACK_URL"
-    } }, integrations: { hex: { provider: "hex", accountMode: "assistant", scopes: ["openid", "profile", "offline_access"],
-      authentication: { method: "oauth2", registrationRef: "hex" }, settings: { endpoint } } } };
-    const input = { sessionId: "one", integrationId: "hex", baseHash: null, configuration,
-      callbackUrl: "https://app.example/integrations/hex/callback", vibe64User: { role: "owner" } };
-    assert.equal((await service.registerOAuthIntegration({ ...input, vibe64User: { role: "member" } })).code, "vibe64_owner_required");
-    assert.equal(posts.length, 0);
-    const result = await service.registerOAuthIntegration(input);
-    assert.equal(result.ok, true, JSON.stringify(result));
-    assert.equal(posts.length, 1);
-    assert.equal(posts[0].url, `https://auth.${host}/oauth2/register`);
-    assert.equal(posts[0].options.redirect, "error");
-    assert.equal(writes.length, 1);
-    assert.equal(writes[0].environment, "dev");
-    assert.deepEqual(writes[0].values.HEX_CLIENT_SECRET, { value: "hex-private-fixture", secret: true });
-    const saved = await readFile(path.join(source, "integrations.json"), "utf8");
-    assert.equal(saved.includes("hex-private-fixture"), false);
-    assert.equal(JSON.stringify(result).includes("hex-private-fixture"), false);
-    assert.equal(JSON.parse(saved).registrations.hex.clientId, "registered-hex");
-    assert.deepEqual(JSON.parse(saved).integrations.hex.settings, { endpoint });
-    assert.equal((await service.registerOAuthIntegration(input)).ok, false);
-    assert.equal(posts.length, 1);
-  }
-});
+for (const { title, id, prefix = id, scopes, cases } of FIXED_AUTHORITY_REGISTRATIONS) {
+  test(`${title} and saves secrets only to development Env`, async (t) => {
+    const secretName = `${id.toUpperCase().replaceAll("-", "_")}_CLIENT_SECRET`;
+    const callbackName = `${id.toUpperCase().replaceAll("-", "_")}_CALLBACK_URL`;
+    const privateValue = `${prefix}-private-fixture`;
+    for (const { settings, url } of cases) {
+      const posts = [];
+      const writes = [];
+      const { service, source } = await fixture(t, {
+        integrationDiscoveryFetch: async (requested, options) => {
+          posts.push({ url: String(requested), options });
+          return Response.json({ ...JSON.parse(options.body), client_id: `registered-${prefix}`, client_secret: privateValue });
+        }, saveRegistrationEnv: async (request) => { writes.push(request); return { ok: true }; }
+      });
+      const registration = { schemaVersion: 1, registrations: { [id]: {
+        source: "own", clientId: "", clientSecretRef: `env:${secretName}`, callbackUrlRef: `env:${callbackName}`
+      } }, integrations: { [id]: { provider: id, accountMode: "assistant", scopes,
+        authentication: { method: "oauth2", registrationRef: id }, settings } } };
+      const input = { sessionId: "one", integrationId: id, baseHash: null, configuration: registration,
+        callbackUrl: `https://app.example/integrations/${id}/callback`, vibe64User: { role: "owner" } };
+      assert.equal((await service.registerOAuthIntegration({ ...input, vibe64User: { role: "member" } })).code, "vibe64_owner_required");
+      assert.equal(posts.length, 0);
+      const result = await service.registerOAuthIntegration(input);
+      assert.equal(result.ok, true, JSON.stringify(result));
+      assert.equal(posts.length, 1);
+      assert.equal(posts[0].url, url);
+      assert.equal(posts[0].options.redirect, "error");
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].environment, "dev");
+      assert.deepEqual(writes[0].values[secretName], { value: privateValue, secret: true });
+      const saved = await readFile(path.join(source, "integrations.json"), "utf8");
+      assert.equal(saved.includes(privateValue), false);
+      assert.equal(JSON.stringify(result).includes(privateValue), false);
+      assert.equal(JSON.parse(saved).registrations[id].clientId, `registered-${prefix}`);
+      assert.deepEqual(JSON.parse(saved).integrations[id].settings, settings);
+      assert.equal((await service.registerOAuthIntegration(input)).ok, false);
+      assert.equal(posts.length, 1);
+    }
+  });
+}
 
 test("Google Ads management requires a shared Google binding and owner before Env or command execution", async t => {
   const commandResult = { status: "ads", operation: "ads-discover", data: { accounts: ["customers/1234567890"] } };

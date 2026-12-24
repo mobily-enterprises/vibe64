@@ -1,8 +1,11 @@
 // Records, in order, what makes a replaced file durable: each fsync (of a file
-// or a folder, by the path it was opened at) and each rename, through both the
-// promise and the synchronous file APIs. A test proves a durable replacement
-// with assertDurablyReplaced: the new file's data reached the disk before it
-// was renamed over the target, and the folder after the rename.
+// or a folder, by the path it was opened at), each rename and each open,
+// through both the promise and the synchronous file APIs. A test proves a
+// durable replacement with assertDurablyReplaced: the new file's data reached
+// the disk, after it was last opened, before it was renamed over the target,
+// and the folder after the rename (or, for a file made once in place,
+// assertDurablyCreated). Each open is recorded too, so a sync counts only for
+// what was written since the file was last opened.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -12,7 +15,8 @@ const OPENED_THROUGH_DESCRIPTOR = /^\/proc\/self\/fd\/(\d+)(?:\/(.*))?$/u;
 
 /**
  * Starts recording for the rest of test t, and returns the events: { op:
- * "fsync", path } and { op: "rename", from, to }, paths absolute.
+ * "open", path }, { op: "fsync", path } and { op: "rename", from, to }, paths
+ * absolute.
  */
 async function traceDurableWrites(t) {
   const events = [];
@@ -35,10 +39,12 @@ async function traceDurableWrites(t) {
   };
 
   replace(fs.promises, "open", (open) => async function tracedOpen(file, ...rest) {
+    const at = resolved(file);
     const handle = await Reflect.apply(open, this, [file, ...rest]);
-    handlePaths.set(handle, resolved(file));
-    // A folder held open names what is opened, renamed and synced through it (filesBeneath).
-    descriptorPaths.set(handle.fd, handlePaths.get(handle));
+    handlePaths.set(handle, at);
+    // A folder held open names what is opened, renamed and synced through it.
+    descriptorPaths.set(handle.fd, at);
+    events.push({ op: "open", path: at });
     return handle;
   });
   const probe = await fs.promises.open(import.meta.filename, "r");
@@ -65,6 +71,7 @@ async function traceDurableWrites(t) {
     const at = resolved(file);
     const descriptor = Reflect.apply(openSync, this, [file, ...rest]);
     descriptorPaths.set(descriptor, at);
+    events.push({ op: "open", path: at });
     return descriptor;
   });
   for (const name of ["fsyncSync", "fdatasyncSync"]) {
@@ -102,8 +109,10 @@ function assertDurablyReplaced(events, target) {
   assert.notEqual(renamed, -1, `${file} was not replaced by a rename`);
   const { from } = events[renamed];
   assert.equal(path.dirname(from), path.dirname(file), `${file} was replaced from another folder: ${from}`);
+  // Synced since it was last opened: a sync of an earlier file of the same name proves nothing of this one.
+  const opened = events.slice(0, renamed).findLastIndex((event) => event.op === "open" && event.path === from);
   assert.ok(
-    events.slice(0, renamed).some((event) => event.op === "fsync" && event.path === from),
+    events.slice(opened + 1, renamed).some((event) => event.op === "fsync" && event.path === from),
     `${file}'s new data was not synced to disk before the rename (${from})`
   );
   assert.ok(
@@ -112,4 +121,18 @@ function assertDurablyReplaced(events, target) {
   );
 }
 
-export { assertDurablyReplaced, traceDurableWrites };
+/**
+ * Asserts a file made once in place was made durably: the file synced, and
+ * its folder synced after it.
+ */
+function assertDurablyCreated(events, target) {
+  const file = path.resolve(target);
+  const synced = events.findLastIndex((event) => event.op === "fsync" && event.path === file);
+  assert.notEqual(synced, -1, `${file}'s data was not synced to disk`);
+  assert.ok(
+    events.slice(synced + 1).some((event) => event.op === "fsync" && event.path === path.dirname(file)),
+    `${file}'s folder was not synced to disk after it was made`
+  );
+}
+
+export { assertDurablyCreated, assertDurablyReplaced, traceDurableWrites };

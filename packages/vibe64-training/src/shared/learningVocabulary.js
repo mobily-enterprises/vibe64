@@ -262,9 +262,18 @@ function createLearningVocabulary({
     for (const value of newPlaces.map(definePlace)) add(value, places, activities);
     for (const value of newActivities.map(defineActivity)) add(value, activities, places);
     for (const fact of newFacts) if (!ID.test(fact || "")) throw vocabularyFailure("A fact needs a lowercase id.");
+    const addedPlaces = [...places.keys()].filter(id => !placeMap.has(id));
+    const addedActivities = [...activities.keys()].filter(id => !activityMap.has(id));
+    const addedFacts = [...new Set(newFacts)].filter(fact => !factSet.has(fact));
     for (const [id, value] of places) placeMap.set(id, value);
     for (const [id, value] of activities) activityMap.set(id, value);
     for (const fact of newFacts) factSet.add(fact);
+    // Takes this registration's own new names out again (a test's, which must not outlive it).
+    return function unregister() {
+      for (const id of addedPlaces) placeMap.delete(id);
+      for (const id of addedActivities) activityMap.delete(id);
+      for (const fact of addedFacts) factSet.delete(fact);
+    };
   }
   register({ places: initialPlaces, activities: initialActivities, facts: initialFacts });
 

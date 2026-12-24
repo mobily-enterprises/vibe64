@@ -440,7 +440,8 @@ test("Colleague acting for a learner opens only the projects of their mode and r
   const inThread = (thread, projectSlug) => underActionPolicy(definition).execute({ projectSlug },
     { colleague: { thread }, requestMeta: { request: { vibe64User: user } } });
   await assert.rejects(inThread("develop", practiceSlug), { message: PRACTICE_PROJECT_MODE_MESSAGE });
-  await assert.rejects(inThread("develop", "alpha"), error => error.code !== "vibe64_learning_mode_project");
+  // Learn mode does not stop it: it reaches admission, which finds no such project.
+  await assert.rejects(inThread("develop", "alpha"), { code: "vibe64_project_path_not_accessible" });
   mode = { ...mode, on: false };
   await assert.rejects(inThread("learn", "alpha"), { message: LEARNING_MODE_PROJECT_MESSAGE });
   await assert.rejects(inThread("learn", practiceSlug), { code: "vibe64_practice_project_deleted" });

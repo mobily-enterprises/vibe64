@@ -96,6 +96,9 @@ it("a secrets store's row says what Preview gets: the project's own path of a ho
     const dialog = mount({ sessions: SESSIONS, sessionId: "s1", request: routes(answer).request });
     await vi.waitFor(() => expect(dialog.rows.length).toBe(6));
     expect(dialog.rows[4]).toMatchObject({ label: "Secrets store", disabled: false, previewGets: words });
+    // Each pass mounts its own dialog, and `app` holds only the last: close this one before the next.
+    app.unmount();
+    app = null;
   }
 });
 

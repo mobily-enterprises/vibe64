@@ -16,25 +16,44 @@ import {
 } from "./codexAppServerTestHelpers.js";
 
 const codexVersion = spawnSync("codex", ["--version"], { encoding: "utf8", timeout: 5000 });
+// A native test needs a Codex CLI that starts. Public's whole server run (the Stack's verify:public part,
+// `npm run test:full`) runs it on any host where `codex` starts under the run's host path guard. A Node-wrapped `codex`
+// (the test machines' own) cannot start its native binary under that guard, so on those machines, and wherever it is not
+// installed, this proof is covered by no run.
+const NO_CODEX = codexVersion.status === 0 ? false
+  : `Codex CLI ${codexVersion.error?.code === "ENOENT" ? "is not installed" : "does not start"} on this host: covered by no run here (see the note above)`;
 
 test("native paginated conversations accept their first message and survive reconnects and restart", {
-  skip: codexVersion.status !== 0 ? "Codex CLI is not installed" : false,
+  skip: NO_CODEX,
+  // Measured 7.2 to 12.4 s on a 2-CPU test machine (24 Dec 2026): five real app-server restarts and a real goal continuation, around
+  // the 10 s default.
   timeout: 60000
 }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-paginated-"));
   const toolHome = path.join(root, "home");
   const workdir = path.join(root, "work");
   const socketPath = path.join(root, "app-server.sock");
-  await mkdir(toolHome);
-  await mkdir(workdir);
   let processHandle;
   let client;
+  let api = null;
   let requestCount = 0;
   let holdResponses = false;
   let stderr = "";
   const notifications = [];
   const protocolCalls = [];
-  const api = createServer(async (request, response) => {
+  // Registered before the first step that can fail, so a setup failure still stops what the test started and removes
+  // its folder.
+  t.after(async () => {
+    await stopProcess();
+    if (api?.listening) {
+      api.closeAllConnections();
+      await new Promise((resolve) => api.close(resolve));
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(toolHome);
+  await mkdir(workdir);
+  api = createServer(async (request, response) => {
     for await (const chunk of request) void chunk;
     if (!request.url.endsWith("/responses")) {
       response.writeHead(404).end();
@@ -137,12 +156,6 @@ test("native paginated conversations accept their first message and survive reco
     await rm(socketPath, { force: true });
   }
 
-  t.after(async () => {
-    await stopProcess();
-    api.closeAllConnections();
-    await new Promise((resolve) => api.close(resolve));
-    await rm(root, { recursive: true, force: true });
-  });
   await startProcess();
   t.diagnostic(codexVersion.stdout.trim());
 

@@ -25,16 +25,19 @@ async function markdownFiles(folder) {
 
 test("guidance that declares a Node.js native build declares python beside cpp, since node-gyp runs Python to configure it", async () => {
   const offenders = [];
+  let nativeBuilds = 0;
   for (const file of (await Promise.all(GUIDANCE_FOLDERS.map(markdownFiles))).flat()) {
     const lines = (await readFile(path.join(ROOT, file), "utf8")).split("\n");
     lines.forEach((line, index) => {
       for (const [, list] of line.matchAll(RUNTIME_LIST)) {
         const runtimes = [...list.matchAll(/`([a-z0-9-]+)`/gu)].map(([, runtime]) => runtime);
-        if (runtimes.includes("nodejs") && runtimes.includes("cpp") && !runtimes.includes("python")) {
-          offenders.push(`${file}:${index + 1}: ${line.trim()}`);
-        }
+        if (!runtimes.includes("nodejs") || !runtimes.includes("cpp")) continue;
+        nativeBuilds += 1;
+        if (!runtimes.includes("python")) offenders.push(`${file}:${index + 1}: ${line.trim()}`);
       }
     });
   }
+  // The pattern must still read the Stack's runtimes lists: genesis/stack.md itself declares Node.js native builds.
+  assert.ok(nativeBuilds > 0, "the guidance's Node.js native build declarations are found (RUNTIME_LIST still matches the Stack's grammar)");
   assert.deepEqual(offenders, []);
 });

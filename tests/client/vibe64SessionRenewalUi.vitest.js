@@ -1,12 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { compile } from "@vue/compiler-dom";
-import { compileScript, parse } from "@vue/compiler-sfc";
 import * as VueRuntime from "vue";
 import { createSSRApp, defineComponent, h } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { readAutopilotViewSource } from "./helpers/autopilotViewSource.js";
+import { sessionRenewalFailureSupportingMessage } from "../../src/lib/vibe64SessionRenewalViewModel.js";
+import { compileClientRender } from "./helpers/compiledComponent.js";
 
 const renewalUiHarness = vi.hoisted(() => ({
   assistantReady: true,
@@ -106,20 +105,7 @@ const dialogSource = fs.readFileSync(dialogPath, "utf8");
 const progressSource = fs.readFileSync(path.resolve(
   "src/components/studio/vibe64-session/Vibe64SessionRenewalProgress.vue"
 ), "utf8");
-const autopilotSource = readAutopilotViewSource();
-const { descriptor } = parse(dialogSource, { filename: dialogPath });
-const componentScript = compileScript(descriptor, {
-  id: "vibe64-session-renewal-ui-test"
-});
-const componentTemplate = compile(descriptor.template.content, {
-  bindingMetadata: componentScript.bindings,
-  mode: "function",
-  prefixIdentifiers: true
-});
-Vibe64SessionRenewalDialog.render = new Function(
-  "Vue",
-  componentTemplate.code
-)(VueRuntime);
+compileClientRender(Vibe64SessionRenewalDialog, dialogPath, "vibe64-session-renewal-ui-test");
 
 function slotChildren(slots = {}) {
   return Object.entries(slots).flatMap(([name, slot]) => h(
@@ -370,33 +356,16 @@ describe("session renewal dialog", () => {
     expect(failed).toMatch(/<button autofocus[^>]*>[\s\S]*?Retry[\s\S]*?<\/button>/u);
   });
 
-  it("describes every failed renewal as leaving the predecessor available", async () => {
-    const html = await renderRenewal(renewalModel({
-      phase: "failed",
-      renewal: {
-        error: { message: "Try again.", retryable: true }
-      }
-    }));
+  // What each failure says is the view model's (vibe64SessionRenewalViewModel.vitest.js); the dialog shows it.
+  it.each([
+    ["an ordinary failure", { error: { message: "Try again.", retryable: true } }, "safely archived"],
+    ["a failed restoration", { error: { code: "vibe64_session_renewal_restore_failed", message: "Writable restoration unavailable.", retryable: true } }, "remains available"]
+  ])("shows the supporting message the view model gives %s, and never the wrong promise", async (_name, renewal, wrongPromise) => {
+    const html = await renderRenewal(renewalModel({ phase: "failed", renewal }));
 
-    expect(html).toContain("The old session remains available.");
-    expect(html).not.toContain("safely archived");
-  });
-
-  it("reports retained recovery without promising availability after restore failure", async () => {
-    const html = await renderRenewal(renewalModel({
-      phase: "failed",
-      renewal: {
-        error: {
-          code: "vibe64_session_renewal_restore_failed",
-          message: "Writable restoration unavailable.",
-          retryable: true
-        }
-      }
-    }));
-
-    expect(html).toContain("recovery state are retained");
-    expect(html).toContain("not writable yet");
-    expect(html).not.toContain("remains available");
+    expect(sessionRenewalFailureSupportingMessage(renewal)).not.toBe("");
+    expect(html).toContain(sessionRenewalFailureSupportingMessage(renewal));
+    expect(html).not.toContain(wrongPromise);
   });
 
   it("uses public component seams and removes motion instead of slowing it", () => {
@@ -638,19 +607,5 @@ describe("session renewal dialog", () => {
     expect(html).toContain("The old preview process did not stop.");
     expect(html).toContain("Retry cleanup");
     expect(html).toContain("Open fresh session");
-  });
-
-  // Tapping Renew in the header or in Session actions, and the advisory's name on Session actions, are tested by using
-  // the header (vibe64AutopilotSessionHeader.vitest.js); the view hands the trigger to the renewal model.
-  it("makes the advisory available by tap from JSKIT-sized header buttons", () => {
-    expect(autopilotSource).toContain("props.sessionRenewal.request({ returnFocusTarget });");
-    expect(autopilotSource).toContain('icon="$autorenew"');
-    expect(autopilotSource).not.toContain("--session-action-size");
-    // The name strip's room counts each header action as a 40dp icon button and its gap.
-    expect(autopilotSource).toContain("const HEADER_ACTION_WIDTH = 42;");
-    expect(autopilotSource).toContain('icon="$moreVert"');
-    expect(autopilotSource).toContain("studio-autopilot__session-action-item");
-    expect(autopilotSource).toContain("headerActions.overflow.includes('renew')");
-    expect(autopilotSource).not.toContain("v-if=\"smAndDown\"");
   });
 });

@@ -1,4 +1,4 @@
-import { createRenderer, defineComponent, reactive, shallowRef } from "vue";
+import { createRenderer, defineComponent, nextTick, reactive, shallowRef } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useVibe64ColleagueNavigation } from "../../src/composables/useVibe64ColleagueNavigation.js";
@@ -15,10 +15,6 @@ const nodeOps = {
 const unmounts = [];
 afterEach(() => { for (const unmount of unmounts.splice(0)) unmount(); });
 
-const settle = async () => {
-  for (let round = 0; round < 10; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
-};
-
 const PAGE = "/app/project/demo/dashboard/pages/status-0a1b2c";
 
 /** The project page's address writer at an address, then session s1's main chat on screen once its view is ready. */
@@ -28,6 +24,11 @@ async function mountAt(start) {
     routes: [{ path: "/app/project/:slug/:rest(.*)*", component: { render: () => null } }]
   });
   await router.push(start);
+  // Every write the address writer makes goes through router.replace, called as the writer's watcher runs: a test that
+  // expects no write reads this list after the watchers have run (nextTick), not after a count of timer turns.
+  const replaces = [];
+  const replace = router.replace.bind(router);
+  router.replace = (...args) => { replaces.push(args[0]); return replace(...args); };
   const view = reactive({
     projectSlug: "demo", sessionId: "s1", ready: false, conversationId: "", temporarySelected: false, selectionRevision: 0,
     async openConversation() {}
@@ -43,40 +44,44 @@ async function mountAt(start) {
   provideShellContext(app, { learning: reactive({}), colleagueView: shallowRef(view) });
   app.mount({});
   unmounts.push(() => app.unmount());
-  await settle();
+  await nextTick();
   view.ready = true;
-  await settle();
-  return { route: router.currentRoute, router, view };
+  await nextTick();
+  return { replaces, route: router.currentRoute, router, view };
 }
 
 describe("a page's address", () => {
   it("names the page alone, where another project address names the session and chat on screen", async () => {
-    const { route, router } = await mountAt("/app/project/demo/dashboard/pages");
-    expect(route.value.fullPath).toBe("/app/project/demo/dashboard/pages?session=s1&chat=main");
+    const { replaces, route, router } = await mountAt("/app/project/demo/dashboard/pages");
+    await vi.waitFor(() => expect(route.value.fullPath).toBe("/app/project/demo/dashboard/pages?session=s1&chat=main"));
 
+    // On a page's address the writer makes no write: the address stays what was pushed.
+    replaces.length = 0;
     await router.push(PAGE);
-    await settle();
+    await nextTick();
     expect(route.value.fullPath).toBe(PAGE);
+    expect(replaces).toEqual([]);
 
     await router.push("/app/project/demo/dashboard/pages/results-111111");
-    await settle();
+    await nextTick();
     expect(route.value.fullPath).toBe("/app/project/demo/dashboard/pages/results-111111");
+    expect(replaces).toEqual([]);
 
     await router.push("/app/project/demo/dashboard/pages");
-    await settle();
-    expect(route.value.fullPath).toBe("/app/project/demo/dashboard/pages?session=s1&chat=main");
+    await vi.waitFor(() => expect(route.value.fullPath).toBe("/app/project/demo/dashboard/pages?session=s1&chat=main"));
   });
 
   it("stays the page alone when the session or chat on screen changes", async () => {
-    const { route, view } = await mountAt(PAGE);
+    const { replaces, route, view } = await mountAt(PAGE);
     expect(route.value.fullPath).toBe(PAGE);
     view.conversationId = "temp-1";
     view.selectionRevision += 1;
-    await settle();
+    await nextTick();
     view.sessionId = "s2";
     view.selectionRevision += 1;
-    await settle();
+    await nextTick();
     expect(route.value.fullPath).toBe(PAGE);
+    expect(replaces).toEqual([]);
   });
 
   it("keeps a session it was opened with, as a page's refresh log opens its AI task there", async () => {
@@ -106,7 +111,7 @@ describe("Colleague's navigation", () => {
     provideShellContext(app, { learning: reactive({}), colleagueLayout: shallowRef(layout) });
     app.mount({});
     unmounts.push(() => app.unmount());
-    await settle();
+    await nextTick();
 
     await navigate({ projectSlug: "b", pane: "files" });
     expect(router.currentRoute.value.fullPath).toBe("/app/project/b/dashboard/files");

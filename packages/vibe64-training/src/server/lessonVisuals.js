@@ -32,7 +32,9 @@ function createTrainingLessonVisuals({ learners, content }) {
     // The reader shows ended lessons too, so any of this learner's retained
     // attempts may read its pinned diagram: only the saved attempts are read,
     // never the lesson in progress, whose lesson the diagram does not need.
-    const state = await learners.readState({ actor });
+    // The exact attempt still goes with the read: a host that keeps learners in
+    // more than one saved scope selects the scope that holds this attempt by it.
+    const state = await learners.readState({ actor, attemptId });
     const attempt = state.progress.attempts.find(value => value.attemptId === attemptId);
     if (!attempt) {
       throw conflictFailure(

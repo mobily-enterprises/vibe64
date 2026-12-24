@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 
 import { createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapters/mobilynet/index.js";
@@ -74,4 +75,26 @@ function machineWorld({ scopes = [...ENGINE_SCOPES, ...MACHINE_SCOPES], now = ()
   return { standIn, client, adapter, vps, key, token, projectId: standIn.projectId };
 }
 
-export { MACHINE_SCOPES, OLD_VERSION, machineWorld, prebuiltDeclaration, prebuiltRelease, releaseKey, sha256 };
+// Two commits of the shop, as the signed release tests save them.
+const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const NEXT_COMMIT = "fedcba9876543210fedcba9876543210fedcba98";
+
+/**
+ * What the engine asked mobilynet to change: every request but a read, as `[method, path, status]` (and the body the
+ * request carried, with `body`).
+ * @param {{ requests: () => Array<any> }} standIn @param {{ body?: boolean }} [options]
+ */
+const writes = (standIn, { body = false } = {}) => standIn.requests().filter((one) => one.method !== "GET")
+  .map((one) => (body ? [one.method, one.path, one.status, one.body] : [one.method, one.path, one.status]));
+
+/** Awaits a call the engine must refuse, answering the refusal. @param {Promise<unknown>} promise */
+async function refused(promise) {
+  try {
+    await promise;
+  } catch (error) {
+    return error;
+  }
+  return assert.fail("the engine went on where it should refuse");
+}
+
+export { COMMIT, MACHINE_SCOPES, NEXT_COMMIT, OLD_VERSION, machineWorld, prebuiltDeclaration, prebuiltRelease, refused, releaseKey, sha256, writes };

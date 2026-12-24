@@ -115,7 +115,9 @@ function connectedWorkspaceRunner(tasks) {
   });
 }
 
-test("Vibe64 swaps a typed npm dependency into each task's own tree, keeps it in step and blocks preparation when it is not in effect", { timeout: 180_000 }, async t => {
+// A real npm pack, install and ci of a packed library: measured about 6 s (5 s for the next test) on a test machine, past what a
+// test gets by default (10 s) once a loaded machine runs files beside it.
+test("Vibe64 swaps a typed npm dependency into each task's own tree, keeps it in step and blocks preparation when it is not in effect", { timeout: 60_000 }, async t => {
   const previousNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = "connected-node-proof";
   t.after(() => {
@@ -245,7 +247,8 @@ writeFileSync(ledger, JSON.stringify([...new Set([...applied, ...migrations()])]
 console.log('Migrated with ' + migrations().join(', '));
 `;
 
-test("a Workspace setup step after the install runs the project with the typed npm dependency in effect, every preparation", { timeout: 180_000 }, async t => {
+// Measured about 5 s on a test machine (see the test above).
+test("a Workspace setup step after the install runs the project with the typed npm dependency in effect, every preparation", { timeout: 60_000 }, async t => {
   const previousNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = "connected-node-setup-order";
   t.after(() => {
@@ -313,7 +316,7 @@ test("a Workspace setup step after the install runs the project with the typed n
   assert.deepEqual(JSON.parse(await readFile(path.join(task.root, ".data/migrations.json"), "utf8")), ["001_base.cjs", "002_sign_in_facts.cjs"]);
 });
 
-test("a typed npm dependency nothing installs leaves preparation succeeding, says to remove or install it, and keeps the session prepared", { timeout: 120_000 }, async t => {
+test("a typed npm dependency nothing installs leaves preparation succeeding, says to remove or install it, and keeps the session prepared", async t => {
   const previousNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = "connected-node-unused-proof";
   t.after(() => {
@@ -347,7 +350,7 @@ test("a typed npm dependency nothing installs leaves preparation succeeding, say
 // The last typed dependency removed from the list: the next preparation still runs its connected step, through the
 // project's own repositories and the real copy preparation. The swap goes back to the published package before any
 // install runs, the person is told so, the copy with no work goes, and the sync that kept the swap in step stops.
-test("removing a session's last typed npm dependency puts the published package back at its next preparation, says so and stops its sync", { timeout: 180_000 }, async t => {
+test("removing a session's last typed npm dependency puts the published package back at its next preparation, says so and stops its sync", async t => {
   const previousNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = "connected-node-last-removed";
   t.after(() => {
@@ -417,7 +420,7 @@ async function connectedProofs(task) {
   return inspectConnectedAdapters({ repositories, sessionSourceRoot: task.root });
 }
 
-test("custom connected scripts run prepare and verify through the Stack runner with literal source arguments", { timeout: 60_000 }, async t => {
+test("custom connected scripts run prepare and verify through the Stack runner with literal source arguments", async t => {
   const previousNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = "connected-custom-proof";
   t.after(() => {

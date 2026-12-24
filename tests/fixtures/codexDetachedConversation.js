@@ -6,49 +6,18 @@ import { assertCodexAppServerHelperOutputWithinLimit, codexAppServerHelperIsolat
   codexAppServerThreadSettings, codexAppServerTurnSettings,
   codexAppServerHelperThreadResumePreparation, codexAppServerHelperThreadStartPreparation,
   prepareCodexAppServerHelperTurn } from "../../packages/vibe64-runtime/src/server/codexAppServerSessionBridge.js";
-import { effectiveVibe64AgentExecutionSettings } from "../../packages/vibe64-runtime/src/shared/index.js";
+import { CODEX_APP_SERVER_DETACHED_TURN_TIMEOUT_MS } from "../../packages/vibe64-terminals/src/server/codexAssistantCatalog.js";
+import { codexDetachedChatTurnError } from "../../packages/vibe64-terminals/src/server/codexScopedConversationPreparation.js";
 
 // Historical native-behavior fixture. The obsolete application entrypoint is
 // retained here only to exercise its original Helper assertions against the
 // actual shared native owners. Current application dispatch is tested elsewhere.
-const CODEX_APP_SERVER_DETACHED_TURN_TIMEOUT_MS = 180_000;
 function normalizeText(value) {
   return String(value || "").trim();
 }
 
 function isRecord(value) {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
-}
-
-function errorMessage(value, fallback = "Codex could not be prepared.") {
-  return normalizeText(value?.error || value?.message || value) || fallback;
-}
-
-function codexDetachedChatTurnError(error, {
-  agentSettings = {},
-  executionProfile = null,
-  status = ""
-} = {}) {
-  const profile = isRecord(executionProfile) ? executionProfile : null;
-  const settings = profile || effectiveVibe64AgentExecutionSettings(agentSettings);
-  const terminalStatus = ["failed", "interrupted"].includes(normalizeText(status))
-    ? normalizeText(status)
-    : "";
-  const requestDetails = [
-    settings.model ? `model ${settings.model}` : "",
-    settings.request?.reasoning !== false && settings.thinking
-      ? `reasoning effort ${settings.thinking}`
-      : "",
-    terminalStatus ? `turn status ${terminalStatus}` : ""
-  ].filter(Boolean);
-  const message = errorMessage(error, "Codex app-server turn failed.");
-  const contextualMessage = requestDetails.length && !message.includes("Request details:")
-    ? `${message}\n\nRequest details: ${requestDetails.join("; ")}.`
-    : message;
-  const contextualError = new Error(contextualMessage);
-  contextualError.code = error?.code;
-  contextualError.statusCode = error?.statusCode;
-  return contextualError;
 }
 
 export function createCodexDetachedConversationView({ provider: hostProvider, options, nativeTestContext }) {

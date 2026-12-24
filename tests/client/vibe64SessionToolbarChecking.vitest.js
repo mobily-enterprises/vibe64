@@ -1,8 +1,4 @@
-import fs from "node:fs";
 import path from "node:path";
-import { compile } from "@vue/compiler-dom";
-import { compileScript, parse } from "@vue/compiler-sfc";
-import * as VueRuntime from "vue";
 import { createSSRApp, defineComponent, h } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { describe, expect, it, vi } from "vitest";
@@ -20,15 +16,10 @@ import Vibe64SessionToolbar from "../../src/components/studio/vibe64-session/Vib
 import { createVibe64SessionTooltipState, VIBE64_SESSION_TOOLTIP_KEY } from "../../src/lib/vibe64SessionTooltip.js";
 import { BACKGROUND_WORK_SHORT } from "../../src/lib/vibe64BackgroundWorkLabel.js";
 
-const toolbarPath = path.resolve("src/components/studio/vibe64-session/Vibe64SessionToolbar.vue");
-const { descriptor } = parse(fs.readFileSync(toolbarPath, "utf8"), { filename: toolbarPath });
-const script = compileScript(descriptor, { id: "vibe64-session-toolbar-checking-test" });
-const template = compile(descriptor.template.content, {
-  bindingMetadata: script.bindings,
-  mode: "function",
-  prefixIdentifiers: true
-});
-Vibe64SessionToolbar.render = new Function("Vue", template.code)(VueRuntime);
+import { compileClientRender } from "./helpers/compiledComponent.js";
+
+compileClientRender(Vibe64SessionToolbar, path.resolve("src/components/studio/vibe64-session/Vibe64SessionToolbar.vue"),
+  "vibe64-session-toolbar-checking-test");
 
 function passthroughComponent(element) {
   return defineComponent({

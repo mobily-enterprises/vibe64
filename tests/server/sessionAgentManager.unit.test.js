@@ -28,6 +28,19 @@ function executionProfileScope(id) {
     stableContext: "Bounded execution profile policy fixture.", environment: {} };
 }
 
+// The helper profile rules hold at both entry points that run a bounded helper: the conversation API and the legacy
+// detached one (both still used by serviceAgentConversations.js). Each rule is one test body run for each row; the
+// detached row's names carry its prefix, and it takes a session id and no options where the conversation API takes a
+// scope and the person's selection.
+const EXECUTION_PROFILE_ENTRY_POINTS = [
+  { prefix: "", provider: { run: "createConversation", stream: "startConversationTurn" },
+    manager: { run: "createEphemeralConversation", stream: "startEphemeralConversationTurn", resolve: "resolveEphemeralExecutionProfile" },
+    scope: executionProfileScope, options: executionProfileOptions },
+  { prefix: "Restored detached: ", provider: { run: "runDetachedChatTurn", stream: "streamDetachedChatTurn" },
+    manager: { run: "runDetachedChatTurn", stream: "streamDetachedChatTurn", resolve: "resolveExecutionProfile" },
+    scope: (sessionId) => sessionId, options: undefined }
+];
+
 test("native replacement blocks terminal and goal bypass while permitting ordinary chat admission after preparation", async () => {
   const calls = [];
   const manager = createSessionAgentManager({ ...sessionAgentManagerDefaults, providers: [{ id: "codex", transportId: "codex_app_server",
@@ -1044,7 +1057,7 @@ test("session agent manager rejects malformed helper cleanup markers before prov
   assert.equal(deletes, 0);
 });
 
-test("session agent manager resolves semantic execution profiles before provider work", async () => {
+for (const entry of EXECUTION_PROFILE_ENTRY_POINTS) test(`${entry.prefix}session agent manager resolves semantic execution profiles before provider work`, async () => {
   const calls = [];
   const abortController = new AbortController();
   const manager = createSessionAgentManager({
@@ -1079,7 +1092,7 @@ test("session agent manager resolves semantic execution profiles before provider
           workloadId: request.workloadId
         };
       },
-      async createConversation(context, input) {
+      async [entry.provider.run](context, input) {
         calls.push(["run", context, input]);
         return {
           executionProfile: input.executionProfile,
@@ -1090,13 +1103,13 @@ test("session agent manager resolves semantic execution profiles before provider
     }]
   });
 
-  const result = await manager.createEphemeralConversation(executionProfileScope("session-1"), {
+  const result = await manager[entry.manager.run](entry.scope("session-1"), {
     executionProfile: {
       profileId: "helper",
       workloadId: "source_explanation"
     },
     prompt: "Explain this source."
-  }, { ...executionProfileOptions,
+  }, { ...entry.options,
     signal: abortController.signal
   });
 
@@ -1111,7 +1124,7 @@ test("session agent manager resolves semantic execution profiles before provider
   assert.equal(result.executionProfile.revision, "codex-helper-v1");
 });
 
-test("session agent manager executes its exact pre-resolved profile without resolving again", async () => {
+for (const entry of EXECUTION_PROFILE_ENTRY_POINTS) test(`${entry.prefix}session agent manager executes its exact pre-resolved profile without resolving again`, async () => {
   let resolutions = 0;
   const detachedProfiles = [];
   const providerResolution = {
@@ -1147,7 +1160,7 @@ test("session agent manager executes its exact pre-resolved profile without reso
         resolutions += 1;
         return providerResolution;
       },
-      async createConversation(_context, input) {
+      async [entry.provider.run](_context, input) {
         detachedProfiles.push(input.executionProfile);
         return {
           executionProfile: input.executionProfile,
@@ -1155,7 +1168,7 @@ test("session agent manager executes its exact pre-resolved profile without reso
           text: "Done"
         };
       },
-      async startConversationTurn(_context, input) {
+      async [entry.provider.stream](_context, input) {
         detachedProfiles.push(input.executionProfile);
         return {
           executionProfile: input.executionProfile,
@@ -1166,18 +1179,18 @@ test("session agent manager executes its exact pre-resolved profile without reso
     }]
   });
 
-  const resolved = await manager.resolveEphemeralExecutionProfile(executionProfileScope("session-1"), {
+  const resolved = await manager[entry.manager.resolve](entry.scope("session-1"), {
     profileId: "helper",
     workloadId: "source_explanation"
-  }, executionProfileOptions);
-  const result = await manager.createEphemeralConversation(executionProfileScope("session-1"), {
+  }, entry.options);
+  const result = await manager[entry.manager.run](entry.scope("session-1"), {
     executionProfile: resolved,
     prompt: "Explain this source."
-  }, executionProfileOptions);
-  const streamed = await manager.startEphemeralConversationTurn(executionProfileScope("session-1"), {
+  }, entry.options);
+  const streamed = await manager[entry.manager.stream](entry.scope("session-1"), {
     executionProfile: resolved,
     prompt: "Explain this source again."
-  }, executionProfileOptions);
+  }, entry.options);
 
   assert.equal(resolutions, 1);
   assert.equal(Object.isFrozen(resolved), true);
@@ -1186,7 +1199,7 @@ test("session agent manager executes its exact pre-resolved profile without reso
   assert.deepEqual(streamed.executionProfile, providerResolution);
 });
 
-test("session agent manager rejects copied, forged, and cross-session pre-resolved profiles", async () => {
+for (const entry of EXECUTION_PROFILE_ENTRY_POINTS) test(`${entry.prefix}session agent manager rejects copied, forged, and cross-session pre-resolved profiles`, async () => {
   let detachedTurns = 0;
   const providerResolution = {
     limits: {
@@ -1223,16 +1236,16 @@ test("session agent manager rejects copied, forged, and cross-session pre-resolv
       async resolveExecutionProfile() {
         return providerResolution;
       },
-      async createConversation() {
+      async [entry.provider.run]() {
         detachedTurns += 1;
         return { ok: true };
       }
     }]
   });
-  const resolved = await manager.resolveEphemeralExecutionProfile(executionProfileScope("session-1"), {
+  const resolved = await manager[entry.manager.resolve](entry.scope("session-1"), {
     profileId: "helper",
     workloadId: "source_explanation"
-  }, executionProfileOptions);
+  }, entry.options);
 
   for (const [sessionId, executionProfile] of [
     ["session-1", providerResolution],
@@ -1240,10 +1253,10 @@ test("session agent manager rejects copied, forged, and cross-session pre-resolv
     ["session-2", resolved]
   ]) {
     await assert.rejects(
-      manager.createEphemeralConversation(executionProfileScope(sessionId), {
+      manager[entry.manager.run](entry.scope(sessionId), {
         executionProfile,
         prompt: "Explain this source."
-      }, executionProfileOptions),
+      }, entry.options),
       (error) => (
         error.code === "vibe64_agent_execution_profile_invalid" &&
         error.field === "executionProfile"
@@ -1252,16 +1265,90 @@ test("session agent manager rejects copied, forged, and cross-session pre-resolv
   }
   await manager.closeSession("session-1");
   await assert.rejects(
-    manager.createEphemeralConversation(executionProfileScope("session-1"), {
+    manager[entry.manager.run](entry.scope("session-1"), {
       executionProfile: resolved,
       prompt: "Do not reuse a profile from a closed session binding."
-    }, executionProfileOptions),
+    }, entry.options),
     (error) => (
       error.code === "vibe64_agent_execution_profile_invalid" &&
       error.field === "executionProfile"
     )
   );
   assert.equal(detachedTurns, 0);
+});
+
+test("a manager is refused providers without both ids or with the same id twice", () => {
+  const codex = { id: "codex", transportId: "codex_app_server" };
+  assert.throws(() => createSessionAgentManager({ ...sessionAgentManagerDefaults, providers: [{ id: "codex", transportId: " " }] }),
+    /require product provider and transport ids/);
+  assert.throws(() => createSessionAgentManager({ ...sessionAgentManagerDefaults, providers: [{ id: "", transportId: "codex_app_server" }] }),
+    /require product provider and transport ids/);
+  assert.throws(() => createSessionAgentManager({ ...sessionAgentManagerDefaults,
+    providers: [codex, { ...codex, transportId: "other_transport" }] }), /Duplicate session agent provider: codex\./);
+  assert.ok(createSessionAgentManager({ ...sessionAgentManagerDefaults, providers: [codex] }));
+});
+
+test("a bounded helper's profile is refused when the model, the actor or the connection is not the one it was resolved for", async () => {
+  const resolution = (model) => ({
+    limits: { maxInputCharacters: 10_000, maxOutputCharacters: 1_000, timeoutMs: 30_000 },
+    model,
+    policy: { environmentAccess: false, networkAccess: false, repositoryWrite: false, tools: "none" },
+    profileId: "helper",
+    providerId: "codex",
+    request: { allowProviderModelFallback: false, reasoning: true, summary: false },
+    revision: "codex-helper-v1",
+    thinking: "low",
+    workloadId: "source_explanation"
+  });
+  let resolvedModel = "provider-owned-model";
+  let connectionIdentity = "connection-a";
+  let started = 0;
+  const manager = createSessionAgentManager({
+    ...sessionAgentManagerDefaults,
+    readAssistantAccess: async () => ({ available: true, ownerOnly: false, connectionIdentity }),
+    providers: [{ id: "codex", transportId: "codex_app_server",
+      async resolveExecutionProfile() { return resolution(resolvedModel); },
+      async createConversation() { started += 1; return { ok: true }; }
+    }]
+  });
+  const request = { profileId: "helper", workloadId: "source_explanation" };
+  const scope = executionProfileScope("session-1");
+  const actor = (username) => ({ ...executionProfileOptions, vibe64User: { role: "owner", username } });
+  const invalid = (reason) => (error) => error.code === "vibe64_agent_execution_profile_invalid" &&
+    error.field === "executionProfile" && error.reason === reason;
+
+  // The provider answers with a model other than the one the person chose: refused when resolved and when resolved by the turn itself.
+  resolvedModel = "another-model";
+  await assert.rejects(manager.resolveEphemeralExecutionProfile(scope, request, actor("ana")), invalid("selection_changed"));
+  await assert.rejects(manager.createEphemeralConversation(scope, { executionProfile: request, prompt: "Explain." }, actor("ana")),
+    invalid("selection_changed"));
+  assert.equal(started, 0);
+
+  // A resolved profile is the actor's and the connection's alone.
+  resolvedModel = "provider-owned-model";
+  const resolved = await manager.resolveEphemeralExecutionProfile(scope, request, actor("ana"));
+  await assert.rejects(manager.createEphemeralConversation(scope, { executionProfile: resolved, prompt: "Explain." }, actor("ben")), invalid(undefined));
+  connectionIdentity = "connection-b";
+  await assert.rejects(manager.createEphemeralConversation(scope, { executionProfile: resolved, prompt: "Explain." }, actor("ana")), invalid(undefined));
+  assert.equal(started, 0);
+  connectionIdentity = "connection-a";
+  await manager.createEphemeralConversation(scope, { executionProfile: resolved, prompt: "Explain." }, actor("ana"));
+  assert.equal(started, 1, "the same actor and connection is still served");
+});
+
+test("a model catalogue that repeats a cursor or leaves a page without its next cursor is refused instead of looping", async () => {
+  const pagingManager = (pageFor) => createSessionAgentManager({ ...sessionAgentManagerDefaults,
+    readAssistantAccess: async () => ({ available: true, ownerOnly: false, connectionIdentity: "shared-connection" }),
+    providers: [{ id: "opencode", transportId: "opencode_server", async capabilities(_context, input) {
+      return { engineId: "opencode", transportId: "opencode_server", revision: catalogRevision,
+        agents: [{ id: "build", mode: "primary" }],
+        modelProviders: [{ id: "opencode", connected: true, models: [] }],
+        page: pageFor(input.cursor || "") };
+    } }] });
+  const repeated = pagingManager((cursor) => ({ hasMore: true, nextCursor: cursor ? cursor : "again" }));
+  await assert.rejects(repeated.listCapabilities({ engineId: "opencode", allConnectedModels: "true" }), /catalogue did not advance/);
+  const incomplete = pagingManager(() => ({ hasMore: true, nextCursor: "" }));
+  await assert.rejects(incomplete.listCapabilities({ engineId: "opencode", allConnectedModels: "true" }), /page is incomplete/);
 });
 
 test("session agent manager forwards an exact renewal cleanup context only when explicitly supplied", async () => {
@@ -1309,7 +1396,7 @@ test("session agent manager forwards an exact renewal cleanup context only when 
   assert.equal(closeContexts[1].preserveProcessExitProof, true);
 });
 
-test("session agent manager rejects malformed provider resolutions before provider work", async () => {
+for (const entry of EXECUTION_PROFILE_ENTRY_POINTS) test(`${entry.prefix}session agent manager rejects malformed provider resolutions before provider work`, async () => {
   let detachedTurns = 0;
   const manager = createSessionAgentManager({
     ...sessionAgentManagerDefaults,
@@ -1342,7 +1429,7 @@ test("session agent manager rejects malformed provider resolutions before provid
           workloadId: request.workloadId
         };
       },
-      async createConversation() {
+      async [entry.provider.run]() {
         detachedTurns += 1;
         throw new Error("Malformed provider resolutions must not reach detached work.");
       }
@@ -1350,13 +1437,13 @@ test("session agent manager rejects malformed provider resolutions before provid
   });
 
   await assert.rejects(
-    manager.createEphemeralConversation(executionProfileScope("session-1"), {
+    manager[entry.manager.run](entry.scope("session-1"), {
       executionProfile: {
         profileId: "helper",
         workloadId: "source_explanation"
       },
       prompt: "Explain this source."
-    }, executionProfileOptions),
+    }, entry.options),
     (error) => (
       error.code === "vibe64_agent_execution_profile_unsafe" &&
       error.field === "policy.networkAccess"
@@ -1365,7 +1452,7 @@ test("session agent manager rejects malformed provider resolutions before provid
   assert.equal(detachedTurns, 0);
 });
 
-test("session agent manager rejects provider resolution identity mismatches before detached work", async () => {
+for (const entry of EXECUTION_PROFILE_ENTRY_POINTS) test(`${entry.prefix}session agent manager rejects provider resolution identity mismatches before detached work`, async () => {
   const validResolution = {
     limits: {
       maxInputCharacters: 10_000,
@@ -1433,7 +1520,7 @@ test("session agent manager rejects provider resolution identity mismatches befo
             [mismatch.field]: mismatch.value
           };
         },
-        async createConversation() {
+        async [entry.provider.run]() {
           detachedTurns += 1;
           throw new Error("Mismatched provider resolutions must not reach detached work.");
         }
@@ -1441,13 +1528,13 @@ test("session agent manager rejects provider resolution identity mismatches befo
     });
 
     await assert.rejects(
-      manager.createEphemeralConversation(executionProfileScope("session-1"), {
+      manager[entry.manager.run](entry.scope("session-1"), {
         executionProfile: {
           profileId: "helper",
           workloadId: "source_explanation"
         },
         prompt: "Explain this source."
-      }, executionProfileOptions),
+      }, entry.options),
       mismatch.verify
     );
     assert.equal(detachedTurns, 0);
@@ -1504,7 +1591,7 @@ test("session agent manager validates direct provider resolution identity before
   );
 });
 
-test("session agent manager rejects consumer-owned execution details before provider resolution", async () => {
+for (const entry of EXECUTION_PROFILE_ENTRY_POINTS) test(`${entry.prefix}session agent manager rejects consumer-owned execution details before provider resolution`, async () => {
   let providerCalls = 0;
   const manager = createSessionAgentManager({
     ...sessionAgentManagerDefaults,
@@ -1515,28 +1602,28 @@ test("session agent manager rejects consumer-owned execution details before prov
         providerCalls += 1;
         throw new Error("Malformed semantic requests must not reach the provider.");
       },
-      async createConversation() {
+      async [entry.provider.run]() {
         providerCalls += 1;
         throw new Error("Detached work must not start.");
       }
     }]
   });
 
-  await assert.rejects(manager.createEphemeralConversation(executionProfileScope("session-1"), {
+  await assert.rejects(manager[entry.manager.run](entry.scope("session-1"), {
     executionProfile: {
       model: "consumer-must-not-control-this",
       profileId: "helper",
       workloadId: "source_explanation"
     },
     prompt: "Explain this source."
-  }, executionProfileOptions), (error) => (
+  }, entry.options), (error) => (
     error.code === "vibe64_agent_execution_profile_invalid" &&
     error.field === "request.model"
   ));
   assert.equal(providerCalls, 0);
 });
 
-test("session agent manager fails closed when a provider cannot resolve a requested profile", async () => {
+for (const entry of EXECUTION_PROFILE_ENTRY_POINTS) test(`${entry.prefix}session agent manager fails closed when a provider cannot resolve a requested profile`, async () => {
   const manager = createSessionAgentManager({
     ...sessionAgentManagerDefaults,
     providers: [{
@@ -1545,25 +1632,25 @@ test("session agent manager fails closed when a provider cannot resolve a reques
       async resolveExecutionProfile() {
         throw new Error("This provider has no helper execution profile.");
       },
-      async createConversation() {
+      async [entry.provider.run]() {
         throw new Error("Detached work must not start.");
       }
     }]
   });
 
   await assert.rejects(
-    manager.createEphemeralConversation(executionProfileScope("session-1"), {
+    manager[entry.manager.run](entry.scope("session-1"), {
       executionProfile: {
         profileId: "helper",
         workloadId: "source_explanation"
       },
       prompt: "Explain this source."
-    }, executionProfileOptions),
+    }, entry.options),
     /This provider has no helper execution profile/u
   );
 });
 
-test("session agent manager surfaces required Codex authentication before helper work starts", async () => {
+for (const entry of EXECUTION_PROFILE_ENTRY_POINTS) test(`${entry.prefix}session agent manager surfaces required Codex authentication before helper work starts`, async () => {
   let detachedTurns = 0;
   const manager = createSessionAgentManager({
     ...sessionAgentManagerDefaults,
@@ -1577,7 +1664,7 @@ test("session agent manager surfaces required Codex authentication before helper
         error.code = "vibe64_codex_helper_auth_unavailable";
         throw error;
       },
-      async createConversation() {
+      async [entry.provider.run]() {
         detachedTurns += 1;
         throw new Error("Unauthenticated helper work must not start.");
       }
@@ -1585,13 +1672,13 @@ test("session agent manager surfaces required Codex authentication before helper
   });
 
   await assert.rejects(
-    manager.createEphemeralConversation(executionProfileScope("session-1"), {
+    manager[entry.manager.run](entry.scope("session-1"), {
       executionProfile: {
         profileId: "helper",
         workloadId: "source_explanation"
       },
       prompt: "Explain this source."
-    }, executionProfileOptions),
+    }, entry.options),
     (error) => (
       error.code === "vibe64_codex_helper_auth_unavailable" &&
       /Reconnect Codex and retry/u.test(error.message)
@@ -1939,16 +2026,39 @@ test("goal reads and stopping remain available while starting and resuming requi
       }
       for (const action of ["pause", "cancel"]) {
         if (supported) await manager.updateGoal("session-1", { action }, options);
-        else await assert.rejects(manager.updateGoal("session-1", { action }, options));
+        else await assert.rejects(manager.updateGoal("session-1", { action }, options), { code: "vibe64_goal_controls_unsupported" });
       }
       for (const action of ["set", "resume"]) {
         if (supported && role === "owner") await manager.updateGoal("session-1", { action }, options);
-        else await assert.rejects(manager.updateGoal("session-1", { action }, options));
+        else {
+          // Access is required before the engine is asked: a non-owner is refused as one even where goals are unsupported.
+          await assert.rejects(manager.updateGoal("session-1", { action }, options),
+            { code: role === "owner" ? "vibe64_goal_controls_unsupported" : "vibe64_assistant_owner_required" });
+        }
       }
       assert.equal(reads, supported ? 1 : 0);
       assert.equal(writes, supported ? (role === "owner" ? 4 : 2) : 0);
     }
   }
+});
+
+test("a canonical goal request is refused on an engine that has goals but no canonical goal policy", async () => {
+  const calls = [];
+  const manager = createSessionAgentManager({
+    ...sessionAgentManagerDefaults,
+    providers: [{ id: "opencode", transportId: "opencode_server",
+      async readGoal() { calls.push("read"); return { status: "available", goal: null }; },
+      async updateGoal() { calls.push("update"); return { ok: true }; }
+    }]
+  });
+  const options = { agentSettings: { providerId: "opencode" }, vibe64User: { role: "owner" }, canonicalGoal: true,
+    async onGoalResult() { calls.push("result"); } };
+  await assert.rejects(manager.readGoal("session-1", options), { code: "conversation_unsupported" });
+  await assert.rejects(manager.updateGoal("session-1", { action: "set" }, options), { code: "conversation_unsupported" });
+  assert.deepEqual(calls, [], "the engine is never asked");
+  await manager.readGoal("session-1", { ...options, canonicalGoal: false });
+  await manager.updateGoal("session-1", { action: "set" }, { ...options, canonicalGoal: false });
+  assert.deepEqual(calls, ["read", "update"], "without the canonical policy the same engine's goal operations work");
 });
 
 test("goal status and Stop target the retained goal selection without rebinding the visible chat", async () => {
@@ -2030,467 +2140,6 @@ test("an owner on personal models has every purpose available; dispatch validate
 
 
 // Original detached admission/profile cases; scoped cases above remain intact.
-test("Restored detached: session agent manager resolves semantic execution profiles before provider work", async () => {
-  const calls = [];
-  const abortController = new AbortController();
-  const manager = createSessionAgentManager({
-    ...sessionAgentManagerDefaults,
-    providers: [{
-      id: "codex",
-      transportId: "codex_app_server",
-      async resolveExecutionProfile(context, request) {
-        calls.push(["resolve", context, request]);
-        return {
-          limits: {
-            maxInputCharacters: 10_000,
-            maxOutputCharacters: 1_000,
-            timeoutMs: 30_000
-          },
-          model: "provider-owned-model",
-          policy: {
-            environmentAccess: false,
-            networkAccess: false,
-            repositoryWrite: false,
-            tools: "none"
-          },
-          profileId: request.profileId,
-          providerId: "codex",
-          request: {
-            allowProviderModelFallback: false,
-            reasoning: true,
-            summary: false
-          },
-          revision: "codex-helper-v1",
-          thinking: "low",
-          workloadId: request.workloadId
-        };
-      },
-      async runDetachedChatTurn(context, input) {
-        calls.push(["run", context, input]);
-        return {
-          executionProfile: input.executionProfile,
-          ok: true,
-          text: "Done"
-        };
-      }
-    }]
-  });
-
-  const result = await manager.runDetachedChatTurn("session-1", {
-    executionProfile: {
-      profileId: "helper",
-      workloadId: "source_explanation"
-    },
-    prompt: "Explain this source."
-  }, {
-    signal: abortController.signal
-  });
-
-  assert.deepEqual(calls.map(([operation]) => operation), ["resolve", "run"]);
-  assert.deepEqual(calls[0][2], {
-    profileId: "helper",
-    workloadId: "source_explanation"
-  });
-  assert.equal(calls[0][1].signal, abortController.signal);
-  assert.equal(calls[1][1].signal, abortController.signal);
-  assert.equal(calls[1][2].executionProfile.model, "provider-owned-model");
-  assert.equal(result.executionProfile.revision, "codex-helper-v1");
-});
-
-test("Restored detached: session agent manager executes its exact pre-resolved profile without resolving again", async () => {
-  let resolutions = 0;
-  const detachedProfiles = [];
-  const providerResolution = {
-    limits: {
-      maxInputCharacters: 10_000,
-      maxOutputCharacters: 1_000,
-      timeoutMs: 30_000
-    },
-    model: "provider-owned-model",
-    policy: {
-      environmentAccess: false,
-      networkAccess: false,
-      repositoryWrite: false,
-      tools: "none"
-    },
-    profileId: "helper",
-    providerId: "codex",
-    request: {
-      allowProviderModelFallback: false,
-      reasoning: true,
-      summary: false
-    },
-    revision: "codex-helper-v1",
-    thinking: "low",
-    workloadId: "source_explanation"
-  };
-  const manager = createSessionAgentManager({
-    ...sessionAgentManagerDefaults,
-    providers: [{
-      id: "codex",
-      transportId: "codex_app_server",
-      async resolveExecutionProfile() {
-        resolutions += 1;
-        return providerResolution;
-      },
-      async runDetachedChatTurn(_context, input) {
-        detachedProfiles.push(input.executionProfile);
-        return {
-          executionProfile: input.executionProfile,
-          ok: true,
-          text: "Done"
-        };
-      },
-      async streamDetachedChatTurn(_context, input) {
-        detachedProfiles.push(input.executionProfile);
-        return {
-          executionProfile: input.executionProfile,
-          ok: true,
-          text: "Streamed"
-        };
-      }
-    }]
-  });
-
-  const resolved = await manager.resolveExecutionProfile("session-1", {
-    profileId: "helper",
-    workloadId: "source_explanation"
-  });
-  const result = await manager.runDetachedChatTurn("session-1", {
-    executionProfile: resolved,
-    prompt: "Explain this source."
-  });
-  const streamed = await manager.streamDetachedChatTurn("session-1", {
-    executionProfile: resolved,
-    prompt: "Explain this source again."
-  });
-
-  assert.equal(resolutions, 1);
-  assert.equal(Object.isFrozen(resolved), true);
-  assert.deepEqual(detachedProfiles, [providerResolution, providerResolution]);
-  assert.deepEqual(result.executionProfile, providerResolution);
-  assert.deepEqual(streamed.executionProfile, providerResolution);
-});
-
-test("Restored detached: session agent manager rejects copied, forged, and cross-session pre-resolved profiles", async () => {
-  let detachedTurns = 0;
-  const providerResolution = {
-    limits: {
-      maxInputCharacters: 10_000,
-      maxOutputCharacters: 1_000,
-      timeoutMs: 30_000
-    },
-    model: "provider-owned-model",
-    policy: {
-      environmentAccess: false,
-      networkAccess: false,
-      repositoryWrite: false,
-      tools: "none"
-    },
-    profileId: "helper",
-    providerId: "codex",
-    request: {
-      allowProviderModelFallback: false,
-      reasoning: true,
-      summary: false
-    },
-    revision: "codex-helper-v1",
-    thinking: "low",
-    workloadId: "source_explanation"
-  };
-  const manager = createSessionAgentManager({
-    ...sessionAgentManagerDefaults,
-    providers: [{
-      id: "codex",
-      transportId: "codex_app_server",
-      async closeSession() {
-        return { closed: true, ok: true };
-      },
-      async resolveExecutionProfile() {
-        return providerResolution;
-      },
-      async runDetachedChatTurn() {
-        detachedTurns += 1;
-        return { ok: true };
-      }
-    }]
-  });
-  const resolved = await manager.resolveExecutionProfile("session-1", {
-    profileId: "helper",
-    workloadId: "source_explanation"
-  });
-
-  for (const [sessionId, executionProfile] of [
-    ["session-1", providerResolution],
-    ["session-1", { ...resolved }],
-    ["session-2", resolved]
-  ]) {
-    await assert.rejects(
-      manager.runDetachedChatTurn(sessionId, {
-        executionProfile,
-        prompt: "Explain this source."
-      }),
-      (error) => (
-        error.code === "vibe64_agent_execution_profile_invalid" &&
-        error.field === "executionProfile"
-      )
-    );
-  }
-  await manager.closeSession("session-1");
-  await assert.rejects(
-    manager.runDetachedChatTurn("session-1", {
-      executionProfile: resolved,
-      prompt: "Do not reuse a profile from a closed session binding."
-    }),
-    (error) => (
-      error.code === "vibe64_agent_execution_profile_invalid" &&
-      error.field === "executionProfile"
-    )
-  );
-  assert.equal(detachedTurns, 0);
-});
-
-test("Restored detached: session agent manager rejects malformed provider resolutions before provider work", async () => {
-  let detachedTurns = 0;
-  const manager = createSessionAgentManager({
-    ...sessionAgentManagerDefaults,
-    providers: [{
-      id: "codex",
-      transportId: "codex_app_server",
-      async resolveExecutionProfile(_context, request) {
-        return {
-          limits: {
-            maxInputCharacters: 10_000,
-            maxOutputCharacters: 1_000,
-            timeoutMs: 30_000
-          },
-          model: "provider-owned-model",
-          policy: {
-            environmentAccess: false,
-            networkAccess: true,
-            repositoryWrite: false,
-            tools: "none"
-          },
-          profileId: request.profileId,
-          providerId: "codex",
-          request: {
-            allowProviderModelFallback: false,
-            reasoning: true,
-            summary: false
-          },
-          revision: "codex-helper-v1",
-          thinking: "low",
-          workloadId: request.workloadId
-        };
-      },
-      async runDetachedChatTurn() {
-        detachedTurns += 1;
-        throw new Error("Malformed provider resolutions must not reach detached work.");
-      }
-    }]
-  });
-
-  await assert.rejects(
-    manager.runDetachedChatTurn("session-1", {
-      executionProfile: {
-        profileId: "helper",
-        workloadId: "source_explanation"
-      },
-      prompt: "Explain this source."
-    }),
-    (error) => (
-      error.code === "vibe64_agent_execution_profile_unsafe" &&
-      error.field === "policy.networkAccess"
-    )
-  );
-  assert.equal(detachedTurns, 0);
-});
-
-test("Restored detached: session agent manager rejects provider resolution identity mismatches before detached work", async () => {
-  const validResolution = {
-    limits: {
-      maxInputCharacters: 10_000,
-      maxOutputCharacters: 1_000,
-      timeoutMs: 30_000
-    },
-    model: "provider-owned-model",
-    policy: {
-      environmentAccess: false,
-      networkAccess: false,
-      repositoryWrite: false,
-      tools: "none"
-    },
-    profileId: "helper",
-    providerId: "codex",
-    request: {
-      allowProviderModelFallback: false,
-      reasoning: true,
-      summary: false
-    },
-    revision: "codex-helper-v1",
-    thinking: "low",
-    workloadId: "source_explanation"
-  };
-
-  for (const mismatch of [
-    {
-      field: "profileId",
-      value: "interactive",
-      verify(error) {
-        return error.code === "vibe64_agent_execution_profile_unknown" &&
-          error.profileId === "interactive";
-      }
-    },
-    {
-      field: "providerId",
-      value: "other",
-      verify(error) {
-        return error.code === "vibe64_agent_execution_profile_invalid" &&
-          error.field === "resolution.providerId" &&
-          error.expected === "codex" &&
-          error.actual === "other";
-      }
-    },
-    {
-      field: "workloadId",
-      value: "prompt_hint",
-      verify(error) {
-        return error.code === "vibe64_agent_execution_profile_invalid" &&
-          error.field === "resolution.workloadId" &&
-          error.expected === "source_explanation" &&
-          error.actual === "prompt_hint";
-      }
-    }
-  ]) {
-    let detachedTurns = 0;
-    const manager = createSessionAgentManager({
-      ...sessionAgentManagerDefaults,
-      providers: [{
-        id: "codex",
-        transportId: "codex_app_server",
-        async resolveExecutionProfile() {
-          return {
-            ...validResolution,
-            [mismatch.field]: mismatch.value
-          };
-        },
-        async runDetachedChatTurn() {
-          detachedTurns += 1;
-          throw new Error("Mismatched provider resolutions must not reach detached work.");
-        }
-      }]
-    });
-
-    await assert.rejects(
-      manager.runDetachedChatTurn("session-1", {
-        executionProfile: {
-          profileId: "helper",
-          workloadId: "source_explanation"
-        },
-        prompt: "Explain this source."
-      }),
-      mismatch.verify
-    );
-    assert.equal(detachedTurns, 0);
-  }
-});
-
-test("Restored detached: session agent manager rejects consumer-owned execution details before provider resolution", async () => {
-  let providerCalls = 0;
-  const manager = createSessionAgentManager({
-    ...sessionAgentManagerDefaults,
-    providers: [{
-      id: "codex",
-      transportId: "codex_app_server",
-      async resolveExecutionProfile() {
-        providerCalls += 1;
-        throw new Error("Malformed semantic requests must not reach the provider.");
-      },
-      async runDetachedChatTurn() {
-        providerCalls += 1;
-        throw new Error("Detached work must not start.");
-      }
-    }]
-  });
-
-  await assert.rejects(manager.runDetachedChatTurn("session-1", {
-    executionProfile: {
-      model: "consumer-must-not-control-this",
-      profileId: "helper",
-      workloadId: "source_explanation"
-    },
-    prompt: "Explain this source."
-  }), (error) => (
-    error.code === "vibe64_agent_execution_profile_invalid" &&
-    error.field === "request.model"
-  ));
-  assert.equal(providerCalls, 0);
-});
-
-test("Restored detached: session agent manager fails closed when a provider cannot resolve a requested profile", async () => {
-  const manager = createSessionAgentManager({
-    ...sessionAgentManagerDefaults,
-    providers: [{
-      id: "codex",
-      transportId: "codex_app_server",
-      async resolveExecutionProfile() {
-        throw new Error("This provider has no helper execution profile.");
-      },
-      async runDetachedChatTurn() {
-        throw new Error("Detached work must not start.");
-      }
-    }]
-  });
-
-  await assert.rejects(
-    manager.runDetachedChatTurn("session-1", {
-      executionProfile: {
-        profileId: "helper",
-        workloadId: "source_explanation"
-      },
-      prompt: "Explain this source."
-    }),
-    /This provider has no helper execution profile/u
-  );
-});
-
-test("Restored detached: session agent manager surfaces required Codex authentication before helper work starts", async () => {
-  let detachedTurns = 0;
-  const manager = createSessionAgentManager({
-    ...sessionAgentManagerDefaults,
-    providers: [{
-      id: "codex",
-      transportId: "codex_app_server",
-      async resolveExecutionProfile() {
-        const error = new Error(
-          "Codex could not activate the selected account for isolated helper work. Reconnect Codex and retry."
-        );
-        error.code = "vibe64_codex_helper_auth_unavailable";
-        throw error;
-      },
-      async runDetachedChatTurn() {
-        detachedTurns += 1;
-        throw new Error("Unauthenticated helper work must not start.");
-      }
-    }]
-  });
-
-  await assert.rejects(
-    manager.runDetachedChatTurn("session-1", {
-      executionProfile: {
-        profileId: "helper",
-        workloadId: "source_explanation"
-      },
-      prompt: "Explain this source."
-    }),
-    (error) => (
-      error.code === "vibe64_codex_helper_auth_unavailable" &&
-      /Reconnect Codex and retry/u.test(error.message)
-    )
-  );
-  assert.equal(detachedTurns, 0);
-});
-
 test("OpenCode credential publication drains pending PTY openings and refuses retained terminals before native invalidation", async t => {
   const opening = Promise.withResolvers(), release = Promise.withResolvers();
   const selection = { schema: "vibe64.assistant-selection.v1", engineId: "opencode", modelProviderId: "deepseek",
@@ -2594,8 +2243,10 @@ test("Claude credential fence waits for admitted PTY opening and rejects new ope
   release.resolve(); await pending; await refused; assert.deepEqual(calls, []);
 });
 
+// A fresh node process takes as long to start and exit as the machine's load makes it; the deadline (8 s, inside JSKIT's
+// 10 s for a test) only ends a hang.
 async function waitForTerminalStatus(id, namespace, status) {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
+  for (const deadline = Date.now() + 8000; Date.now() < deadline;) {
     if (readTerminalSession(id, { namespace }).status === status) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }

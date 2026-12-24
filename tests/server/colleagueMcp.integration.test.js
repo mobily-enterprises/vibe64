@@ -334,7 +334,7 @@ after(async () => {
   }
 });
 
-test("an MCP client signs in by OAuth, lists sessions, sends a message and gets the reply as a notification", { timeout: 30000 }, async t => {
+test("an MCP client signs in by OAuth, lists sessions, sends a message and gets the reply as a notification", async t => {
   const { client } = await signIn("Claude Code", "ada");
   t.after(() => client.close());
 
@@ -385,7 +385,7 @@ test("an MCP client signs in by OAuth, lists sessions, sends a message and gets 
 
 // Release 24: every MCP send failed. Idle, a step of the send lost the person ("Log in to Vibe64."); while
 // the AI worked, it was refused ("The assistant started another turn").
-test("send_message reaches the session's AI as the person alone, with no browser request: idle it starts a turn, while the AI works it joins the running turn, and an unsigned call is refused", { timeout: 30000 }, async t => {
+test("send_message reaches the session's AI as the person alone, with no browser request: idle it starts a turn, while the AI works it joins the running turn, and an unsigned call is refused", async t => {
   const { client } = await signIn("Orchestrator", "ada");
   t.after(() => client.close());
   const value = chat("mcp-send", "shop");
@@ -414,7 +414,7 @@ test("send_message reaches the session's AI as the person alone, with no browser
 });
 
 // A person who opens the address in a browser read raw JSON (release 24).
-test("the MCP address opened in a browser shows what it is and how to connect Claude Code; an agent keeps the 401 and its JSON", { timeout: 30000 }, async () => {
+test("the MCP address opened in a browser shows what it is and how to connect Claude Code; an agent keeps the 401 and its JSON", async () => {
   const challenge = `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`;
   const page = await fetch(`${origin}/mcp`, { headers: { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" } });
   assert.equal(page.status, 401);
@@ -436,7 +436,7 @@ test("the MCP address opened in a browser shows what it is and how to connect Cl
   assert.equal((await tokened.json()).error, "invalid_token");
 });
 
-test("a question is answered as the question panel answers it, and a turn is stopped", { timeout: 30000 }, async t => {
+test("a question is answered as the question panel answers it, and a turn is stopped", async t => {
   const { client } = await signIn("Orchestrator", "ada");
   t.after(() => client.close());
   const asked = new Promise(resolve => client.setNotificationHandler(LoggingMessageNotificationSchema, n => resolve(n.params.data)));
@@ -468,7 +468,7 @@ test("a question is answered as the question panel answers it, and a turn is sto
 // 23 Dec 2026: a chat offering one set of choices took the chosen option and dropped answer_question's context, which its
 // schema says comes "after the answers", while the tool still answered ok. The context follows the answer, as it does
 // numbered answers; given alone, it is the answer, as the panel's own words are.
-test("answer_question answers one set of choices with the option and its context after it, or the context alone", { timeout: 30000 }, async t => {
+test("answer_question answers one set of choices with the option and its context after it, or the context alone", async t => {
   projectAccess.choices = new Set(["ada"]);
   // The chats stay: each answer starts a stand-in turn whose reply publishes its session's change after the test.
   t.after(() => { delete projectAccess.choices; });
@@ -512,7 +512,7 @@ const answerAs = (decision, value) => (requestId, username) => secureRequests.an
 // Save is the person's own answer in the session's chat, or the Save button (the owner, 22 Dec 2026): an agent watches a
 // Save but asks for none. A request the person declines or lets expire sets nothing, and a client without URL
 // elicitation is given the link and hears the outcome by watching the request.
-test("a save watch; save_session asks for nothing; a declined or expired request sets nothing; a client without URL elicitation gets the link", { timeout: 30000 }, async t => {
+test("a save watch; save_session asks for nothing; a declined or expired request sets nothing; a client without URL elicitation gets the link", async t => {
   const { client } = await signIn("Elicitor", "ada", { elicitation: true });
   t.after(() => client.close());
   const saved = new Promise(resolve => client.setNotificationHandler(LoggingMessageNotificationSchema, n => resolve(n.params.data)));
@@ -571,7 +571,7 @@ test("a save watch; save_session asks for nothing; a declined or expired request
   assert.deepEqual(staging.get("SHOP_API_TOKEN"), { value: "s3ntinel-plain-client", secret: true, by: "ada" });
 });
 
-test("a Staging secret through URL elicitation: its value reaches Staging Env alone, never a tool, log, chat or event", { timeout: 30000 }, async t => {
+test("a Staging secret through URL elicitation: its value reaches Staging Env alone, never a tool, log, chat or event", async t => {
   const SENTINEL = "s3ntinel-mcp-4f1d9c-staging-value";
   const { client } = await signIn("Secret asker", "ada", { elicitation: true, record: true });
   t.after(() => client.close());
@@ -609,7 +609,7 @@ test("a Staging secret through URL elicitation: its value reaches Staging Env al
 // ("MCP error -32001: Request timed out"), though the request was made and waited on its page. A client that doesn't
 // show the link in time gets the link to give the person, and the request is answered there as any other; when the
 // person answers later, the agent is told (a watch of the request) and can read its state by id.
-test("a client that doesn't answer the link's elicitation in time is given the link, the request waits on its page, and a late answer reaches the agent", { timeout: 30000 }, async t => {
+test("a client that doesn't answer the link's elicitation in time is given the link, the request waits on its page, and a late answer reaches the agent", async t => {
   const { client } = await signIn("Silent asker", "ada", { elicitation: true });
   t.after(() => client.close());
   client.setRequestHandler(ElicitRequestSchema, () => new Promise(() => {}));
@@ -661,7 +661,7 @@ test("a client that doesn't answer the link's elicitation in time is given the l
 // does: the person's answer on the page completes it, the client answers accept, and the tool answers set, with no
 // time running out on either side. Before, the server sent completion only after the client's accept, and each waited
 // for the other until the person skipped the client's wait.
-test("a client that waits for the page to be done is told it is complete, and the tool answers set", { timeout: 30000 }, async t => {
+test("a client that waits for the page to be done is told it is complete, and the tool answers set", async t => {
   const { client } = await signIn("Waiting asker", "ada", { elicitation: true });
   t.after(() => client.close());
   const completions = [];
@@ -677,17 +677,16 @@ test("a client that waits for the page to be done is told it is complete, and th
     setImmediate(() => void answerAs("give", "s3ntinel-waited-for")(requestId, "ada"));
     return done.then(() => ({ action: "accept" }));
   });
-  const started = Date.now();
   const set = await call(client, "request_secret", { projectSlug: "shop", name: "SMTP_TOKEN", purpose: "Outgoing mail",
     destination: "staging" });
+  // Set, not the pending answer a wait that ran out gives: no wait ran out.
   assert.deepEqual(set.value, { requestId: set.value.requestId, state: "set", outcome: "SMTP_TOKEN is set in Staging Env." });
-  assert.ok(Date.now() - started < ELICIT_TIMEOUT_MS, "no wait ran out");
   assert.deepEqual(completions, [set.value.requestId], "told once");
   assert.deepEqual(staging.get("SMTP_TOKEN"), { value: "s3ntinel-waited-for", secret: true, by: "ada" });
 });
 
 // A tool that fails says why, so the next failure explains itself.
-test("a tool that fails says why in its error", { timeout: 30000 }, async t => {
+test("a tool that fails says why in its error", async t => {
   const { client } = await signIn("Broken client", "ada", { elicitation: true });
   t.after(() => client.close());
   client.setRequestHandler(ElicitRequestSchema, () => {
@@ -699,7 +698,7 @@ test("a tool that fails says why in its error", { timeout: 30000 }, async t => {
   assert.match(failed.value, /^Vibe64 could not complete this: .*the client's link prompt crashed.*\. Try again; if it keeps failing, tell the person\.$/u);
 });
 
-test("list_sessions reads a few sessions at a time, with 3 sessions and with 30", { timeout: 30000 }, async t => {
+test("list_sessions reads a few sessions at a time, with 3 sessions and with 30", async t => {
   projectAccess.small = new Set(["ada"]);
   projectAccess.big = new Set(["ada"]);
   for (let index = 0; index < 3; index += 1) chat(`small-${index}`, "small");
@@ -722,7 +721,7 @@ test("list_sessions reads a few sessions at a time, with 3 sessions and with 30"
   }
 });
 
-test("a session whose plan's full test suite runs is in the background state, keeps its question and reads background", { timeout: 30000 }, async t => {
+test("a session whose plan's full test suite runs is in the background state, keeps its question and reads background", async t => {
   projectAccess.suite = new Set(["ada"]);
   const checking = chat("suite-checking", "suite");
   checking.planChecking = true;
@@ -760,7 +759,7 @@ test("a session whose plan's full test suite runs is in the background state, ke
 
 // list_sessions reads the first 30 sessions' chats and work; a project with more says how many it left out, so the
 // client never takes the first 30 for every session (a waiting plan among the rest would go unseen).
-test("list_sessions names how many sessions it left out past its first 30", { timeout: 30000 }, async t => {
+test("list_sessions names how many sessions it left out past its first 30", async t => {
   projectAccess.many = new Set(["ada"]);
   for (let index = 0; index < 32; index += 1) chat(`many-${String(index).padStart(2, "0")}`, "many");
   chat("few-one", "few");
@@ -782,7 +781,7 @@ test("list_sessions names how many sessions it left out past its first 30", { ti
 // 9 Dec 2026: a session whose plan stopped at its final check was listed "finished" with no needsUser, as its request had
 // ended. Since 15 Dec 2026 the plan stays on and waits for the person instead: the session waits for the person, with the
 // plan's waiting line, whatever it waits for, even while an AI turn of the person's runs beside it.
-test("a session whose plan waits for the person is waiting for them, with its waiting line, in list_sessions and read_chat", { timeout: 30000 }, async t => {
+test("a session whose plan waits for the person is waiting for them, with its waiting line, in list_sessions and read_chat", async t => {
   projectAccess.waiting = new Set(["ada"]);
   const refused = chat("waiting-not-run", "waiting");
   refused.route = { schemaVersion: 8, status: "complete", delivery: "accepted", stage: "implementation" };
@@ -828,7 +827,7 @@ test("a session whose plan waits for the person is waiting for them, with its wa
 // 14 Dec 2026: a session whose plan's AI waited on another session's commit was listed with "the AI needs your answer".
 // It waits for something outside the chat, in the AI's words ("Waiting for: <what>"), and, since 15 Dec 2026, for the
 // person's next message to carry it on. A paused plan waits for nobody: it is paused until the person's Resume.
-test("a plan waiting for something outside the chat says what and waits for the person; a paused plan is paused", { timeout: 30000 }, async t => {
+test("a plan waiting for something outside the chat says what and waits for the person; a paused plan is paused", async t => {
   projectAccess.waits = new Set(["ada"]);
   const committed = chat("waits-commit", "waits");
   committed.route = { schemaVersion: 8, status: "complete", delivery: "accepted", stage: "implementation" };
@@ -859,7 +858,7 @@ test("a plan waiting for something outside the chat says what and waits for the 
   assert.match(description, /paused \(the person paused its plan; only their Resume turns it back on\)/u);
 });
 
-test("refusals: no token, excluded actions, a secret argument, another project, a removed person and revoked access", { timeout: 30000 }, async t => {
+test("refusals: no token, excluded actions, a secret argument, another project, a removed person and revoked access", async t => {
   const unauthenticated = await fetch(`${origin}/mcp`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) });
   assert.equal(unauthenticated.status, 401);
@@ -899,7 +898,7 @@ test("refusals: no token, excluded actions, a secret argument, another project, 
   assert.equal(after.status, 401);
 });
 
-test("a person removed from the workspace is refused on their next call", { timeout: 30000 }, async t => {
+test("a person removed from the workspace is refused on their next call", async t => {
   projectAccess.shop.add("bob");
   const { client } = await signIn("Bob's agent", "bob");
   t.after(() => client.close());
@@ -915,7 +914,7 @@ test("a person removed from the workspace is refused on their next call", { time
   }
 });
 
-test("a declined sign-in issues no code; a personal access token works until revoked", { timeout: 30000 }, async t => {
+test("a declined sign-in issues no code; a personal access token works until revoked", async t => {
   const oauth = provider("Declined");
   const first = new Client({ name: "Declined", version: "1.0.0" });
   await assert.rejects(first.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { authProvider: oauth })), UnauthorizedError);

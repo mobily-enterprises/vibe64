@@ -19,7 +19,7 @@ import {
 import { createTrainingLearnerState } from "../../packages/vibe64-training/src/server/learnerState.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { projectServiceCollaborators } from "./vibe64TestHelpers.js";
-import { failCleanupAfterRename, fixture, recoveryProcedure, treeState } from "./vibe64TrainingLearnerStateTestHelpers.js";
+import { failCleanupAfterRename, fixture, isolatedEnv, recoveryProcedure, refusedInSetup, treeState } from "./vibe64TrainingLearnerStateTestHelpers.js";
 
 // A preparation waits five seconds for another to finish before it refuses; the tests that expect that refusal wait
 // this long instead.
@@ -255,7 +255,7 @@ test("preparation uses the persistent cross-process user lock and refuses revisi
   const before = await treeState(f.systemRoot);
   try {
     const script = 'import { createTrainingLearnerState } from "@local/vibe64-training/server/learner-state";\nimport { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";\nconst state = createTrainingLearnerState({systemRoot:process.env.FIXTURE_SYSTEM_ROOT,logger:silentLogger});\ntry { await state.beginPreparation({actor:{uid:42},attemptId:process.env.FIXTURE_ATTEMPT_ID,expectedRevision:1}); process.exitCode=2; } catch(error) { if(error.code !== "VIBE64_TRAINING_STATE_BUSY" || error.statusCode !== 409) throw error; }\n';
-    await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { cwd: fileURLToPath(new URL("../../", import.meta.url)), env: { ...process.env, FIXTURE_SYSTEM_ROOT: f.systemRoot, FIXTURE_ATTEMPT_ID: input.attemptId } });
+    await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { cwd: fileURLToPath(new URL("../../", import.meta.url)), env: isolatedEnv({ HOME: f.root, FIXTURE_SYSTEM_ROOT: f.systemRoot, FIXTURE_ATTEMPT_ID: input.attemptId }) });
     await assert.rejects(() => f.state.beginPreparation(input), error => error.code === "VIBE64_TRAINING_STATE_BUSY");
     assert.deepEqual(await treeState(f.systemRoot), before);
   } finally {
@@ -503,7 +503,7 @@ test("preparation exclusion uses a persistent cross-process lock without seriali
     const script = 'import { createTrainingLearnerState } from "@local/vibe64-training/server/learner-state";\nimport { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";\nconst state=createTrainingLearnerState({systemRoot:process.env.FIXTURE_SYSTEM_ROOT,logger:silentLogger,preparationBusyWaitMs:Number(process.env.FIXTURE_BUSY_WAIT_MS)});\ntry { await state.runPreparationExclusive({actor:{uid:42},attemptId:process.env.FIXTURE_ATTEMPT_ID},()=>{throw new Error("Competing preparation entered.");}); process.exitCode=2; } catch(error) { if(error.code!=="VIBE64_TRAINING_PREPARATION_BUSY" || error.statusCode!==409) throw error; }\n';
     await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], {
       cwd: fileURLToPath(new URL("../../", import.meta.url)),
-      env: { ...process.env, FIXTURE_SYSTEM_ROOT: f.systemRoot, FIXTURE_ATTEMPT_ID: input.attemptId, FIXTURE_BUSY_WAIT_MS: String(SHORT_PREPARATION_WAIT_MS) }
+      env: isolatedEnv({ HOME: f.root, FIXTURE_SYSTEM_ROOT: f.systemRoot, FIXTURE_ATTEMPT_ID: input.attemptId, FIXTURE_BUSY_WAIT_MS: String(SHORT_PREPARATION_WAIT_MS) })
     });
     let competingCalled = false;
     await assert.rejects(() => fresh.runPreparationExclusive(input, () => { competingCalled = true; }),
@@ -644,8 +644,8 @@ test("documented stopped-writer procedure detects real preparation lock contenti
     await Promise.race([entered.promise, holder]);
     const before = await treeState(f.systemRoot);
     const backupsBefore = await treeState(procedure.backupRoot);
-    await assert.rejects(() => procedure.copy());
-    await assert.rejects(() => procedure.restore(checkpoint));
+    await assert.rejects(() => procedure.copy(), refusedInSetup);
+    await assert.rejects(() => procedure.restore(checkpoint), refusedInSetup);
     assert.deepEqual(await treeState(f.systemRoot), before);
     assert.deepEqual(await treeState(procedure.backupRoot), backupsBefore);
   } finally {
@@ -977,9 +977,9 @@ test("actual saved exercise caller admits only its same original local Project r
     import("../../packages/vibe64-project/src/server/service.js"),
     import("../../packages/vibe64-core/src/server/projectRequestContext.js")
   ]);
-  const projectContext = createStudioProjectContext({ env: process.env, explicitTargetRoot: f.sourceRoot, explicitSystemRoot: f.systemRoot,
+  const projectContext = createStudioProjectContext({ env: isolatedEnv(), explicitTargetRoot: f.sourceRoot, explicitSystemRoot: f.systemRoot,
     explicitManagedSourceRoot: path.join(f.root, "managed-source"), home: f.root, runtimeProfile: { local: true, mode: "local" } });
-  const project = createProject({ ...projectServiceCollaborators(), projectContext });
+  const project = createProject({ ...projectServiceCollaborators({ env: isolatedEnv() }), projectContext });
   // Practice projects are ordinary projects: the attempt is read fresh and the
   // original local practice admission owns the callback.
   const practice = async ({ actor, attemptId: id, access = "observe" }, operation) => {
@@ -1037,9 +1037,9 @@ test("a practice session is an ordinary local project session that stays the lea
     import("../../packages/vibe64-terminals/src/server/sessionSource.js"),
     import("../../packages/vibe64-core/src/server/projectRequestContext.js")
   ]);
-  const core = createStudioProjectContext({ env: process.env, explicitTargetRoot: f.sourceRoot, explicitSystemRoot: f.systemRoot,
+  const core = createStudioProjectContext({ env: isolatedEnv(), explicitTargetRoot: f.sourceRoot, explicitSystemRoot: f.systemRoot,
     explicitManagedSourceRoot: path.join(f.root, "managed-source"), home: f.root, runtimeProfile: { local: true } });
-  const project = createProject({ ...projectServiceCollaborators(), projectContext: core });
+  const project = createProject({ ...projectServiceCollaborators({ env: isolatedEnv() }), projectContext: core });
   const repository = createManagedProjectRepositoryService({ projectContext: core, project });
   const reserved = await f.reserve();
   const attemptId = reserved.attempt.attemptId;
@@ -1057,7 +1057,7 @@ test("a practice session is an ordinary local project session that stays the lea
       },
       async requireAssistantSelectionAccess() {},
       async createSessionSource(input) {
-        return project.runProjectSourceExclusive(async () => createSessionSource({ env: process.env, ...input,
+        return project.runProjectSourceExclusive(async () => createSessionSource({ env: isolatedEnv(), ...input,
           project: await project.readCurrentProject() }), { operation: "session-source-create" });
       }
     },
