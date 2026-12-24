@@ -3354,12 +3354,12 @@ which draws what `passRunPage/view.js` makes of the status, sent as `data.json`.
   (every item once past building) and when the AI last brought it up to date,
   else when it was saved; no current plan with items, or one that can't be
   read, gives none and the page is still sent. It is sent only while the
-  plan's `Deep run:` request is the run going on now (`isRunGoingOn`, from the
-  plan's text at the summary's revision): the status's current step's pass
-  still has an open run, its title is in the request, and the scope matches (a
-  full run for a whole-app request; a since run from the same commit for a
-  request since a commit); a finished or stopped run, or one between passes,
-  gives none. While the run is not finished,
+  session's current pass ledger (`startedPasses`' first, the one started last)
+  is the run going on now (`isRunGoingOn`, from its `pass.json`, never the
+  plan's text): the status's current step is the ledger's pass, that pass still
+  has an open run, and the run matches (a full run for a first run; a since run
+  or catch-up from the same commit for a run since a commit); a finished or
+  stopped run, or one between passes, gives none. While the run is not finished,
   it is the headline of what runs now (**Plan: N of M built**): the running
   pass's step bar takes its bar and label from it (`passSteps` then gives only
   the step's words and the steps), or, without steps, its own bar takes the
@@ -3367,6 +3367,16 @@ which draws what `passRunPage/view.js` makes of the status, sent as `data.json`.
   it above the round's count, and the pass the round follows keeps its steps'
   own bar (23 Dec 2026: a project's page read the ledger's "9% of this pass" all
   night, unwritten since 18:34, while the plan bar said 156 of 157 built).
+- **Pass ledgers:** each run's page carries `passLedgers`, by pass id, from
+  the ledgers beside the session's plan (`passLedger.js`; a Master pass's page
+  every pass's, a single pass's page its own): `{ request, run, since, start,
+  goingOn, read, unread, leftOut, leftOutReasons, unreadPaths }`, the files
+  left out grouped by reason (a first run's reasons in the person's words,
+  `LEFT_OUT_REASONS`, the most first) and the first 20 unread files. The view
+  draws each pass's on its card (**Files: N of M read**, unread, left out, and
+  the folded lists) and, while `goingOn`, in what runs now and in a catch-up
+  round's row (24 Dec 2026: plans hold no `Deep run:` or Files: lines any more,
+  so the page parses no plan).
 - **Sources' ages:** under the subtitle (whose **updated** time is when the
   page was sent), `sources` says when the plan (`plan.updatedAt`) and the
   ledger (`ledgerWrittenAt`) were last written: **plan: … · ledger: written …**.
@@ -3408,7 +3418,9 @@ which draws what `passRunPage/view.js` makes of the status, sent as `data.json`.
   page gone or archived is published again. The status lives in the session's
 Git directory, which a page's scheduled refresh never sees, so the session
 updates it: after each saved agent plan change that carries a `Deep run:` line,
-each existing page with its own run, never waited for, at most every 30 seconds;
+and after each `vibe64-helper pass` tick, add or leave-out that appended to a
+ledger (once per command, `createAgentPassCommand`'s `ledgerChanged`), each
+existing page with its own run, never waited for, at most every 30 seconds;
 a change inside them is sent by one update once they pass. A Master pass needs no
 command (`deepRunPlanChanged`): when the session's routing request is a
 `master-pass` one, its first such plan change publishes the Master pass's page,

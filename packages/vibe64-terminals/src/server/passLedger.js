@@ -317,24 +317,35 @@ async function appendPassTicks(planFolder, pass, ticks) {
 }
 
 /**
- * The session's current pass: of the passes with a ledger beside its plan, the one started last (by its record's
- * start, then its id); null when none has one.
+ * The records of the passes with a ledger beside the session's plan, the one started last first (by its record's
+ * start, then its id).
  * @param {string} planFolder
- * @returns {Promise<string|null>}
+ * @returns {Promise<Array<{ pass: string, request: string, run: string, base: string, since: string|null, start: string }>>}
  */
-async function currentPass(planFolder) {
+async function startedPasses(planFolder) {
   const names = await readdir(path.join(planFolder, PASSES)).catch((error) => error.code === "ENOENT" ? [] : Promise.reject(error));
   const records = await Promise.all(names.filter((name) => PASS_ID.test(name)).map(async (name) => {
     try {
       const record = JSON.parse(await readFile(path.join(planFolder, PASSES, name, RECORD), "utf8"));
       return record?.pass === name ? record : null;
     } catch {
-      // A folder whose ledger was never finished (no record) or whose record is unreadable names no current pass.
+      // A folder whose ledger was never finished (no record) or whose record is unreadable is no started pass.
       return null;
     }
   }));
-  const started = records.filter(Boolean).sort((a, b) => String(b.start).localeCompare(String(a.start)) || b.pass.localeCompare(a.pass));
-  return started[0]?.pass || null;
+  return records.filter(Boolean).sort((a, b) => String(b.start).localeCompare(String(a.start)) || b.pass.localeCompare(a.pass));
 }
 
-export { addPassLedgerLines, appendPassTicks, createPassLedger, currentPass, leavePassLedgerFilesOut, passLedgerFolder, readPassLedger };
+/**
+ * The session's current pass: of the passes with a ledger beside its plan, the one started last; null when none has one.
+ * @param {string} planFolder
+ * @returns {Promise<string|null>}
+ */
+async function currentPass(planFolder) {
+  return (await startedPasses(planFolder))[0]?.pass || null;
+}
+
+export {
+  addPassLedgerLines, appendPassTicks, createPassLedger, currentPass, leavePassLedgerFilesOut, passLedgerFolder, readPassLedger,
+  startedPasses
+};

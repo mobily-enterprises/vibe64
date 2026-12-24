@@ -235,9 +235,13 @@ the step in words, as the Master pass's own notes say it, then the pass
 running, or **Re-checking what <pass> changed** during a catch-up round, with
 each catch-up's own checklist. How far the work is comes from the session's
 plan, the same count the plan bar shows: **Plan: 52 of 157 built · 33%**, say,
-but only while the plan's `Deep run:` line is the run going on now (that pass's
-run, over the same scope); between passes, or with another plan open, the page
-shows no plan count.
+but only while the pass the session started last is the run going on now (that
+pass's run, over the same scope: its first run, or its run since the same
+commit); between passes, or with another pass's run open, the page shows no plan
+count. The running pass's files follow, from its file list (its ledger):
+**Files: 120 of 143 read**, with how many are unread and left out; open **Left
+out, by reason** to see why files were left out (lockfiles, binary files, or the
+reason you gave), and **Unread** for the first 20 files still to read.
 When the notes list the running pass's steps, the page also shows which step it
 is on (**Step 1 of 5: Read every part · 10 of 149 parts**, say), with each step
 ticked or not; a step with nothing to do (0 of 0) counts as done. While the
@@ -263,14 +267,16 @@ Below that it shows:
 - Each pass with its state, its own checklist, items ticked or not, and its
   catch-up runs folded inside it. The pass running now is highlighted, with a
   **now** pill, its step in words and, when the notes list its steps, a small
-  bar with the step it is on and the plan's count. A pass's commits read
-  **N fixes in all** when they count its catch-ups' fixes too.
+  bar with the step it is on and the plan's count. A pass with a file list
+  shows its latest one: **Files: N of M read**, unread, left out, and the
+  folded lists. A pass's commits read **N fixes in all** when they count its
+  catch-ups' fixes too.
 - Passes undoing each other's changes.
 - The newest 15 changes, with a count of the rest.
 - The whole test suite's answer.
 
-Vibe64 updates it as the run's plans change, at
-most every 30 seconds (a change made sooner shows once the 30 seconds pass);
+Vibe64 updates it as the run's plans change and as files are ticked read,
+added or left out, at most every 30 seconds (a change made sooner shows once the 30 seconds pass);
 no AI turn is spent keeping it current. A later Master pass in the same session
 uses the same page, and the chat shows its link again. It is in **Pages** like
 any other page.

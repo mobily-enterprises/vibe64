@@ -6,7 +6,10 @@
 // fixCounts when it has them). How far the work running now is comes from the session's plan, its count as the plan bar
 // shows it (`plan`), never from the hand-kept ledger, and the page says when the plan and the ledger were last written
 // (23 Dec 2026: a project's page read the ledger's "9% of this pass" all night, frozen since 18:34, while the plan bar
-// said 156 of 157 built). Plain words and numbers only: index.html draws them. Every field of the status may be missing.
+// said 156 of 157 built). Each pass's files come from its ledger beside the plan (`passLedgers`, 24 Dec 2026): read of
+// those to read, unread and left out by reason, and the first unread files, on its card and, while its run is the one
+// going on, in what happens now. Plain words and numbers only: index.html draws them. Every field of the status may be
+// missing.
 // The page loads this file beside index.html; tests run it in a sandbox and read globalThis.passRunView.
 (function definePassRunView(scope) {
   const NEWEST_CHANGES = 15;
@@ -30,6 +33,28 @@
   // The plan's count as the plan bar shows it: its items built of all, in its words.
   const planCountOf = (plan) => count(plan?.built) && count(plan?.items) && plan.items > 0 && plan.built <= plan.items
     ? { done: plan.built, total: plan.items, words: `Plan: ${plan.built} of ${plan.items} built` } : null;
+
+  /**
+   * A pass's ledger as a bar (the shape index.html's bar draws: files read of those to read) with the unread and
+   * left-out counts, the files left out by reason and the first unread files with how many more; null without valid
+   * counts. @param {object} ledger one of the page data's passLedgers
+   */
+  function ledgerOf(ledger) {
+    if (!count(ledger?.read) || !count(ledger?.unread) || !count(ledger?.leftOut)) return null;
+    const total = ledger.read + ledger.unread;
+    const unread = list(ledger.unreadPaths).map(String);
+    return {
+      done: ledger.read,
+      total,
+      status: ledger.unread ? "running" : "done",
+      label: `Files: ${ledger.read} of ${total} read`,
+      right: [`${ledger.unread} unread`, ledger.leftOut ? `${ledger.leftOut} left out` : ""].filter(Boolean).join(" · "),
+      leftOut: list(ledger.leftOutReasons).filter((entry) => count(entry?.count) && entry.count > 0)
+        .map((entry) => `${String(entry.reason ?? "")}: ${entry.count}`),
+      unread,
+      unreadMore: Math.max(0, ledger.unread - unread.length)
+    };
+  }
 
   /**
    * A pass's step bar (the one shape now.stepBar, a card's stepBar and stepByStep.stepBar have), from its own steps
@@ -117,6 +142,9 @@
     const passSteps = !finished && data.passSteps && typeof data.passSteps.pass === "string" &&
       (data.passSteps.pass === nowPass || (step?.kind === "catch-up" && data.passSteps.pass === openRound?.after)) ? data.passSteps : null;
     const fixCounts = data.fixCounts && typeof data.fixCounts === "object" ? data.fixCounts : {};
+    const ledgers = data.passLedgers && typeof data.passLedgers === "object" ? data.passLedgers : {};
+    // A pass's ledger in what happens now only while its run is the one going on; its card shows its latest either way.
+    const nowLedger = (id) => (ledgers[id]?.goingOn === true ? ledgerOf(ledgers[id]) : null);
     // The plan's count leads what runs now: the work's own count, read when the page was sent.
     const plan = finished ? null : planCountOf(data.plan);
     const planBar = plan && { done: plan.done, total: plan.total, status: "running", label: plan.words, right: `${percent(plan.done, plan.total)}%` };
@@ -156,11 +184,13 @@
         // before's ticks (21 Dec 2026, BeePollen: Security's waiting catch-up read "11 of 11").
         const started = ended || roundRuns(id, false).length > 0;
         const progress = started ? counts(byId[id], roundRuns(id, false)[0]) : { done: 0, total: 0, items: [] };
+        const ledger = nowLedger(id);
         return {
           title: `${passTitle(id)} catch-up`,
           pill: pill(ended ? "settled" : roundRuns(id, false).length ? "running" : "to-do"),
           progress: started ? { ...checks(progress, "checks"), status: ended ? "done" : "running" }
             : { done: 0, total: 0, status: "later", label: "Not started yet", right: "" },
+          ...(ledger ? { ledger } : {}),
           items: progress.items
         };
       });
@@ -190,6 +220,7 @@
       // The pass's own steps, when the ledger has them (their bar the plan's when it has a count), else the plan's bar,
       // take the checklist bar's place, with the checklist in a line once its total is known.
       const lead = own ? { stepBar: own } : planBar ? { plan: planBar } : null;
+      const ledger = nowLedger(step.pass);
       now = {
         tone: "running",
         eyebrow: master && index >= 0 ? `Now · pass ${index + 1} of ${passes.length}` : "Now",
@@ -200,6 +231,7 @@
             checklistLine: `Checklist: ${progress.done} of ${progress.total} items ticked (an item is ticked once its fixes are measured and its tests pass)`
           } : {})
         } : { progress: { ...checks(progress, "checklist items"), status: "running" } }),
+        ...(ledger ? { ledger } : {}),
         items: progress.items
       };
     } else {
@@ -247,11 +279,13 @@
         // The run log's count is every fix of the pass, its catch-ups' included (Genesis counts each fix to the pass's
         // latest run, even an ended one), so it says "in all"; the full run's own count is that run's alone.
         const fixes = count(fixCounts[pass.id]) ? `${fixCounts[pass.id]} fixes in all` : `${full?.fixes ?? 0} fixes`;
+        const ledger = ledgerOf(ledgers[pass.id]);
         return {
           title: `${index + 1}. ${pass.title || pass.id}`,
           pill: isNow ? { status: "running", label: "now" } : pill(pass.state),
           isNow,
           ...(stepBar ? { stepBar } : {}),
+          ...(ledger ? { ledger } : {}),
           meta: stepBar ? "" : full ? `${progress.done} of ${progress.total || "?"} checklist items · ${fixes}${full.endedAt ? ` · finished ${when(full.endedAt)}` : " · running"}${behind}`
             : "Not started",
           checklist: progress.items.length ? { summary: `Checklist: ${progress.done} of ${progress.total}`, items: progress.items } : null,

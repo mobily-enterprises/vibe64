@@ -5,6 +5,8 @@ import path from "node:path";
 import test from "node:test";
 import { createAssistantRoutingPlanFinish } from "../../packages/vibe64-terminals/src/server/assistantRoutingPlanFinish.js";
 import { manageWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { appendPassTicks, createPassLedger } from "../../packages/vibe64-terminals/src/server/passLedger.js";
+import { createAgentPassCommand, leaveOutOfPass } from "../../packages/vibe64-terminals/src/server/passLedgerCommands.js";
 import {
   ANNOUNCED_METADATA,
   createPassesCommandGroup,
@@ -472,17 +474,23 @@ test("a single pass's page has neither steps nor counts", async (t) => {
 // night, the ledger unwritten since 18:34, while Vibe64's plan bar said 156 of 157 built, and its "updated" time was only
 // when the page was sent. The page's data now carries the plan's count, read as the plan bar reads it (the plan's summary,
 // with its step and record), and when the plan and the ledger were last written.
+// 24 Dec 2026: a pass's plan holds no `Deep run:` line any more; whose run the plan's count is comes from the session's
+// current pass ledger (pass.json), never from parsing the plan.
 // The run status while the Security pass's run since bbb2222 runs: the page's count is that run's plan's.
-const SECURITY_SINCE = "Security pass: the changes since commit bbb2222, judged against the whole app.";
 const securityRunning = (run = { kind: "since", from: { id: "bbb2222ccc3333", short: "bbb2222" } }, fields = {}) => ({
   ...STATUS,
   step: { pass: "security-pass", kind: run.kind, round: run.round ?? null },
   passes: [...STATUS.passes, { id: "security-pass", title: "Security pass", state: "running", runs: [{ ...run, endedAt: null }], questions: [] }],
   ...fields
 });
-const deepPlan = (request, items) => `# Security pass\n\nDeep run: ${request}\n\n${items}`;
+const SECURITY_SINCE = { pass: "security-pass", request: "Security pass: the changes since commit bbb2222, judged against the whole app.",
+  run: "since", since: "bbb2222ccc3333dd", base: "c".repeat(40), start: "2026-12-23T08:00:00.000Z" };
+const SECURITY_FIRST = { ...SECURITY_SINCE, request: "Security pass the whole app.", run: "first", since: null };
+const plainPlan = (items) => `# Security pass\n\n${items}`;
+const planFolderOf = (w) => path.join(w.store.paths().sessionRoot, "plans");
 
-async function sessionWithPlan(t, text, status = securityRunning()) {
+// A session with its plan (none when text is null) and the pass ledgers given, each `{ run, lines }`.
+async function sessionWithPlan(t, text, status = securityRunning(), ledgers = [{ run: SECURITY_SINCE, lines: [{ path: "src/a.js" }] }]) {
   const sessionRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-run-plan-"));
   t.after(() => rm(sessionRoot, { recursive: true, force: true }));
   const w = world({ sessionRoot, status });
@@ -492,15 +500,16 @@ async function sessionWithPlan(t, text, status = securityRunning()) {
     const at = new Date("2026-12-23T08:31:00Z");
     await utimes(path.join(sessionRoot, "plans", "current.json"), at, at);
   }
+  for (const ledger of ledgers) await createPassLedger(planFolderOf(w), ledger.run, ledger.lines);
   return w;
 }
 
 test("a page's data has the session's plan count, as the plan bar reads it, and when the plan was last brought up to date", async (t) => {
-  let w = await sessionWithPlan(t, deepPlan(SECURITY_SINCE, "- [~] Part 1: config\n- [~] Part 2: server\n- [ ] Part 3: client\n"));
+  let w = await sessionWithPlan(t, plainPlan("- [~] Part 1: config\n- [~] Part 2: server\n- [ ] Part 3: client\n"));
   await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
   assert.deepEqual(lastData(w).plan, { built: 2, items: 3, updatedAt: "2026-12-23T08:31:00.000Z" });
   // Past building (every item proven), every item counts, as the plan bar's Review and Deslop says.
-  w = await sessionWithPlan(t, deepPlan(SECURITY_SINCE, "- [x] Part 1: config\n  Checked: by hand — read on screen: shown\n"));
+  w = await sessionWithPlan(t, plainPlan("- [x] Part 1: config\n  Checked: by hand — read on screen: shown\n"));
   await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source", run: "review" });
   assert.deepEqual(lastData(w).plan, { built: 1, items: 1, updatedAt: "2026-12-23T08:31:00.000Z" }, "a single pass's page too");
   // No plan, or a plan that can't be read (this store keeps no plans), leaves the count out and the page is sent.
@@ -513,34 +522,130 @@ test("a page's data has the session's plan count, as the plan bar reads it, and 
 });
 
 // 23 Dec 2026: the page showed whatever plan the session had, so between passes, or while a catch-up ran, it led with
-// the count of a plan the run had finished with. The count is the plan's only while its `Deep run:` request is the run
-// going on now, as the run status names it.
-test("a plan of another request than the run going on now gives no count", async (t) => {
-  const items = "- [~] Part 1: config\n- [ ] Part 2: server\n";
-  const counted = async (text, status) => {
-    const w = await sessionWithPlan(t, text, status);
+// the count of a plan the run had finished with. The count is the plan's only while the session's current pass ledger
+// (the one started last) is the run going on now, as the run status names it: its pass, and its run (a first run for a
+// full run, a run since a commit for a run since that commit or a catch-up from it).
+test("a current pass ledger of another run than the one going on now gives no count", async (t) => {
+  const items = plainPlan("- [~] Part 1: config\n- [ ] Part 2: server\n");
+  const counted = async (status, ledgers) => {
+    const w = await sessionWithPlan(t, items, status, ledgers);
     await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
     const { plan } = lastData(w);
     return plan ? plan.built : "no count";
   };
-  const earlierSince = "Security pass deeply: the changes since base commit bbb2222ccc3333, judged against the whole app.";
-  assert.equal(await counted(deepPlan(earlierSince, items)), 1, "Genesis's earlier wording, the commit in full");
-  assert.equal(await counted(deepPlan(SECURITY_SINCE, items), securityRunning({ kind: "catch-up", round: 1, from: "bbb2222" })), 1,
-    "a catch-up from that commit");
-  assert.equal(await counted(deepPlan("Security pass the whole app.", items), securityRunning({ kind: "full", from: null })), 1);
-  const identity = { ...securityRunning(), step: { pass: "identity-pass", kind: "full", round: null },
-    passes: [{ id: "identity-pass", title: "Visual identity", state: "running", runs: [{ kind: "full", from: null, endedAt: null }] }] };
-  assert.equal(await counted(deepPlan("Give the whole app its visual identity.", items), identity), 1, "a request worded without the title");
-  for (const [text, status, why] of [
-    [deepPlan("Security pass: the changes since commit 9999999, judged against the whole app.", items), undefined, "an earlier round's"],
-    [deepPlan("Security pass the whole app.", items), undefined, "the pass's full run while a run since a commit runs"],
-    [deepPlan(SECURITY_SINCE, items), securityRunning({ kind: "full", from: null }), "a run since a commit while the full run runs"],
-    [deepPlan("Review: the changes since commit bbb2222, judged against the whole app.", items), undefined, "another pass's"],
-    [`# Security pass\n\n${items}`, undefined, "a plan with no Deep run line"],
-    [deepPlan(SECURITY_SINCE, items), { ...securityRunning(), step: null }, "between passes"],
-    [deepPlan(SECURITY_SINCE, items), securityRunning(undefined, { state: "finished" }), "a finished run"],
-    [deepPlan(SECURITY_SINCE, items), STATUS, "a step whose pass the status doesn't list"]
-  ]) assert.equal(await counted(text, status), "no count", why);
+  const ledger = (run) => [{ run, lines: [{ path: "src/a.js" }] }];
+  assert.equal(await counted(undefined, ledger(SECURITY_SINCE)), 1, "the run since that commit");
+  assert.equal(await counted(securityRunning({ kind: "catch-up", round: 1, from: "bbb2222" }), ledger(SECURITY_SINCE)), 1, "a catch-up from it");
+  assert.equal(await counted(securityRunning({ kind: "full", from: null }), ledger(SECURITY_FIRST)), 1, "a first run while the full run runs");
+  // The ledger started last is the current one: an earlier pass's ledger beside it changes nothing.
+  assert.equal(await counted(undefined, [{ run: { ...SECURITY_FIRST, pass: "review", start: "2026-12-22T08:00:00.000Z" }, lines: [] },
+    ...ledger(SECURITY_SINCE)]), 1, "an earlier pass's ledger beside it");
+  for (const [status, ledgers, why] of [
+    [undefined, ledger({ ...SECURITY_SINCE, since: "9999999" }), "an earlier round's"],
+    [undefined, ledger(SECURITY_FIRST), "the pass's first run while a run since a commit runs"],
+    [securityRunning({ kind: "full", from: null }), ledger(SECURITY_SINCE), "a run since a commit while the full run runs"],
+    [undefined, ledger({ ...SECURITY_SINCE, pass: "review" }), "another pass's"],
+    [undefined, [{ run: { ...SECURITY_FIRST, pass: "review", start: "2026-12-24T08:00:00.000Z" }, lines: [] }, ...ledger(SECURITY_SINCE)],
+      "a later pass's ledger is the current one"],
+    [undefined, [], "no ledger"],
+    [{ ...securityRunning(), step: null }, ledger(SECURITY_SINCE), "between passes"],
+    [securityRunning(undefined, { state: "finished" }), ledger(SECURITY_SINCE), "a finished run"],
+    [{ ...securityRunning(), passes: STATUS.passes }, ledger(SECURITY_SINCE), "a step whose pass the status doesn't list"]
+  ]) assert.equal(await counted(status, ledgers), "no count", why);
+});
+
+// 24 Dec 2026 (the owner's design): each pass keeps its files in a ledger beside the plan, and the Passes page and the
+// Master pass page show it: the request it runs, read, unread and left out by reason, and the first unread files, from
+// pass.json and its lines alone; a Master pass's page shows every pass's ledger, a single pass's page its own.
+const REVIEW_FIRST = { pass: "review", request: "Review the whole app.", run: "first", since: null, base: "a".repeat(40),
+  start: "2026-12-22T08:00:00.000Z" };
+const reviewLines = [
+  ...Array.from({ length: 25 }, (_, index) => ({ path: `src/file-${String(index).padStart(2, "0")}.js` })),
+  { path: "package-lock.json", state: "left-out", info: "lockfile" },
+  { path: "yarn.lock", state: "left-out", info: "lockfile" },
+  { path: "logo.png", state: "left-out", info: "binary" },
+  { path: "vendor/x.js", state: "left-out", info: "vendored copy (the person)" }
+];
+
+test("a page shows each pass's ledger: its request, read, unread and left out by reason, and the first unread files", async (t) => {
+  const w = await sessionWithPlan(t, null, securityRunning(), [{ run: REVIEW_FIRST, lines: reviewLines },
+    { run: SECURITY_SINCE, lines: [{ path: "src/a.js" }, { path: "src/b.js", info: "3-9" }] }]);
+  await appendPassTicks(planFolderOf(w), "review", [{ path: "src/file-00.js", at: "2026-12-22T09:00:00.000Z", agent: "helper" },
+    { path: "src/file-03.js", at: "2026-12-22T09:01:00.000Z", agent: "main" }]);
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  const { passLedgers } = lastData(w);
+  assert.deepEqual(Object.keys(passLedgers).sort(), ["review", "security-pass"]);
+  assert.deepEqual(passLedgers.review, {
+    request: "Review the whole app.", run: "first", since: null, start: "2026-12-22T08:00:00.000Z", goingOn: false,
+    read: 2, unread: 23, leftOut: 4,
+    leftOutReasons: [{ reason: "lockfiles", count: 2 }, { reason: "binary files", count: 1 }, { reason: "vendored copy (the person)", count: 1 }],
+    unreadPaths: reviewLines.slice(0, 25).map((line) => line.path).filter((file) => !["src/file-00.js", "src/file-03.js"].includes(file)).slice(0, 20)
+  });
+  assert.deepEqual(passLedgers["security-pass"], {
+    request: SECURITY_SINCE.request, run: "since", since: SECURITY_SINCE.since, start: SECURITY_SINCE.start, goingOn: true,
+    read: 0, unread: 2, leftOut: 0, leftOutReasons: [], unreadPaths: ["src/a.js", "src/b.js"]
+  });
+  // A single pass's page has its own ledger only; a pass without one has none, and the page is sent.
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source", run: "review" });
+  assert.deepEqual(Object.keys(lastData(w).passLedgers), ["review"]);
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source", run: "data-pass" });
+  assert.deepEqual(["passLedgers" in lastData(w), w.warnings], [false, []]);
+});
+
+test("after a tick or a file left out, the next send shows the ledger's new counts", async (t) => {
+  const w = await sessionWithPlan(t, null, securityRunning(), [{ run: SECURITY_SINCE, lines: [{ path: "src/a.js" }, { path: "src/b.js" }] }]);
+  const counts = async () => {
+    await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+    const { read, unread, leftOut, unreadPaths } = lastData(w).passLedgers["security-pass"];
+    return { read, unread, leftOut, unreadPaths };
+  };
+  assert.deepEqual(await counts(), { read: 0, unread: 2, leftOut: 0, unreadPaths: ["src/a.js", "src/b.js"] });
+  await appendPassTicks(planFolderOf(w), "security-pass", [{ path: "src/a.js", at: "2026-12-23T09:00:00.000Z", agent: "helper" }]);
+  assert.deepEqual(await counts(), { read: 1, unread: 1, leftOut: 0, unreadPaths: ["src/b.js"] });
+  const context = { runtime: { store: w.store }, session: { sessionId: "s1" } };
+  await leaveOutOfPass(context, { files: ["src/b.js"], reason: "generated", by: "the person" });
+  assert.deepEqual(await counts(), { read: 1, unread: 0, leftOut: 1, unreadPaths: [] });
+  assert.deepEqual(lastData(w).passLedgers["security-pass"].leftOutReasons, [{ reason: "generated (the person)", count: 1 }]);
+});
+
+// Live: a tick, add or leave-out that appends to a ledger updates the session's pass pages as a plan change does
+// (refreshSoon: at most every 30 s), once per command whatever it appended; one that appends nothing, and status, don't.
+test("a tick, add or leave-out that appends updates the pass pages once per command; one that appends nothing doesn't", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-run-live-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sourceRoot = path.join(root, "source");
+  await mkdir(sourceRoot, { recursive: true });
+  await writeFile(path.join(sourceRoot, "added.md"), "added\n");
+  await writeFile(path.join(sourceRoot, "later.md"), "later\n");
+  const store = { paths: () => ({ sessionRoot: path.join(root, "session"), conversationsRoot: path.join(root, "session", "conversations") }) };
+  await createPassLedger(path.join(root, "session", "plans"), SECURITY_SINCE, [{ path: "src/a.js" }, { path: "src/b.js" }, { path: "src/c.js" }]);
+  const whole = { start: 1, end: 10, total: 10, at: "2026-12-23T09:00:00.000Z", agent: "helper", transcript: "helper.jsonl" };
+  const coverage = { readsOf: async ({ files }) => ({ files: new Map(files.filter((file) => file !== "src/c.js").map((file) => [file, [whole]])), unmeasured: [] }) };
+  const changes = [];
+  const command = createAgentPassCommand({
+    runInSessionProject: (_sessionId, operation) => operation({ store, sourceRoot }),
+    coverageFor: async () => coverage,
+    ledgerChanged: (change) => changes.push(change)
+  });
+  await command("s1", { args: ["status"] });
+  assert.equal(changes.length, 0, "status reads the ledger alone");
+  await command("s1", { args: ["tick"] });
+  assert.deepEqual(changes, [{ sessionId: "s1", sourceRoot }], "two files ticked, one update");
+  await command("s1", { args: ["tick", "src/a.js", "src/c.js"] });
+  assert.equal(changes.length, 1, "a tick that ticks nothing updates nothing");
+  await command("s1", { args: ["add", "--person", "added.md"] });
+  await command("s1", { args: ["add", "added.md"] });
+  assert.equal(changes.length, 2, "an add that adds nothing updates nothing");
+  await command("s1", { args: ["leave-out", "--reason", "generated", "src/c.js", "added.md"] });
+  await command("s1", { args: ["leave-out", "--reason", "generated", "src/c.js"] });
+  assert.equal(changes.length, 3, "a leave-out that leaves nothing out updates nothing");
+  // A command whose page update fails, or never answers, still answers: the update is never waited on.
+  const failing = createAgentPassCommand({
+    runInSessionProject: (_sessionId, operation) => operation({ store, sourceRoot }),
+    coverageFor: async () => coverage,
+    ledgerChanged: () => new Promise(() => {})
+  });
+  assert.equal((await failing("s1", { args: ["add", "--person", "later.md"] })).ok, true);
 });
 
 test("a Master pass page's data says when the ledger was last written; no ledger, or one that is a link, says nothing", async (t) => {

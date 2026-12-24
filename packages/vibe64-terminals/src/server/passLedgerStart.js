@@ -239,4 +239,4 @@ async function startPassLedger(context, { pass, request, since, listPasses = lis
   };
 }
 
-export { firstRunLines, sinceRunLines, startPassLedger };
+export { firstRunLines, REASONS as LEFT_OUT_REASONS, sinceRunLines, startPassLedger };

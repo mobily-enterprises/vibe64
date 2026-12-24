@@ -156,7 +156,9 @@ test("vibe64-helper pass runs through the session control: status never reaches 
     coverageFor: async () => {
       coverageAsked += 1;
       return f.coverage;
-    }
+    },
+    // The session's pass pages follow the ledger (passRunPage.unit.test.js proves when): nothing to update here.
+    ledgerChanged: () => {}
   });
   const status = await command("session-1", { args: ["status"] });
   assert.equal(coverageAsked, 0);

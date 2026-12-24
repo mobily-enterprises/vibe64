@@ -827,8 +827,11 @@ function createAgentSessionCommandService({
   });
   // vibe64-helper coverage: what the session's agents received, judged by read coverage.
   const readSessionCoverage = createAgentCoverageCommand({ runInSessionProject, coverageFor });
-  // vibe64-helper pass: a pass's ledger beside the plan, ticked by the reads read coverage saw.
-  const managePass = createAgentPassCommand({ runInSessionProject, coverageFor });
+  // vibe64-helper pass: a pass's ledger beside the plan, ticked by the reads read coverage saw; a change to it updates the
+  // session's pass pages, as a plan change does (at most every 30 s, never waited on).
+  const managePass = createAgentPassCommand({
+    runInSessionProject, coverageFor, ledgerChanged: (change) => passRunPages.refreshSoon(change)
+  });
 
   // The engines' hooks: every Read and shell command an agent ran, with what it returned, recorded in the session's read
   // log as what it proves (readCoverage/readCoverageHooks.js).

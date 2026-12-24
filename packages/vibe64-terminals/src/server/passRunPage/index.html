@@ -47,6 +47,8 @@
   .stepbar > .r { background: var(--v64-running); }
   .chk { font-size: 12px; color: var(--v64-on-surface-muted); margin: 2px 0 0; }
   .steps-title { margin-top: 18px; }
+  .ledger-files { margin: 2px 0 0 1.25rem; padding: 0; font-size: 13px; }
+  .ledger-files code { overflow-wrap: anywhere; }
   details summary { cursor: pointer; color: var(--v64-on-surface-muted); font-size: 13px; }
   @media (max-width: 600px) { .now h2 { font-size: 21px; } }
 </style>
@@ -110,6 +112,16 @@
     stepBar.steps ? element("ol", { class: "psteps" }, stepBar.steps.map((entry) => element("li", { class: entry.state },
       element("span", { class: "mk" }, entry.mark), element("span", {}, entry.name), element("span", { class: "n" }, entry.amount)))) : null
   ];
+  // A pass's ledger (view.js's ledgerOf): files read of those to read, then the files left out by reason and the first
+  // unread files, each folded.
+  const drawLedger = (ledger) => ledger ? [
+    ...bar(ledger),
+    ledger.leftOut.length ? element("details", {}, element("summary", {}, "Left out, by reason"),
+      element("ul", { class: "ledger-files" }, ledger.leftOut.map((line) => element("li", {}, line)))) : null,
+    ledger.unread.length ? element("details", {}, element("summary", {}, ledger.unreadMore ? `Unread: the first ${ledger.unread.length}` : "Unread"),
+      element("ul", { class: "ledger-files" }, ledger.unread.map((file) => element("li", {}, element("code", {}, file))),
+        ledger.unreadMore ? element("li", {}, `and ${ledger.unreadMore} more`) : null)) : null
+  ] : [];
   const checklist = (summary, entries) => entries.length ? element("details", {}, element("summary", {}, summary), items(entries)) : null;
   const table = (selector, head, rows) => document.querySelector(selector).replaceChildren(
     element("tr", {}, head.map((cell) => element("th", {}, cell))), ...rows.map((cells) => element("tr", {}, cells.map((cell) => element("td", {}, cell)))));
@@ -138,10 +150,13 @@
       ...bar(now.plan),
       ...bar(now.progress),
       ...(now.stepBar ? drawStepBar(now.stepBar) : []),
+      // The running pass's files, from its ledger.
+      ...drawLedger(now.ledger),
       now.checklistLine ? element("p", { class: "chk" }, now.checklistLine) : null,
       now.items?.length ? checklist("Checklist", now.items) : null,
       now.rows?.length ? element("ul", { class: "runs" }, now.rows.map((row) => element("li", {},
-        element("div", { class: "head" }, element("b", {}, row.title), pill(row.pill)), ...bar(row.progress), checklist("Checklist", row.items)))) : null,
+        element("div", { class: "head" }, element("b", {}, row.title), pill(row.pill)), ...bar(row.progress), ...drawLedger(row.ledger),
+        checklist("Checklist", row.items)))) : null,
       ...(now.stepByStep ? [element("h3", { class: "v64-section-title steps-title" }, now.stepByStep.title), ...drawStepBar(now.stepByStep.stepBar)] : []),
       now.stepper.length ? element("ol", { class: "steps" }, now.stepper.map((entry) =>
         element("li", { class: entry.state }, element("div", { class: "dot" }, entry.mark), element("span", {}, entry.label)))) : null,
@@ -156,6 +171,7 @@
       element("div", { class: "v64-card-head" }, element("span", { class: "v64-card-title" }, pass.title), pill(pass.pill)),
       pass.isNow && now.step ? element("p", { class: "now-line" }, `▶ Now: ${now.step}`) : null,
       ...(pass.stepBar ? drawStepBar(pass.stepBar) : []),
+      ...drawLedger(pass.ledger),
       pass.meta ? element("p", { class: "v64-card-meta" }, pass.meta) : null,
       pass.catchUpWaiting ? element("p", { class: "v64-card-meta" }, pass.catchUpWaiting) : null,
       pass.checklist ? checklist(pass.checklist.summary, pass.checklist.items) : null,

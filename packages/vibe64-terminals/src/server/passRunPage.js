@@ -2,21 +2,24 @@
 // Genesis's run status (`inspect run`: each pass's state, how far behind it is, its runs, catch-ups, passes undoing each
 // other, every change and open questions). The status lives in the session's Git directory, which a page's scheduled
 // refresh (a fresh checkout of the saved project) never sees, so the session sends it: the command publishes a run's page
-// once and afterwards replaces its data, and a deep run's plan change updates each page that exists, at most every 30 s
-// (a change inside them is sent once they pass). A Master pass needs no command: the first deep-run plan of a Master
-// pass request publishes the session's Master pass page (or brings the one it has up to date), once per request, and
-// the chat shows its link, with no AI step (deepRunPlanChanged). The page's headline progress is the session's plan, as
-// the plan bar reads it, only while the plan's `Deep run:` request is the run going on now, and it says when each source
-// it shows was last written.
+// once and afterwards replaces its data, and a deep run's plan change, or a tick, add or leave-out on a pass's ledger,
+// updates each page that exists, at most every 30 s (a change inside them is sent once they pass). A Master pass needs
+// no command: the first deep-run plan of a Master pass request publishes the session's Master pass page (or brings the
+// one it has up to date), once per request, and the chat shows its link, with no AI step (deepRunPlanChanged). Each
+// pass's files come from its ledger beside the plan (passLedger.js): its request, read, unread and left out by reason,
+// and the first unread files. The page's headline progress is the session's plan, as the plan bar reads it, only while
+// the session's current pass ledger is the run going on now, and it says when each source it shows was last written
+// (24 Dec 2026: the plan holds no `Deep run:` line or Files: lines any more, so nothing here parses them).
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { readFileBeneath, statBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
-import { readWorkPlan, readWorkPlanPage } from "./assistantWorkPlan.js";
-import { parseDeepRunPlan } from "./deepRunParts.js";
+import { planDirectory, readWorkPlanPage } from "./assistantWorkPlan.js";
 import { MASTER_PASS_TASK } from "./masterPassRecord.js";
+import { readPassLedger, startedPasses } from "./passLedger.js";
+import { LEFT_OUT_REASONS } from "./passLedgerStart.js";
 import { runGit } from "./sessionSourceCommands.js";
 
 // Where the session keeps its pages, one per run, beside its other host metadata, never in the source:
@@ -46,6 +49,8 @@ const STEPS_MAX = 20;
 // commits, including fixes logged after a run ended, which the run status's per-run counts can miss.
 const EVENTS_PATH = "genesis/passes/master-pass.events.jsonl";
 const EVENTS_MAX_BYTES = 4 * 1024 * 1024;
+// The unread files a pass's ledger shows on its page: the first of them, in listing order.
+const LEDGER_UNREAD_SHOWN = 20;
 
 const PASSES_GROUP_HELP = `Usage: vibe64-helper passes page [--run <master-pass|pass id>]
 
@@ -53,21 +58,27 @@ Publishes a page everyone on the project can open that shows this session's pass
 state, how far behind it is, its runs and catch-ups, passes undoing each other, every change with its pass and files,
 and open questions. It reads Genesis's run status (genesis inspect run), the Master pass's unless --run names a pass;
 each run has a page of its own. The first call for a run publishes its page and prints its link; later calls update its
-data. Once a page exists, Vibe64 also updates it after each change to a deep run's plan, at most every 30 seconds.
+data. Once a page exists, Vibe64 also updates it after each change to a deep run's plan and each tick, add or leave-out
+on a pass's ledger, at most every 30 seconds.
 A Master pass's page needs no command: Vibe64 publishes it when the Master pass starts and shows its link in the chat.`;
 
 /**
- * The page's data: Genesis's run status as it is, the session's plan's count (planCount) while the plan is the run going
- * on now's (isRunGoingOn), what the Master pass's ledger and run log add when they say it (the step in words, the
- * running pass's steps, each pass's fix count, when the ledger was last written), and when it was read.
+ * The page's data: Genesis's run status as it is, the session's plan's count (planCount) while the session's current
+ * pass ledger is the run going on now (isRunGoingOn), each pass's ledger (passLedgerPageData) by pass id, what the
+ * Master pass's ledger and run log add when they say it (the step in words, the running pass's steps, each pass's fix
+ * count, when the ledger was last written), and when it was read.
  * @param {object} status @param {Date} now
  * @param {{ nowStep?: string, passSteps?: object | null, fixCounts?: object | null, ledgerWrittenAt?: string,
- *   plan?: { built: number, items: number, updatedAt: string } | null }} [extras]
+ *   plan?: { built: number, items: number, updatedAt: string } | null,
+ *   passLedgers?: Record<string, ReturnType<typeof passLedgerPageData>> | null }} [extras]
  */
-function passRunPageData(status, now, { nowStep = "", passSteps = null, fixCounts = null, ledgerWrittenAt = "", plan = null } = {}) {
+function passRunPageData(status, now, {
+  nowStep = "", passSteps = null, fixCounts = null, ledgerWrittenAt = "", plan = null, passLedgers = null
+} = {}) {
   return {
     ...status,
     ...(plan ? { plan } : {}),
+    ...(passLedgers ? { passLedgers } : {}),
     ...(nowStep ? { nowStep } : {}),
     ...(passSteps ? { passSteps } : {}),
     ...(fixCounts ? { fixCounts } : {}),
@@ -78,40 +89,75 @@ function passRunPageData(status, now, { nowStep = "", passSteps = null, fixCount
 
 /**
  * The session's current plan as the plan bar reads it (the plan's summary, `/work-plan?summary=true`): its step, with
- * its record, and when the AI last brought it up to date; with the run its `Deep run:` line names (parseDeepRunPlan),
- * read from the same revision of the plan, else no summary. @param {object} store @param {string} sessionId
+ * its record, and when the AI last brought it up to date; null without a current plan. @param {object} context
  */
-async function sessionPlanSummary(store, sessionId) {
-  const context = { runtime: { store }, session: { sessionId } };
-  const plan = await readWorkPlan(context);
-  const summary = (await readWorkPlanPage(context, { summary: true })).current;
-  if (!plan || summary?.revision !== plan.revision) return null;
-  return { ...summary, deepRun: parseDeepRunPlan(plan.text) };
+async function sessionPlanSummary(context) {
+  return (await readWorkPlanPage(context, { summary: true })).current || null;
 }
 
 /**
- * Whether a plan's `Deep run:` request is the run going on now, as the run status names it: its latest run (`step`),
- * that pass's run still open, and the pass's title. The request names the pass (Genesis words a pass's run with its
- * title, a whole-app run with the pass's own request, such as "Give the whole app its visual identity.", which holds
- * it), and its scope is that run's: the whole app for a full run (any request that isn't one since a commit, as the
- * identity pass's reads to parseDeepRunPlan as no scope), the changes since the commit a run since a commit or a
- * catch-up starts from. Either Genesis wording reads ("deeply", "since base commit"); a finished or stopped run, or
- * one between passes, runs nothing.
- * @param {ReturnType<typeof parseDeepRunPlan> | undefined} deepRun the plan's run @param {object} status
+ * Whether a pass's ledger is the run going on now, as the run status names it: its latest run (`step`) is the ledger's
+ * pass, that pass's run is still open, and it is the ledger's run: a first run for the pass's full run, a run since a
+ * commit for a run since that commit or a catch-up from it. A finished or stopped run, or one between passes, runs
+ * nothing.
+ * @param {{ pass: string, run: string, since: string|null } | null} record the ledger's pass.json @param {object} status
  */
-function isRunGoingOn(deepRun, status) {
-  const { request, scope } = deepRun || {};
-  if (!request || ["finished", "stopped"].includes(status?.state)) return false;
+function isRunGoingOn(record, status) {
+  if (!record?.pass || ["finished", "stopped"].includes(status?.state)) return false;
   const step = status?.step;
-  const pass = Array.isArray(status?.passes) ? status.passes.find((entry) => entry?.id === step?.pass) : null;
+  if (step?.pass !== record.pass) return false;
+  const pass = Array.isArray(status?.passes) ? status.passes.find((entry) => entry?.id === step.pass) : null;
   const run = Array.isArray(pass?.runs) ? pass.runs.findLast((entry) => !entry?.endedAt) : null;
-  const title = typeof pass?.title === "string" ? pass.title.toLowerCase() : "";
-  if (!run || !title) return false;
-  const words = request.toLowerCase().replace(/ deeply(?=[.:])/gu, "");
-  if (scope?.kind !== "since") return run.kind === "full" && words.includes(title);
+  if (!run) return false;
+  if (record.run !== "since") return run.kind === "full";
+  const since = String(record.since || "").toLowerCase();
   const from = String(typeof run.from === "string" ? run.from : run.from?.id || run.from?.short || "").toLowerCase();
-  return run.kind !== "full" && words.split(": the changes since ")[0] === title &&
-    Boolean(from) && (from.startsWith(scope.commit) || scope.commit.startsWith(from));
+  return run.kind !== "full" && Boolean(from && since) && (from.startsWith(since) || since.startsWith(from));
+}
+
+/**
+ * A pass's ledger as its page shows it: the request it runs, its run and start, whether it is the run going on now
+ * (isRunGoingOn), its counts, the files left out by reason (in the words the person reads where the reason is one the
+ * first run gives, the most first), and its first 20 unread files in listing order.
+ * @param {NonNullable<Awaited<ReturnType<typeof readPassLedger>>>} ledger @param {object} status the run status
+ */
+function passLedgerPageData(ledger, status) {
+  const reasons = new Map();
+  for (const file of ledger.files.values()) {
+    if (file.state === "left-out") reasons.set(file.info, (reasons.get(file.info) || 0) + 1);
+  }
+  const { request, run, since, start } = ledger.record;
+  return {
+    request,
+    run,
+    since: since || null,
+    start,
+    goingOn: isRunGoingOn(ledger.record, status),
+    read: ledger.read,
+    unread: ledger.unread,
+    leftOut: ledger.leftOut,
+    leftOutReasons: [...reasons].map(([reason, count]) => ({ reason: LEFT_OUT_REASONS[reason]?.[1] || reason || "no reason given", count }))
+      .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
+    unreadPaths: ledger.unreadPaths.slice(0, LEDGER_UNREAD_SHOWN)
+  };
+}
+
+/**
+ * The ledgers a run's page shows, by pass id: a Master pass's, every pass with a ledger beside the session's plan; a
+ * single pass's, its own; null with none. With the session's current pass (the ledger started last), whose run the
+ * plan's count follows.
+ * @param {object} context the plan's context (planDirectory) @param {string} run @param {object} status the run status
+ */
+async function runPassLedgers(context, run, status) {
+  const planFolder = planDirectory(context);
+  const started = await startedPasses(planFolder);
+  const shown = run === "master-pass" ? started : started.filter((record) => record.pass === run);
+  const ledgers = {};
+  for (const record of shown) {
+    const ledger = await readPassLedger(planFolder, record.pass);
+    if (ledger) ledgers[record.pass] = passLedgerPageData(ledger, status);
+  }
+  return { passLedgers: Object.keys(ledgers).length ? ledgers : null, current: started[0] || null };
 }
 
 /**
@@ -268,11 +314,14 @@ function createPassRunPages({
     if (!pages) throw vibe64Error("Vibe64 pages are unavailable here.", "vibe64_passes_pages_unavailable");
     const status = await inspectRun({ projectRoot: sourceRoot, run });
     const master = run === "master-pass" ? await readMasterPassExtras(sourceRoot) : {};
-    // A plan that can't be read, or one of another run than the one going on now, leaves the page without its count,
-    // never unsent.
-    const summary = await sessionPlanSummary(store, sessionId).catch(() => null);
-    const plan = isRunGoingOn(summary?.deepRun, status) ? planCount(summary) : null;
-    const data = encoded(passRunPageData(status, new Date(now()), { ...master, plan }));
+    // A plan or ledger that can't be read, or a current pass ledger of another run than the one going on now, leaves the
+    // page without that part, never unsent.
+    const context = { runtime: { store }, session: { sessionId } };
+    const { passLedgers, current: currentLedger } = await runPassLedgers(context, run, status)
+      .catch(() => ({ passLedgers: null, current: null }));
+    const summary = isRunGoingOn(currentLedger, status) ? await sessionPlanSummary(context).catch(() => null) : null;
+    const plan = planCount(summary);
+    const data = encoded(passRunPageData(status, new Date(now()), { ...master, plan, passLedgers }));
     const by = await pageAuthor(store, sessionId);
     const readLayout = async (name) => ({ path: name, content: await readFile(new URL(name, LAYOUT_FOLDER)) });
     const layoutFiles = await Promise.all(LAYOUT_FILES.map(readLayout));
@@ -314,7 +363,8 @@ function createPassRunPages({
   }
 
   /**
-   * After a deep run's plan changes: updates each of the session's pages with its own run. Within 30 seconds of the
+   * After a deep run's plan changes, or a pass's ledger takes a tick, an added file or a file left out: updates each of
+   * the session's pages with its own run. Within 30 seconds of the
    * last update, the change waits for them to pass, and one update then sends every change made meanwhile. It never
    * fails its caller; a failure is logged.
    */

@@ -294,3 +294,33 @@ test("the page says when each source was last written: the plan, and the ledger"
   assert.equal(sources({}), "");
   assert.equal(sources({ state: "finished", plan: PLAN }), "plan: 2026-12-23T08:31:00.000Z", "a finished run still says how old its plan is");
 });
+
+// 24 Dec 2026 (the owner's design): each pass keeps its files in a ledger beside the plan, which the session sends as
+// passLedgers (passRunPage.js): each pass's card shows its latest ledger, and what happens now the running pass's, only
+// while its run is the one going on: files read of those to read, unread and left out, left out by reason, and the first
+// unread files with how many more.
+const speedLedger = (fields = {}) => ({ request: "Speed pass the whole app.", run: "first", since: null, start: "2026-12-24T08:00:00.000Z",
+  goingOn: true, read: 120, unread: 23, leftOut: 7, leftOutReasons: [{ reason: "lockfiles", count: 4 }, { reason: "binary files", count: 3 }],
+  unreadPaths: ["src/a.js", "src/b.js"], ...fields });
+
+test("a pass's ledger shows on its card, and in what happens now while its run is the one going on", () => {
+  const view = passRunView({ ...SPEED_RUNNING, passLedgers: { "speed-pass": speedLedger(), review: speedLedger({ goingOn: false, read: 9, unread: 0,
+    leftOut: 0, leftOutReasons: [], unreadPaths: [] }) } });
+  const ledger = { done: 120, total: 143, status: "running", label: "Files: 120 of 143 read", right: "23 unread · 7 left out",
+    leftOut: ["lockfiles: 4", "binary files: 3"], unread: ["src/a.js", "src/b.js"], unreadMore: 21 };
+  assert.deepEqual(view.now.ledger, ledger);
+  assert.deepEqual(view.passes[3].ledger, ledger);
+  assert.deepEqual(view.passes[0].ledger, { done: 9, total: 9, status: "done", label: "Files: 9 of 9 read", right: "0 unread", leftOut: [], unread: [],
+    unreadMore: 0 }, "a finished pass's card shows its ledger all read");
+  assert.equal("ledger" in view.passes[1], false, "a pass without a ledger shows none");
+  // A ledger of another run than the one going on stays on its card only; counts that aren't counts are no ledger.
+  const other = passRunView({ ...SPEED_RUNNING, passLedgers: { "speed-pass": speedLedger({ goingOn: false }) } });
+  assert.deepEqual(["ledger" in other.now, other.passes[3].ledger.label], [false, "Files: 120 of 143 read"]);
+  for (const broken of [speedLedger({ read: "120" }), speedLedger({ unread: -1 }), null]) {
+    const view2 = passRunView({ ...SPEED_RUNNING, passLedgers: { "speed-pass": broken } });
+    assert.deepEqual(["ledger" in view2.now, "ledger" in view2.passes[3]], [false, false], JSON.stringify(broken));
+  }
+  // A catch-up's row shows its pass's ledger of that catch-up.
+  const recheck = passRunView({ ...RECHECKING, passLedgers: { review: speedLedger() } });
+  assert.equal(recheck.now.rows[0].ledger.label, "Files: 120 of 143 read");
+});

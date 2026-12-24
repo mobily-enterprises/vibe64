@@ -21,6 +21,10 @@ const RANGES = /^\d+-\d+(?:,\d+-\d+)*$/u;
 // `start` (passLedgerStart.js `startPassLedger(context, { pass, request })`) joins these when it is wired.
 const OPERATIONS = Object.freeze(["tick", "status", "add", "leave-out"]);
 const PASS_FIELDS = Object.freeze({ operation: "pass", fields: ["args"], required: ["args"] });
+// What each operation appended to the ledger (a tick's `leftOut` names files it was asked about, not lines it wrote).
+const APPENDED = Object.freeze({
+  tick: (result) => result.ticked, status: () => [], add: (result) => result.added, "leave-out": (result) => result.leftOut
+});
 
 const PASS_USAGE = [
   "Usage: vibe64-helper pass tick [--pass <id>] [<file>...]",
@@ -304,8 +308,11 @@ try {
  * @param {(sessionId: string, operation: (bound: object) => Promise<object>) => Promise<object>} dependencies.runInSessionProject
  * @param {(bound: object, sessionId: string) => Promise<{ readsOf: Function }>} dependencies.coverageFor the session's
  *   read coverage, asked only by tick
+ * @param {(change: { sessionId: string, sourceRoot: string }) => unknown} dependencies.ledgerChanged told once per
+ *   command that appended to a ledger (a tick, add or leave-out that changed something), never waited on: the session's
+ *   pass pages follow the ledger live (passRunPage.js's refreshSoon)
  */
-function createAgentPassCommand({ runInSessionProject, coverageFor }) {
+function createAgentPassCommand({ runInSessionProject, coverageFor, ledgerChanged }) {
   /** @param {string} sessionId @param {{ args?: string[] }} input */
   return function managePass(sessionId, input = {}) {
     return runInSessionProject(sessionId, async (bound) => {
@@ -319,6 +326,7 @@ function createAgentPassCommand({ runInSessionProject, coverageFor }) {
         : query.operation === "status" ? await passStatus(context, options)
           : query.operation === "add" ? await addToPass(context, { ...options, by, sourceRoot: bound.sourceRoot })
             : await leaveOutOfPass(context, { ...options, reason: query.reason, by });
+      if (APPENDED[query.operation](result).length) void ledgerChanged({ sessionId, sourceRoot: bound.sourceRoot });
       return { ok: true, pass: result, text: passCommandText(query.operation, result) };
     });
   };
