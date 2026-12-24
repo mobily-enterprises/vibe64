@@ -56,7 +56,7 @@ test("the next pass is the first still to do once the finished passes are settle
   assert.equal(two(["settled", "to-do"], "waiting-for-person"), null, "nor one that waits for the person");
   assert.equal(nextMasterPass({ state: "none" }, ["review"]), null, "nor a session with no Master pass logged");
   assert.equal(two(["running", "to-do"]), null, "a pass the Master pass has not settled is not recorded as it records it");
-  assert.equal(two(["settled", "catching-up"]), null, "nothing starts beside a pass still running");
+  assert.equal(two(["settled", "running"]), null, "nothing starts beside a pass still running");
   assert.equal(nextMasterPass(runStatus(["settled", "to-do"]), ["security-pass"]), null, "a pass the Master pass doesn't run");
   assert.equal(nextMasterPass(runStatus(["settled", "to-do"]), []), null, "a plan that recorded no pass");
   assert.equal(nextMasterPass(runStatus(["skipped", "settled"]), ["test-pass"]), null, "no pass left: the Master pass ends as today");

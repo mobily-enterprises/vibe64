@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,7 @@ import test from "node:test";
 import { passPlanChange } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
 import { createAssistantRoutingPlanFinish } from "../../packages/vibe64-terminals/src/server/assistantRoutingPlanFinish.js";
 import { planDirectory } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { masterPassPageNote } from "../../packages/vibe64-terminals/src/server/masterPassRecord.js";
 import { appendPassTicks, createPassLedger } from "../../packages/vibe64-terminals/src/server/passLedger.js";
 import { createAgentPassCommand, leaveOutOfPass } from "../../packages/vibe64-terminals/src/server/passLedgerCommands.js";
 import {
@@ -245,10 +247,23 @@ test("the Master pass page's link joins the chat of the Master pass request, and
   const page = { id: "page-1", title: "Passes: Master pass", link: "/app/project/shop/pages/page-1" };
   await planFinish.masterPassPageShown(context, page);
   assert.equal(notices.length, 1);
-  assert.match(notices[0].text, /^Master pass started\. Its live page, which Vibe64 keeps current from Genesis's run status: \[Passes: Master pass\]\(\/app\/project\/shop\/pages\/page-1\)$/u);
+  assert.match(notices[0].text, /^Master pass started\. Its live page, which Vibe64 keeps current from the pass ledgers and Genesis's records: \[Passes: Master pass\]\(\/app\/project\/shop\/pages\/page-1\)$/u);
   state = { ...state, task: "review" };
   await planFinish.masterPassPageShown(context, page);
   assert.equal(notices.length, 1, "a request that replaced the Master pass shows no link");
+});
+
+// A page whose layout someone changed keeps it, and gets only the page's data, whose fields changed on 24 Dec 2026
+// (Genesis's whole run status, the plan, the ledgers' file lists and steps are gone): the chat's note says so, and how
+// to get Vibe64's own layout back.
+test("the chat's note for a page with a hand-made layout says its data changed and how to get Vibe64's layout back", () => {
+  const page = { id: "page-1", title: "Passes: Master pass", link: "/app/project/shop/pages/page-1" };
+  assert.doesNotMatch(masterPassPageNote(page), /by hand/u);
+  const note = masterPassPageNote({ ...page, keptLayout: true });
+  assert.match(note, /Its layout was changed by hand, so Vibe64 keeps that layout and updates only its data\./u);
+  assert.match(note, /each pass's state and the running pass's counts/u);
+  assert.match(note, /a layout made before 24 Dec 2026 may show nothing/u);
+  assert.match(note, /archive the page and Vibe64 publishes its own again\.$/u);
 });
 
 // A project's Master pass (20 Dec 2026): an AI replaced the run page's layout with a better one of its own. Vibe64 gives a
@@ -370,6 +385,43 @@ test("a page's data is each pass's state and the running pass's ledger counts, r
   await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source", run: "data-pass" });
   assert.deepEqual([lastData(w).passes, lastData(w).running, w.warnings],
     [[{ id: "data-pass", title: "data-pass", state: "not-started", commit: null, doneAt: null }], null, []]);
+});
+
+// Genesis's pass listing sizes every pass's runs by walking the source (about 200 ms on this repository's 6,000 files,
+// growing with them), while the page reads only its pass records: each pass's last completed run and done commit, which
+// change only with HEAD or the pass-record files. So a send asks Genesis again only when one of them changed.
+test("a send asks Genesis for its pass listing again only once HEAD or a pass-record file changed", async (t) => {
+  const sourceRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-run-listing-"));
+  t.after(() => rm(sourceRoot, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-C", sourceRoot, ...args], { encoding: "utf8" });
+  const commit = async (file, text) => {
+    await writeFile(path.join(sourceRoot, file), text);
+    git("add", "-A");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", file);
+  };
+  git("init", "-q");
+  await mkdir(path.join(sourceRoot, "genesis"));
+  await commit("a.js", "a\n");
+  const w = world();
+  const listings = async () => {
+    await w.passRunPages.publish({ sessionId: "s1", sourceRoot });
+    return w.calls.filter(([kind]) => kind === "list").length;
+  };
+  assert.equal(await listings(), 1);
+  assert.equal(await listings(), 1, "nothing changed: the record Genesis gave is reused");
+  assert.equal(lastData(w).passes[0].commit, "aaaaaaa", "and the page still shows it");
+  await writeFile(path.join(sourceRoot, "genesis", "passes.json"), "{\"review\":{\"lastRun\":\"2026-12-18T09:00:00Z\"}}\n");
+  assert.equal(await listings(), 2, "a pass record written");
+  await writeFile(path.join(sourceRoot, "genesis", "passes-added.json"), "{}\n");
+  assert.equal(await listings(), 3, "the added passes' record written");
+  assert.equal(await listings(), 3);
+  await commit("b.js", "b\n");
+  assert.equal(await listings(), 4, "a new HEAD");
+  // A source whose HEAD can't be read asks Genesis every time.
+  const bare = world();
+  await bare.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  await bare.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.equal(bare.calls.filter(([kind]) => kind === "list").length, 2);
 });
 
 test("a listing Genesis can't give, or ledgers that can't be read, leave the page sent without them", async (t) => {

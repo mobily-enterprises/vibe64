@@ -11,10 +11,9 @@ const READ_ARGUMENTS = `plan read takes its fields as JSON on stdin with --input
 // How many items of each list the printed answer names (current.step's, itemChecks, queue entries); the rest are
 // counted. A history names its first few.
 const LIST_SHOWN = 10;
-// The Checked line's form as the help's single-quoted string holds it: the form names "the fixer's" run since 24 Dec
-// 2026, and its bare quote broke the installed command's source.
-const HELP_PROOF_FORM = MANUAL_PROOF_FORM.replaceAll("'", "\\'");
 const HISTORY_SHOWN = 3;
+// The Checked line's form inside the help's single-quoted string, its quote escaped ("the fixer's" broke the command).
+const HELP_PROOF_FORM = MANUAL_PROOF_FORM.replaceAll("'", "\\'");
 // What a printed answer stays within: Claude shows 30,000 characters of a command's output, with room to spare.
 const PRINTED_LIMIT = 28_000;
 // read --all with --input: the whole read takes no fields.

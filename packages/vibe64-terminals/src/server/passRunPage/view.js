@@ -53,9 +53,9 @@
     const ranges = running?.unit === "ranges";
     // A bar never reads 100% while something is still unread.
     const percent = !running ? 0 : running.ticked >= running.total ? 100 : Math.min(99, Math.round((100 * running.ticked) / running.total));
+    // The share read is the running card's bar alone, so no tile repeats it.
     const tiles = [
       ...(master ? [{ status: "done", value: `${doneCount} / ${passes.length}`, label: "Passes done" }] : []),
-      ...(running ? [{ status: "running", value: `${percent}%`, label: ranges ? "Ranges read" : "Files read" }] : []),
       ...(running && isCount(running.findings) ? [{ status: "neutral", value: number(running.findings), label: "Findings found" }] : []),
       ...(running && isCount(running.fixes) ? [{ status: "done", value: number(running.fixes), label: "Fixed" }] : [])
     ];

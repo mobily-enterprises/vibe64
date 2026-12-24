@@ -167,7 +167,9 @@ box does.
 - A plan turn that ends without saying where it got is not a wait: the AI may
   still be at it, and once nothing runs the card reads **The AI stopped
   without saying where it got**, with **Continue** (its step again) and
-  **Pause**. Nothing retries it by itself. A final
+  **Pause**. Nothing retries it by itself. A **Continue** whose turn can't
+  start shows why, and the plan waits for you (**Waiting for you: the plan's
+  next turn couldn't start**); your next message carries it on. A final
   check's wait has none: the AI's own message in the chat says what failed,
   why, what was tried and what to do (see [When it
   fails](full-test-suite.md#when-it-fails)).

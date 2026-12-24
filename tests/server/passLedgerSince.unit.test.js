@@ -17,7 +17,7 @@ import { startPassLedger } from "../../packages/vibe64-terminals/src/server/pass
 const REVIEW = "Review the whole app.";
 const reviewSince = (commit) => `Review: the changes since commit ${commit}, judged against the whole app.`;
 const listTests = async () => ({ files: [] });
-// Genesis's listing of passes, as recordedSince reads it: each pass's whole-app run and, once recorded, its run since.
+// Genesis's listing of passes, as doneCommit reads it: each pass's whole-app run and, once recorded, its run since.
 const listing = (commit, ids = ["review"]) => async () => ({
   passes: ids.map((id) => ({
     id,

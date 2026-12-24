@@ -174,8 +174,9 @@ async function inHeadHistory(sourceRoot, commit) {
 
 /**
  * Where a run counts from: the commit the caller names (null for the whole app), else the pass's done commit while
- * HEAD's history holds it; `lost` says a pass was done at a commit HEAD's history no longer holds (its short id, or ""
- * when Genesis no longer names it), so its first run says why it reads every file.
+ * HEAD's history holds it; `lost` says a pass done before has no done commit HEAD's history holds (the short id of the
+ * one it no longer holds, or "" when Genesis names none: a commit gone from it, or a record holding none), so its first
+ * run says why it reads every file.
  * @param {string} sourceRoot @param {Promise<object>} listing Genesis's listing of the session's passes
  * @param {string} pass @param {string | null | undefined} since
  * @returns {Promise<{ from: string | null, lost: string | null }>}
@@ -184,19 +185,20 @@ async function runFrom(sourceRoot, listing, pass, since) {
   if (since !== undefined) return { from: since, lost: null };
   const { commit, done } = doneCommit(await listing, pass);
   const from = commit && await inHeadHistory(sourceRoot, commit);
-  return { from: from || null, lost: done && !from ? String(commit || "").slice(0, 12) : null };
+  return { from: from || null, lost: done && !from ? (commit || "").slice(0, 12) : null };
 }
 
 const plural = (count, [one, many]) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 
 // What a run's start says before what it leaves out: how many files it reads, and for a next run since what, how many
-// only at their changed lines, and how many deleted files it dropped; for a pass whose done commit HEAD's history no
-// longer holds (`lost`), why it reads the whole app.
+// only at their changed lines, and how many deleted files it dropped; for a pass done before with no done commit in
+// HEAD's history (`lost`), why it reads the whole app, in the Passes dialog's words when there is no commit to name.
 function startHead({ pass, unread, ranged, since, lost, dropped, fallback, share }) {
   const files = plural(unread, ["file", "files"]);
   if (lost !== null) {
-    return `Listed ${files} to read for the ${pass} pass, the whole app: the commit it was last done at` +
-      `${lost ? ` (${lost})` : ""} is not in HEAD's history any more`;
+    const why = lost ? `the commit it was last done at (${lost}) is not in HEAD's history any more`
+      : "Vibe64 can't tell what changed since it last ran";
+    return `Listed ${files} to read for the ${pass} pass, the whole app: ${why}`;
   }
   if (!since) return `Listed ${files} to read for the ${pass} pass`;
   const short = since.slice(0, 12);
@@ -275,8 +277,8 @@ async function startPassLedger(context, { pass, request, since, listPasses = lis
     unread,
     leftOut: Object.fromEntries(Object.entries(byReason).map(([reason, files]) => [reason, files.length])),
     leftOutFiles: Object.fromEntries(Object.entries(byReason).map(([reason, files]) => [reason, files.slice(0, EXAMPLES)])),
-    dropped: run.dropped.length,
-    fallback: run.fallback,
+    dropped: dropped.length,
+    fallback,
     text: startText(head, byReason)
   };
 }

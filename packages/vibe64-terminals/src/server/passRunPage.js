@@ -8,7 +8,9 @@
 //   run`: the run's passes in order, and the open run's `finding` and `fix` events); a pass run alone logs no run, so
 //   its page has no counts of findings.
 // - Each pass's done commit and date from Genesis's pass record (`listGenesisPasses`: its last completed run's time and
-//   the commit its next run counts from), done in this run when recorded since the run started.
+//   the commit its next run counts from), done in this run when recorded since the run started. The listing also sizes
+//   every pass's runs by walking the source (about 200 ms on 6,000 files, growing with them), which the page never
+//   reads, so it is asked again only once HEAD or a pass-record file changed.
 // - The running pass and its counts from its ledger beside the plan (passLedger.js): the session's pass started last,
 //   in this run and not yet recorded done, its lines ticked of total and its latest tick.
 // The status lives in the session's Git directory, which a page's scheduled refresh (a fresh checkout of the saved
@@ -19,6 +21,7 @@
 // request, and the chat shows its link, with no AI step (passPlanChanged).
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 
 import { vibe64Error } from "@local/vibe64-core/server/core";
 
@@ -26,6 +29,7 @@ import { planDirectory } from "./assistantWorkPlan.js";
 import { MASTER_PASS_TASK } from "./masterPassRecord.js";
 import { readPassLedger, startedPasses } from "./passLedger.js";
 import { ledgerLineRanges } from "./passLedgerReads.js";
+import { sourceGit } from "./readCoverage/sourceGit.js";
 
 // Where the session keeps its pages, one per run, beside its other host metadata, never in the source:
 // `{ "master-pass": { id, version, layout, handMade } }`, the version Vibe64 last wrote and the layout (index.html's hash)
@@ -40,6 +44,9 @@ const MASTER_PASS = "master-pass";
 const LAYOUT_FILES = Object.freeze(["index.html", "view.js"]);
 const LAYOUT_FOLDER = new URL("./passRunPage/", import.meta.url);
 const SHORT_COMMIT = 7;
+// Genesis's pass record (genesis-compiler's pass-record.js): what each pass's done date and commit are read from.
+const PASS_RECORD_FILES = Object.freeze(["genesis/passes.json", "genesis/passes-added.json"]);
+const LISTINGS_KEPT = 32;
 
 const PASSES_GROUP_HELP = `Usage: vibe64-helper passes page [--run <master-pass|pass id>]
 
@@ -165,6 +172,20 @@ function passRunPageData({ run, status, listing, ledger, now }) {
 }
 
 /**
+ * What Genesis's pass record reads at in a source: HEAD and both record files' text (a missing file is empty). A
+ * listing made at the same state gives the same done dates and commits.
+ * @param {string} sourceRoot
+ */
+async function passRecordState(sourceRoot) {
+  const text = (file) => readFile(path.join(sourceRoot, file), "utf8").catch((error) => {
+    if (error?.code === "ENOENT") return "";
+    throw error;
+  });
+  const parts = await Promise.all([sourceGit(sourceRoot, ["rev-parse", "--verify", "HEAD^{commit}"]), ...PASS_RECORD_FILES.map(text)]);
+  return createHash("sha256").update(parts.join("\0")).digest("hex");
+}
+
+/**
  * The ledger a run's page reads: a Master pass's, the session's pass started last (the one that may be running); a
  * single pass's, its own; null with none. @param {object} context the plan's context (planDirectory) @param {string} run
  */
@@ -213,6 +234,26 @@ function createPassRunPages({
 }) {
   const lastRefresh = new Map();
   const waiting = new Set();
+  // Each source's last pass listing, by the pass record's state it was made at (passRecordState).
+  const listings = new Map();
+
+  /**
+   * Genesis's pass listing of a source, asked again only once HEAD or a record file changed since the one kept. The
+   * state is read before the listing, so a change made while Genesis lists is seen by the next send. A source whose
+   * state can't be read is asked every time; a listing that fails is not kept.
+   */
+  async function passListing(sourceRoot) {
+    const state = await passRecordState(sourceRoot).catch(() => null);
+    const kept = listings.get(sourceRoot);
+    if (state && kept?.state === state) return kept.listing;
+    const listing = await listPasses({ projectRoot: sourceRoot, rootMode: "directory" });
+    if (state) {
+      listings.delete(sourceRoot);
+      listings.set(sourceRoot, { state, listing });
+      if (listings.size > LISTINGS_KEPT) listings.delete(listings.keys().next().value);
+    }
+    return listing;
+  }
 
   /**
    * One run's page with the run's data now. A new run's page is published with Vibe64's layout. An existing one gets
@@ -228,7 +269,7 @@ function createPassRunPages({
     const context = { runtime: { store }, session: { sessionId } };
     const [status, listing, ledger] = await Promise.all([
       inspectRun({ projectRoot: sourceRoot, run }),
-      listPasses({ projectRoot: sourceRoot, rootMode: "directory" }).catch(() => null),
+      passListing(sourceRoot).catch(() => null),
       runLedger(context, run).catch(() => null)
     ]);
     const data = encoded(passRunPageData({ run, status, listing, ledger, now: new Date(now()) }));

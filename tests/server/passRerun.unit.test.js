@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -19,8 +19,8 @@ const REVIEW = "Review the whole app.";
 const listTests = async () => ({ files: [] });
 // Genesis's listing of passes (`inspect passes`, listGenesisPasses): each pass's last completed run's time and, while
 // HEAD's history holds the commit it was recorded at, its `since-last` run naming that commit; a pass never done has
-// only its whole-app run. `done` maps each pass to its done commit, or to "" for one done at a commit no longer in
-// HEAD's history, which Genesis lists with its time and no run since it.
+// only its whole-app run. `done` maps each pass to its done commit, or to "" for one Genesis lists with its time and no
+// run since it (done at a commit no longer in HEAD's history, or recorded with no commit).
 const listing = (done) => async () => ({
   passes: Object.entries(done).map(([id, commit]) => ({
     id,
@@ -117,10 +117,11 @@ test("a done commit HEAD's history no longer holds gives a first run, whose star
     `(${done.slice(0, 12)}) is not in HEAD's history any more; left out 1: 1 Genesis file (genesis/stack.md). ` +
     "Reading starts now; name any file to add.");
 
-  // Genesis lists a pass done at a commit outside HEAD's history with its time and no run since it.
+  // Genesis lists a pass whose record names no commit in HEAD's history with its time and no run since it: no commit to
+  // name, so the start says only that Vibe64 can't tell what changed, as the Passes dialog does.
   const unlisted = await startPassLedger(repo.context, { pass: "deslop", request: "deslop the whole app.", listPasses: listing({ deslop: "" }), listTests });
   assert.deepEqual([unlisted.run, unlisted.since], ["first", null]);
-  assert.match(unlisted.text, /^Listed 2 files to read for the deslop pass, the whole app: the commit it was last done at is not in HEAD's history any more;/u);
+  assert.match(unlisted.text, /^Listed 2 files to read for the deslop pass, the whole app: Vibe64 can't tell what changed since it last ran;/u);
 });
 
 test("a Master pass of two done passes run again starts each pass from its own done commit", async (t) => {
@@ -165,7 +166,18 @@ test("the Master pass's next pass starts once the finished pass settles, with no
   assert.equal(last.state, "running", "the Master pass's own request goes on to its end, where it asks about the whole suite once");
   assert.equal(nextMasterPass(last, ["test-pass"]), null, "no pass is left, and no catch-up starts after the last");
 
-  // An older Genesis may still log a catch-up: Vibe64 treats it as a run under way, so nothing starts beside it.
-  const caughtUp = { ...last, passes: [{ id: "review", state: "catching-up" }, { id: "test-pass", state: "settled" }, { id: "data-pass", state: "to-do" }] };
+  // A run Genesis 1.10.66 logged in the middle of a catch-up round, read by this Genesis, which has no catch-ups and
+  // folds the round's run as the pass running again: nothing starts beside it.
+  await log({ kind: "start", request: "Master pass the whole app.", startCommit: head, passes: ["review", "test-pass", "data-pass"] });
+  await runPass("review");
+  await runPass("test-pass");
+  const events = path.join(projectRoot, ".git", "genesis", "passes", "master-pass.events.jsonl");
+  const commit = { id: head, short: head.slice(0, 7) };
+  await appendFile(events, [
+    { seq: 8, at: "2026-12-23T10:00:00Z", kind: "catch-up-start", after: "test-pass", round: 1, passes: ["review"] },
+    { seq: 9, at: "2026-12-23T10:00:01Z", kind: "pass-start", pass: "review", runKind: "catch-up", from: commit }
+  ].map((event) => JSON.stringify(event) + "\n").join(""));
+  const caughtUp = await status();
+  assert.deepEqual(caughtUp.passes.map(({ state }) => state), ["running", "settled", "to-do"]);
   assert.equal(nextMasterPass(caughtUp, ["test-pass"]), null);
 });

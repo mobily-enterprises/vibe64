@@ -92,10 +92,18 @@ function masterPassRecordNote(finish, state) {
     `commit of its own (${String(finish.commit).slice(0, 12)}) that Save keeps. Passes that had not settled keep their earlier records.`;
 }
 
-/** The chat's note with a Master pass's live page, which Vibe64 published as it started. @param {{ title: string, link: string }} page */
+/**
+ * The chat's note with a Master pass's live page, which Vibe64 published as it started. A page whose layout someone
+ * changed keeps it and gets only the page's data, which since 24 Dec 2026 holds only each pass's state and the running
+ * pass's counts (passRunPage.js passRunPageData), so a layout made for the earlier data may show nothing: the note says
+ * so, and that an archived page is published again with Vibe64's own layout.
+ * @param {{ title: string, link: string, keptLayout?: boolean }} page
+ */
 function masterPassPageNote(page) {
-  const kept = page.keptLayout ? " Its layout was changed by hand, so Vibe64 keeps that layout and updates only its data." : "";
-  return `Master pass started. Its live page, which Vibe64 keeps current from Genesis's run status: [${page.title}](${page.link})${kept}`;
+  const kept = page.keptLayout ? " Its layout was changed by hand, so Vibe64 keeps that layout and updates only its data. That " +
+    "data now holds only each pass's state and the running pass's counts: a layout made before 24 Dec 2026 may show nothing; " +
+    "archive the page and Vibe64 publishes its own again." : "";
+  return `Master pass started. Its live page, which Vibe64 keeps current from the pass ledgers and Genesis's records: [${page.title}](${page.link})${kept}`;
 }
 
 export {

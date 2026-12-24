@@ -164,7 +164,9 @@ every step a turn's end sends: the next stage, the Review and Deslop, a queued
 plan's first turn, and the AI turn that runs the final check), and goes when the
 engine is idle again, at the end of the turn
 that ran, prepared afresh from the conversation then (the pending-step rule at
-the top of `endTurn`). The plan's own turn, which its engine started again by
+the top of `endTurn`); where that end never reaches the editor run that holds
+the step, the chat's next `reconcile` that finds the engine idle sends it, once
+(`sendPendingStepWhenIdle`). The plan's own turn, which its engine started again by
 itself after it ended (Claude Code answering a background task's notice), holds
 the step the same way (19 Dec 2026: such a resumed second left a plan's Review
 and Deslop refused and the plan waiting). The request never takes another turn
@@ -3093,8 +3095,10 @@ history holds it), lists only what changed since that commit, whatever the
 request's wording, alone or in a Master pass run again (`runFrom`, the owner,
 24 Dec 2026: a Master pass has no catch-ups; running it again is how earlier
 passes see later changes); a commit the caller names wins, a pass never done
-reads every file, and one done at a commit HEAD's history no longer holds
-(`git merge-base --is-ancestor`) reads every file and its start says why. It
+reads every file, and so does one done at no commit HEAD's history holds
+(`git merge-base --is-ancestor`, or a record Genesis lists with no `since-last`
+run): its start names the lost commit, or says Vibe64 can't tell what changed
+since it last ran. It
 is listed as Genesis lists it (`inspect changes --since
 <commit> --pass <id>`, `listGenesisProjectChanges`): each changed file with its
 changed lines and Genesis's ten lines of context as ranges, a file new since
@@ -3221,11 +3225,17 @@ rounds, plan count, steps, run log, changes, file lists, requests or ids.
   open run's own counts in the run status (its `finding` and `fix` events); a
   pass run alone logs no run, so its page has none (null) and shows none. A
   listing, ledger or plan folder that can't be read leaves the page without it,
-  never unsent.
+  never unsent. Genesis's listing also sizes every pass's runs by walking the
+  source (about 200 ms on 6,000 files, growing with them), which the page never
+  reads, so `createPassRunPages` keeps each source's last listing by the pass
+  record's state (`passRecordState`: HEAD and the text of `genesis/passes.json`
+  and `genesis/passes-added.json`) and asks Genesis again only once it changed;
+  a source whose state can't be read is asked every time.
 - **View:** the header, then **Pass N of M: <name>** (a single pass's page: its
   name; with none running, **N of M passes done**, **All M passes done**, or
-  the pass done or not started), summary tiles (passes done, the share read,
-  findings found and fixed where recorded), a **Running now** card with one
+  the pass done or not started), summary tiles (a Master pass's passes done,
+  and findings found and fixed where recorded; the share read is the bar's
+  alone, and a page with no tile shows no tile row), a **Running now** card with one
   progress bar of **X of Y files read** (or **changed ranges**; never 100%
   while one is unread) and when its last file was read, then each pass in one
   list with a status pill and, when done, its short commit and date. Three
@@ -3243,7 +3253,10 @@ rounds, plan count, steps, run log, changes, file lists, requests or ids.
   newer layout with its data.
 - **Hand-made pages:** a page someone changed is `handMade` for good. It keeps
   its layout, its data stays current, a newer layout is logged once, and the
-  page answers `keptLayout`, which the Master pass's chat note states. An
+  page answers `keptLayout`, which the Master pass's chat note states
+  (`masterPassPageNote`), with what its data now holds and that a layout made
+  before 24 Dec 2026, which read Genesis's whole run status, the plan and the
+  ledgers' file lists, may show nothing until the page is archived. An
   id-only record counts as hand-made (a project's AI-made page, 20 Dec 2026). A
   page gone or archived is published again. The status lives in the session's
 Git directory, which a page's scheduled refresh never sees, so the session
@@ -3357,8 +3370,8 @@ words. While it runs (`runningMasterPass` in `masterPassRecord.js`: task
   pass's record of its passes: `nextMasterPass` starts the first pass still
   `to-do` only while the run is `running`, every pass the plan recorded is
   `settled` there and no pass is running or asking, with no catch-up step
-  between passes (Genesis 1.10.66's `catching-up` state counts as running
-  until the pins move past it). After the last pass nothing starts: the
+  between passes (Genesis 1.10.67 has none, and folds a catch-up an earlier
+  Genesis logged as its pass running). After the last pass nothing starts: the
   Master pass's own request goes on to its end, where Genesis's Master pass
   asks the person once about the whole suite. The start is
   the queue's (`ownRequest`): a request of Vibe64's own in Main chat, under the
@@ -7132,7 +7145,11 @@ A next step the server's recovery decides for a turn an earlier server sent and 
 scheduling) is delivered like any other: the restart kept the state, and the step was the turn's own. A refused step is
 never sent later: the person's next message is a new request that replaces it like any unsent handoff (a plan's, while
 the plan is on, its next turn from the plan as it now is; a plan's refused step leaves it waiting for the person), and Check delivery of an uncertain step only asks the AI
-for the receipt (`continueRequest`).
+for the receipt (`continueRequest`). The person's Continue of a plan's step that
+its delivery refuses leaves the plan as a refused next step does (`refusedStep`,
+review of item 17, 24 Dec 2026): waiting for the person, the refusal's reason in
+its wait ("The plan's next turn couldn't start: <reason>"), and the Continue
+itself still refused with that reason.
 
 The turn end itself is never lost to a busy lock: in Main chat, `exclusiveAtTurnEnd` queues again for the session's
 lock after the usual wait, until it runs or routing closes, as `exclusiveAfterWrites` already did behind a Save or
@@ -7794,7 +7811,8 @@ pass (`retryAfterMs`, 5 seconds: at boot the AI engine may not be ready yet, 7
 Dec 2026); failing again it is stopped, unless the run before still runs it
 then: routing's `stopUnrecovered` leaves
 the request ended with "Vibe64 could not resume this turn after the restart:
-<reason>. Send a message to go on." (a plan's waits for the person, whose next message carries it on), writes the red
+<reason>. Send a message to go on." (a plan's waits for the person, whose next message carries it on, and a running
+Master pass with no plan yet waits for them too, `waitInMasterPass`), writes the red
 `not-resumed` entry once, logs `vibe64.turn_resume.recovery_stopped`, and records
 the run that sent it (`recoveryStopped`), so later restarts skip that request,
 and a Main chat agent run it left marked active, until it is sent again. Nothing
@@ -7862,6 +7880,17 @@ retry is up to the user") decides the rest, with one automatic step:
   only way on, and the AI reads
   the red entry with the conversation; a message the AI account still refuses
   is refused unsent with that reason.
+
+A turn this editor run sent whose end event never arrived is settled by the
+chat's `reconcile` once the engine is idle, from what the engine names (both
+engines keep naming a turn after it ends, so a late end still finds its own
+turn and is decided as that turn's end): a turn that reported its step, while
+the engine names no turn or another, is an engine stop nothing resumes
+(`LOST_TURN_END`: "The AI engine stopped at <time>: it runs no turn now, and
+this turn's end never reached Vibe64."), so its plan waits for the person as
+above; a running Master pass with nothing reported waits for them
+(`waitInMasterPass`) rather than ending as a finished reply (review of item 17,
+24 Dec 2026). Focused evidence: `planBetweenTurnsStuck.unit.test.js`.
 
 While the latest interruption's usage limit holds (its `resetAt`, which its
 engine named, is still to come), a turn that ends because its conversation no
@@ -8234,7 +8263,10 @@ of Genesis's order when none is selected and clears the selection otherwise
 its last record names no commit in the app's history) or the full codebase is
 chosen; the dialog says such a pass covers the full codebase (it never ran, or
 Vibe64 can't tell what changed since it last ran), and with several names each
-(`wholeApp` in `Vibe64PassesMenu.vue`). The dialog has no option
+(`wholeApp` in `Vibe64PassesMenu.vue`). Which files the run reads is its
+ledger's, from the pass's done commit (`runFrom` in `passLedgerStart.js`), not
+the request's: a pass done before reads only its changes since then with The
+full codebase too. The dialog has no option
 of its own for a `deep` run and labels nothing Deep: it sends Genesis's
 `since-last` and `whole` runs as Genesis gives them. `passRun` takes only
 `whole` and `since-last` (`inputSchemas.js`, `RUN_SCOPES` in `planPasses.js`); any

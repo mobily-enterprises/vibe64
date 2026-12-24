@@ -115,7 +115,7 @@ test("the page draws which pass runs, the tiles, the running pass's bar and each
   const elements = await drawPage(RUNNING);
   assert.equal(elements.get("#problem")?.hidden ?? true, true, elements.get("#problem-text")?.textContent);
   assert.equal(elements.get("#headline").textContent, "Pass 2 of 3: Security pass");
-  assert.equal(elements.get("#tiles").textContent, "1 / 3Passes done62%Files read5Findings found3Fixed");
+  assert.equal(elements.get("#tiles").textContent, "1 / 3Passes done5Findings found3Fixed");
   assert.equal(elements.get("#running").hidden, false);
   const running = elements.get("#running-card");
   assert.match(running.textContent, /^Security passRunning1,234 of 2,000 files read62%Last file read 12 min ago$/u);
@@ -139,6 +139,11 @@ test("three hours with no tick draw an error chip with words; a page with nothin
   assert.equal(between.get("#running").hidden, true);
   assert.equal(between.get("#tiles").textContent, "1 / 3Passes done");
   noNullText(between);
+  // A single pass whose run records no findings has no tile at all: the row takes no room.
+  const single = await drawPage({ ...RUNNING, run: "security-pass", title: "Security pass", passes: [RUNNING.passes[1]],
+    running: { ...RUNNING.running, number: 1, of: 1, findings: null, fixes: null } });
+  assert.deepEqual([single.get("#tiles").hidden, single.get("#tiles").textContent, single.get("#running").hidden], [true, "", false]);
+  assert.equal(between.get("#tiles").hidden, false, "a Master pass always has its passes-done tile");
   const empty = await drawPage({ run: "master-pass", title: "Master pass", empty: true, generatedAt: "2026-12-24T12:00:00.000Z" });
   assert.equal(empty.get("#empty").hidden, false);
   noNullText(empty);

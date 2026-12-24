@@ -82,9 +82,12 @@ Select **Run**. A small dialog asks what the run covers:
   record names no saved commit in the app's history covers the full codebase
   too, and the dialog says **Vibe64 can't tell what changed since it last ran,
   so this covers the full codebase.**, or names it when you selected several.
-- **The full codebase**: every file of the app, as it is now: the project's own
-  code and screens in every part of it, never generated, vendored or dependency
-  files.
+- **The full codebase**: sends the pass's whole-app request. A pass that has
+  never completed here then reads every file of the app, as it is now: the
+  project's own code and screens in every part of it, never generated, vendored
+  or dependency files. A pass done before still reads only what changed since
+  its done commit, as **Since it last ran** does (see [A pass reads every file
+  in full](#a-pass-reads-every-file-in-full)).
 
 Select **Run** in the dialog, or **Cancel**. The dialog and the list close and
 main chat sends the request as your message. One selected pass sends the
@@ -212,9 +215,9 @@ changed piece of a file with ten lines around it, and its ledger line names
 those pieces, which count once every line of them was read. A file new since
 that commit is read whole, and a file deleted since is dropped. When the
 changes reach half of the app's code, the run covers the whole app instead,
-file by file, and says so. When the app's history was rewritten so that it no
-longer holds the done commit, the run reads every file, and its start says
-why.
+file by file, and says so. When the app's history no longer holds the done
+commit (it was rewritten), or the pass's record names none, the run reads every
+file, and its start says why.
 
 A Master pass has a live page from the start, without asking: as soon as its
 first pass writes its plan, Vibe64 publishes **Passes: Master pass**, a page
@@ -223,8 +226,8 @@ with its link. The page shows only where the run stands:
 
 - Which pass runs, by name: **Pass 2 of 5: Security pass**. With no pass
   running it says **2 of 5 passes done**, or **All 5 passes done** at the end.
-- Summary tiles: passes done, the share of the running pass's files read, and,
-  when the run records them, its **Findings found** and **Fixed**.
+- Summary tiles: passes done and, when the run records them, the running
+  pass's **Findings found** and **Fixed**.
 - **Running now**: one bar of the running pass's files read of those to read,
   **1,234 of 2,000 files read** (files left out don't count). A pass run again
   since its last completed run reads only the pieces of files that changed, so
@@ -248,9 +251,10 @@ any other page.
 If someone changes the page's layout by hand (an AI asked to improve it, say),
 Vibe64 keeps that layout for good and only keeps its data current, even when a
 newer Vibe64 brings a newer layout; the chat's **Master pass started** note
-says so. A page nobody changed gets Vibe64's newer layout by itself. To go back
-to Vibe64's layout, delete the page in **Pages**; the next update publishes it
-again.
+says so. A page nobody changed gets Vibe64's newer layout by itself. Since 24
+Dec 2026 the page's data holds only what the page above shows, so a layout made
+before then may show nothing. To go back to Vibe64's layout, open the page in
+**Pages** and choose **Archive**; the next update publishes it again.
 
 If you ask the AI for an overview of the run, it gives you this page's link
 rather than building a page of its own. To watch a single pass this way, ask
@@ -341,14 +345,16 @@ its own plan. There are three ways to start one:
   Genesis's Master pass can run here and so can every pass in its order, the
   dialog is **Run Master pass**, lists the passes it runs in order, and Run
   sends Genesis's Master pass request, such as **Master pass the whole app.**
-  Its **Since it last ran** covers the changes since the Master pass last
-  completed here, or the full codebase when it never has. Otherwise Run runs
-  the selected passes one after another, as above.
+  Whichever you choose, each pass reads what changed since its own done
+  commit, and only a pass never done here reads the full codebase. Otherwise
+  Run runs the selected passes one after another, as above.
 - In main chat, type **Master pass** (or **Run a Master pass**, or
-  **/master-pass**): since it last completed, or the whole app when it never
-  has; add **on the whole app** for the whole app. Only those words on their
-  own start it: a message that asks about the Master pass, or mentions it among
-  other words, is an ordinary request.
+  **/master-pass**): its request since it last completed, or the whole app's
+  when it never has; add **on the whole app** for the whole app's request. Each
+  pass still reads only what changed since its own done commit, and a pass
+  never done reads every file. Only those words on their own start it: a
+  message that asks about the Master pass, or mentions it among other words, is
+  an ordinary request.
 - Colleague can send it too.
 
 Vibe64 follows it while it runs:

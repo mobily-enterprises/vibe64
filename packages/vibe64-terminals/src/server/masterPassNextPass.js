@@ -23,9 +23,8 @@ import { MASTER_PASS_TASK } from "./masterPassRecord.js";
 
 // The run states of a pass the Master pass is still working: nothing starts beside it. A Master pass has no catch-ups
 // (the owner, 24 Dec 2026: running it again runs each pass since its own done commit), so the next pass starts once the
-// finished one settles; Genesis 1.10.66's text still asks for catch-ups, and its `catching-up` state counts as running
-// here until the pins move past it, so nothing starts in the middle of one.
-const MID_PASS = Object.freeze(["running", "catching-up", "questions"]);
+// finished one settles; a catch-up an earlier Genesis logged reads as its pass running.
+const MID_PASS = Object.freeze(["running", "questions"]);
 // The start a request under way owes to its end, beside Main chat's plan.
 const OWED = "master-pass-next.json";
 

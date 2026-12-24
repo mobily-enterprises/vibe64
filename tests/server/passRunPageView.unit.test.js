@@ -101,9 +101,9 @@ test("a Master pass's data: pass N of M by name, each pass's state with its done
     ["3. Speed pass", "Not started", "neutral", ""]
   ]);
   assert.deepEqual(shown.progress, { percent: 50, label: "2 of 4 files read" });
+  // The share read is the bar's alone: no tile repeats it.
   assert.deepEqual(shown.tiles, [
     { status: "done", value: "1 / 3", label: "Passes done" },
-    { status: "running", value: "50%", label: "Files read" },
     { status: "neutral", value: "5", label: "Findings found" },
     { status: "done", value: "3", label: "Fixed" }
   ]);
@@ -116,7 +116,6 @@ test("a run since a commit counts changed ranges: a ranged line's ranges tick wi
   const data = dataOf(await ledgerOf(t, since, lines, [tick("src/a.js", 5)]));
   assert.deepEqual([data.running.unit, data.running.ticked, data.running.total], ["ranges", 2, 4]);
   assert.deepEqual(view(data).progress, { percent: 50, label: "2 of 4 changed ranges read" });
-  assert.equal(view(data).tiles[1].label, "Ranges read");
   // A run since a commit that fell back to the whole app (no line has ranges) counts files.
   const whole = dataOf(await ledgerOf(t, since, [{ path: "src/a.js" }, { path: "src/b.js" }]));
   assert.deepEqual([whole.running.unit, whole.running.total], ["files", 2]);
@@ -154,7 +153,7 @@ test("a single pass's page shows the same for that pass alone; a run with no fin
   assert.deepEqual([data.title, data.running.number, data.running.findings, data.running.fixes], ["Security pass", 1, null, null]);
   const shown = view(data);
   assert.equal(shown.headline, "Security pass");
-  assert.deepEqual(shown.tiles.map((tile) => tile.label), ["Files read"]);
+  assert.deepEqual(shown.tiles, []);
   // Once Genesis records it done after its ledger started, it is done with its commit and date, and nothing runs.
   const doneListing = { passes: [{ ...LISTING.passes[1], lastRun: "2026-12-24T11:30:00Z", runs: [{ id: "since-last", commit: "d".repeat(40) }] }] };
   const done = passRunPageData({ run: "security-pass", status: { state: "none" }, listing: doneListing, ledger, now: new Date(GENERATED) });

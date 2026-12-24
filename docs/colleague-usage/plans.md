@@ -312,8 +312,9 @@ before the plan is taken as finished or completed. Vibe64 refuses to take the
 plan as finished, or to complete it, only while a ticked item has neither,
 naming it and why (**Item 5 failed its last check: run vibe64-helper plan
 check --item N for each, or write its Checked line by hand naming the fixer's
-red-then-green run (its check ids and counts), then report again.**); it also names an item whose title or Tests
-line changed since its check. Their ticks stay as they are. Checking an item
+red-then-green run (its check ids and counts), then report again.**); it also
+names an item whose title or Tests line changed since its check. Their ticks
+stay as they are. Checking an item
 again on changed code runs only the run on the current code while the plan's starting commit,
 the item's test files, the Stack, the dependencies (each `package.json` and
 lockfile) and the connected copies' starting commits are as they were: the

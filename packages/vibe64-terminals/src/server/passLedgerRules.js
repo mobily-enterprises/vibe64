@@ -69,4 +69,4 @@ async function passLeavesOut({ session, request, listPasses, listTests = listGen
   return (await listTests({ projectRoot: sessionSourcePath(session), rootMode: "directory" })).files;
 }
 
-export { LOCKFILES, generatedOrVendoredFiles, genesisFile, nulList, passLeavesOut, sameRun };
+export { LOCKFILES, generatedOrVendoredFiles, genesisFile, nulList, passLeavesOut };

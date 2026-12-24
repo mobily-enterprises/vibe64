@@ -61,6 +61,7 @@
     document.querySelector("#run").hidden = view.empty;
     if (view.empty) return;
     document.querySelector("#headline").textContent = view.headline;
+    document.querySelector("#tiles").hidden = !view.tiles.length;
     document.querySelector("#tiles").replaceChildren(...view.tiles.map((tile) =>
       element("li", { class: `v64-tile v64-tile--${tile.status}` }, element("b", {}, tile.value), element("span", {}, tile.label))));
     document.querySelector("#running").hidden = !view.progress;

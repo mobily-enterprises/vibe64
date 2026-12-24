@@ -13,6 +13,7 @@ import test from "node:test";
 import { vibe64Driver } from "../../packages/vibe64-genesis/src/server/promptContext.js";
 import { planCommandSource } from "../../packages/vibe64-terminals/src/server/agentPlanCommand.js";
 import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { MANUAL_PROOF_FORM } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { QUEUED_START_INSTRUCTIONS, workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
 
 const QUEUE_INSTEAD = "When a plan is building, checking or waiting and the person asks for another plan, write it with " +
@@ -74,8 +75,8 @@ test("the queued-start turn compares every item with the code as it is now, with
   assert.match(QUEUED_START_INSTRUCTIONS, /Otherwise report handoff/u);
 });
 
-// A pass counts only on the code it ran on, so rerunning it waits for any change to the session's code, not only to the
-// code its tests cover: the two sentences said different things.
+// Rerunning a check that passed waits for any change to the session's code, not only to the code its tests cover: the
+// two sentences said different things.
 test("every main-chat turn reruns a passed check once the session's code changed, never only when the code it covers did", () => {
   for (const options of [{}, { fullTestSuite: false }]) {
     const guidance = workPlanInstructions(options);
@@ -104,4 +105,8 @@ test("plan --help lists queue and its session", async (t) => {
   assert.match(stdout, /With session \(another session's ID or name, in this project; never your own\), the plan goes in that session's queue instead/u);
   assert.match(stdout, /^If a current plan exists that is not building, checking or waiting, ask whether to update it or archive and replace it unless the user already chose; a plan asked for while it is building, checking or waiting goes in the queue with queue instead, never replacing it\./mu);
   assert.match(stdout, /The answer's line is what Vibe64 wrote in the chat about it: say only that about the queue\./u);
+  // The owner's decision, 24 Dec 2026: the help gives the Checked line's whole form, its quote intact, and names the
+  // fixer's red-then-green run as a proof by hand, as the guidance and the stale-check refusal do.
+  assert.ok(stdout.includes(`The one Checked line you write is a proof by hand: ${MANUAL_PROOF_FORM}, naming the fixer's ` +
+    "red-then-green run (its check ids and counts) or, where no automated check can cover the item"), "the help says one proof rule");
 });
