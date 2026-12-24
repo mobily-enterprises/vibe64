@@ -3547,6 +3547,79 @@ Run it as the OS user that owns the session state, with Vibe64 and every
 session process stopped. Focused evidence: `planStateV2Upgrade.unit.test.js`
 and `stateUpgrades.unit.test.js`.
 
+## Pass ledgers (`20261224-pass-ledgers`)
+
+A pass keeps its files in a ledger beside its plan (`plans/passes/<pass>/`:
+`ledger.tsv`, `ticks.tsv`, `pass.json`, Terminals' `passLedger.js`), and its
+plan holds only the work: no `Deep run:` line, no parts with `Files:` lines,
+and no `deep-run.json`, the gate's record that every plan command rechecked.
+The owner is Terminals' `passLedgerMoveUpgrade.js`, supplied by the candidate
+CLI; the script refuses to run without it.
+
+It visits every project's active sessions, Main chat's `plans/` and each
+temporary chat's, and publishes through the same verified backup publisher as
+`20261215-plan-on-flag`. A current plan that is active and has a `Deep run:`
+line moves:
+
+- The pass is the one the request names, in the words Genesis 1.10.66 gives
+  each pass's runs (frozen in the owner), "deeply" and "since base commit"
+  included; a run since a commit keeps that commit as its ledger's `since`.
+- Its ledger lists the files of the ledger the session kept by hand in its
+  source's `.git/genesis/passes/ledger/<pass>.tsv`, in either layout those
+  sessions used: `# path\tstatus\ttime\tagent` (read or unread) with
+  `<pass>.leftout.tsv` (`path\treason`) and `<pass>.json`
+  (`{ pass, start, base }`), or `path\tstate\ttime\tagent_or_reason` (read,
+  unread or left-out) with the start in `<pass>.start`. Each read file is
+  ticked with its time and agent, each left-out file is left out with its
+  reason, and a line in neither layout is reported and skipped. The hand files
+  are only read. Without a hand ledger, the ledger lists the deep run's own
+  inventory (`deep-run.json`'s `inventory`: whole files, or a run since a
+  commit's `path:start-end` ranges as each line's ranges; a connected copy's
+  entries are out of scope), with no ticks: `vibe64-helper pass tick` then
+  counts the reads its agents made since the run started. Either way a file to
+  read that the source no longer has is left out as `deleted`, so it never
+  holds the pass open. The upgrade runs no Genesis and no Git listing: the
+  standalone command is bundled without Genesis, and both lists are what the
+  run already worked from.
+- `pass.json` takes its start and base from the hand ledger, else from
+  `deep-run.json` (`startedAt`, `startCommit`), the base else the source's
+  HEAD.
+- The plan is written as a new document, without its `Deep run:` line and its
+  parts' `Files:` lines: a part whose only lines are `Files:`, `Checked:` and
+  `State:` (it only read) goes, one with other work (a finding, a fix, a nested
+  item) stays a plain item; fenced code is left as it is. `current.json` names
+  the new document with its Progress unchanged, and `deep-run.json` is
+  removed. The ledger's files are published before `current.json`, its
+  `pass.json` last of them.
+
+A plan with no `Deep run:` line, a completed plan, and a closing or archived
+session's plan (which never runs again) are left byte for byte, so a retry
+changes nothing. A deep run it can't move (a request no pass's run, no source,
+neither a hand ledger nor `deep-run.json`'s inventory, no start, a ledger
+already there for the pass, or no item left once the reading parts go) is left
+as it is with a warning naming the session. A current plan record or document
+it can't read (not a regular file, over its size, not a pair record, a
+document missing or changed) stops the upgrade before anything is written,
+naming the path. A
+saved routing request that names the plan's old revision (a follow-up
+prepared before the release) finds the plan changed, as after any plan write,
+and the person's next message carries the plan on. Without the upgrade, a
+deep run's plan reads as an ordinary plan with lines nothing checks any more;
+there is no lazy backfill.
+
+Cost: per active session, its `conversations` listing and each chat's
+`current.json` and current plan document (at most 256 KiB), read once; never
+another plan, its Progress, a transcript or an archive. Per moved plan, the
+session's metadata, its hand ledger (about 600 KB for 6,123 files) or its
+`deep-run.json`, and one `lstat` of each file still to read (at most a few
+thousand); it lists nothing in the source. Measured (`passLedgerMove.unit.test.js`): 300 sessions with 14 GiB
+of sparse plans and transcripts and a 4 GiB archive read under 1 MiB more than
+a small workspace, well inside the host's start limit.
+
+Run it as the OS user that owns the session state, with Vibe64 and every
+session process stopped. Focused evidence: `passLedgerMove.unit.test.js` and
+`stateUpgrades.unit.test.js`.
+
 ## Auto plan handoff (no upgrade; no longer written or read since 22 Dec 2026)
 
 The saved Auto request (`assistant_routing_request`, schema version 8) could hold

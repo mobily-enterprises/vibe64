@@ -6,6 +6,7 @@ import test from "node:test";
 import { createVibe64SessionStore, VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server/sessionStore";
 import * as stateUpgrades from "../../packages/vibe64-core/src/server/stateUpgrades.js";
 import { upgradePlanOnFlag } from "../../packages/vibe64-terminals/src/server/planOnFlagUpgrade.js";
+import { upgradePassLedgerMove } from "../../packages/vibe64-terminals/src/server/passLedgerMoveUpgrade.js";
 import { upgradePlanReviewOnly } from "../../packages/vibe64-terminals/src/server/planReviewOnlyUpgrade.js";
 import { upgradeRequestsNeverWait } from "../../packages/vibe64-terminals/src/server/requestsNeverWaitUpgrade.js";
 import { IO_COUNTED, bytesRead, rssGrowthDuring } from "./processIo.js";
@@ -18,7 +19,8 @@ const RECORDS_ID = "20261203-trusted-records";
 const REVIEW_ONLY_ID = "20261205-plan-review-only";
 const NEVER_WAIT_ID = "20261211-requests-never-wait";
 const PLAN_ON_FLAG_ID = "20261215-plan-on-flag";
-const owners = { upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag };
+const PASS_LEDGERS_ID = "20261224-pass-ledgers";
+const owners = { upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove };
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
 
@@ -82,11 +84,11 @@ test("an archived session's private chat records are only read by the routing up
 
   const before = await snapshot(systemRoot);
   const check = await run(systemRoot, false);
-  assert.deepEqual(check.pending, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID]);
+  assert.deepEqual(check.pending, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID]);
   assert.deepEqual(await snapshot(systemRoot), before, "the check writes nothing, the archived session's private records included");
 
   const applied = await run(systemRoot, true);
-  assert.deepEqual(applied.applied, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID]);
+  assert.deepEqual(applied.applied, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID]);
   assert.deepEqual(await savedRequest(records.main), JSON.parse(current({ messageId: "kept-main" })));
   assert.deepEqual(await savedRequest(records.helper), JSON.parse(current({ messageId: "kept-helper" })));
   const backups = path.join(stateUpgrades.upgradeBackupsRoot(systemRoot), REVIEW_ONLY_ID);
@@ -104,10 +106,10 @@ test("a session still open beside an archived one, both saved at schema version 
   await store.writeMetadataValue("open", "assistant_routing_request", request({ messageId: "open-main" }));
 
   const check = await run(systemRoot, false);
-  assert.deepEqual(check.pending, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID],
+  assert.deepEqual(check.pending, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID],
     "a check leaves a version 7 request to plan-review-only, still to run before requests-never-wait");
   const applied = await run(systemRoot, true);
-  assert.deepEqual(applied.applied, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID]);
+  assert.deepEqual(applied.applied, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID]);
   assert.deepEqual(JSON.parse(await store.readMetadataValue("open", "assistant_routing_request")), JSON.parse(current({ messageId: "open-main" })));
   assert.deepEqual(await savedRequest(records.main), JSON.parse(current({ messageId: "kept-main" })));
   assert.deepEqual(await savedRequest(records.helper), JSON.parse(current({ messageId: "kept-helper" })));

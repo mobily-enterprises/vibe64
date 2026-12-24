@@ -2017,6 +2017,8 @@ shown and its queue read, whichever host showed the snackbar.
 - `packages/vibe64-terminals/src/server/readCoverage/agentCoverageCommand.js`
 - `packages/vibe64-terminals/src/server/passLedgerCommands.js`
 - `packages/vibe64-terminals/src/server/passLedgerDone.js`
+- `packages/vibe64-terminals/src/server/passLedgerMoveUpgrade.js`
+- `packages/vibe64-core/src/server/stateUpgrades/20261224-pass-ledgers.js`
 - `packages/vibe64-terminals/src/server/readCoverage/sourceGit.js`
 - `packages/vibe64-terminals/src/server/passLedgerStart.js`
 - `packages/vibe64-terminals/src/server/passLedgerRules.js`
@@ -3140,6 +3142,22 @@ as a request's pass (`recordSessionPasses`). A pass plan archived before it
 completes leaves the ledger open for the plan that goes on with the pass; a
 plan with no open ledger completes as any plan does and records no pass, since
 a plan's own words no longer name one.
+The state upgrade `20261224-pass-ledgers` (`passLedgerMoveUpgrade.js`) moved
+each active session's (and routed chat's) running deep run to its ledger: the
+current plan with a `Deep run:` line got its pass's ledger (the pass named by
+Genesis 1.10.66's words for its runs), listing the files of the hand ledger the
+session kept in its source's `.git/genesis/passes/ledger/<pass>.tsv` in either
+layout (`# path\tstatus\ttime\tagent` with `<pass>.leftout.tsv` and
+`<pass>.json`, or `path\tstate\ttime\tagent_or_reason` with `<pass>.start`),
+its reads as ticks and its left-out files left out, or else `deep-run.json`'s
+inventory unticked (a since run's ranges as its lines' ranges); a file to read
+the source no longer has was left out as deleted. Its start and base came from
+there or from `deep-run.json`, which went; the plan lost its `Deep run:` line
+and Files: lines (a part that only read went, one with other work stayed a
+plain item) as a new document, Progress kept. It runs no Genesis, which the
+standalone upgrade command is bundled without. A deep run it can't move (no
+pass it knows, no source, file list or start, a ledger already there) stays as
+it was, with a warning.
 
 A pass accepts no part as it is: its files are on its ledger, and a file the
 person wants out is left out there at their word (`pass leave-out --person`),

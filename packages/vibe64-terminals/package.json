@@ -54,6 +54,7 @@
     "./server/planReviewOnlyUpgrade": "./src/server/planReviewOnlyUpgrade.js",
     "./server/requestsNeverWaitUpgrade": "./src/server/requestsNeverWaitUpgrade.js",
     "./server/planOnFlagUpgrade": "./src/server/planOnFlagUpgrade.js",
+    "./server/passLedgerMoveUpgrade": "./src/server/passLedgerMoveUpgrade.js",
     "./server/archivedClosingChatsUpgrade": "./src/server/archivedClosingChatsUpgrade.js",
     "./server/sessionWorkTasks": "./src/server/sessionWorkTasks.js",
     "./server/sessionRecords": "./src/server/serviceSessionRecords.js",

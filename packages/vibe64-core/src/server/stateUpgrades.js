@@ -89,6 +89,7 @@ import trustedSessionRecords from "./stateUpgrades/20261203-trusted-records.js";
 import planReviewOnly from "./stateUpgrades/20261205-plan-review-only.js";
 import requestsNeverWait from "./stateUpgrades/20261211-requests-never-wait.js";
 import planOnFlag from "./stateUpgrades/20261215-plan-on-flag.js";
+import passLedgers from "./stateUpgrades/20261224-pass-ledgers.js";
 import { inTrustedRecordsFormerPlace } from "./trustedSessionRecords.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
@@ -164,7 +165,8 @@ const upgrades = [
   trustedSessionRecords,
   planReviewOnly,
   requestsNeverWait,
-  planOnFlag
+  planOnFlag,
+  passLedgers
 ];
 
 /** A valid ISO time, as the ledger records one. */
