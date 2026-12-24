@@ -5,8 +5,8 @@ import { planWaitingLine, workPlanState } from "./planState.js";
 /**
  * Keep checklist recognition identical in stored progress and the plan viewer.
  * A checklist item carries one of three marks: `[ ]` not done yet, `[~]` built
- * (implemented) and `[x]` proven: its check Vibe64 recorded passed, or, where no
- * automated check can cover it, its Checked line says how it was proven by hand
+ * (implemented) and `[x]` proven: its check Vibe64 recorded passed, or its Checked
+ * line by hand names the fixer's red-then-green run or how it was proven
  * (workPlanItems, MANUAL_PROOF_FORM). `built` is true for a built or proven item,
  * `checked` only for a proven one.
  */
@@ -34,17 +34,18 @@ function markdownLines(text) {
 }
 
 // An item's own lines, indented under it: the items it needs built first and the test files that prove it (Senior's),
-// and what the implementing turn records as it goes: its state while it is not built and, for an item no automated
-// check can cover, how it was proven by hand (a Checked line; plans before Vibe64 ran item checks may hold others).
+// and what the implementing turn records as it goes: its state while it is not built and, for an item proven by hand,
+// how (a Checked line; plans before Vibe64 ran item checks may hold others).
 // Its mark says whether it is built or proven.
 const DEPENDS_LINE = /^\s+Depends on:\s*(.*?)\s*$/iu;
 const TESTS_LINE = /^\s+Tests:\s*(.*?)\s*$/iu;
 const STATE_LINE = /^\s+State:\s*(.*?)\s*$/iu;
 const CHECKED_LINE = /^\s+Checked:\s*(.*?)\s*$/iu;
-// The one Checked line an agent writes: an item no automated check can cover, proven another way (the owner, 9 Dec
-// 2026: only proven, or not provable / otherwise proved, things go to Review and Deslop). It names why no check covers
-// the item and how it was proven, after "by hand" and a dash or colon; the plan view shows it on the item.
-const MANUAL_PROOF_FORM = "Checked: by hand — <why no automated check can cover it, and how it was proven>";
+// The one Checked line an agent writes: an item proven by hand (the owner, 9 Dec 2026: only proven, or not provable /
+// otherwise proved, things go to Review and Deslop). It names the fixer's own recorded red-then-green run (the owner's
+// decision, 24 Dec 2026: that run is the item's proof) or, where no automated check can cover the item, why and how it
+// was proven, after "by hand" and a dash or colon (stored lines keep that prefix); the plan view shows it on the item.
+const MANUAL_PROOF_FORM = "Checked: by hand — <the fixer's red-then-green check ids and counts, or why no automated check can cover it and how it was proven>";
 const MANUAL_PROOF = /^by hand\s*[—–:-]+\s*(\S.*)$/iu;
 /** What a Checked line says of an item proven by hand (MANUAL_PROOF_FORM), or "" for any other line. */
 const manualProof = (checkedBy) => MANUAL_PROOF.exec(String(checkedBy || ""))?.[1] || "";
@@ -52,7 +53,7 @@ const manualProof = (checkedBy) => MANUAL_PROOF.exec(String(checkedBy || ""))?.[
 // What each item's status reads as, in the plan's view, its legend and its lines: not built yet (ready to start, or
 // waiting for an item it depends on), worked on now, blocked on the person, built (the code is written), built with
 // its tests passing (only from a test run Vibe64 records, never from the plan's text), proven (- [x]), or proven by
-// hand (- [x] with a Checked line saying how, where no automated check can cover it).
+// hand (- [x] with a Checked line naming the run or proof).
 const WORK_PLAN_ITEM_STATUS = Object.freeze({
   ready: "Not started",
   waiting: "Waiting",
@@ -270,11 +271,11 @@ const workPlanCurrent = (step) => (step.working.length ? step.working : step.rea
 
 /**
  * How the implementing turn proves an item before the plan's Review and Deslop: its recorded check, or a Checked line
- * saying how it was proven by hand where no automated check can cover it. The plan command's refusal of a tick and the
- * turn's own message say it alike.
+ * by hand (MANUAL_PROOF_FORM: the fixer's red-then-green run, or a proof no automated check can give). The plan
+ * command's refusal of a tick and the turn's own message say it alike.
  */
-const PLAN_PROOF_HOW = "run vibe64-helper plan check --item N and full-tick it (- [x]) once its check passes; where no " +
-  `automated check can cover it, write under it "  ${MANUAL_PROOF_FORM}" and full-tick it.`;
+const PLAN_PROOF_HOW = "run vibe64-helper plan check --item N and full-tick it (- [x]) once its check passes, or write " +
+  `under it "  ${MANUAL_PROOF_FORM}" and full-tick it.`;
 
 /**
  * A plan's items as a message names them: “item 2, “Storage bucket”, and item 4, “Upload avatars””.

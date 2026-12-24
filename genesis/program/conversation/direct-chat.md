@@ -3620,9 +3620,11 @@ updating only Progress retains expansion of the same Plan.
 Progress shows actual work, evidence and blockers. Checklist marks update as the
 work goes: the guidance half-ticks an item (`[~]`) as soon as it is implemented
 and its own focused checks pass, full-ticks it (`[x]`) as soon as it is
-proven: once its plan check passes, or, where no automated check can cover it,
-once its Checked line says how it was proven by hand (`MANUAL_PROOF_FORM`,
-`Checked: by hand — <why no automated check can cover it, and how it was proven>`).
+proven: once its plan check passes, or once its Checked line by hand names the
+fixer's red-then-green run (its check ids and counts) or, where no automated
+check can cover it, how it was proven (`MANUAL_PROOF_FORM`, `Checked: by hand —
+<the fixer's red-then-green check ids and counts, or why no automated check can
+cover it and how it was proven>`; the owner's decision, 24 Dec 2026).
 An agent's write that full-ticks an item with neither is refused, naming it
 (`refuseUnprovenTicks`, `vibe64_work_plan_tick_unproven`, `details.items`); an
 item already ticked before the write keeps its tick. It
@@ -3633,7 +3635,7 @@ claims back to `[~]` or `[ ]`. Senior writes an indented `Depends on:` line unde
 every item (`none`, or the numbers of the items it needs built first) and splits a
 foundation item that others build on. The implementing turn writes `State:
 working` and `State: blocked: <why>` lines under items, and the hand-proof
-`Checked:` line under an item no automated check can cover; `workPlanScope` leaves the marks and those lines to Junior and every other
+`Checked:` line under an item proven by hand; `workPlanScope` leaves the marks and those lines to Junior and every other
 line, Depends on included, to Senior. `workPlanItems` reads each item's status;
 `Vibe64WorkPlanSections` shows it in words beside an icon (Not started, Waiting,
 Working on, Needs you with its reason, Built, Built, tests pass, Proven, Proven
@@ -3701,8 +3703,8 @@ refactor`, nor an item with a Checked line by hand) that nothing proves:
 and Tests line). `refuseStaleChecks` refuses with
 `vibe64_work_plan_checks_stale` (409, `params.items`, `failed`, `unchecked`:
 "Item 5 failed its last check: run vibe64-helper plan check --item N for each,
-or write its Checked line by hand naming the run that proved it, then report
-again.") the implementing turn's
+or write its Checked line by hand naming the fixer's red-then-green run (its
+check ids and counts), then report again.") the implementing turn's
 report that the plan is finished (`assistantRoutingOutcomes.js`, `plan
 outcome`) and the review's `complete` (`agentSessionCommand.js`); ticks are
 never taken back. Files a Stack `## Browser

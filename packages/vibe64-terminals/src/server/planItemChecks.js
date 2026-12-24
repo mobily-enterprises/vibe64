@@ -843,7 +843,7 @@ async function refuseStaleChecks(context, plan) {
     const { failed, unchecked } = found;
     throw vibe64Error(
       `${named.join("; ")}: run vibe64-helper plan check --item N for each, or write its Checked line by hand naming the ` +
-        "run that proved it, then report again.",
+        "fixer's red-then-green run (its check ids and counts), then report again.",
       "vibe64_work_plan_checks_stale",
       { status: 409, params: { items: [...failed, ...unchecked].sort((a, b) => a - b), failed, unchecked } }
     );

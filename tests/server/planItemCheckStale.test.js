@@ -8,6 +8,7 @@ import { fixture, planCommands, publishPlanFixture, reportOutcome } from "../fix
 import { finish } from "../fixtures/assistantPlanFlow.js";
 import { coverItems } from "../fixtures/planItemCoverage.js";
 import { readWorkPlan, writeItemCheck } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { MANUAL_PROOF_FORM } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
 import { rememberAfterPlanBase } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
 import { staleItems } from "../../packages/vibe64-terminals/src/server/planItemChecks.js";
@@ -25,7 +26,10 @@ const PLAN = "Status: active\n# Required name\n\nA blank name is refused.\n\n" +
   "- [ ] Show the refusal\n  Depends on: 1\n  Tests: `tests/form.test.js`\n" +
   "- [ ] Tidy the form\n  Depends on: 1\n  Tests: refactor\n\n## Technical details\nCheck in form.js.\n";
 const NODE = { verification: [{ label: "unit", argv: ["node", "--test"] }], testFiles: [], scripts: {} };
-const AGAIN = ": run vibe64-helper plan check --item N for each, or write its Checked line by hand naming the run that proved it, then report again.";
+// The owner's decision, 24 Dec 2026: the refusal names the fixer's red-then-green run, as the guidance and the Checked
+// line's form do (it named only "the run that proved it" while they kept by-hand lines for what no check can cover).
+const AGAIN = ": run vibe64-helper plan check --item N for each, or write its Checked line by hand naming the fixer's " +
+  "red-then-green run (its check ids and counts), then report again.";
 // What staleItems finds when every item's proof holds.
 const NONE = Object.freeze({ failed: [], unchecked: [] });
 
@@ -269,4 +273,16 @@ test("the plan guidance says a recorded pass and a by-hand line stay the item's 
   const guidance = workPlanInstructions();
   assert.ok(guidance.includes("A recorded pass stays the item's proof after later changes, and a Checked line by hand is its proof whatever its records say: no item is checked again before reporting the plan finished or completing it."));
   assert.doesNotMatch(guidance, /A pass counts only on the code it ran on/u);
+});
+
+// 24 Dec 2026: the refusal told the fixer to name its run on a Checked line while the guidance, the line's form and the
+// plan help kept that line for items no automated check can cover; the owner's one rule is now in all of them.
+// The refusal's own words are AGAIN, which "only an item with neither ..." above holds it to exactly.
+test("the stale-check refusal, the plan guidance and the Checked line's form all name the fixer's red-then-green run", () => {
+  const guidance = workPlanInstructions();
+  for (const text of [AGAIN, guidance, MANUAL_PROOF_FORM]) assert.match(text, /the fixer's red-then-green/u);
+  assert.ok(MANUAL_PROOF_FORM.startsWith("Checked: by hand — "), "stored lines keep their prefix");
+  assert.ok(guidance.includes("or its Checked line by hand names the fixer's red-then-green run (its check ids and counts) or, " +
+    "where no automated check can cover it, how it was proven."));
+  assert.doesNotMatch(guidance, /only for an item no automated check can cover/u);
 });

@@ -257,11 +257,12 @@ legend above the items says what each status shown means.
 | **Built** | `- [~]` | Built: implemented, and its own focused checks pass. The AI sets it as soon as the item is implemented |
 | **Built, tests pass** · and the command | `- [~]` | Built, and Vibe64 itself ran the item's tests: they failed on the code before the plan's changes and pass now. Nothing the AI writes shows it |
 | **Proven** · and the command | `- [x]` | Proven by its tests, in a run Vibe64 recorded (green, like **Built, tests pass**) |
-| **Proven by hand** · and how | `- [x]` with `  Checked: by hand — <why no check covers it, and how it was proven>` under it | No automated check can cover it (a real phone, a refactor, a suite only CI runs): the line says how the AI proved it instead. It is never green, so you tell it from a test-proven item at a glance |
+| **Proven by hand** · and how | `- [x]` with `  Checked: by hand — <the fixer's red-then-green check ids and counts, or why no automated check can cover it and how it was proven>` under it | The line names the AI's own recorded test runs that failed before the change and pass after it, or, where no automated check can cover the item (a real phone, a refactor, a suite only CI runs), how the AI proved it instead. It is never green, so you tell it from a test-proven item at a glance |
 
 The AI full-ticks an item only once it is proven: Vibe64 refuses a `- [x]`
 unless it recorded the item's check passing, or the item's Checked line starts
-`Checked: by hand —` and says why no check covers it and how it was proven. The
+`Checked: by hand —` and names the fixer's red-then-green run (its check ids and
+counts) or, where no automated check can cover the item, how it was proven. The
 refusal names the item and both fixes, and changes nothing.
 
 Each item also names the items it depends on, on a line Senior writes under
@@ -310,8 +311,8 @@ line by hand is its proof whatever its records say: no item is checked again
 before the plan is taken as finished or completed. Vibe64 refuses to take the
 plan as finished, or to complete it, only while a ticked item has neither,
 naming it and why (**Item 5 failed its last check: run vibe64-helper plan
-check --item N for each, or write its Checked line by hand naming the run that
-proved it, then report again.**); it also names an item whose title or Tests
+check --item N for each, or write its Checked line by hand naming the fixer's
+red-then-green run (its check ids and counts), then report again.**); it also names an item whose title or Tests
 line changed since its check. Their ticks stay as they are. Checking an item
 again on changed code runs only the run on the current code while the plan's starting commit,
 the item's test files, the Stack, the dependencies (each `package.json` and

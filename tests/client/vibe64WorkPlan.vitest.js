@@ -580,7 +580,8 @@ it("a full tick shows how it was proven: green with the command for a recorded c
   const html = (await renderToString(page)).replace(/<!--[\s\S]*?-->/gu, "").replaceAll("&#39;", "'");
   const statuses = [...html.matchAll(/data-testid="vibe64-plan-item-status"[^>]*>([^<]*)</gu)].map((match) => match[1].replace(/\s+/gu, " ").trim());
   expect(statuses).toEqual(["Proven · node --test tests/form.test.js", "Proven by hand · a real phone only: tapped through every screen on one"]);
-  expect(html).toContain("Proven by hand</span>: no automated check covers it: its Checked line says how it was proven");
+  // The owner's decision, 24 Dec 2026: a Checked line by hand may name the run that proved the item.
+  expect(html).toContain("Proven by hand</span>: its Checked line names the run that proved it, or how it was proven where no automated check covers it");
   const item = (status) => html.split(`data-status="${status}"`)[1].split("data-status=")[0];
   expect(item("proven")).toContain("text-success");
   expect(item("byHand")).not.toContain("text-success");

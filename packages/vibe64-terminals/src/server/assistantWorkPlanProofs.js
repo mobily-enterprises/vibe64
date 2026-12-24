@@ -30,7 +30,7 @@ function refuseClaimedChecks(before, after) {
   throw planError(
     `Item ${claimed.item} gains a Checked line, a pass no run Vibe64 recorded. Run vibe64-helper plan check ` +
       `--item ${claimed.item}: Vibe64 runs the item's named tests and only its record makes the item Built, tests pass. ` +
-      `The one Checked line you write is for an item no automated check can cover: "${MANUAL_PROOF_FORM}".`,
+      `The one Checked line you write is a proof by hand: "${MANUAL_PROOF_FORM}".`,
     "vibe64_work_plan_check_unrecorded"
   );
 }

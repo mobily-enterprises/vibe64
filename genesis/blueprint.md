@@ -1915,8 +1915,9 @@ column too narrow for the row the other actions (View plan, Report a problem)
 move behind More.
 The visible plan contains readable checklists and evidence. Each
 item is not done yet, built (half-ticked once it is implemented and its own checks
-pass) or proven (ticked once its plan check passes or, where no automated check
-can cover it, once its Checked line says how it was proven by hand), and the plan
+pass) or proven (ticked once its plan check passes or its Checked line by hand
+names the fixer's red-then-green run or, where no automated check can cover it,
+how it was proven), and the plan
 shows how many are built and how many proven. Each item shows its status in words
 beside an icon, under a short legend of the statuses shown: Not started,
 Waiting (for an item it depends on), Working on, Needs you (with the reason),
@@ -1941,8 +1942,9 @@ a refactor item needs no red run; a runner Vibe64 doesn't know, or a host with n
 check runner, leaves the item Built with the reason and the fix; a check that
 passed on the same tree is never run again, its record returned. An agent's
 write that adds or changes a Checked line is refused, unless the line is a proof
-by hand in its required form ("Checked: by hand — <why no automated check can
-cover it, and how it was proven>"). A host that records its checks' output can show a
+by hand in its required form ("Checked: by hand — <the fixer's red-then-green
+check ids and counts, or why no automated check can cover it and how it was
+proven>"). A host that records its checks' output can show a
 session's running checks above Main chat's message box, with a read-only terminal that streams
 their output; without such a host nothing is shown there. The host's own check asks Vibe64,
 through the check policy Vibe64 provides it, keyed by session id, before running: it refuses the whole Verification while a plan is in

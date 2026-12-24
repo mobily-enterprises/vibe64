@@ -88,7 +88,8 @@ test("the plan stays in Implementation until every item is proven: Junior's hand
   await assert.rejects(reportOutcome(f, "handoff", { involved: true }), (error) => {
     assert.equal(error.code, "vibe64_assistant_workflow_plan_items_unproven");
     assert.match(error.message, /^The plan stays in Implementation until every item is proven \(- \[x\]\): 3 of 3 built, 2 proven\. Built, not yet proven: item 3, “Old messages move over”\. /u);
-    assert.match(error.message, /run vibe64-helper plan check --item N and full-tick it \(- \[x\]\) once its check passes; where no automated check can cover it, write under it " {2}Checked: by hand — /u);
+    // The owner's decision, 24 Dec 2026: a Checked line by hand may name the fixer's own red-then-green run.
+    assert.match(error.message, /run vibe64-helper plan check --item N and full-tick it \(- \[x\]\) once its check passes, or write under it " {2}Checked: by hand — <the fixer's red-then-green/u);
     return true;
   });
   assert.deepEqual([f.state().stage, f.state().status, f.state().planReview, f.sends.length], ["implementation", "working", undefined, 1]);

@@ -98,9 +98,10 @@ test("a full tick needs proof: refused without a recorded pass or a Checked line
   await assert.rejects(write(tickFirst), (error) => {
     assert.equal(error.code, "vibe64_work_plan_tick_unproven");
     assert.equal(error.message, "Not proven, so not ticked - [x]: item 1, “Refuse a blank name”. Vibe64 recorded no passing check for it, " +
+      // The owner's decision, 24 Dec 2026: a Checked line by hand may name the fixer's own red-then-green run.
       "and no Checked line says how it was proven by hand. For each, run vibe64-helper plan check --item N and full-tick it (- [x]) once its " +
-      "check passes; where no automated check can cover it, write under it \"  Checked: by hand — <why no automated check can cover it, and how " +
-      "it was proven>\" and full-tick it. Nothing changed.");
+      "check passes, or write under it \"  Checked: by hand — <the fixer's red-then-green check ids and counts, or why no automated check " +
+      "can cover it and how it was proven>\" and full-tick it. Nothing changed.");
     return true;
   });
   assert.match((await readWorkPlan(f.context)).text, /- \[~\] Refuse a blank name/u, "nothing changed");

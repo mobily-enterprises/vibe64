@@ -18,7 +18,7 @@ const STATUS = Object.freeze({
   built: { icon: "$build", color: undefined, meaning: "the code is written" },
   tested: { icon: "$checkCircleFilled", color: "success", meaning: "built, and a test run Vibe64 recorded passed" },
   proven: { icon: "$verified", color: "success", meaning: "its tests passed in a run Vibe64 recorded" },
-  byHand: { icon: "$personCheck", color: undefined, meaning: "no automated check covers it: its Checked line says how it was proven" }
+  byHand: { icon: "$personCheck", color: undefined, meaning: "its Checked line names the run that proved it, or how it was proven where no automated check covers it" }
 });
 
 // The statuses this run shows, in the order work moves through them.
