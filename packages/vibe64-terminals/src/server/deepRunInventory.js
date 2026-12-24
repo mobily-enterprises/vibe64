@@ -17,11 +17,15 @@ const LOCKFILES = new Set([
   "packages.lock.json", "pnpm-lock.yaml", "poetry.lock", "pubspec.lock", "uv.lock", "yarn.lock"
 ]);
 
+/** Whether a file is Genesis's own (its project files and installed skills), not the project's source. @param {string} file */
+function genesisFile(file) {
+  if (file === ".agents/skills" || file.startsWith(".agents/skills/")) return true;
+  return [".codex", ".genesis", "genesis"].includes(file.split("/", 1)[0]);
+}
+
 // Genesis's own files and package managers' lockfiles are not the project's source.
 function sourcePath(file) {
-  const first = file.split("/", 1)[0];
-  if (file === ".agents/skills" || file.startsWith(".agents/skills/")) return false;
-  return ![".codex", ".genesis", "genesis"].includes(first) && !LOCKFILES.has(path.posix.basename(file));
+  return !genesisFile(file) && !LOCKFILES.has(path.posix.basename(file));
 }
 
 /** Whether a file is source an agent reads line by line: a regular text file. @param {string} full */
@@ -140,4 +144,4 @@ async function projectSourceFile(sourceRoot, name) {
   return textFile(path.join(sourceRoot, normalized));
 }
 
-export { deepRunInventory, parseRangeEntry, projectSourceFile };
+export { LOCKFILES, deepRunInventory, generatedOrVendoredFiles, genesisFile, nulList, parseRangeEntry, projectSourceFile };
