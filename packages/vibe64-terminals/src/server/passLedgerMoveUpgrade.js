@@ -12,7 +12,8 @@
 // item, and Progress is kept. The ledger lists the files the hand ledger lists, its reads as ticks and its left-out
 // files left out; without one, the deep run's own inventory (its deep-run.json), unticked: the reads its agents made
 // since it started are in read coverage, which `vibe64-helper pass tick` (all unread files) asks. Either way a listed
-// file the source no longer has is left out as deleted, so it never holds the pass open. The upgrade calls no Genesis:
+// file the source no longer has is left out as deleted, so it never holds the pass open, and a file to read of a part the
+// person accepted as it was (deep-run.json's `accepted`) is left out with their reason. The upgrade calls no Genesis:
 // the standalone upgrade command is bundled without it (stateUpgrades.unit.test.js's packaged CLI), and both lists are
 // what the run itself already read. A closing or archived session's plan never runs again, so it is left as it is. The
 // plan no longer has a `Deep run:` line once moved, so a second run changes nothing.
@@ -50,7 +51,7 @@ const SINCE_REQUEST = /: the changes since commit ([0-9a-f]{7,64}), judged again
 // indented `Files:` line. A part whose lines say only what it read (Files:, and its Checked: or State:) did no other work.
 const DEEP_RUN_LINE = /^\s*Deep run:\s*(.+?)\s*$/u;
 const ITEM_LINE = /^\s*(?:[-*+]|\d+[.)]) \[[ xX~]\] /u;
-const FILES_LINE = /^\s+Files:/u;
+const FILES_LINE = /^\s+Files:\s*(.*)$/u;
 const READING_LINE = /^\s+(?:Files|Checked|State):/u;
 const FENCE_LINE = /^\s*(?:```|~~~)/u;
 const REVISION = /^[a-f0-9]{64}$/u;
@@ -66,6 +67,10 @@ const RANGE_ENTRY = /^(.+):(\d+)-(\d+)$/u;
 const DELETED = "deleted";
 // Files whose existence is checked at once.
 const LSTAT_BATCH = 64;
+// A part's identity in deep-run.json's `accepted` entries (deepRunCoverage.js's acceptanceKey): the files it covered.
+const acceptanceKey = (files) => sha256Hex("vibe64-deep-run-part-v1\0" + files.join("\n"));
+// The reason a part the person accepted as it was gives its files to read.
+const ACCEPTED = "accepted as it was";
 
 /** The refusal for a plan file this upgrade can't read: it names the file and never guesses. */
 const unreadable = (filePath, why) => new Error(`The plan file ${filePath} is unreadable (${why}). Inspect it before upgrading.`);
@@ -94,8 +99,9 @@ function deepRunPass(request) {
  * other work (a finding, a fix, a nested item) stays a plain item. Fenced code is left as it is. Null for a plan with
  * no `Deep run:` line.
  * @param {string} text the plan document
- * @returns {{ request: string, text: string, dropped: number, kept: number, items: number } | null} items: the
- *   checklist items left
+ * @returns {{ request: string, text: string, dropped: number, kept: number, items: number,
+ *   parts: Array<{ title: string, names: string[] }> } | null} items: the checklist items left; parts: each part's title
+ *   and the names its Files: lines give, as deepRunParts.js read them
  */
 function planWithoutFileLists(text) {
   const lines = String(text).split("\n");
@@ -136,10 +142,15 @@ function planWithoutFileLists(text) {
   }
   let dropped = 0;
   let kept = 0;
+  const parts = [];
   for (const item of items) {
     const own = owned.get(item);
     const files = own.filter((index) => !isItem.has(index) && FILES_LINE.test(lines[index]));
     if (!files.length) continue;
+    parts.push({
+      title: lines[item].replace(ITEM_LINE, "").trim(),
+      names: files.flatMap((index) => [...FILES_LINE.exec(lines[index])[1].matchAll(/`([^`]+)`/gu)].map(([, name]) => name.trim().replace(/^\.\//u, "")))
+    });
     if (own.every((index) => !isItem.has(index) && READING_LINE.test(lines[index]))) {
       for (const index of [item, ...own]) removed.add(index);
       dropped += 1;
@@ -153,8 +164,105 @@ function planWithoutFileLists(text) {
     text: lines.filter((_, index) => !removed.has(index)).join("\n"),
     dropped,
     kept,
-    items: items.filter((index) => !removed.has(index)).length
+    items: items.filter((index) => !removed.has(index)).length,
+    parts
   };
+}
+
+// deepRunParts.js's matching (23 Dec 2026), frozen for this published upgrade: a glob matches a name with a leading dot
+// as Git's pathspecs do, and of a path, a glob (the deeper its literal folder, then the more literal characters) and a
+// folder (the deeper), the most specific name gets a file; a tie gives it to no part.
+const isGlob = (name) => /[*?]/u.test(name);
+const LEADING_DOT = /(^|\/)\./gu;
+const globMatches = (file, glob) => {
+  if (path.posix.matchesGlob(file, glob)) return true;
+  const plain = (name) => name.replace(LEADING_DOT, "$1\uE000");
+  return plain(file) !== file && path.posix.matchesGlob(plain(file), plain(glob));
+};
+const compareRank = (a, b) => {
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    if ((a[index] ?? 0) !== (b[index] ?? 0)) return (a[index] ?? 0) - (b[index] ?? 0);
+  }
+  return 0;
+};
+
+/**
+ * Each part's files, sorted, as the gate gave them to it: inventory entries, and for a run since a commit the exact names
+ * outside them, which the gate admitted only as the project's source.
+ * @param {Array<{ title: string, names: string[] }>} parts
+ * @param {string[]} inventory
+ * @param {boolean} since
+ * @returns {Map<object, string[]>}
+ */
+function partFiles(parts, inventory, since) {
+  const inInventory = new Set(inventory);
+  const claims = new Map();
+  const claim = (file, part, rank) => {
+    const best = claims.get(file);
+    const order = best ? compareRank(rank, best.rank) : 1;
+    if (order > 0) claims.set(file, { part, rank, tied: false });
+    else if (order === 0 && best.part !== part) best.tied = true;
+  };
+  for (const part of parts) {
+    for (const name of part.names) {
+      if (isGlob(name)) {
+        const segments = name.split("/");
+        const depth = segments.findIndex(isGlob);
+        const prefix = segments.slice(0, depth).map((segment) => `${segment}/`).join("");
+        const rank = [2, depth, name.replace(/[*?]/gu, "").length];
+        for (const file of inventory) if (file.startsWith(prefix) && globMatches(file, name)) claim(file, part, rank);
+      } else if (name.endsWith("/")) {
+        for (const file of inventory) if (file.startsWith(name)) claim(file, part, [1, name.length]);
+      } else if (inInventory.has(name) || since) {
+        claim(name, part, [3]);
+      }
+    }
+  }
+  const files = new Map(parts.map((part) => [part, []]));
+  for (const [file, { part, tied }] of claims) if (!tied) files.get(part).push(file);
+  for (const list of files.values()) list.sort();
+  return files;
+}
+
+/**
+ * The files the person accepted as they were, each with the ledger's reason: a part of the plan whose title and files
+ * match an `accepted` entry gives each file all of whose inventory entries it holds. An entry no part matches (the
+ * plan's parts changed after it) is named in a warning, and its files stay to read.
+ * @param {{ parts: Array<{ title: string, names: string[] }> }} moved
+ * @param {object | undefined} record deep-run.json's
+ * @param {boolean} since
+ * @param {(message: string) => void} warn
+ * @returns {Map<string, string>}
+ */
+function acceptedFiles(moved, record, since, warn) {
+  const accepted = Array.isArray(record?.accepted) ? record.accepted.filter(isRecord) : [];
+  if (!accepted.length || !Array.isArray(record.inventory)) return new Map();
+  const inventory = record.inventory.filter((entry) => typeof entry === "string" && !entry.startsWith("../"));
+  const byKey = new Map([...partFiles(moved.parts, inventory, since)].map(([part, files]) => [`${part.title}\0${acceptanceKey(files)}`, files]));
+  const entryOf = new Map();
+  const unmatched = [];
+  for (const entry of accepted) {
+    const files = byKey.get(`${String(entry.title || "").trim()}\0${entry.key}`);
+    if (!files) {
+      unmatched.push(`“${entry.title}”`);
+      continue;
+    }
+    const why = `${ACCEPTED}: ${String(entry.reason || "").trim() || "no reason given"} (${String(entry.by || "").trim() || "the person"})`;
+    for (const file of files) entryOf.set(file, why);
+  }
+  if (unmatched.length) warn(`the part(s) accepted as they were ${unmatched.join(", ")} match no part of its plan now, so their files stay to read`);
+  const reasons = new Map();
+  const open = new Set();
+  for (const entry of inventory) {
+    const file = RANGE_ENTRY.exec(entry)?.[1] ?? entry;
+    if (entryOf.has(entry) && !open.has(file)) {
+      reasons.set(file, entryOf.get(entry));
+    } else {
+      open.add(file);
+      reasons.delete(file);
+    }
+  }
+  return reasons;
 }
 
 /** A valid ISO time as given, or "". */
@@ -336,14 +444,17 @@ async function planFolderChanges({ plansRoot, source, label, report, temporaryRo
   const base = hand?.base || [deepRun?.record.startCommit, deepRun?.record.ownChangesFrom].find((commit) => /^[0-9a-f]{40,64}$/u.test(commit || "")) ||
     (await sourceGit(sourceRoot, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
   // The hand ledger's files, each left out with its reason or to read; else the inventory's, each to read (whole, or at
-  // its ranges). A file to read that is gone is left out as deleted; a ticked one stays ticked.
+  // its ranges). A file to read that is gone is left out as deleted, one the person accepted as it was with their
+  // reason; a ticked one stays ticked.
   const files = hand ? new Map([...hand.listed].map(([file, reason]) => [file, { reason, info: "" }]))
     : new Map([...inventory].map(([file, ranges]) => [file, { reason: "", info: ranges }]));
   const toRead = [...files].filter(([file, { reason }]) => !reason && !hand?.ticks.has(file)).map(([file]) => file);
   const gone = await goneFiles(sourceRoot, toRead);
+  const accepted = acceptedFiles(moved, deepRun?.record, Boolean(run.since), (message) => report("warning", `${label}: ${message}.`));
   const listed = [...files.keys()].sort().map((file) => {
     const { reason, info } = files.get(file);
-    if (reason || gone.has(file)) return { path: file, state: "left-out", info: reason || DELETED };
+    const toLeave = reason || (gone.has(file) ? DELETED : !hand?.ticks.has(file) && accepted.get(file));
+    if (toLeave) return { path: file, state: "left-out", info: toLeave };
     return { path: file, state: "unread", info };
   });
   const scratch = await mkdtemp(path.join(temporaryRoot, "pass-ledger-"));

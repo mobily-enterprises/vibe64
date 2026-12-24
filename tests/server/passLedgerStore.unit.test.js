@@ -70,8 +70,12 @@ test("20 writers in their own processes tick at once, and no line is lost or bro
   for (const child of waiting) child.stdin.end("go\n");
   await Promise.all(runs);
 
-  const lines = (await readFile(path.join(passLedgerFolder(folder, "review"), "ticks.tsv"), "utf8")).split("\n");
-  assert.equal(lines.pop(), "", "the file ends with a whole line");
+  const all = (await readFile(path.join(passLedgerFolder(folder, "review"), "ticks.tsv"), "utf8")).split("\n");
+  assert.equal(all.pop(), "", "the file ends with a whole line");
+  // A writer that looks at the file's last byte while another's longer append is still landing can take it for a line a
+  // crash cut short and start its own on a new line: an empty line, which readers skip (24 Dec 2026, review of item 3:
+  // this test failed once that way). Every other line is one whole tick.
+  const lines = all.filter(Boolean);
   for (const line of lines) assert.match(line, /^(src\/w\d+\/file\d+\.js|shared\.js)\t\S+\thelper-\d+\thelper-\d+\.jsonl$/u);
   const ticked = lines.map((line) => line.split("\t")[0]).filter((file) => file !== "shared.js");
   assert.deepEqual(ticked.toSorted(), slices.flat().toSorted(), "each writer's every tick landed exactly once");

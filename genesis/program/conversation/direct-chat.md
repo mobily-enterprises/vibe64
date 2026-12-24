@@ -176,9 +176,10 @@ the person, saying why.
 A steer the request's turn received joins it and leaves the outcome that turn
 reported as it is: the AI's report stands until it reports again (22 Dec 2026,
 one truth). A workflow turn that ends without a report it can act on (none, a
-failed turn, a report naming another turn, a plan that changed
-after it) moves nothing; a plan's turn an interruption ended and Vibe64 did not
-resume leaves the plan waiting for the person instead (`stopTurn`, below) (assistantRequestState.js: a turn's end is no act);
+report naming another turn, a plan that changed after it) moves nothing; a
+plan's turn an interruption ended (a failed or timed-out turn, or one its
+engine interrupted with a reason: `turnEnding`) and Vibe64 did not resume
+leaves the plan waiting for the person instead (`stopTurn`, below) (assistantRequestState.js: a turn's end is no act);
 its request stays open, and reads "The AI stopped without saying where it got"
 (`requestView` "unreported") with one Continue, while its engine is idle; a
 request that asked only for a reply (`requestReports` false: one that works no
@@ -3092,8 +3093,13 @@ changed since that commit, as Genesis lists it (`inspect changes --since
 <commit> --pass <id>`, `listGenesisProjectChanges`): each changed file with its
 changed lines and Genesis's ten lines of context as ranges, a file new since
 then whole, and files deleted since dropped; when Genesis says the changes
-reach half the project's source lines (`fallback`), the run lists the whole
-app as a first run does. The start answers the counts and the words the AI tells
+reach its share of the project's source lines (`fallback`, half of them in
+Genesis 1.10.66), the run lists the whole app as a first run does, and its
+start says what share they reached. A pass whose ledger is still open is refused
+(`vibe64_pass_ledger_exists`); one whose plan ended its ledger (the person's
+next run in the same session) gets a new ledger in its place
+(`clearEndedPassLedger`, `removePassLedger`, which also drops the process's
+folded state of it). The start answers the counts and the words the AI tells
 the person at once: how many files it reads and what it leaves out by reason,
 with a few of each. Nothing waits for the person.
 
@@ -3114,7 +3120,9 @@ with that read's time, agent and transcript, never checking the whole plan; a
 tick is never undone during the pass;
 `status` gives the counts and up to 50 unread files from the ledger alone;
 `add <file>...` appends an unread line for each file of the source not listed
-yet (the person asks; nothing waits for them); `leave-out --reason <why>
+yet, or listed left out that the person wants read after all, each a regular
+file with something to read reached through no link (the person asks; nothing
+waits for them); `leave-out --reason <why>
 <file>...` appends a left-out line for each listed unread file, its info the
 reason and who gave it (`--person`, else the AI). The pass is the one named,
 or the one started last (`currentPass`).
@@ -3132,16 +3140,19 @@ apart from the work under it, the source state, the publish, and `other`),
 which never overlap and add up to its time.
 A pass is done when its ledger has no unread line (`passLedgerDone.js`): the
 open pass is the one started last that no completed plan has ended, and its
-plan's `complete` is refused as `vibe64_work_plan_pass_unread` while a line is
+plan is the first plan made current (new or reopened) after it started, kept by
+title in `plan.json` and followed through a write that renames it
+(`followPassPlan`; until a plan is made current, whatever plan is current is
+the pass's). Its plan's `complete` is refused as `vibe64_work_plan_pass_unread` while a line is
 unread, naming up to 20 and the count and saying to tick each once read or
 leave one out at the person's word. Archiving the completed plan ends the
 ledger (`ended.json`, the archive's identity, so a retry names the same pass)
 and carries its pass as `archivedPlan.pass`; `finishPlanPass` then has Genesis
 record it by id, `passes done <pass> --commit`, through the same record commit
 as a request's pass (`recordSessionPasses`). A pass plan archived before it
-completes leaves the ledger open for the plan that goes on with the pass; a
-plan with no open ledger completes as any plan does and records no pass, since
-a plan's own words no longer name one.
+completes leaves the ledger open for the plan of the same title that goes on
+with the pass; any other plan, and a plan with no open ledger, completes as any
+plan does and records no pass, since a plan's own words no longer name one.
 The state upgrade `20261224-pass-ledgers` (`passLedgerMoveUpgrade.js`) moved
 each active session's (and routed chat's) running deep run to its ledger: the
 current plan with a `Deep run:` line got its pass's ledger (the pass named by
@@ -3151,7 +3162,9 @@ layout (`# path\tstatus\ttime\tagent` with `<pass>.leftout.tsv` and
 `<pass>.json`, or `path\tstate\ttime\tagent_or_reason` with `<pass>.start`),
 its reads as ticks and its left-out files left out, or else `deep-run.json`'s
 inventory unticked (a since run's ranges as its lines' ranges); a file to read
-the source no longer has was left out as deleted. Its start and base came from
+the source no longer has was left out as deleted, and one of a part the person
+had accepted as it was (`deep-run.json`'s `accepted`) as `accepted as it was`
+with their reason. Its start and base came from
 there or from `deep-run.json`, which went; the plan lost its `Deep run:` line
 and Files: lines (a part that only read went, one with other work stayed a
 plain item) as a new document, Progress kept. It runs no Genesis, which the
@@ -3165,7 +3178,12 @@ ledger, and a file the person wants out is left out there at their word
 (`pass leave-out --person`), which the AI does for them with no question. The
 pass guidance (`PASS_LEDGER_INSTRUCTIONS` in passLedgerGuidance.js) and the
 Main chat's acts instruction (`PERSON_ACTS_INSTRUCTION` in promptContext.js)
-both tell the AI so; the person's message reaches it as they wrote it.
+both tell the AI so; the person's message reaches it as they wrote it. The
+pass guidance also gives a readers' batch item its proof, since no test covers
+reading and every full tick needs a passed check or a `Checked: by hand` line:
+once `pass tick` has ticked its files, the item is full-ticked with a
+`Checked: by hand` line saying they are read and ticked on the ledger, and its
+Item coverage line names the ledger's ticks.
 
 The pass-run page (`passRunPage.js`, `vibe64-helper passes page [--run <id>]`,
 a group the session command serves) shows a pass or Master pass as it runs,
@@ -3207,7 +3225,11 @@ which draws what `passRunPage/view.js` makes of the status, sent as `data.json`.
   draws each pass's on its card (**Files: N of M read**, unread, left out, and
   the folded lists) and, while `goingOn`, in what runs now and in a catch-up
   round's row (24 Dec 2026: plans hold no `Deep run:` or Files: lines any more,
-  so the page parses no plan).
+  so the page parses no plan). A pass run on its own logs no run with Genesis
+  (only a Master pass logs its steps), so its status says none for as long as
+  it runs: its own page then shows its ledger alone (**Reading every file**, or
+  **Every file read**, with the pass and its ledger's bar and lists), and a
+  Master pass's page with no run logged stays empty.
 - **Sources' ages:** under the subtitle (whose **updated** time is when the
   page was sent), `sources` says when the plan (`plan.updatedAt`) and the
   ledger (`ledgerWrittenAt`) were last written: **plan: … · ledger: written …**.
@@ -3542,8 +3564,8 @@ plan, then removes the selected history entry; replacing another current plan
 archives that other plan first. Reopening the current plan creates no duplicate.
 Completion is an
 explicit admitted review operation (the plan's Review and Deslop) at exact Plan and Progress revisions. A nonempty scope is required, and every checklist item must be proven (`[x]`): an item at `[ ]` or `[~]` refuses completion with `vibe64_work_plan_items_unproven`, whose message names up to eight such items with each one's mark. The marks gate completion but are not its proof: Senior must review actual evidence against every acceptance requirement. Completion also refuses
-while an item's recorded check doesn't prove it on the tree as it is now (`vibe64_work_plan_checks_stale`, or
-`vibe64_work_plan_checks_unreadable` when the tree can't be read, below), and while
+while a ticked item has neither a passed check of it as now worded nor a Checked line by hand
+(`vibe64_work_plan_checks_stale`, below), and while
 Progress has no `## Item coverage` section with a `- N:` line for every checklist item (lines in fenced code count
 for nothing; `refuseUncoveredItems` in `assistantWorkPlanProofs.js`, `vibe64_work_plan_coverage_missing`, `details.items`): the
 plan's Review and Deslop is told (`planReviewInstructions`, `PLAN_ITEM_COVERAGE` in `assistantFinishing.js`) to
@@ -3669,18 +3691,18 @@ file, the Stack's `genesis/stack.md` and `genesis/version`, and each npm root's
 on a changed tree, an item whose earlier passed record has a red run on the same
 base, with the connected copies at the same start commits (`red.connected`) and
 the same digests, reuses that red run (`redReusedFrom`, the earlier record's
-time) and runs green only. A passed record counts only on its tree:
+time) and runs green only. A passed record stays the item's proof after later
+changes, and a Checked line by hand is the item's proof whatever its records
+say (the owner, 24 Dec 2026: the fixer's own recorded red-then-green run proves
+the item, and no plan check per item is demanded again before handoff):
 `staleItems` lists the full-ticked items that name test files (not `Tests:
-refactor`, or an item with a Checked line by hand whose
-check ran nothing) and whose record of the item as it is now worded
-doesn't prove it on the tree as it is now: `stale` (it passed on another tree),
+refactor`, nor an item with a Checked line by hand) that nothing proves:
 `failed` (its last check failed) or `unchecked` (no record of its current title
 and Tests line). `refuseStaleChecks` refuses with
-`vibe64_work_plan_checks_stale` (409, `params.items`, `stale`, `failed`,
-`unchecked`: "Items 3, 7 passed on code that has changed since; item 5 failed
-its last check: run vibe64-helper plan check --item N for each, then report
-again."), or, when a pass must be compared with the tree and the tree can't be
-read, with `vibe64_work_plan_checks_unreadable` (409), the implementing turn's
+`vibe64_work_plan_checks_stale` (409, `params.items`, `failed`, `unchecked`:
+"Item 5 failed its last check: run vibe64-helper plan check --item N for each,
+or write its Checked line by hand naming the run that proved it, then report
+again.") the implementing turn's
 report that the plan is finished (`assistantRoutingOutcomes.js`, `plan
 outcome`) and the review's `complete` (`agentSessionCommand.js`); ticks are
 never taken back. Files a Stack `## Browser
@@ -7837,7 +7859,11 @@ retry is up to the user") decides the rest, with one automatic step:
   with its reported continue, which no turn's end would act on, so the plan sat
   between its turns with no Continue, the person's messages joined a turn that
   never came or were refused (`_message_plan_between_turns`), and recovery
-  found nothing to do. Any other request ends, with one plain
+  found nothing to do. A running Master pass with no plan yet (its first
+  turn, or a pass's before its plan new) waits for the person too
+  (`waitInMasterPass`, with the same error), as a stall or a refused step
+  leaves it, and so after a resume that can't be sent: an engine stop never
+  records and saves a Master pass mid-run. Any other request ends, with one plain
   error (`interruptionStop`: what ended it, then "Send a message to go on.",
   "Sign in to it again in AI Accounts, then send a message." after a sign-out,
   "Once the limit resets, send a message." at a usage limit). A plan is left

@@ -266,15 +266,18 @@ couldn't finish, a batch of its own in explicit line ranges; a helper's brief sa
 line, since every agent of the session counts; tick each batch with
 `vibe64-helper pass tick`, which nobody's word replaces and nothing undoes;
 each finding becomes a fix item with its test, and a fix never sends a file
-back to be read; the pass is done when nothing is unread and every fix is
-proven. It replaces what Genesis's DEEP RUN or a pass's skill says about the
+back to be read; a readers' batch item, which no test covers, is full-ticked
+with a `Checked: by hand` line once its files are ticked, and its Item coverage
+line names the ledger's ticks; the pass is done when nothing is unread and
+every fix is proven. It replaces what Genesis's DEEP RUN or a pass's skill says about the
 checklist's `Deep run:` line, parts and their `Files:` lines, the run line in
 every brief, a host refusing a part's tick, accepting a part as it is and the
 read-coverage check. In the pass prompt Vibe64 composes for a pass
 (`renderGenesisPrompt`, `withPassLedger`), the DEEP RUN section's checklist
 subsection becomes the ledger's start with that pass's id and request, its
-parts go, those bullets give way to the ledger's tick, and everything else
-Genesis says stays as Genesis wrote it; a prompt whose DEEP RUN has no such
+parts go, those bullets give way to the ledger's tick, the parts and agents
+subsection and the report's account of how the run was done speak of batches,
+and everything else Genesis says stays as Genesis wrote it; a prompt whose DEEP RUN has no such
 checklist is left as it is.
 Each engine builds this contribution as its process starts or resumes a
 conversation (Claude's appended system prompt, Codex's developer instructions on

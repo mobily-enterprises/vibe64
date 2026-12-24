@@ -213,6 +213,33 @@ test("a pass's plan archived before it completes leaves its ledger to the plan t
   assert.deepEqual(f.asked, []);
 });
 
+test("an open ledger is its pass's plan's: a plan made after that one was set aside completes and records nothing", async (t) => {
+  const f = await session(t);
+  await f.ledger([{ path: "app.txt" }]);
+  // The first plan made after the pass starts is the pass's, and keeps it when its title changes.
+  const first = await f.plan();
+  await manageWorkPlan(f.context, {
+    operation: "write", text: "# Security pass over the app\n\n- [x] 1. Guard the app's pages\n",
+    expectedRevision: first.revision, expectedProgressRevision: first.progressRevision
+  }, "senior");
+  await coverItems(f.context);
+  const renamed = await readWorkPlan(f.context);
+  await assert.rejects(f.complete(renamed), { code: "vibe64_work_plan_pass_unread" });
+  await manageWorkPlan(f.context, {
+    operation: "archive", expectedRevision: renamed.revision, expectedProgressRevision: renamed.progressRevision
+  }, "senior");
+
+  // The person sets the pass aside for other work: that plan completes, and the pass is not recorded at it.
+  const other = await f.complete(await f.plan("# Tidy the inbox\n\n- [x] 1. Sort messages by date\n"));
+  assert.equal(other.status, "completed");
+  assert.equal(await f.archive(other), true);
+  assert.deepEqual(f.asked, []);
+
+  // The pass's plan, made again, still waits for its unread file.
+  await assert.rejects(f.complete(await f.plan("# Security pass over the app\n\n- [x] 1. Guard the app's pages\n")),
+    { code: "vibe64_work_plan_pass_unread" });
+});
+
 test("a plan with no pass ledger completes and archives as before, recording nothing", async (t) => {
   const f = await session(t);
   const head = await f.subject();

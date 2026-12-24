@@ -324,3 +324,28 @@ test("a pass's ledger shows on its card, and in what happens now while its run i
   const recheck = passRunView({ ...RECHECKING, passLedgers: { review: speedLedger() } });
   assert.equal(recheck.now.rows[0].ledger.label, "Files: 120 of 143 read");
 });
+
+// A single pass run on its own logs no run with Genesis (only a Master pass logs its steps), so its run status says
+// none for as long as it runs; its page still shows the pass's ledger, the one source it has. A Master pass's page with
+// no run logged shows nothing: its ledgers are those of runs before.
+test("a single pass's page with no run logged shows its ledger; a Master pass's page with none stays empty", () => {
+  const generatedAt = "2026-12-24T09:00:00.000Z";
+  const view = passRunView({ schema: "genesis.pass-run.v1", run: "speed-pass", state: "none", generatedAt,
+    passLedgers: { "speed-pass": speedLedger({ goingOn: false }) } });
+  assert.equal(view.empty, false);
+  assert.equal(view.title, "Pass: speed-pass");
+  assert.equal(view.subtitle, "Speed pass the whole app. · started 2026-12-24T08:00:00.000Z · updated 2026-12-24T09:00:00.000Z");
+  assert.deepEqual([view.now.tone, view.now.eyebrow, view.now.headline], ["running", "Reading every file", "speed-pass"]);
+  assert.deepEqual(view.now.ledger, { done: 120, total: 143, status: "running", label: "Files: 120 of 143 read", right: "23 unread · 7 left out",
+    leftOut: ["lockfiles: 4", "binary files: 3"], unread: ["src/a.js", "src/b.js"], unreadMore: 21 });
+  assert.deepEqual([view.now.stepper, view.passes, view.needs, view.tiles, view.bounces, view.changes.rows], [[], [], [], [], [], []]);
+  const read = passRunView({ run: "speed-pass", state: "none", generatedAt,
+    passLedgers: { "speed-pass": speedLedger({ read: 143, unread: 0, unreadPaths: [] }) } });
+  assert.deepEqual([read.now.tone, read.now.eyebrow], ["done", "Every file read"]);
+  // Another pass's ledger, a broken one, or a Master pass's page: nothing to show yet.
+  for (const data of [{ run: "speed-pass", state: "none", passLedgers: { review: speedLedger() } },
+    { run: "speed-pass", state: "none", passLedgers: { "speed-pass": speedLedger({ read: "120" }) } },
+    { run: "master-pass", state: "none", passLedgers: { "speed-pass": speedLedger() } }]) {
+    assert.equal(passRunView({ ...data, generatedAt }).empty, true, JSON.stringify(data));
+  }
+});

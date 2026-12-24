@@ -19,6 +19,7 @@ import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { planDirectory } from "./assistantWorkPlan.js";
 import { planError } from "./assistantWorkPlanFiles.js";
 import { createPassLedger } from "./passLedger.js";
+import { clearEndedPassLedger } from "./passLedgerDone.js";
 import { ledgerRangesText } from "./passLedgerReads.js";
 import { LOCKFILES, generatedOrVendoredFiles, genesisFile, nulList, passLeavesOut, sameRun } from "./passLedgerRules.js";
 import { listSessionPasses } from "./planPasses.js";
@@ -191,8 +192,8 @@ function startText(head, leftOutFiles) {
  * Starts a pass's run: makes its ledger beside the session's plan, with HEAD as its base and now as its start (reads
  * from then on tick it), and answers the counts and the words the AI tells the person at once. Nothing waits for the
  * person. A first run lists every file of the session's source; a next run, once Genesis records the pass's last run
- * finished at a commit (recordedSince), only what changed since it (sinceRunLines). A pass that already has a ledger is
- * refused (passLedger.js).
+ * finished at a commit (recordedSince), only what changed since it (sinceRunLines). A pass whose ledger is still open
+ * (no completed plan ended it) is refused (passLedger.js); one its plan ended gets a new ledger in its place.
  * @param {object} context the plan's context (its session, store and routed conversation, as planDirectory reads it)
  * @param {{ pass: string, request: string, since?: string|null, listPasses?: Function, listTests?: Function,
  *   listChanges?: Function }} run the pass's id and the request it runs; since: the commit the run counts from, or null
@@ -217,7 +218,9 @@ async function startPassLedger(context, { pass, request, since, listPasses = lis
     ? await sinceRunLines({ sourceRoot, since: from, pass, leaveOut, listChanges })
     : { lines: await firstRunLines({ sourceRoot, leaveOut }), dropped: [], fallback: false, share: 0 };
   const { lines } = run;
-  await createPassLedger(planDirectory(context), { pass, request, run: from ? "since" : "first", base, since: from || null, start }, lines);
+  const planFolder = planDirectory(context);
+  await clearEndedPassLedger(planFolder, pass);
+  await createPassLedger(planFolder, { pass, request, run: from ? "since" : "first", base, since: from || null, start }, lines);
   const byReason = {};
   for (const line of lines) if (line.state === "left-out") (byReason[line.info] ||= []).push(line.path);
   const unread = lines.length - Object.values(byReason).reduce((sum, files) => sum + files.length, 0);

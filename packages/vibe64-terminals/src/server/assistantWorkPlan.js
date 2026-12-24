@@ -7,10 +7,10 @@ import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { readThroughOf, refuseUnprovenAgentWrite, refuseUnreadLinesDropped } from "./assistantWorkPlanAgentWrites.js";
 import { refuseClaimedChecks, refuseUncoveredItems, refuseUnprovenTicks, unprovenItemsError } from "./assistantWorkPlanProofs.js";
-import { endPassLedger, openPassCounts, refuseUnreadPassLedger } from "./passLedgerDone.js";
+import { endPassLedger, followPassPlan, openPassCounts, refuseUnreadPassLedger } from "./passLedgerDone.js";
 import { NO_STAGES } from "./planCommandStages.js";
 import {
-  PAGE_LIMIT, PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, readPlanFile, withPlanFileProblems, writePlan
+  PAGE_LIMIT, PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, planTitle, readPlanFile, withPlanFileProblems, writePlan
 } from "./assistantWorkPlanFiles.js";
 import {
   addQueueEntry, moveQueueEntry, queueView, readQueue, readQueueEntry, readQueueHead, removeQueueEntry, writePaused, writeRunning
@@ -845,7 +845,7 @@ async function prepareWorkPlanChange(context, input, role, { agent = false, queu
       if (unproven.length) throw unprovenItemsError(unproven);
       refuseUncoveredItems(current);
       // A pass's plan completes only once its ledger has no unread line (passLedgerDone.js).
-      await refuseUnreadPassLedger(planDirectory(context));
+      await refuseUnreadPassLedger(planDirectory(context), current.title);
       next = current.text.replace(/^Status: active\r?$/mu, "Status: completed");
       break;
     }
@@ -883,7 +883,7 @@ async function publishWorkPlanChange(context, input, role, { queuedOrigin = null
   const archivedId = current && ending ? await archiveCurrent(context, current) : "";
   // A completed plan archived ends its pass's ledger, keyed by the archive's identity, so a retry names the same pass.
   const pass = operation === "archive" && current?.status === "completed"
-    ? await endPassLedger(planDirectory(context), archivedId) : null;
+    ? await endPassLedger(planDirectory(context), archivedId, current.title) : null;
   // The mark and the plan's state belong to the plan they were made for. Its callers publish the state's change.
   const endedOrigin = ending ? queuedOriginOf(await readPlanRecord(queuedOriginPath(context))) : null;
   if (ending) {
@@ -895,6 +895,10 @@ async function publishWorkPlanChange(context, input, role, { queuedOrigin = null
   }
   if (operation === "archive") await rm(pairPath(context));
   else await publishPair(context, next, progressText);
+  // The open pass's plan: the first made current since the pass started, by its title (passLedgerDone.js).
+  if (["new", "write", "reopen"].includes(operation)) {
+    await followPassPlan(planDirectory(context), { operation, from: operation === "new" ? "" : current?.title || "", to: planTitle(next) });
+  }
   const origin = role === "queue" ? queuedOriginOf({ schemaVersion: 1, ...queuedOrigin }) : null;
   if (origin) await writePlan(queuedOriginPath(context), JSON.stringify({ schemaVersion: 1, ...origin }) + "\n");
   if (marking) await writeMark(context, "updated", source);

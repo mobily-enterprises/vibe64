@@ -46,8 +46,10 @@ import { doNothing } from "@local/vibe64-core/shared/doNothing";
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
 /** @typedef {import("./workPlanQueue.js").QueueEntry} QueueEntry */
 /**
- * @typedef {{ started: boolean, entry?: QueueEntry, reason?: string, afterTurn?: boolean, busy?: boolean }} QueuedStart
- *   busy: a request of the chat was under way, so nothing started and the queue is as it was
+ * @typedef {{ started: boolean, entry?: QueueEntry, reason?: string, afterTurn?: boolean, busy?: boolean,
+ *   masterPass?: boolean }} QueuedStart
+ *   busy: a request of the chat was under way, so nothing started and the queue is as it was; masterPass: a running
+ *   Master pass holds the queue, so nothing started and the queue is as it was until it ends (startNext)
  */
 /**
  * The note to the session a plan was queued from (projectPlanQueue.js's noteQueuedPlanToSender), when it starts,

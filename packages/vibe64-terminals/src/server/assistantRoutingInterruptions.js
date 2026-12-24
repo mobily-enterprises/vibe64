@@ -99,8 +99,9 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
   /**
    * The request's interrupted turn, not resumed: its red entry says what ended it and that it was not resumed. A plan's
    * turn leaves the plan waiting for the person, still on, with what stopped it (planWaits), as their Stop does; a
-   * running Master pass waits with it (waitInMasterPass). Any other request ends, its error saying the same in one plain
-   * message. Either way the person's next message goes on, and nothing is scheduled.
+   * running Master pass waits with it (waitInMasterPass), and so does one with no plan yet, its error saying what stopped
+   * it, as a stall or a refused step leaves it. Any other request ends, its error saying the same in one plain message.
+   * Either way the person's next message goes on, and nothing is scheduled.
    * Item 17 (live, 24 Dec 2026, the owner: a plan is never left working with no turn running and nothing on its way):
    * a plan's turn that had reported continue, then stopped by its engine ("The signed-in Claude account changed"), left
    * its request open with a reported step no turn's end would act on. The plan sat between its turns: no next turn, the
@@ -111,7 +112,8 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
     const { outcome, error, summary } = interruptionStop(interruption);
     state.interruptions = recordInterruption(state.interruptions, interruption, false).history;
     if (!await planWaits(context, state, { summary, message: error })) {
-      moveRequest(state, "reply");
+      // A running Master pass with no plan yet waits too, as a stall or a refused step leaves it (waitInMasterPass).
+      if (!waitInMasterPass(state)) moveRequest(state, "reply");
       state.error = error;
     }
     await records.save(context, state);
@@ -150,8 +152,10 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
       if (entry) entry.resumedAt = null;
       const summary = "the turn could not be resumed after the restart";
       if (CONVERSATION_BUSY.includes(error.code) || !await planWaits(context, state, { summary, message: notResumed(error.message) })) {
-        moveRequest(state, "refuse");
-        state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
+        if (!waitInMasterPass(state)) {
+          moveRequest(state, "refuse");
+          state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
+        }
         state.error = notResumed(error.message);
       }
       await records.save(context, state);

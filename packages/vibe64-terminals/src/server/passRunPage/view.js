@@ -99,7 +99,37 @@
   function passRunView(data, when = (iso) => iso || "—") {
     const master = data?.run === "master-pass";
     const title = master ? "Master pass" : `Pass: ${data?.run || "—"}`;
-    if (!data || !data.state || data.state === "none") return { empty: true, title, subtitle: `Updated ${when(data?.generatedAt)}` };
+    if (!data || !data.state || data.state === "none") {
+      // A single pass run on its own logs no run with Genesis (only a Master pass logs its steps), so its page shows
+      // its ledger alone; a Master pass's page with no run logged shows nothing, its ledgers being earlier runs'.
+      const solo = master ? null : data?.passLedgers?.[data?.run];
+      const ledger = ledgerOf(solo);
+      if (!ledger) return { empty: true, title, subtitle: `Updated ${when(data?.generatedAt)}` };
+      const done = ledger.status === "done";
+      return {
+        empty: false,
+        master,
+        title,
+        subtitle: [typeof solo.request === "string" ? solo.request : "", `started ${when(solo.start)}`, `updated ${when(data.generatedAt)}`]
+          .filter(Boolean).join(" · "),
+        sources: "",
+        now: {
+          tone: done ? "done" : "running",
+          eyebrow: done ? "Every file read" : "Reading every file",
+          headline: data.run,
+          ledger,
+          stepper: [],
+          overall: null
+        },
+        tiles: [],
+        needs: [],
+        passesSummary: "",
+        passes: [],
+        bounces: [],
+        changes: { summary: "0", rows: [] },
+        wholeSuite: "Not asked yet."
+      };
+    }
 
     const passes = list(data.passes);
     const byId = Object.fromEntries(passes.map((pass) => [pass.id, pass]));

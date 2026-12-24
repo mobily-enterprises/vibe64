@@ -7,6 +7,8 @@
 import { planError } from "./assistantWorkPlanFiles.js";
 
 const LEDGER_RANGE = /^(\d+)-(\d+)$/u;
+// An unread line's info holds its ranges, or a note for the person (`added by the person`): ranges are digits only.
+const LEDGER_RANGES = /^\d+-\d+(?:,\d+-\d+)*$/u;
 
 /**
  * The changed ranges a next run's ledger line keeps in its info, as the line writes them: `a-b,c-d`.
@@ -33,6 +35,14 @@ function parseLedgerRanges(info) {
     return [start, end];
   });
 }
+
+/**
+ * What an unread ledger line asks to be read: its ranges (parseLedgerRanges) when its info holds them, null for the whole
+ * file when it holds none or a note (`added by the person`). The one reading of a line's info: a tick takes it.
+ * @param {string} info an unread line's info
+ * @returns {[number, number][] | null}
+ */
+const ledgerLineRanges = (info) => LEDGER_RANGES.test(info) ? parseLedgerRanges(info) : null;
 
 /**
  * A ledger line's ranges as joined runs, sorted: what a line count's reads must cover.
@@ -104,4 +114,4 @@ async function passLedgerReads(coverage, { start, files }) {
   return { files: decided, unmeasured: found.unmeasured };
 }
 
-export { ledgerRangesText, parseLedgerRanges, passLedgerReads, readInFull };
+export { ledgerLineRanges, ledgerRangesText, parseLedgerRanges, passLedgerReads, readInFull };

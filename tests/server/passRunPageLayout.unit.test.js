@@ -118,3 +118,31 @@ test("the page draws when the plan and the ledger were last written under its su
   const without = (await drawPage(PASS_RUNNING)).get("#sources");
   assert.deepEqual([without.hidden, without.textContent], [true, ""]);
 });
+
+// Each pass's ledger (view.js's ledgerOf, from the session's passLedgers): files read of those to read, with the files
+// left out by reason and the first unread files folded, in what happens now and on the pass's card, and on a single
+// pass's page with no run logged, where the ledger is all it has.
+const speedLedger = { request: "Speed pass the whole app.", run: "first", since: null, start: "2026-12-24T08:00:00.000Z", goingOn: true,
+  read: 120, unread: 23, leftOut: 7, leftOutReasons: [{ reason: "lockfiles", count: 4 }, { reason: "binary files", count: 3 }],
+  unreadPaths: ["src/a.js", "src/b.js"] };
+
+test("a pass's ledger is drawn in what happens now and on its card, with no \"null\" or \"undefined\" text", async () => {
+  const elements = await drawPage({ ...PASS_RUNNING, passLedgers: { "speed-pass": speedLedger, review: { ...speedLedger, goingOn: false,
+    read: 9, unread: 0, leftOut: 0, leftOutReasons: [], unreadPaths: [] } } });
+  assert.equal(elements.get("#problem")?.hidden ?? true, true, elements.get("#problem-text")?.textContent);
+  const [now, passes] = [elements.get("#now").textContent, elements.get("#passes").textContent];
+  const drawn = /Files: 120 of 143 read23 unread · 7 left outLeft out, by reasonlockfiles: 4binary files: 3Unread: the first 2src\/a\.jssrc\/b\.jsand 21 more/u;
+  assert.match(now, drawn);
+  assert.match(passes, drawn);
+  assert.match(passes, /ReviewdoneFiles: 9 of 9 read0 unread/u, "a pass all read draws no folded lists");
+  for (const [selector, element] of elements) {
+    for (const text of textsOf(element)) assert.equal(["null", "undefined"].includes(text), false, `${selector} reads ${text}`);
+  }
+  const single = await drawPage({ schema: "genesis.pass-run.v1", run: "speed-pass", state: "none", generatedAt: "2026-12-24T09:00:00.000Z",
+    passLedgers: { "speed-pass": speedLedger } });
+  assert.equal(single.has("#empty"), false, "a single pass's page with its ledger is not the empty page");
+  assert.match(single.get("#now").textContent, /^Reading every filespeed-passFiles: 120 of 143 read/u);
+  for (const [selector, element] of single) {
+    for (const text of textsOf(element)) assert.equal(["null", "undefined"].includes(text), false, `${selector} reads ${text}`);
+  }
+});

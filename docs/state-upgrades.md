@@ -3578,7 +3578,13 @@ line moves:
   entries are out of scope), with no ticks: `vibe64-helper pass tick` then
   counts the reads its agents made since the run started. Either way a file to
   read that the source no longer has is left out as `deleted`, so it never
-  holds the pass open. The upgrade runs no Genesis and no Git listing: the
+  holds the pass open, and a file to read of a part the person accepted as it
+  was (`deep-run.json`'s `accepted`: the part's title and the key of its files,
+  which the plan's parts give again by the gate's own Files: matching, frozen
+  in the owner) is left out as `accepted as it was: <their reason> (<who>)`;
+  a file of a run since a commit only when every range of it was accepted. An
+  acceptance no part of the plan matches any more is named in a warning, and
+  its files stay to read. The upgrade runs no Genesis and no Git listing: the
   standalone command is bundled without Genesis, and both lists are what the
   run already worked from.
 - `pass.json` takes its start and base from the hand ledger, else from
@@ -3612,7 +3618,9 @@ Cost: per active session, its `conversations` listing and each chat's
 another plan, its Progress, a transcript or an archive. Per moved plan, the
 session's metadata, its hand ledger (about 600 KB for 6,123 files) or its
 `deep-run.json`, and one `lstat` of each file still to read (at most a few
-thousand); it lists nothing in the source. Measured (`passLedgerMove.unit.test.js`): 300 sessions with 14 GiB
+thousand); it lists nothing in the source. It names no inputs (a move also
+reads the session's source, outside the state), so an apply prepares twice:
+its check, then its apply, each the same small reads. Measured (`passLedgerMove.unit.test.js`): 300 sessions with 14 GiB
 of sparse plans and transcripts and a 4 GiB archive read under 1 MiB more than
 a small workspace, well inside the host's start limit.
 

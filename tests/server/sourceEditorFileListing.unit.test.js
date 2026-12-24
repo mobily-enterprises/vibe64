@@ -36,7 +36,7 @@ test("rg's listing is the answer when nothing matched or some path could not be 
 test("a missing rg is told only from its start failing, here or in a managed runner", () => {
   const missing = [
     { ...RAN, code: "vibe64_command_capture_failed", error: "Command failed with ENOENT: rg --files\nspawn rg ENOENT", exitCode: 1 },
-    exited(1, { stderr: "node:internal/child_process:420\nError: spawn /opt/runtime/ripgrep/bin/rg ENOENT\n" })
+    exited(1, { stderr: "node:internal/child_process:420\nError: spawn /tools/ripgrep/bin/rg ENOENT\n" })
   ];
   for (const result of missing) {
     assert.equal(ripgrepListingFailure(result)?.code, "vibe64_source_editor_rg_missing", JSON.stringify(result));

@@ -1955,10 +1955,10 @@ lines; Senior
 can move unsupported claims back and add missing acceptance checks within the
 agreed scope, and can complete the plan only once every item is proven.
 
-A pass counts only for the code it ran on: when the code changes after an item
-is proven, Vibe64 won't take the plan as finished or complete it until those
-items are checked again; checking again reuses the earlier failing run while
-nothing it depended on has changed. An item's browser tests run the same way
+A recorded pass stays an item's proof after the code changes, and a Checked
+line by hand proves an item whatever its records say, so no item is checked
+again before the plan is finished; an item checked again on changed code reuses
+its earlier failing run while nothing it depended on has changed. An item's browser tests run the same way
 where the host can run them, and are proven by hand elsewhere. Before
 completing, the review records which test checks each part of every item, and
 Vibe64 refuses to complete a plan without that record. Planning gives each item

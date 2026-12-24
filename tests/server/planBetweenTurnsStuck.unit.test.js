@@ -152,3 +152,52 @@ test("a pass plan's turn its engine stopped, unresumed, keeps the running Master
   assert.match(f.sends.at(-1).input.message, /Go on with the pass\./u);
   assert.deepEqual(ended, []);
 });
+
+// Review of item 17 (24 Dec 2026): a Master pass turn with no plan yet (its first turn, or a pass's first turn before its
+// plan new) that its engine stopped, unresumed, ended the whole Master pass, recording and saving it mid-run, where a
+// stall or a refused step there waits for the person (waitInMasterPass). An engine stop is no act of the request's: the
+// Master pass waits for the person, its error saying what stopped it, and their reply carries it on.
+const MASTER_PASS_STOPS = [
+  ["a usage limit", /usage limit/u, async (t, finishMasterPass) => {
+    const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true });
+    f.service = f.restart({ finishMasterPass });
+    await startMasterPass(f);
+    await f.service.afterTurn("session-1", stopped(f, "failed", limitWords()), f.context);
+    return f;
+  }],
+  ["a restart whose resume couldn't be sent", /could not resume this turn after the restart/u, async (t, finishMasterPass) => {
+    const { first, next } = await twoServers(t);
+    const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true, serverRun: first });
+    f.service = f.restart({ finishMasterPass });
+    await startMasterPass(f);
+    await first.recordPlannedStop("server-shutdown");
+    for (const { engineId, modelProviderId } of Object.values(f.assignments)) {
+      f.connections.set(`${engineId}:${modelProviderId}`, { available: false, connectionIdentity: "" });
+    }
+    f.service = f.restart({ serverRun: await next(), finishMasterPass });
+    await f.service.reconcile("session-1", f.context);
+    f.connections.clear();
+    return f;
+  }]
+];
+
+/** The person's Master pass, as Passes sends it. */
+const startMasterPass = (f) => f.service.send("session-1", { messageId: "master-1", submissionKind: "send", genesisTask: "master-pass",
+  message: "Master pass the whole app." }, f.context);
+
+for (const [kind, error, stop] of MASTER_PASS_STOPS) {
+  test(`a Master pass turn with no plan ${kind} stopped, unresumed, keeps the Master pass waiting; the reply carries it on`, async (t) => {
+    const ended = [];
+    const f = await stop(t, async (_context, input) => { ended.push(input.messageId); return { recorded: [], commit: null }; });
+    assert.deepEqual([f.state().messageId, f.state().task, f.state().status, f.state().awaitingAnswer],
+      ["master-1", "master-pass", "working", true], "the request is still the running Master pass, waiting for the person");
+    assert.match(f.state().error, error, "its error says what stopped the turn");
+    assert.ok(await sessionMasterPassRunning(f.context.runtime, { sessionId: "session-1", metadata: f.metadata }), "Save and Update stay held");
+    assert.deepEqual(ended, [], "nothing records the Master pass mid-run");
+    const sent = f.sends.length;
+    await f.service.send("session-1", { messageId: "reply-1", submissionKind: "send", message: "Go on with the Master pass." }, f.context);
+    assert.deepEqual([f.state().messageId, f.state().task, f.state().status], ["master-1", "master-pass", "working"], "the reply carries it on");
+    assert.equal(f.sends.length, sent + 1, "the Master pass's next turn is sent");
+    assert.deepEqual(ended, []);
+  });
+}

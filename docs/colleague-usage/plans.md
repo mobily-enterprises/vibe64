@@ -304,16 +304,16 @@ item, the item stays **Built** and says why and how to fix it, for example:
   of specs and other tests runs each through its own part.
 
 A check that already passed on the same code (with the same installed
-dependencies and Development Env) is not run again. A pass counts only for the
-code it ran on: when the code changes after an item is proven (the review's
-fixes, Deslop), Vibe64 refuses to take the plan as finished, or to complete it,
-until those items are checked again, naming them and why (**Items 3, 7 passed
-on code that has changed since; item 5 failed its last check: run
-vibe64-helper plan check --item N for each, then report again.**). It also
-names an item whose title or Tests line changed since its check. A Checked line by hand excuses only an item whose
-check ran nothing. When Vibe64 can't read the session's code to tell, it
-refuses too, saying so. Their ticks stay as they are. Checking such an item
-again runs only the run on the current code while the plan's starting commit,
+dependencies and Development Env) is not run again. A recorded pass stays the
+item's proof after later changes (the review's fixes, Deslop), and a Checked
+line by hand is its proof whatever its records say: no item is checked again
+before the plan is taken as finished or completed. Vibe64 refuses to take the
+plan as finished, or to complete it, only while a ticked item has neither,
+naming it and why (**Item 5 failed its last check: run vibe64-helper plan
+check --item N for each, or write its Checked line by hand naming the run that
+proved it, then report again.**); it also names an item whose title or Tests
+line changed since its check. Their ticks stay as they are. Checking an item
+again on changed code runs only the run on the current code while the plan's starting commit,
 the item's test files, the Stack, the dependencies (each `package.json` and
 lockfile) and the connected copies' starting commits are as they were: the
 earlier run before the change still counts. An item's check that failed

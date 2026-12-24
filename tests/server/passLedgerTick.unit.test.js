@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -131,6 +131,24 @@ test("add appends an unticked line for each existing file not listed yet, and na
     { code: "vibe64_pass_command_path_invalid" });
   await assert.rejects(addToPass(f.context, { files: ["/etc/passwd"], by: "the AI", sourceRoot: f.sourceRoot }),
     { code: "vibe64_pass_command_path_invalid" });
+});
+
+test("add puts a left-out file back on the ledger, unread, and never a file reached through a link or one with no lines", async (t) => {
+  const f = await fixture(t, [{ path: "src/a.js" }, { path: "dist/app.js", state: "left-out", info: "generated" }]);
+  await mkdir(path.join(f.sourceRoot, "dist"), { recursive: true });
+  await writeFile(path.join(f.sourceRoot, "dist", "app.js"), "bundled();\n");
+  await writeFile(path.join(f.sourceRoot, "empty.js"), "");
+  const outside = path.join(f.root, "outside");
+  await mkdir(outside);
+  await writeFile(path.join(outside, "secret.txt"), "secret\n");
+  await symlink(outside, path.join(f.sourceRoot, "linked"));
+
+  // The start said it left dist/app.js out, and the person wants it read after all.
+  const result = await addToPass(f.context, { files: ["dist/app.js", "linked/secret.txt", "empty.js"], by: "the person", sourceRoot: f.sourceRoot });
+  assert.deepEqual(result, { pass: "review", added: ["dist/app.js"], listed: [], missing: ["linked/secret.txt", "empty.js"],
+    counts: { read: 0, unread: 2, leftOut: 0, total: 2 } });
+  assert.deepEqual((await readPassLedger(f.planFolder, "review")).files.get("dist/app.js"),
+    { state: "unread", info: "added by the person", tick: null });
 });
 
 test("leave-out appends a left-out line with the reason and who left it out, for listed unread files only", async (t) => {

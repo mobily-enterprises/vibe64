@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { listGenesisProjectChanges } from "../../packages/vibe64-genesis/src/server/index.js";
 import { passLedgerFolder, readPassLedger } from "../../packages/vibe64-terminals/src/server/passLedger.js";
+import { endPassLedger } from "../../packages/vibe64-terminals/src/server/passLedgerDone.js";
 import { parseLedgerRanges, readInFull } from "../../packages/vibe64-terminals/src/server/passLedgerReads.js";
 import { startPassLedger } from "../../packages/vibe64-terminals/src/server/passLedgerStart.js";
 
@@ -135,6 +136,30 @@ test("a run starts since the pass's recorded commit unless its request is the wh
   // A caller that names no commit runs over the whole app, whatever Genesis recorded.
   const named = await startPassLedger(repo.context, { pass: "deslop", request: "deslop since it.", since: null, listPasses, listTests });
   assert.deepEqual([named.run, named.since], ["first", null]);
+});
+
+test("a pass run again in its session once its last run ended gets a new ledger; a run still open keeps its own", async (t) => {
+  const repo = await session(t);
+  await repo.write("app.js", numbered(60, "line"));
+  const recorded = repo.commit();
+  const first = await startPassLedger(repo.context, { pass: "review", request: REVIEW, listPasses: listing(recorded), listTests });
+  assert.deepEqual([first.run, first.unread], ["first", 1]);
+  assert.equal((await readPassLedger(repo.planFolder, "review")).unread, 1);
+  await assert.rejects(startPassLedger(repo.context, { pass: "review", request: reviewSince(recorded), listPasses: listing(recorded), listTests }),
+    { code: "vibe64_pass_ledger_exists" });
+
+  // Its plan completed and was archived, which ended its ledger; Genesis recorded the pass. Later work changes a line.
+  assert.equal(await endPassLedger(repo.planFolder, "a".repeat(64)), "review");
+  await repo.write("app.js", numbered(60, "line").replace("line 30\n", "line thirty\n"));
+  repo.commit();
+
+  // A Master pass's catch-up, or the person's next Review, runs the pass again in the same session.
+  const next = await startPassLedger(repo.context, { pass: "review", request: reviewSince(recorded), listPasses: listing(recorded), listTests });
+  assert.deepEqual([next.run, next.since, next.unread], ["since", recorded, 1]);
+  const ledger = await readPassLedger(repo.planFolder, "review");
+  assert.deepEqual([...ledger.files], [["app.js", { state: "unread", info: "20-40", tick: null }]]);
+  assert.deepEqual([ledger.record.run, ledger.record.since], ["since", recorded]);
+  assert.equal(await endPassLedger(repo.planFolder, "b".repeat(64)), "review", "the new run is open until its own plan ends it");
 });
 
 test("changes reaching Genesis's share of the source make a next run read the whole app", async (t) => {

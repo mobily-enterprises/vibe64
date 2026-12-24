@@ -1,8 +1,9 @@
-// A pass's ledger at a real pass's size (24 Dec 2026): Online's own Review ledgered 6,123 files by hand, Mercbot's Data
-// pass 5,726, and plan commands of the deep run it replaces took 80 s and more at that size. Here a source of 6,303
-// files (6,300 to read, three left out) has its pass started, 20 helpers' transcripts read 300 files each in full, and
-// 20 helpers, each a process of its own, tick their files at once, a batch of 50 at a time; halfway an editor starts
-// again (a new process: new module instances, empty caches) and reads the ledger while the rest of the ticks land.
+// A pass's ledger at a real pass's size (24 Dec 2026): a large project's Review ledgered 6,123 files by hand, another
+// project's Data pass 5,726, and plan commands of the deep run it replaces took 80 s and more at that size. Here a
+// source of 6,303 files (6,300 to read, three left out) has its pass started, 20 helpers' transcripts read 300 files
+// each in full, and 20 helpers, each a process of its own, tick their files at once, a batch of 50 at a time; halfway
+// an editor starts again (a new process: new module instances, empty caches) and reads the ledger while the rest of
+// the ticks land.
 // Every tick lands once, the counts every process folds agree with no recount, and an editor just started answers a
 // plan read, a refused complete, a plan write and a tick of 300 files each within twice its measured time.
 // The reads are real transcripts' (Claude Code's Read results), indexed by read coverage once before the helpers tick, as

@@ -26,6 +26,12 @@ const BRIEFS = "A helper's brief says only what to read and what to report: each
 const TICKS = "After each batch, run `vibe64-helper pass tick <the batch's files>`: it ticks each file an agent of this " +
   "session received whole since the pass started. Nobody's word ticks a file; one the tick names as not read whole goes " +
   "to a reader again, in line ranges when it is long. A tick is never undone.";
+// Every full tick needs a passed plan check or a Checked: by hand line (MANUAL_PROOF_FORM, vibe64-terminals'
+// shared/assistantWorkPlan.js), and the Review and Deslop's Item coverage a line for every item: a batch's proof is the
+// ledger's ticks.
+const BATCH_PROOF = "A readers' batch item has no test: once `vibe64-helper pass tick` has ticked its files, write under " +
+  "it `Checked: by hand — no test covers reading; its files are ticked on the pass's ledger` and full-tick it; its Item " +
+  "coverage line names the ledger's ticks.";
 const FIXES = "Each finding becomes a fix item on the plan with its test. A fix never sends a file back to be read.";
 const PLAN_HOLDS_WORK = "The plan holds only the work (the readers' batches, the findings and their fixes): no `Files:` " +
   "lines, no parts and no `Deep run:` line.";
@@ -46,8 +52,8 @@ const startSentences = (pass, request) => `Before anything else, run \`${startCo
 // prompt or skill Genesis gives the AI directly still describes the checklist the ledger replaces.
 const PASS_LEDGER_INSTRUCTIONS = "Pass ledgers: Vibe64 keeps a Genesis pass's files in a ledger beside its plan, one " +
   `line a file (\`vibe64-helper pass --help\`). ${PLAN_HOLDS_WORK} ${startSentences()} ${BATCHES} ${BRIEFS} ${TICKS} ` +
-  `${FIXES} ${DONE} This replaces what Genesis's DEEP RUN or a pass's skill says about the checklist's \`Deep run:\` ` +
-  "first line, parts and their `Files:` lines, the run line in every helper's brief, a host refusing a part's tick, " +
+  `${BATCH_PROOF} ${FIXES} ${DONE} This replaces what Genesis's DEEP RUN or a pass's skill says about the checklist's ` +
+  "`Deep run:` first line, parts and their `Files:` lines, the run line in every helper's brief, a host refusing a part's tick, " +
   "accepting a part as it is and the read-coverage check.";
 
 // The DEEP RUN subsections Genesis 1.10.66 writes (prompts/pass-deep.txt), by their heading lines.
@@ -98,8 +104,9 @@ const withoutReplacedBullets = (text) => text.split(/\n(?=- )/u)
 /**
  * A composed prompt whose DEEP RUN section works with the pass's ledger: its checklist subsection becomes the ledger's
  * start, its parts go, the bullets about the brief's run line, a part's refused tick, accepting a part as it is and the
- * read-coverage check give way to the ledger's tick, and its parts and agents become batches and agents. Everything
- * else Genesis says (the inventory, reading in full, evidence, commits, the report) stays as Genesis wrote it. A prompt
+ * read-coverage check give way to the ledger's tick, and its parts and agents become batches and agents, as does the
+ * report's account of how the run was done. Everything else Genesis says (the inventory, reading in full, evidence,
+ * commits, the report) stays as Genesis wrote it. A prompt
  * with no DEEP RUN, or one whose DEEP RUN has no such checklist (a Genesis that says it itself), is returned as it is.
  * @param {string} prompt the prompt Genesis composed
  * @param {{ pass: string }} run the pass's id, the ledger's name (its Genesis task, such as review)
@@ -131,12 +138,15 @@ function withPassLedger(prompt, { pass }) {
       }];
     }
     if (heading === HEADINGS.readInFull) return [{ heading, text: `${withoutReplacedBullets(text)}\n${bullets([TICKS, FIXES])}` }];
+    // How the run was done is told in batches, as it worked.
+    if (heading === HEADINGS.report) return [{ heading, text: text.replace(/\bparts\b/gu, "batches") }];
     if (heading === HEADINGS.agents) {
       return [{
         heading: "Batches and several agents",
         text: bullets([
           BATCHES,
           BRIEFS,
+          BATCH_PROOF,
           "Where your host can run several agents, run as many readers at once as its test budget and limits allow, " +
             "with the plan as their shared record. Coordinate them yourself, and do the cross-subsystem pass and the end " +
             "of the run (the whole-suite question, and the run if the person allows it) yourself, because only the " +

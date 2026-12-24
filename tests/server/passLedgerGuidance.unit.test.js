@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 
 import { initializeGenesisProject, renderGenesisPrompt } from "../../packages/vibe64-genesis/src/server/index.js";
 import { vibe64Driver } from "../../packages/vibe64-genesis/src/server/promptContext.js";
+import { workPlanItems } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { planCommandSource } from "../../packages/vibe64-terminals/src/server/agentPlanCommand.js";
 import { planDirectory } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { createPassLedger } from "../../packages/vibe64-terminals/src/server/passLedger.js";
@@ -30,8 +31,13 @@ const WORKFLOW = [
   /After each batch, run `vibe64-helper pass tick <the batch's files>`/u,
   /Each finding becomes a fix item on the plan with its test\. A fix never sends a file back to be read\./u,
   /The plan holds only the work \(the readers' batches, the findings and their fixes\): no `Files:` lines, no parts and no `Deep run:` line\./u,
-  /The pass is done when `vibe64-helper pass status` shows nothing unread and every fix is proven\./u
+  /The pass is done when `vibe64-helper pass status` shows nothing unread and every fix is proven\./u,
+  // A reader batch's item has no test of its own: its proof is the ledger's ticks, written as the plan's by-hand proof,
+  // and its Item coverage line names the ledger (every full tick needs a passed check or a Checked: by hand line).
+  /A readers' batch item has no test: once `vibe64-helper pass tick` has ticked its files, write under it `Checked: by hand — no test covers reading; its files are ticked on the pass's ledger` and full-tick it; its Item coverage line names the ledger's ticks\./u
 ];
+// The Checked line the guidance gives a batch item, as the plan reads it: a proof by hand.
+const BATCH_PROOF = "Checked: by hand — no test covers reading; its files are ticked on the pass's ledger";
 // What Genesis's DEEP RUN says that the ledger replaces, each by words of its own instruction.
 const REPLACED = [
   /Its first line is exactly this, the run's request word for word/u,
@@ -79,6 +85,14 @@ test("the pass prompt Vibe64 composes gives the ledger workflow in place of the 
   assert.match(deepRun, /writes its final report to `<pass folder>\/<helper id>-report\.md`/u);
   assert.match(deepRun, /make one cross-subsystem pass for what no batch alone can see/u);
   assert.ok(deepRun.indexOf("\nThe ledger\n") < deepRun.indexOf("\nThe inventory\n"), "the ledger comes first, where the checklist was");
+  // No part is left anywhere in it, the report's account of how the run was done included: the run works in batches.
+  assert.doesNotMatch(deepRun.replaceAll("no parts", ""), /\bparts\b/u);
+  assert.match(deepRun.replace(/\s+/gu, " "), /with several agents \(how many, over which batches\), or as one agent working through the batches in turn/u);
+});
+
+test("a readers' batch item proven as the guidance says reads as proven by hand", () => {
+  const { items } = workPlanItems(`# Review\n\n- [x] 1. Read batch 1: src/server/\n  ${BATCH_PROOF}\n`);
+  assert.deepEqual([items[0].status, items[0].byHand], ["byHand", BATCH_PROOF.replace(/^Checked: by hand — /u, "")]);
 });
 
 test("every session's guidance says how a pass works with its ledger, for a prompt or skill Vibe64 does not compose", () => {

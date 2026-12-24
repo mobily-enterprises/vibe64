@@ -4,9 +4,12 @@
 // and more). Three files:
 // - `pass.json`: the run, `{ schemaVersion, pass, request, run: "first"|"since", base, since, start }`, written last
 //   when the ledger is made, so a folder with it holds a whole ledger.
-// - `ledger.tsv`: one line per file, `path\tstate\tinfo`, state `unread` or `left-out`, info a reason or the ranges
-//   `a-b,c-d` a run since a commit reads; files added later are appended. A path's latest line is its state.
+// - `ledger.tsv`: one line per file, `path\tstate\tinfo`, state `unread` or `left-out`, info a reason, a note
+//   (`added by the person`) or the ranges `a-b,c-d` a run since a commit reads (passLedgerReads.js ledgerLineRanges
+//   tells them apart); files added later are appended. A path's latest line is its state.
 // - `ticks.tsv`: one line per tick, `path\tat\tagent\ttranscript`, appended only. A path's first tick wins.
+// A pass run again in the session (the person's next run, alone or in a Master pass run again) gets a new ledger once its plan ended
+// the last one (passLedgerDone.js): removePassLedger takes the ended one away first.
 // Every append is one O_APPEND write of whole lines, so writers in many processes at once (20 helpers ticking) never
 // interleave or lose a line. A line cut short by a crash is no line until a newline ends it: a reader folds only whole
 // lines, and the next writer starts on a new line, so the cut line never swallows its own; a cut line that is then
@@ -16,7 +19,7 @@
 // Readers keep each ledger's folded state in this process and refresh it from the files' sizes: one stat each when
 // nothing changed, and only the bytes appended since otherwise, never a re-read per command.
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, readFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
@@ -223,7 +226,8 @@ function readPassLedger(planFolder, pass) {
 }
 
 // One write of whole lines at the end of a ledger file; a line a crash cut short first gets its newline, so it never
-// swallows the lines written after it.
+// swallows the lines written after it. The last byte is read without a lock, so while another process's longer append is
+// still landing it can look cut: the newline then makes an empty line, which every reader skips (foldAppended).
 async function appendLines(file, text) {
   const handle = await open(file, APPEND_FLAGS);
   try {
@@ -256,8 +260,9 @@ async function appendTo(planFolder, pass, name, lineFields) {
 }
 
 /**
- * Adds files to a pass's ledger, each as one more line (unread unless named left-out), in one append; a path already
- * listed, or named twice, is skipped. Answers the lines it added.
+ * Adds files to a pass's ledger, each as one more line (unread unless named left-out), in one append: a file not listed
+ * yet, or one listed left out, which the person wants read after all; a path listed unread or read, or named twice, is
+ * skipped. Answers the lines it added.
  * @param {string} planFolder
  * @param {string} pass
  * @param {Array<{ path: string, state?: "unread"|"left-out", info?: string }>} lines
@@ -266,8 +271,9 @@ async function appendTo(planFolder, pass, name, lineFields) {
 async function addPassLedgerLines(planFolder, pass, lines) {
   const asked = lines.map(listing);
   const added = await appendTo(planFolder, pass, LEDGER, (state) => {
-    const seen = new Set(state.files.keys());
-    return asked.filter((line) => !seen.has(line.path) && seen.add(line.path)).map((line) => [line.path, line.state, line.info]);
+    const seen = new Set();
+    const addable = (file) => (state.files.get(file)?.state ?? "left-out") === "left-out" && !seen.has(file) && seen.add(file);
+    return asked.filter((line) => addable(line.path)).map((line) => [line.path, line.state, line.info]);
   });
   return added.map(([file, state, info]) => ({ path: file, state, info }));
 }
@@ -317,6 +323,19 @@ async function appendPassTicks(planFolder, pass, ticks) {
 }
 
 /**
+ * Removes a pass's ledger, its files and this process's folded state of it, so the pass can start a new one.
+ * @param {string} planFolder
+ * @param {string} pass
+ */
+function removePassLedger(planFolder, pass) {
+  const folder = passLedgerFolder(planFolder, pass);
+  return ledgerQueue.run(folder, async () => {
+    folded.delete(folder);
+    await rm(folder, { recursive: true, force: true });
+  });
+}
+
+/**
  * The records of the passes with a ledger beside the session's plan, the one started last first (by its record's
  * start, then its id).
  * @param {string} planFolder
@@ -347,5 +366,5 @@ async function currentPass(planFolder) {
 
 export {
   addPassLedgerLines, appendPassTicks, createPassLedger, currentPass, leavePassLedgerFilesOut, passLedgerFolder, readPassLedger,
-  startedPasses
+  removePassLedger, startedPasses
 };

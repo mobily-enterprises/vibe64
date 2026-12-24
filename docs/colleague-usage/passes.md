@@ -171,8 +171,8 @@ generated or vendored (`linguist-generated` or `linguist-vendored` in its
 and, for a Review, the project's declared test files, which the Test pass
 judges. The AI tells you at once how many files it reads and what it left out
 and why, and starts without waiting for you. To add a file, or to leave one
-out, just say so at any time: the AI puts it on the ledger
-(`vibe64-helper pass add`) or takes it off with your reason
+out, just say so at any time: the AI puts it on the ledger, a file it left
+out too (`vibe64-helper pass add`) or takes it off with your reason
 (`vibe64-helper pass leave-out`), recorded as yours. Saying nothing adds
 nothing, and nothing waits for you.
 
@@ -190,8 +190,11 @@ tick is never undone: the pass's own fixes never send a file back to be read.
 Vibe64 measures Claude Code and Codex; with OpenCode it can't measure reads,
 so it ticks nothing and says so.
 
-Each finding becomes a fix item on the plan with its test, and the plan's
-**Review and Deslop** checks the fixes' changes once. The pass is done when
+A batch's item on the plan has no test of its own: once its files are
+ticked, the AI marks it proven by hand, its **Checked** line saying its files
+are ticked on the pass's ledger. Each finding becomes a fix item on the plan
+with its test, and the plan's **Review and Deslop** checks the fixes' changes
+once. The pass is done when
 `vibe64-helper pass status` shows nothing unread and every fix is proven.
 
 The same check is available to any AI in the session, outside a pass:
@@ -275,7 +278,10 @@ If you ask the AI for an overview of the run, it gives you this page's link
 rather than building a page of its own. To watch a single pass this way, ask
 the AI to run `vibe64-helper passes page --run <pass>`, which gives that pass a
 page of its own; `vibe64-helper passes page` prints the Master pass page's link
-again.
+again. A pass run on its own, outside a Master pass, logs no steps, so its page
+shows its file list alone: **Reading every file** (or **Every file read**), the
+pass, **Files: N of M read** with the unread and left-out counts, and the
+folded lists.
 
 To see where a pass stands, ask the AI: `vibe64-helper pass status` gives the
 ledger's counts (read, unread, left out) and the first unread files, and each
@@ -399,8 +405,9 @@ Vibe64 follows it while it runs:
   when the Master pass was stopped, waits for you, the save didn't run, or no
   pass is left.
 - **A question keeps it running.** When the AI asks you something, waits or
-  stalls, or a pass plan waits for you (a failed final check, say), the Master
-  pass waits for you: nothing is recorded or saved, and Save and Update stay
+  stalls, a pass plan waits for you (a failed final check, say), or the AI's
+  turn is stopped and not resumed (a usage limit, the AI account changing, a
+  crash), the Master pass waits for you: nothing is recorded or saved, and Save and Update stay
   held. When a pass plan's final check fails or can't run, the AI's turn that
   explains it is told to wait, its question going to you; if it says the work
   is complete or hands it on anyway, that still counts as a wait, so the

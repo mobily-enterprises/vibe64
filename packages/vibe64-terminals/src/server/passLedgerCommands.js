@@ -5,7 +5,7 @@
 // whole plan again: plan commands that did took 80 s and more on compas's 365-item plan (23 Dec 2026), so a tick asks
 // only about its own files and counts come from the ledger.
 // The command line is parsed on the server, so every refusal names what the command takes.
-import { lstat } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { agentControlIdentitySource } from "@local/vibe64-execution/server";
 import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
@@ -13,14 +13,13 @@ import { planDirectory } from "./assistantWorkPlan.js";
 import { planError } from "./assistantWorkPlanFiles.js";
 import { usageError } from "./commandUsageError.js";
 import { addPassLedgerLines, appendPassTicks, currentPass, leavePassLedgerFilesOut, readPassLedger } from "./passLedger.js";
-import { passLedgerReads } from "./passLedgerReads.js";
+import { ledgerLineRanges, passLedgerReads } from "./passLedgerReads.js";
 import { startPassLedger } from "./passLedgerStart.js";
 import { plural } from "./readCoverage/agentCoverageCommand.js";
 
-// Files a coverage query asks about at once: Mercbot's Data pass ticked its 5,726 files by hand 300 a call (23 Dec 2026).
+// Files a coverage query asks about at once: a project's Data pass ticked its 5,726 files by hand 300 a call (23 Dec 2026).
 const TICK_BATCH = 300;
 const UNREAD_SHOWN = 50;
-const RANGES = /^\d+-\d+(?:,\d+-\d+)*$/u;
 const OPERATIONS = Object.freeze(["start", "tick", "status", "add", "leave-out"]);
 // The options an operation reads besides --pass, each with a value.
 const VALUE_OPTIONS = Object.freeze({ start: ["--request"], "leave-out": ["--reason"] });
@@ -41,21 +40,14 @@ const PASS_USAGE = [
   "the person at once what it printed, and never wait for an answer. tick checks the named unticked files (none named:",
   "every unread one) against the reads Vibe64 saw: a file any agent of this session received whole since the pass",
   "started, at one line count, is ticked, and a tick is never undone. Your word never ticks a file: read it first.",
-  "status prints the counts and up to 50 unread files, from the ledger alone. add puts files of the source not listed yet",
-  "on the ledger, unread; leave-out takes listed unread files off with the reason. --person records that the person",
-  "asked for it; otherwise it is recorded as yours. Paths are from the source's root. --pass names the pass; by default it",
-  "is the one started last."
+  "status prints the counts and up to 50 unread files, from the ledger alone. add puts files of the source on the ledger,",
+  "unread: ones not listed yet, or ones left out; leave-out takes listed unread files off with the reason. --person",
+  "records that the person asked for it; otherwise it is recorded as yours. Paths are from the source's root. --pass names",
+  "the pass; by default it is the one started last."
 ].join("\n");
-
 
 /** A ledger's counts, `total` every listed file. */
 const countsOf = ({ read, unread, leftOut }) => ({ read, unread, leftOut, total: read + unread + leftOut });
-
-/** A ledger line's ranges (a next run's changed lines, `a-b,c-d`), or null for a whole file. */
-function rangesOf(info) {
-  if (!RANGES.test(info || "")) return null;
-  return info.split(",").map((range) => range.split("-").map(Number));
-}
 
 /** A path from the source's root as the ledger lists it; one outside the source is refused. */
 function ledgerPath(file) {
@@ -102,7 +94,7 @@ async function tickPass(context, coverage, { pass, files } = {}) {
     const batch = sorted.asked.slice(index, index + TICK_BATCH);
     const found = await passLedgerReads(coverage, {
       start: ledger.record.start,
-      files: batch.map((file) => ({ path: file, ranges: rangesOf(ledger.files.get(file)?.info) }))
+      files: batch.map((file) => ({ path: file, ranges: ledgerLineRanges(ledger.files.get(file).info) }))
     });
     for (const engine of found.unmeasured) unmeasured.add(engine);
     const ticks = [];
@@ -139,8 +131,22 @@ async function passStatus(context, { pass } = {}) {
 }
 
 /**
- * Adds files of the source to a running pass, each as one more unread line: only regular files that exist and are not
- * listed yet; the others are named back. Nothing waits for the person: they ask, and the next tick or sweep reads it.
+ * Whether a path from the source's root names a file of the source an agent can read: a regular file with something in
+ * it, reached through no link (whose target may be outside the source).
+ * @param {string} realRoot the source's root, its links resolved
+ * @param {string} file
+ */
+async function readableSourceFile(realRoot, file) {
+  const full = path.join(realRoot, file);
+  if (await realpath(full).catch(() => "") !== full) return false;
+  const info = await lstat(full).catch(() => null);
+  return Boolean(info?.isFile() && info.size > 0);
+}
+
+/**
+ * Adds files of the source to a running pass, each as one more unread line: files not listed yet, and files listed left
+ * out that the person wants read after all, each a regular file with something to read reached through no link; the
+ * others are named back. Nothing waits for the person: they ask, and the next tick or sweep reads it.
  * @param {object} context
  * @param {{ pass?: string, files: string[], by: string, sourceRoot: string }} options by: who asked, "the person" or "the AI"
  */
@@ -148,11 +154,11 @@ async function addToPass(context, { pass, files, by, sourceRoot }) {
   const named = ledgerPaths(files);
   if (!named.length) throw usageError("Name the files to add: paths from the source's root.", "vibe64_pass_command_files_required");
   const { folder, pass: id, ledger } = await openLedger(context, pass);
+  const realRoot = await realpath(sourceRoot);
   const missing = [];
   const candidates = [];
-  for (const file of named.filter((name) => !ledger.files.has(name))) {
-    const info = await lstat(path.join(sourceRoot, file)).catch(() => null);
-    (info?.isFile() ? candidates : missing).push(file);
+  for (const file of named.filter((name) => (ledger.files.get(name)?.state ?? "left-out") === "left-out")) {
+    (await readableSourceFile(realRoot, file) ? candidates : missing).push(file);
   }
   const lines = candidates.map((file) => ({ path: file, state: "unread", info: `added by ${by}` }));
   const added = lines.length ? (await addPassLedgerLines(folder, id, lines)).map((line) => line.path) : [];
@@ -259,7 +265,7 @@ function passCommandText(operation, result) {
   if (operation === "add") {
     list("Added", result.added);
     list("Already on the ledger", result.listed);
-    list("Not a file in the source", result.missing);
+    list("Not a file of the source with lines to read", result.missing);
   }
   if (operation === "leave-out") {
     list("Left out", result.leftOut);
