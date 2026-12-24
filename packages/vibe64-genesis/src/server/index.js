@@ -742,16 +742,18 @@ async function inspectGenesisPassRun({ projectRoot, run = "master-pass" }) {
 
 /**
  * Declares finished the pass or passes a completed plan ran, as Vibe64 does when it archives the plan: Genesis's
- * `passes done --request <the plan's request> --commit`. Genesis alone decides from the request which passes it ran;
- * it records them in the project's pass record and commits the record files alone ("Pass finished: ..."), with the
- * Git it is run with. `recorded` names the passes it recorded, none for a request that is no pass run (Genesis's
- * `not-a-pass`), which changes nothing, and `commit` is the record's commit, or null then.
+ * `passes done <pass> --commit` for the pass a plan's ledger names, or `passes done --request <the plan's request>
+ * --commit`, where Genesis alone decides from the request which passes it ran. Genesis records them in the project's
+ * pass record and commits the record files alone ("Pass finished: ..."), with the Git it is run with. `recorded` names
+ * the passes it recorded, none for a request that is no pass run (Genesis's `not-a-pass`), which changes nothing, and
+ * `commit` is the record's commit, or null then.
  * Run where listGenesisPasses runs Genesis: this Vibe64's own, over the session's source.
- * @param {{ projectRoot: string, request: string }} options
+ * @param {{ projectRoot: string, pass?: string, request?: string }} options pass, or else request
  * @returns {Promise<{ recorded: string[], commit: string | null }>}
  */
-async function recordGenesisPassFinished({ projectRoot, request }) {
-  const result = await runGenesisOperation(recordPassDone, { projectRoot, request, commitRecord: true });
+async function recordGenesisPassFinished({ projectRoot, pass = "", request = "" }) {
+  const ran = pass ? { passes: [pass] } : { request };
+  const result = await runGenesisOperation(recordPassDone, { projectRoot, ...ran, commitRecord: true });
   if (result?.status === "not-a-pass") return { recorded: [], commit: null };
   if (result?.status !== "recorded" || !Array.isArray(result.recorded) || !normalizeText(result.committed)) {
     throw new Error("Genesis did not say which passes it recorded as finished, or in which commit.");

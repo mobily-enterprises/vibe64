@@ -10,6 +10,7 @@ import { refuseClaimedChecks, refuseUncoveredItems, refuseUnprovenTicks, unprove
 import { DEEP_RUN_GATED, gatedPlanChange } from "./deepRunPlanGate.js";
 import { acceptDeepRunParts, deepRunStatus, readRecord, removeRecord, titleList, writeRecord } from "./deepRunCoverage.js";
 import { parseDeepRunPlan } from "./deepRunParts.js";
+import { endPassLedger, refuseUnreadPassLedger } from "./passLedgerDone.js";
 import { NO_STAGES } from "./planCommandStages.js";
 import {
   PAGE_LIMIT, PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, readPlanFile, withPlanFileProblems, writePlan
@@ -730,7 +731,8 @@ const READ_ONLY_PLAN = "This turn can update checklist ticks, State and Checked 
  * records the session's source as it is now as the plan's mark (MARKING_OPERATIONS); a plan replaced or archived drops
  * it. With `agent` (the agent's plan command), a change must prove what refuseUnprovenAgentWrite and
  * refuseUnreadLinesDropped check. With `deepRun` (the session's source and transcripts), a deep run's plan passes its
- * gate (gateDeepRunChange): its parts cover its inventory, and a part is ticked only once read in full.
+ * gate (gateDeepRunChange): its parts cover its inventory, and a part is ticked only once read in full. A pass's plan
+ * completes only once its ledger has no unread line, and its archive, completed, ends the ledger (passLedgerDone.js).
  * Vibe64's start of the next queued plan ("queue", assistantRoutingPlanQueue.js) only makes that plan current with new,
  * while no plan is active, its Progress starting with `queuedProgress` (who queued it, when, and from where), and, for
  * a plan another session queued, `queuedOrigin` kept beside it (queuedOriginPath).
@@ -846,6 +848,8 @@ async function prepareWorkPlanChange(context, input, role, { agent = false, queu
       const unproven = parseWorkPlanLines(current.text).filter((item) => item.checked === false);
       if (unproven.length) throw unprovenItemsError(unproven);
       refuseUncoveredItems(current);
+      // A pass's plan completes only once its ledger has no unread line (passLedgerDone.js).
+      await refuseUnreadPassLedger(planDirectory(context));
       next = current.text.replace(/^Status: active\r?$/mu, "Status: completed");
       break;
     }
@@ -881,6 +885,9 @@ async function publishWorkPlanChange(context, input, role, { queuedOrigin = null
   }
   // Save the exact record before replacement. Content identity makes retry safe.
   const archivedId = current && ending ? await archiveCurrent(context, current) : "";
+  // A completed plan archived ends its pass's ledger, keyed by the archive's identity, so a retry names the same pass.
+  const pass = operation === "archive" && current?.status === "completed"
+    ? await endPassLedger(planDirectory(context), archivedId) : null;
   // The mark and the plan's state belong to the plan they were made for. Its callers publish the state's change.
   const endedOrigin = ending ? queuedOriginOf(await readPlanRecord(queuedOriginPath(context))) : null;
   if (ending) {
@@ -907,12 +914,15 @@ async function publishWorkPlanChange(context, input, role, { queuedOrigin = null
   if (current && ending) {
     result.notice = "Archived “" + current.title + "”. It remains available in Plan history.";
   }
-  // An archived plan's own request, as its `Deep run:` line gives it, for its caller to have the pass it ran, if any,
-  // declared finished: only a completed plan's (serviceSessionWork.js's finishArchivedPlan).
+  // An archived plan's pass, for its caller to have it declared finished: only a completed plan's
+  // (serviceSessionWork.js's finishArchivedPlan). Its ledger's pass by id, or its own request as its `Deep run:` line
+  // gives it.
   if (operation === "archive" && current) {
     const completed = current.status === "completed";
     const request = completed ? parseDeepRunPlan(current.text).request || "" : "";
-    result.archivedPlan = { id: archivedId, completed, request, ...(endedOrigin ? { queuedOrigin: endedOrigin } : {}) };
+    result.archivedPlan = {
+      id: archivedId, completed, request, ...(pass ? { pass } : {}), ...(endedOrigin ? { queuedOrigin: endedOrigin } : {})
+    };
   }
   return result;
 }

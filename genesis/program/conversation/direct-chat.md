@@ -2016,6 +2016,7 @@ shown and its queue read, whichever host showed the snackbar.
 - `packages/vibe64-terminals/src/server/readCoverage/sessionReadCoverage.js`
 - `packages/vibe64-terminals/src/server/readCoverage/agentCoverageCommand.js`
 - `packages/vibe64-terminals/src/server/passLedgerCommands.js`
+- `packages/vibe64-terminals/src/server/passLedgerDone.js`
 - `packages/vibe64-terminals/src/server/readCoverage/sourceGit.js`
 - `packages/vibe64-terminals/src/server/deepRunCoverage.js`
 - `packages/vibe64-terminals/src/server/deepRunOwnChanges.js`
@@ -3649,6 +3650,17 @@ yet (the person asks; nothing waits for them); `leave-out --reason <why>
 <file>...` appends a left-out line for each listed unread file, its info the
 reason and who gave it (`--person`, else the AI). The pass is the one named,
 or the one started last (`currentPass`).
+A pass is done when its ledger has no unread line (`passLedgerDone.js`): the
+open pass is the one started last that no completed plan has ended, and its
+plan's `complete` is refused as `vibe64_work_plan_pass_unread` while a line is
+unread, naming up to 20 and the count and saying to tick each once read or
+leave one out at the person's word. Archiving the completed plan ends the
+ledger (`ended.json`, the archive's identity, so a retry names the same pass)
+and carries its pass as `archivedPlan.pass`; `finishPlanPass` then has Genesis
+record it by id, `passes done <pass> --commit`, through the same record commit
+as a request's pass (`recordSessionPasses`). A pass plan archived before it
+completes leaves the ledger open for the plan that goes on with the pass; a
+plan with no open ledger completes and records as before.
 
 Legacy current.md and archive/<planRevision>.md remain readable unchanged. Mutation
 requires the stopped-writer 20261008-plan-progress upgrade, which reuses the original
