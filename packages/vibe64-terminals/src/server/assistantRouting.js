@@ -1,4 +1,5 @@
-import { listGenesisPasses } from "@local/vibe64-genesis/server";
+import { inspectGenesisPassRun, listGenesisPasses } from "@local/vibe64-genesis/server";
+import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { createAssistantRoutingState } from "./assistantRoutingState.js";
 import { createAssistantRoutingRecords } from "./assistantRoutingRecords.js";
 import { createAssistantRoutingDecisions } from "./assistantRoutingDecisions.js";
@@ -9,6 +10,7 @@ import { createAssistantRoutingAdmission } from "./assistantRoutingAdmission.js"
 import { createAssistantRoutingPlanFinish } from "./assistantRoutingPlanFinish.js";
 import { createAssistantRoutingOutcomes } from "./assistantRoutingOutcomes.js";
 import { createAssistantRoutingPlanQueue, pauseQueueForPlan } from "./assistantRoutingPlanQueue.js";
+import { createMasterPassNextPass } from "./masterPassNextPass.js";
 import { NO_TURN_SHELL_RUNS } from "./wholeSuiteRuns.js";
 import { NO_CHECK_RUNNER } from "./planItemChecks.js";
 import { createAssistantRoutingGoals } from "./assistantRoutingGoals.js";
@@ -42,6 +44,15 @@ async function finishNoMasterPass() {
  */
 async function finishNoPlanPass() {
   return null;
+}
+
+/**
+ * Genesis's Master pass run status in the session's source (`inspect run`), which says whether a Master pass goes on
+ * and which pass it runs next (masterPassNextPass.js).
+ * @param {{ session: object }} context
+ */
+function inspectSessionMasterPass(context) {
+  return inspectGenesisPassRun({ projectRoot: sessionSourcePath(context.session), run: "master-pass" });
 }
 
 /**
@@ -111,6 +122,8 @@ function createRequestDispatch({ dispatch, keyFor, checkRunner }) {
  *   The sessions owner's choice of a new session's AI, which the first message of a session with none records.
  * @param {typeof listGenesisPasses} [dependencies.listPasses] The passes Genesis offers for a
  *   project, which an explicit pass must be one of.
+ * @param {(context: object) => Promise<object>} [dependencies.inspectMasterPass] Genesis's Master pass run status for
+ *   the session's source, read once a pass plan of another request finishes (masterPassNextPass.js).
  * @param {import("./types.js").ServerRun} [dependencies.serverRun] This editor process's run, which each delivered
  *   request names, so a later run can tell a turn an earlier one left behind and how that run ended.
  * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] the host's check runner, which runs a plan's
@@ -141,6 +154,7 @@ function createAssistantRouting({
   finishMasterPass = finishNoMasterPass,
   resolveSessionStart = chooseNoSessionStart,
   listPasses = listGenesisPasses,
+  inspectMasterPass = inspectSessionMasterPass,
   serverRun = NO_SERVER_RUN,
   turnShellRuns = NO_TURN_SHELL_RUNS,
   checkRunner = NO_CHECK_RUNNER,
@@ -224,6 +238,7 @@ function createAssistantRouting({
     finishMasterPass,
     logger,
     startQueuedPlan: (sessionId, context) => planQueue.startAfterFinish(sessionId, context),
+    startMasterPassNext: (sessionId, finished) => masterPassNext.startAfterFinish(sessionId, finished),
     noteSender: noteQueuedPlanSender
   });
   const admission = createAssistantRoutingAdmission({
@@ -264,7 +279,8 @@ function createAssistantRouting({
     logger,
     turnShellRuns,
     checkRunner,
-    continueQueuedStart: (...args) => planQueue.continueQueuedStart(...args)
+    continueQueuedStart: (...args) => planQueue.continueQueuedStart(...args),
+    masterPassOwedAtTurnEnd: (context) => masterPassNext.owedAtTurnEnd(context)
   });
   // The session's plan queue at work: the next queued plan starts by itself (assistantRoutingPlanQueue.js).
   const planQueue = createAssistantRoutingPlanQueue({
@@ -278,6 +294,19 @@ function createAssistantRouting({
     exclusiveAtTurnEnd: outcomes.exclusiveAtTurnEnd,
     refusedStep: (...args) => outcomes.refusedStep(...args),
     noteSender: noteQueuedPlanSender
+  });
+  // A pass of a Master pass that goes on, finished in another request, starts the Master pass's next pass by itself,
+  // as the queue starts a plan (masterPassNextPass.js).
+  const masterPassNext = createMasterPassNextPass({
+    records,
+    delivery,
+    routingState,
+    inspectRun: inspectMasterPass,
+    exclusiveAtTurnEnd: outcomes.exclusiveAtTurnEnd,
+    requestUnderWay: planQueue.requestUnderWay,
+    ownRequest: planQueue.ownRequest,
+    refusedStep: (...args) => outcomes.refusedStep(...args),
+    logger
   });
   const goals = createAssistantRoutingGoals({
     records,

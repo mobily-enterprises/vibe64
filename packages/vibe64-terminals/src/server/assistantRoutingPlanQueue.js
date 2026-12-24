@@ -322,30 +322,24 @@ function createAssistantRoutingPlanQueue({
   }
 
   /**
-   * The request that starts a queued plan, as the person who queued it: a fresh one of Vibe64's own (no message of the
-   * person's), at stage queued-start, on Senior, admitted with the routing the chat has now. Resolving its AI checks
-   * again that the queuer may start work here (their workspace access and AI), as every automatic step's delivery does:
-   * it throws when they no longer may.
+   * A request of Vibe64's own in the chat (no message of the person's), on Senior, admitted with the routing the chat
+   * has now: the queue's start of a queued plan (queuedStartRequest), and a Master pass's start of its next pass
+   * (masterPassNextPass.js). `fields` are what the request is: its input, reason, stage, task, planInvolved and the
+   * person it acts as (submittedBy). Resolving its AI checks again that this person may start work here (their workspace
+   * access and AI), as every automatic step's delivery does: it throws when they no longer may.
    * @param {object} context
-   * @param {QueueEntry} entry
    * @param {string} mode the chat's mode
+   * @param {{ input: object, reason: string, stage: string, planInvolved: boolean, submittedBy: object | null,
+   *   task?: string }} fields
    */
-  async function queuedStartRequest(context, entry, mode) {
+  async function ownRequest(context, mode, fields) {
     const preferences = assistantRoutingFromMetadata(context.session.metadata);
     const saved = await records.readRoutingSettings();
     const selection = vibe64AssistantSelectionFromMetadata(context.session.metadata);
-    const messageId = randomUUID();
-    const title = workPlanTitleInText(entry.title);
     const state = {
-      messageId,
-      input: {
-        message: `Build the queued plan “${title}”, queued by ${entry.queuedBy.name} at ${shownTime(entry.queuedAt)}` +
-          `${shownOrigin(entry.from)}. It is the current plan now.`,
-        displayMessage: `Start the queued plan: ${title}.`
-      },
+      messageId: randomUUID(),
       mode,
       resolvedMode: "senior",
-      reason: QUEUED_START_STAGE,
       // Its implementation, reported finished, goes on to the plan's Review and Deslop, as Main chat's own requests do.
       reviewsPlan: !context.runtime?.learningScope,
       workPlan: null,
@@ -360,12 +354,9 @@ function createAssistantRoutingPlanQueue({
       createdAt: new Date().toISOString(),
       review: mode === "auto",
       workflow: true,
-      stage: QUEUED_START_STAGE,
       stalledTurns: 0,
       steering: [],
-      planInvolved: true,
-      // The queue is the queuer's authorization: every turn of this plan acts as them.
-      submittedBy: submitterOf(entry.queuedBy)
+      ...fields
     };
     // Senior's turn in every chat mode that builds a plan: Auto's own purpose holds Senior (and the Junior and Router
     // its handoff needs); a Senior or Junior chat resolves Senior's, never the chat's own Junior.
@@ -374,6 +365,29 @@ function createAssistantRoutingPlanQueue({
     state.assignments = Object.fromEntries(Object.entries(decisions.destinations(state.decision))
       .map(([role, destination]) => [role, destination.effectiveSelection]));
     return state;
+  }
+
+  /**
+   * The request that starts a queued plan, as the person who queued it (ownRequest), at stage queued-start: it throws
+   * when the queuer may no longer start work here.
+   * @param {object} context
+   * @param {QueueEntry} entry
+   * @param {string} mode the chat's mode
+   */
+  function queuedStartRequest(context, entry, mode) {
+    const title = workPlanTitleInText(entry.title);
+    return ownRequest(context, mode, {
+      input: {
+        message: `Build the queued plan “${title}”, queued by ${entry.queuedBy.name} at ${shownTime(entry.queuedAt)}` +
+          `${shownOrigin(entry.from)}. It is the current plan now.`,
+        displayMessage: `Start the queued plan: ${title}.`
+      },
+      reason: QUEUED_START_STAGE,
+      stage: QUEUED_START_STAGE,
+      planInvolved: true,
+      // The queue is the queuer's authorization: every turn of this plan acts as them.
+      submittedBy: submitterOf(entry.queuedBy)
+    });
   }
 
   /**
@@ -766,6 +780,8 @@ function createAssistantRoutingPlanQueue({
   }
 
   return Object.freeze({
+    ownRequest,
+    requestUnderWay,
     startQueuedPlan,
     startAfterFinish,
     resumeQueue,

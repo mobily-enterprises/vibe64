@@ -439,6 +439,8 @@ async function finalReplyConfirmed(store, sessionId, state) {
  *   final check; null: an AI turn runs it
  * @param {(context: object, state: object) => Promise<void>} [dependencies.continueQueuedStart] the plan queue's start of
  *   a queued plan's first turn once the turn that queued it ends (assistantRoutingPlanQueue.js)
+ * @param {(context: object) => Promise<void>} dependencies.masterPassOwedAtTurnEnd the start of a Master pass's next
+ *   pass that a request under way owed to its end (masterPassNextPass.js's owedAtTurnEnd)
  */
 function createAssistantRoutingOutcomes({
   routingState,
@@ -454,7 +456,8 @@ function createAssistantRoutingOutcomes({
   logger,
   turnShellRuns,
   checkRunner = NO_CHECK_RUNNER,
-  continueQueuedStart
+  continueQueuedStart,
+  masterPassOwedAtTurnEnd
 }) {
   /**
    * The lock for what follows a Main chat turn, which is never lost to a busy lock, whoever holds it: it queues again
@@ -868,12 +871,14 @@ function createAssistantRoutingOutcomes({
       await endTurn(context);
       if (!admission.isClosing() && !routingState.running.has(records.keyFor(sessionId, context))) {
         await planChecks.owedAtTurnEnd(context);
+        await masterPassOwedAtTurnEnd(context);
       }
     });
     // Under the lock, a final check a turn of the person's ran beside starts what it owes (its automatic fix or report
-    // turn) once that turn has ended. After the lock: messages that joined the plan and that no turn of it will receive
-    // now are answered first (admission's answerJoined), then finished work's automatic save. A turn that began the
-    // plan's final check has neither: that check is its caller's to run (`checking`).
+    // turn) once that turn has ended, and so does a Master pass's next pass that request owed (masterPassNextPass.js).
+    // After the lock: messages that joined the plan and that no turn of it will receive now are answered first
+    // (admission's answerJoined), then finished work's automatic save. A turn that began the plan's final check has
+    // neither: that check is its caller's to run (`checking`).
     if (joined) await admission.answerJoined(sessionId, routingOptions);
     await planChecks.afterCheck(sessionId, completed);
     return checking;

@@ -408,7 +408,16 @@ Vibe64 follows it while it runs:
 - **The next pass starts by itself.** A completed pass plan doesn't end the
   request: Vibe64 archives it and the Master pass goes on with its next pass,
   whose plan replaces the completed one, without your OK. The request ends
-  when Genesis's Master pass says it has ended.
+  when Genesis's Master pass says it has ended. When a pass of a Master pass
+  that is still running ran in another request (you typed **start the next
+  pass**, say, after the Master pass's request had ended), its completed plan
+  is saved and its pass recorded as any pass's is; then, once Genesis's
+  Master pass run shows that pass settled and another still to do, the chat
+  shows **Starting the Master pass's next pass: <pass>.** and the Master
+  pass's own request starts that pass, with no message of yours. If a request
+  of yours is under way then, the next pass starts once it ends. Nothing starts
+  when the Master pass was stopped, waits for you, the save didn't run, or no
+  pass is left.
 - **A question keeps it running.** When the AI asks you something, waits or
   stalls, or a pass plan waits for you (a failed final check, say), the Master
   pass waits for you: nothing is recorded or saved, and Save and Update stay

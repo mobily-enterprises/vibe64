@@ -113,7 +113,9 @@ async function fixture(t, preferences = { mode: "auto" }, {
   // default, which records nothing, unless a test watches it.
   finishPlanPass,
   // Genesis's record of an ended Master pass (masterPassRecord.js): none by default.
-  finishMasterPass
+  finishMasterPass,
+  // Genesis's Master pass run status in the session's source (masterPassNextPass.js): none logged by default.
+  inspectMasterPass = async () => ({ state: "none" })
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-routing-lifecycle-"));
   // A routed delivery that fails or is refused records a line on the session's timeline, which appends it inside this
@@ -266,6 +268,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
     ...(noteQueuedPlanSender ? { noteQueuedPlanSender } : {}),
     ...(finishPlanPass ? { finishPlanPass } : {}),
     ...(finishMasterPass ? { finishMasterPass } : {}),
+    inspectMasterPass,
     checkRunner,
     writesWhileAssistantWorks: writes,
     listPasses: async (options) => {

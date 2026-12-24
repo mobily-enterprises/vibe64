@@ -33,6 +33,11 @@ async function startNoQueuedPlan() {
   return { started: false };
 }
 
+/** A routing that starts no Master pass's next pass after a pass plan of another request (masterPassNextPass.js). */
+async function startNoMasterPassNext() {
+  return { started: false };
+}
+
 /**
  * How a plan finishes, decided in one place: its Review and Deslop completes it, and Vibe64 archives it, declares
  * finished the pass it ran when it ran one (Genesis records it in a commit of its own), moves the next plan's base to
@@ -41,7 +46,8 @@ async function startNoQueuedPlan() {
  * Nothing asks the person anything. A request whose step belongs to the plan ends with it, however the plan ends:
  * finished here, ended by its own turn (endedWithPlan), or archived by the person (planEnded). Once the finished plan is
  * saved (or archived, with Automatically save changes off), the next queued plan starts (startQueuedPlan); a save that
- * didn't run or waited, or a request under way that keeps the next plan from starting, pauses the queue with why.
+ * didn't run or waited, or a request under way that keeps the next plan from starting, pauses the queue with why. A
+ * pass of a running Master pass, its pass recorded, starts the Master pass's next pass first (startMasterPassNext).
  * @param {object} dependencies
  * @param {AssistantRoutingRecords} dependencies.records
  * @param {PublishSessionChanged} dependencies.publish
@@ -57,16 +63,21 @@ async function startNoQueuedPlan() {
  *   (assistantRoutingPlanQueue.js's startAfterFinish); busy: a request of the chat was under way, so nothing started
  * @param {import("./assistantRoutingPlanQueue.js").NoteSender} [dependencies.noteSender] the note to the session a
  *   finished plan was queued from, once its save ended (completedNote)
+ * @param {(sessionId: string, finished: { passes: string[], submittedBy: object | null }) => Promise<{ started: boolean }>}
+ *   [dependencies.startMasterPassNext] starts the Master pass's next pass once a pass plan of another request is saved
+ *   and its pass recorded (masterPassNextPass.js's startAfterFinish), before the queue
  */
 function createAssistantRoutingPlanFinish({
   records, publish, onPlanCompleted, finishPlanPass, finishMasterPass, logger, startQueuedPlan = startNoQueuedPlan,
-  noteSender = doNothing
+  noteSender = doNothing, startMasterPassNext = startNoMasterPassNext
 }) {
   // Master pass requests whose record is being made now: one at a time each, however many saves end them.
   const recording = new Set();
   // Where each archived plan another session queued came from, by the request that finished it, until its save ends
   // and that session is told (completedNote).
   const archivedOrigins = new WeakMap();
+  // The record of the pass each archived plan ran, by the request that finished it, until its save ends (followQueue).
+  const passFinishes = new WeakMap();
   /**
    * Archives the completed plan once its work is finished, with a notice and a plan change; a plan
    * that cannot be archived leaves the request waiting with the reason.
@@ -93,6 +104,7 @@ function createAssistantRoutingPlanFinish({
     // Master pass nothing is recorded: Genesis records the Master pass's passes itself at its end.
     const finish = runningMasterPass(state) ? null
       : await finishPlanPass({ ...context, vibe64User: state.submittedBy || null }, archived.archivedPlan);
+    if (finish) passFinishes.set(state, finish);
     await records.writeNotice(context, state, {
       messageId: `assistant-plan-archived:${noticeKey(state)}`,
       text: `Completed plan archived: ${workPlanTitleInText(plan.title)}.${passFinishedNote(finish)}\n\n[View plan history](#vibe64-plan-history)`
@@ -176,13 +188,27 @@ function createAssistantRoutingPlanFinish({
   }
 
   /**
+   * A finished plan's save ended: the pass its archive recorded starts its Master pass's next pass, when the save ran (or
+   * Automatically save changes is off) and Genesis recorded the pass (startMasterPassNext). A save that didn't run or
+   * waited, a record that failed, and a plan that ran no pass start nothing.
+   * @returns {Promise<boolean>} whether the next pass started
+   */
+  async function followMasterPass(sessionId, state, saving, waits) {
+    const finish = passFinishes.get(state);
+    passFinishes.delete(state);
+    if (!finish?.recorded?.length || finish.error || waits || saving.note.startsWith(SAVE_DIDNT_RUN)) return false;
+    return (await startMasterPassNext(sessionId, { passes: finish.recorded, submittedBy: state.submittedBy || null })).started;
+  }
+
+  /**
    * What the queue does once a finished plan's save ended: a save that didn't run pauses it with its note, and a save
    * automaticSaveWait held, which saved nothing, pauses it naming the plan it waits for; otherwise its next plan starts.
    * A request of the chat under way then (a turn the person started meanwhile) starts nothing, and nothing would start
    * the queue after it, so the queue pauses saying so: only a completed plan or the person's Resume queue starts it.
    * An empty queue is left as it is, without taking the routing lock. An ended Master pass (`masterPass`) that was stopped
-   * or failed starts nothing: the queue pauses, saying so, as a stopped plan's Stop pauses it. Never fails the finish: a
-   * failure is logged.
+   * or failed starts nothing: the queue pauses, saying so, as a stopped plan's Stop pauses it. A pass of a Master pass that
+   * goes on starts the Master pass's next pass first (followMasterPass), and the queue then waits behind the Master
+   * pass. Never fails the finish: a failure is logged.
    * @param {string} sessionId
    * @param {{ context: object, state: object, planTitle?: string, masterPass?: boolean }} finished the finished plan's
    *   (finishPlan's), or the ended Master pass's
@@ -191,6 +217,7 @@ function createAssistantRoutingPlanFinish({
    */
   async function followQueue(sessionId, { context, state, planTitle, masterPass }, saving, waits) {
     try {
+      if (await followMasterPass(sessionId, state, saving, waits)) return;
       if (!(await queueHead(context)).size) return;
       const title = planTitle ? workPlanTitleInText(planTitle) : masterPass ? "the Master pass" : "the finished plan";
       let reason = masterPass && (state.stopped || state.error) ? "The Master pass ended before it finished"

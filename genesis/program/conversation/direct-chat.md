@@ -3515,6 +3515,23 @@ words. While it runs (`runningMasterPass` in `masterPassRecord.js`: task
   (`archiveCurrent`). Once a pass plan is done, `continueMasterPass`
   (`assistantRoutingPlanChecks.js`) sends the request's next turn without the
   person's OK; the request ends only when Genesis's Master pass reports its end.
+- **Next pass after another request's pass plan** (`masterPassNextPass.js`, the
+  owner, 24 Dec 2026): a pass plan finished outside the Master pass's request
+  (the person typed "start the next pass" once it had ended) is saved and its
+  pass recorded as any pass plan's is; `followQueue`
+  (`assistantRoutingPlanFinish.js`) then calls `startAfterFinish` before the
+  plan queue. Genesis's Master pass run status (`inspect run`) is the Master
+  pass's record of its passes: `nextMasterPass` starts the first pass still
+  `to-do` only while the run is `running`, every pass the plan recorded is
+  `settled` there and no pass is running, catching up or asking. The start is
+  the queue's (`ownRequest`): a request of Vibe64's own in Main chat, under the
+  turn-end lock, the Master pass's own request again (task `master-pass`,
+  Genesis's request of the run) acting as the finished request's person, with
+  the chat line "Starting the Master pass's next pass: <title>." A request under
+  way owes the start to its end (`master-pass-next.json` beside the plan,
+  started by `owedAtTurnEnd` at each Main chat turn's end); a save that didn't
+  run or waited, a failed record, a stopped, finished or waiting Master pass
+  and no pass left start nothing.
 - **Waits keep it:** a turn that asks, waits or stalls, a plan that waits for
   the person (a failed final check's report) and a next pass whose delivery was
   refused leave the request the open Master pass (`waitInMasterPass` in
