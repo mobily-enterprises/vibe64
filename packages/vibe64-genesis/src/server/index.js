@@ -23,6 +23,7 @@ import { spawnCommand } from "@local/vibe64-execution/server/commandSpawner";
 import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { createVibe64HostContextRegistry } from "./hostContextRegistry.js";
 import { normalizeText } from "./text.js";
+import { withPassLedger } from "./passLedgerGuidance.js";
 
 import {
   VIBE64_APPLICATION_DEPLOYMENT_CONTRACT, VIBE64_APPLICATION_DEPLOYMENT_SECTION, VIBE64_APPLICATION_DEPLOYMENT_V1_CONTRACT,
@@ -950,7 +951,8 @@ async function renderGenesisPrompt({
       warnings: result.warnings
     },
     originalPrompt: request,
-    prompt: result.prompt,
+    // A pass's DEEP RUN works with the ledger Vibe64 keeps beside its plan (passLedgerGuidance.js).
+    prompt: withPassLedger(result.prompt, { pass: effectiveTask }),
     promptId: normalizeText(action.promptId || action.id) || effectiveTask
   };
 }

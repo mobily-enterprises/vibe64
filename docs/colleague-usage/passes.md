@@ -110,7 +110,8 @@ covered.
 
 A pass runs as a request of its own on your **Senior** model (a **Custom**
 chat's on its Custom model); it doesn't change your chat mode. A Genesis pass
-makes and builds its own plan, as its deep run says, working on the chat's plan
+makes and builds its own plan, its files kept in a ledger beside it (see [A
+pass reads every file in full](#a-pass-reads-every-file-in-full)), working on the chat's plan
 as Senior does: when the chat already has an open plan, the AI asks you
 whether to replace it, or queues its plan after it, as for any new plan. Its
 first built tick needs no **Implement plan**; if Vibe64 can't start its plan,
@@ -151,66 +152,49 @@ If a pass is refused anyway, for example because a turn started at the same
 moment, the dialog shows the reason. Nothing starts; select **Run** again once
 the chat is free.
 
-## A deep run reads every file in full
+## A pass reads every file in full
 
-A deep run, which you ask for in the chat (for example **Run every pass
-deeply**, or **Review the whole app deeply**), works through the whole app, or
-the changes since a commit you name, part by part. The AI saves it as a plan:
-its first line names the run (`Deep run: …`), and each part lists its files.
-When the plan is made, Vibe64 records the run's **inventory**: every file the
-run covers, from Git, connected repositories included, without lockfiles,
-Genesis's own files, binary files and the files the project marks generated
-or vendored (`linguist-generated` or `linguist-vendored` in its
+A pass, which you ask for in the chat (for example **Run every pass**, or
+**Review the whole app**), works through the whole app, or the changes since a
+commit you name, file by file. Vibe64 keeps the pass's files in a **ledger**
+beside its plan, one line a file, so the plan holds only the work: the
+readers' batches, what they found and the fixes, with no list of files, no
+parts and no `Deep run:` line.
+
+The AI starts the ledger first (`vibe64-helper pass start`). It lists every
+file of the session's source, from Git, and leaves out, each with its reason,
+what no one reads line by line: links, files deleted in the session, lockfiles,
+Genesis's own files, binary and empty files, the files the project marks
+generated or vendored (`linguist-generated` or `linguist-vendored` in its
 `.gitattributes`, as GitHub reads them: for example
-`src/catalogue/settled.js linguist-generated` or `third_party/** linguist-vendored`).
-A generated or vendored file is never read line by line, so no part ever asks
-you to accept one as it is. The parts must cover the inventory exactly: Vibe64
-refuses a plan that leaves a file out, names a file that is not there, or puts
-one file in two parts, and names the files.
+`src/catalogue/settled.js linguist-generated` or `third_party/** linguist-vendored`),
+and, for a Review, the project's declared test files, which the Test pass
+judges. The AI tells you at once how many files it reads and what it left out
+and why, and starts without waiting for you. To add a file, or to leave one
+out, just say so at any time: the AI puts it on the ledger
+(`vibe64-helper pass add`) or takes it off with your reason
+(`vibe64-helper pass leave-out`), recorded as yours. Saying nothing adds
+nothing, and nothing waits for you.
 
-A part's `Files:` line names folders (`src/catalogue/`) and globs
-(`tests/**/*.test.js`) rather than every file, and lists a file alone only to
-split it out of its folder, so a plan for thousands of files stays small. A
-file belongs to its most specific entry: its own path, then a glob (the one
-with the deeper literal start, then the more literal characters), then a
-folder (the deeper one). Two entries of equal rank in different parts are
-refused, naming both.
+The AI gives the files to helper agents in batches by directory order, about
+6,500 lines a batch; a file longer than that, or one a reader couldn't finish,
+is a batch of its own, read in line ranges that join up. A helper's brief says
+only what to read and what to report. After each batch the AI runs
+`vibe64-helper pass tick`, and a file is ticked only when Vibe64 saw an agent
+of this session (the AI or any of its helpers) receive it **whole** since the
+pass started, never from what they report: Read to the last line, or commands
+such as `cat`, `nl -ba` or `sed -n` whose output is every line of it, ranges
+joining up across agents. Searches (`grep`, `rg`), `head`, `tail` and output
+cut short never count. A read counts against the file as it was then, and a
+tick is never undone: the pass's own fixes never send a file back to be read.
+Vibe64 measures Claude Code and Codex; with OpenCode it can't measure reads,
+so it ticks nothing and says so.
 
-A part is ticked only when Vibe64 has proven every one of its files was **read
-in full**. Vibe64 works this out from the tool calls the AI and its helper
-agents actually made, never from what they report: a file counts when what the
-AI was shown is every line of the file as it is now, whether it read it with
-Read or printed it with commands such as `cat`, `nl -ba` or `sed -n`. A shell
-read with relative paths counts too: after `cd <folder> &&` or `cd <folder>;`,
-or a `cd` inside a `for` loop, each path is read from the folder in effect
-where it runs. Searches (`grep`, `rg`), `head`, `tail` and output cut short
-never count.
+Each finding becomes a fix item on the plan with its test, and the plan's
+**Review and Deslop** checks the fixes' changes once. The pass is done when
+`vibe64-helper pass status` shows nothing unread and every fix is proven.
 
-A file read in full stays read through the session's own changes, committed or
-not, at every tick: the pass's own fixes, the commits it makes and the commits
-this session's own Saves made since the run started. So a pass that fixes what
-it finds never asks you to accept the parts it fixed, and saving partway never
-un-reads a file. It needs a new read only after a change from outside (main's
-commits an **Update** or **Save** brought in, or a branch merged in) or an edit
-made after Vibe64's last snapshot of the working tree. Until the plan's
-**Review and Deslop** is sent, that snapshot is taken afresh at each tick; then
-it is the one taken as the review was sent, taken again as the review completes
-the plan, so the review's own edits count. A snapshot covers new files not yet
-committed too, and taking one never blocks the AI's own commits. If Vibe64
-can't take a snapshot (the session's large untracked files go over its disk
-budget, say), it never judges against the last commit instead: ticks are
-refused with the reason, the plan view shows that reason in place of the
-parts' counts, and the plan and its review still work; the review's message
-tells the AI that no snapshot was recorded and why. A file the session itself
-created counts as read once a full read of any of its versions covers every
-line of that version, whatever it holds now, so the session's later edits keep
-it read; a read that saw it empty counts only while it is still empty, so a
-file read while still empty needs a new read once it has content. A helper agent's reads
-count when its brief names the run. A part too big to read is split into
-smaller parts, never searched. Vibe64 measures Claude Code and Codex; with
-OpenCode it can't measure reads, so it refuses the ticks and says so.
-
-The same check is available to any AI in the session, outside a deep run:
+The same check is available to any AI in the session, outside a pass:
 `vibe64-helper coverage read <files>` says which files its agents read in
 full, partly or not at all, as they are in the working tree or at a commit
 (`--at HEAD`, say), and `--since-turn` or `--since-time` counts only recent
@@ -218,10 +202,10 @@ reads. It sees only this session's recorded conversations: reads in another
 session, or in a conversation an AI tool no longer keeps, are not counted.
 
 A run since the last one (or since a commit you name) reads only what changed:
-Genesis lists each changed piece of a file with ten lines around it, and each
-part names those pieces as `path:start-end`. A piece counts once every line of
-it was read. When the changes reach half of the app's code, the run covers the
-whole app instead, file by file, and says so. A run since a commit is accepted
+Genesis lists each changed piece of a file with ten lines around it, and its
+ledger line names those pieces, which count once every line of them was read.
+When the changes reach half of the app's code, the run covers the whole app
+instead, file by file, and says so. A run since a commit is accepted
 when your request names that commit, or, inside a Master pass, when this
 Master pass's own run log records it as the commit that same pass had seen
 through (never another pass's, nor another run's): a catch-up round
@@ -337,8 +321,8 @@ yes to it is just your yes, with no note.
 
 ## When a pass is finished
 
-A pass run works through its scope as a plan (see [A deep run reads every file
-in full](#a-deep-run-reads-every-file-in-full)), and the pass is finished when
+A pass run works through its scope as a plan (see [A pass reads every file
+in full](#a-pass-reads-every-file-in-full)), and the pass is finished when
 that plan is archived completed: Vibe64 archives it once its final check
 passes (with **Run full test suite after plan** off, once the project's quick
 check passes where the host has one, or as soon as its Review and Deslop
@@ -603,7 +587,7 @@ any other message.
 
 Colleague can explain the passes, selecting and running them, a
 plan's steps and its Review and Deslop (which never counts as a pass), how a
-deep run's parts are counted, how a Master pass holds Save and Update, and how suggestions work, the Full test suite reminder included. Accepting a part as it is stays yours. At your word it can archive a completed plan, as the plan viewer's
+a pass's ledger is ticked, how a Master pass holds Save and Update, and how suggestions work, the Full test suite reminder included. Accepting a part as it is stays yours. At your word it can archive a completed plan, as the plan viewer's
 **Archive** does, which finishes the pass that plan ran. It
 can start passes for you by sending them to main chat, one or several with a
 run, each as a request of its own. It never carries on, pauses or resumes a

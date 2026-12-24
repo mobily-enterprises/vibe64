@@ -128,7 +128,7 @@ test("a turn a planned restart cut off names the helpers its stored run had runn
   await (await h.next()).routing.reconcile("session-1", h.f.context);
   assert.equal(h.f.sends.length, 2, "the turn is resumed once");
   assert.ok(h.f.sends[1].input.message.includes("These helpers were running: agent-7f3 (Review the data layer). Resume " +
-    "each by its id with SendMessage, keeping its \"Deep run:\" line, rather than starting it again."), h.f.sends[1].input.message);
+    "each by its id with SendMessage rather than starting it again."), h.f.sends[1].input.message);
 });
 
 // A server's stop that catches a message while it is being sent leaves its request as the sending leaves it: the turn

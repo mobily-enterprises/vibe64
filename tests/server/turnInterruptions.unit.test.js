@@ -328,7 +328,7 @@ test("the resumed turn's note names the helpers that were running, to resume eac
     { id: "cmd-1", kind: "command", label: "npm test", startedAt: at, status: "running" }
   ];
   const line = "These helpers were running: a1b2 (Deslop the API), c3d4 (UI pass of Settings). Resume each by its id " +
-    "with SendMessage, keeping its \"Deep run:\" line, rather than starting it again.";
+    "with SendMessage rather than starting it again.";
   assert.equal(helpersRunningLine(backgroundItems), line);
   assert.equal(resumeNoteForAi({ key: "r", cause: "restart", at, backgroundItems }), `${plain.slice(0, -1)} ${line}]`);
   // With no helper running, the note is as it was.

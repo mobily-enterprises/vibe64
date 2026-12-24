@@ -1,8 +1,9 @@
 // `vibe64-helper pass`: the session's AI works through a pass's ledger (passLedger.js) beside its plan. `tick` asks
 // read coverage about the unticked files it names (or every unread line, for a sweep) and appends one line for each the
 // session's agents received whole (passLedgerReads.js); `status` reads the ledger alone; `add` and `leave-out` append
-// one listing line a file. Nothing here checks the whole plan again: plan commands that did took 80 s and more on
-// compas's 365-item plan (23 Dec 2026), so a tick asks only about its own files and counts come from the ledger.
+// one listing line a file; `start` makes the ledger as the pass begins (passLedgerStart.js). Nothing here checks the
+// whole plan again: plan commands that did took 80 s and more on compas's 365-item plan (23 Dec 2026), so a tick asks
+// only about its own files and counts come from the ledger.
 // The command line is parsed on the server, so every refusal names what the command takes.
 import { lstat } from "node:fs/promises";
 import path from "node:path";
@@ -13,13 +14,15 @@ import { planError } from "./assistantWorkPlanFiles.js";
 import { usageError } from "./commandUsageError.js";
 import { addPassLedgerLines, appendPassTicks, currentPass, leavePassLedgerFilesOut, readPassLedger } from "./passLedger.js";
 import { passLedgerReads } from "./passLedgerReads.js";
+import { startPassLedger } from "./passLedgerStart.js";
 
 // Files a coverage query asks about at once: Mercbot's Data pass ticked its 5,726 files by hand 300 a call (23 Dec 2026).
 const TICK_BATCH = 300;
 const UNREAD_SHOWN = 50;
 const RANGES = /^\d+-\d+(?:,\d+-\d+)*$/u;
-// `start` (passLedgerStart.js `startPassLedger(context, { pass, request })`) joins these when it is wired.
-const OPERATIONS = Object.freeze(["tick", "status", "add", "leave-out"]);
+const OPERATIONS = Object.freeze(["start", "tick", "status", "add", "leave-out"]);
+// The options an operation reads besides --pass, each with a value.
+const VALUE_OPTIONS = Object.freeze({ start: ["--request"], "leave-out": ["--reason"] });
 const PASS_FIELDS = Object.freeze({ operation: "pass", fields: ["args"], required: ["args"] });
 // What each operation appended to the ledger (a tick's `leftOut` names files it was asked about, not lines it wrote).
 const APPENDED = Object.freeze({
@@ -27,11 +30,14 @@ const APPENDED = Object.freeze({
 });
 
 const PASS_USAGE = [
-  "Usage: vibe64-helper pass tick [--pass <id>] [<file>...]",
+  "Usage: vibe64-helper pass start --pass <id> --request <the pass's request, word for word>",
+  "       vibe64-helper pass tick [--pass <id>] [<file>...]",
   "       vibe64-helper pass status [--pass <id>]",
   "       vibe64-helper pass add [--pass <id>] [--person] <file>...",
   "       vibe64-helper pass leave-out [--pass <id>] [--person] --reason <why> <file>...",
-  "A pass keeps its files in a ledger beside the plan, one line a file. tick checks the named unticked files (none named:",
+  "A pass keeps its files in a ledger beside the plan, one line a file, and the plan holds only the work. start, before",
+  "anything else, lists every file of the source and leaves out, with each reason, what no one reads line by line: tell",
+  "the person at once what it printed, and never wait for an answer. tick checks the named unticked files (none named:",
   "every unread one) against the reads Vibe64 saw: a file any agent of this session received whole since the pass",
   "started, at one line count, is ticked, and a tick is never undone. Your word never ticks a file: read it first.",
   "status prints the counts and up to 50 unread files, from the ledger alone. add puts files of the source not listed yet",
@@ -179,7 +185,7 @@ async function leaveOutOfPass(context, { pass, files, reason, by }) {
 }
 
 /**
- * The command line as `{ operation, pass, files, reason, person }`.
+ * The command line as `{ operation, pass, request, files, reason, person }`.
  * @param {string[]} args
  */
 function readPassCommandInput(args) {
@@ -187,7 +193,7 @@ function readPassCommandInput(args) {
   if (!OPERATIONS.includes(operation)) {
     throw usageError(`${operation || "Nothing"} is not a pass operation: use ${OPERATIONS.join(", ")}.`, "vibe64_pass_command_operation_invalid");
   }
-  const input = { operation, pass: "", files: [], reason: "", person: false };
+  const input = { operation, pass: "", request: "", files: [], reason: "", person: false };
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
     if (arg === "--") {
@@ -198,7 +204,7 @@ function readPassCommandInput(args) {
       input.person = true;
       continue;
     }
-    const option = ["--pass", ...(operation === "leave-out" ? ["--reason"] : [])].find((name) => arg === name || arg.startsWith(`${name}=`));
+    const option = ["--pass", ...(VALUE_OPTIONS[operation] || [])].find((name) => arg === name || arg.startsWith(`${name}=`));
     if (!option && arg.startsWith("-")) throw usageError(`pass ${operation} does not read ${arg.split("=")[0]}.`, "vibe64_pass_command_option_unknown");
     if (!option) {
       input.files.push(arg);
@@ -208,7 +214,15 @@ function readPassCommandInput(args) {
     if (value === undefined || value === "") throw usageError(`${option} takes a value.`, "vibe64_pass_command_option_value_missing");
     input[option.slice(2)] = value;
   }
-  if (operation === "status" && input.files.length) throw usageError("pass status takes no files.", "vibe64_pass_command_files_unread");
+  if (["start", "status"].includes(operation) && input.files.length) {
+    throw usageError(`pass ${operation} takes no files.`, "vibe64_pass_command_files_unread");
+  }
+  if (operation === "start" && !input.pass) {
+    throw usageError("Name the pass to start with --pass, such as review.", "vibe64_pass_command_pass_required");
+  }
+  if (operation === "start" && !input.request.trim()) {
+    throw usageError("Give the pass's request, word for word, with --request.", "vibe64_pass_command_request_required");
+  }
   if (operation === "leave-out" && !input.reason.trim()) {
     throw usageError("Say why with --reason: the person reads it on the pass's page.", "vibe64_pass_command_reason_required");
   }
@@ -232,6 +246,7 @@ function passCommandText(operation, result) {
   const list = (label, paths, count) => {
     if (paths.length) lines.push(`${label}: ${shown(paths, count)}`);
   };
+  if (operation === "start") lines.push(result.text);
   if (operation === "status") list("Unread", result.unread, result.counts.unread);
   if (operation === "tick") {
     lines.push(`Ticked ${result.ticked.length} of the ${plural(result.asked, "file")} asked about${result.ticked.length ? `: ${shown(result.ticked.slice(0, UNREAD_SHOWN), result.ticked.length)}` : "."}`);
@@ -309,10 +324,12 @@ try {
  * @param {(bound: object, sessionId: string) => Promise<{ readsOf: Function }>} dependencies.coverageFor the session's
  *   read coverage, asked only by tick
  * @param {(change: { sessionId: string, sourceRoot: string }) => unknown} dependencies.ledgerChanged told once per
- *   command that appended to a ledger (a tick, add or leave-out that changed something), never waited on: the session's
- *   pass pages follow the ledger live (passRunPage.js's refreshSoon)
+ *   command that appended to a ledger (a start, or a tick, add or leave-out that changed something), never waited on:
+ *   the session's pass pages follow the ledger live (passRunPage.js's refreshSoon)
+ * @param {typeof startPassLedger} [dependencies.startLedger] a pass's first run (passLedgerStart.js), which asks Git
+ *   and Genesis about the session's source
  */
-function createAgentPassCommand({ runInSessionProject, coverageFor, ledgerChanged }) {
+function createAgentPassCommand({ runInSessionProject, coverageFor, ledgerChanged, startLedger = startPassLedger }) {
   /** @param {string} sessionId @param {{ args?: string[] }} input */
   return function managePass(sessionId, input = {}) {
     return runInSessionProject(sessionId, async (bound) => {
@@ -322,6 +339,14 @@ function createAgentPassCommand({ runInSessionProject, coverageFor, ledgerChange
       const context = { runtime: { store: bound.store }, session: { sessionId } };
       const by = query.person ? "the person" : "the AI";
       const options = { pass: query.pass, files: query.files };
+      if (query.operation === "start") {
+        // The source and the Genesis listings a first run reads are the session's, as its record names them.
+        const session = { ...bound.descriptor, ...await bound.store.readSession(sessionId), id: sessionId, sessionId };
+        const started = await startLedger({ ...context, session }, { pass: query.pass, request: query.request });
+        const result = { ...started, counts: countsOf(await readPassLedger(planDirectory(context), query.pass)) };
+        void ledgerChanged({ sessionId, sourceRoot: bound.sourceRoot });
+        return { ok: true, pass: result, text: passCommandText("start", result) };
+      }
       const result = query.operation === "tick" ? await tickPass(context, await coverageFor(bound, sessionId), options)
         : query.operation === "status" ? await passStatus(context, options)
           : query.operation === "add" ? await addToPass(context, { ...options, by, sourceRoot: bound.sourceRoot })

@@ -502,8 +502,8 @@ function helpersRunningLine(backgroundItems) {
     .filter(item => item?.id && HELPER_KINDS.has(item.kind));
   if (!helpers.length) return "";
   const named = helpers.map(({ id, label }) => (label ? `${id} (${label})` : id)).join(", ");
-  return `These helpers were running: ${named}. Resume each by its id with SendMessage, keeping its "Deep run:" ` +
-    "line, rather than starting it again.";
+  // A helper's brief needs no run line: a pass's ledger is ticked by any agent's reads (24 Dec 2026).
+  return `These helpers were running: ${named}. Resume each by its id with SendMessage rather than starting it again.`;
 }
 
 /**

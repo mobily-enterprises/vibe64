@@ -13,8 +13,8 @@ import { createAssistantRoutingInterruptions } from "../../packages/vibe64-termi
 // leads. The routing's records, delivery and the editor's runs are the test's own.
 
 const AT = "2026-12-23T04:18:05.000Z";
-const HELPERS_LINE = "These helpers were running: a1b2 (Deslop the API). Resume each by its id with SendMessage, keeping " +
-  "its \"Deep run:\" line, rather than starting it again.";
+const HELPERS_LINE = "These helpers were running: a1b2 (Deslop the API). Resume each by its id with SendMessage rather " +
+  "than starting it again.";
 const BACKGROUND_ITEMS = Object.freeze([
   { id: "a1b2", kind: "local_agent", label: "Deslop the API", startedAt: AT, status: "running" },
   { id: "watch", kind: "local_bash", label: "Watches the build", startedAt: AT, status: "running" }

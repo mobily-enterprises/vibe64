@@ -1054,8 +1054,8 @@ test("an Update between the review's start and its complete, or an edit after th
 });
 
 // The refusal once said "never read a file again for them" and then named when a file needs one: one rule, in one
-// constant the refusal and the plan command's help both say.
-test("the refusal and the plan command's help say one rule about when a file needs a new read", async (t) => {
+// constant. The plan command's help no longer says it: a pass's ledger never sends a file back (24 Dec 2026, plan item 11).
+test("the refusal says one rule about when a file needs a new read, and the plan command's help none", async (t) => {
   assert.equal(OWN_CHANGES_RULE, "A file read in full stays read through the session's own changes, committed or not. It needs a " +
     "new read only after a change from outside (main's commits an Update or Save brought in, a merge) or an edit made after " +
     "Vibe64's last snapshot.");
@@ -1068,7 +1068,7 @@ test("the refusal and the plan command's help say one rule about when a file nee
   });
   const help = planCommandSource("VIBE64_CONTROL", "/control.json");
   assert.doesNotMatch(help, /never read a file again/u);
-  assert.ok(help.includes(JSON.stringify(OWN_CHANGES_RULE)));
+  assert.ok(!help.includes(JSON.stringify(OWN_CHANGES_RULE)));
 });
 
 // 23 Dec 2026: every plan read, tick and plan view ran a coverage query over the whole inventory and wrote deep-run.json.
