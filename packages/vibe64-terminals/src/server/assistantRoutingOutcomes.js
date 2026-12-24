@@ -30,7 +30,9 @@ import { NO_CHECK_RUNNER, refuseStaleChecks } from "./planItemChecks.js";
 import { restartResumes } from "./turnInterruptions.js";
 import { checkingNow, createAssistantRoutingPlanChecks } from "./assistantRoutingPlanChecks.js";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
-import { REQUEST_ENDED, REQUEST_OPEN, moveRequest, requestIsOpen, requestReports } from "@local/vibe64-runtime/shared/assistantRequestState";
+import {
+  REQUEST_ENDED, REQUEST_OPEN, decidedStep, moveRequest, requestIsOpen, requestReports
+} from "@local/vibe64-runtime/shared/assistantRequestState";
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
@@ -43,6 +45,9 @@ import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinis
 
 // Why a plan waits once the editor stopped during its final check (a crash, or a Checking record no check runs).
 const CHECK_INTERRUPTED = "Vibe64 stopped during the final check";
+// The engine's words for a turn of this run whose end never arrived, its reported step left for no turn to act on: the
+// red entry reads "The AI engine stopped at <time>: <these words>." (reconcile).
+const LOST_TURN_END = "it runs no turn now, and this turn's end never reached Vibe64";
 // A turn's end waits this long between tries for a lock another operation holds, so the tries never spin.
 const TURN_END_RETRY_MS = 250;
 // What a plan waiting for the person's answer records: their reply carries it on (15 Dec 2026).
@@ -371,6 +376,18 @@ async function sendPendingStep({ records, delivery, planChecks }, context, state
     await planChecks.refusedStep(context, state, error);
   }
   return { sent: true };
+}
+
+/**
+ * A plan's step that waits for the engine to be idle (stepWaitsForIdle) goes at the end of the turn beside it
+ * (sendPendingStep). Review of item 17, 24 Dec 2026: that end, lost in this server run, left the step pending for good,
+ * the plan working with no turn running and nothing sending its step. Recovery that finds the engine idle sends it.
+ * @returns {Promise<{ sent: boolean, checking?: object | null }>} as sendPendingStep answers; not sent while a turn runs
+ */
+async function sendPendingStepWhenIdle({ agent, records, delivery, planChecks }, context, state) {
+  const native = await agent.sessionState(context.session.sessionId, context).catch(() => null);
+  if (!native || native.ok === false || native.turn?.active === true) return { sent: false };
+  return sendPendingStep({ records, delivery, planChecks }, context, state);
 }
 
 /**
@@ -968,6 +985,11 @@ function createAssistantRoutingOutcomes({
           await resumeUnsent(sessionId, context, state)) {
         return;
       }
+      // A plan's step left pending in this run, whose engine is idle now (sendPendingStepWhenIdle).
+      if (savedToSend && !state.stopped && (state.serverRunId || "") === serverRun.id) {
+        checking = (await sendPendingStepWhenIdle({ agent, records, delivery, planChecks }, context, state)).checking ?? checking;
+        return;
+      }
       // A running Master pass that waits for the person (waitInMasterPass) is open with its turn's end already decided:
       // nothing is left to read of that turn, and reading it as a reply that ended would end the whole Master pass on
       // the next status check (F1, 23 Dec 2026).
@@ -991,10 +1013,23 @@ function createAssistantRoutingOutcomes({
         } else if (state.turnId && (state.serverRunId || "") !== serverRun.id) {
           // A turn an earlier run sent that nothing runs now ended with that run, without reporting its end.
           outcome = { active: false, state: "interrupted", providerTurnId: state.turnId, ...running };
+        } else if (state.turnId && decidedStep(state)) {
+          // A step its turn reported that no turn's end will act on: this run sent the turn, the engine runs none now
+          // and names no turn or another, so its end never arrived. Its engine stopped it unresumed, as an account
+          // change does (turnEnding's engine stop): a plan waits for the person as their Stop leaves it, and so does a
+          // running Master pass. Review of item 17, 24 Dec 2026: the request stayed "reported", the plan between its
+          // turns with no turn running and nothing on its way.
+          outcome = { active: false, state: "interrupted", providerTurnId: state.turnId, error: LOST_TURN_END, ...running };
         } else if (!requestReports(state, await worksPlan(context, state))) {
-          // A reply nothing runs for ended; a request that reports stays open, for Continue (requestView).
-          moveRequest(state, "reply");
-          state.error = "The assistant stopped before this request finished. Send it again if it is unfinished.";
+          // A reply nothing runs for ended; a request that reports stays open, for Continue (requestView). A running
+          // Master pass never ends mid-run: it waits for the person, whose reply carries it on (waitInMasterPass; review
+          // of item 17, 24 Dec 2026: a lost end event ended the whole Master pass here as a finished reply).
+          if (waitInMasterPass(state)) {
+            state.error = "The assistant stopped before this turn finished. Send a message to go on with the Master pass.";
+          } else {
+            moveRequest(state, "reply");
+            state.error = "The assistant stopped before this request finished. Send it again if it is unfinished.";
+          }
           await records.save(context, state);
         }
       }

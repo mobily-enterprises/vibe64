@@ -1,6 +1,8 @@
 import { REQUEST_OPEN, moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
-import { endWithPlan, fromAnotherSession, fromColleague, notSent, waitInMasterPass, wasPlanStep } from "./assistantRoutingRequests.js";
+import {
+  endWithPlan, fromAnotherSession, fromColleague, notSent, waitInMasterPass, wasPlanStep, worksPlan
+} from "./assistantRoutingRequests.js";
 import { runningMasterPass } from "./masterPassRecord.js";
 
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
@@ -26,9 +28,11 @@ const PERSONS_MESSAGE_FIRST = "The person's message comes first: answer it or do
  * message may have left, where the AI's receipt decides, so the step is never sent twice; or, for an open request whose
  * turn ended without saying where it got, its step sent again from the conversation as it is now, as the restart's
  * resume sends it (REQUEST_MOVES.continue).
- * @param {{ records: AssistantRoutingRecords, decisions: AssistantRoutingDecisions, delivery: AssistantRoutingDelivery }} collaborators
+ * @param {{ records: AssistantRoutingRecords, decisions: AssistantRoutingDecisions, delivery: AssistantRoutingDelivery,
+ *   planChecker: { refusedStep: (context: object, state: object, error: Error) => Promise<void> } }} collaborators
+ *   planChecker.refusedStep: the wait a plan's refused next step leaves (outcomes' refusedStep)
  */
-function createAssistantRoutingContinue({ records, decisions, delivery }) {
+function createAssistantRoutingContinue({ records, decisions, delivery, planChecker }) {
   /**
    * Checks the step's delivery under the person's request, and sends it as theirs only where the AI never received it;
    * refused, the request ends with the reason. A step of a plan that has ended ends with it, sending nothing. Called under
@@ -49,6 +53,13 @@ function createAssistantRoutingContinue({ records, decisions, delivery }) {
       }
       return await delivery.deliver(sessionId, { ...context, continuedByPerson: true }, state, Boolean(state.followup));
     } catch (error) {
+      // A plan's step leaves the plan as a refused next step does (refusedStep): waiting for the person, or for Check
+      // delivery where it may have left. Review of item 17, 24 Dec 2026: the request ended and the plan stayed on and
+      // building, with no turn running and nothing on its way.
+      if (state.followup && await worksPlan(context, state)) {
+        await planChecker.refusedStep(context, state, error);
+        throw error;
+      }
       // Unattempted, the person's own message never left (failed, with Retry, as admission leaves it); a step Vibe64
       // prepared waits to be sent (pending).
       state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";

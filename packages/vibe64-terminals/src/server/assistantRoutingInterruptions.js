@@ -251,8 +251,8 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
 
   /**
    * Stops a turn restart recovery could not settle: its request ends with why (what was left being sent keeps its
-   * delivery, so an uncertain one is checked, never sent twice), and a request that carries the plan leaves the plan
-   * waiting for the person instead (planWaits).
+   * delivery, so an uncertain one is checked, never sent twice), a request that carries the plan leaves the plan
+   * waiting for the person instead (planWaits), and a running Master pass waits for them with it (waitInMasterPass).
    */
   async function stopRequest(sessionId, context, state, error) {
     const ended = await serverRun.endOf(state.serverRunId || "");
@@ -262,10 +262,14 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
     };
     const summary = "the turn could not be resumed after the restart";
     if (!await planWaits(context, state, { summary, message: notResumed(error) })) {
-      if (["routing", "sending"].includes(state.delivery)) {
-        state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
+      // A running Master pass with no plan yet waits too, as stopTurn and resumeTurn leave it (waitInMasterPass); review
+      // of item 17, 24 Dec 2026: this stop ended the whole Master pass mid-run.
+      if (!waitInMasterPass(state)) {
+        if (["routing", "sending"].includes(state.delivery)) {
+          state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
+        }
+        moveRequest(state, "refuse");
       }
-      moveRequest(state, "refuse");
       state.error = notResumed(error);
     }
     state.recoveryStopped = state.serverRunId || "";

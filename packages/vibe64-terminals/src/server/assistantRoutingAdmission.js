@@ -545,8 +545,9 @@ async function withSessionSelection(resolveSessionStart, sessionId, context) {
  * @param {(timing: object) => void} dependencies.onTiming
  * @param {Parameters<typeof withSessionSelection>[0]} dependencies.resolveSessionStart the sessions owner's choice of a
  *   new session's AI, which the first message of a session with none records
- * @param {{ begin: Function, start: Function }} dependencies.planChecker the plan's final check (outcomes'
- *   beginPlanCheck and startPlanCheck), which the person's Resume runs again at a plan held in it
+ * @param {{ begin: Function, start: Function, refusedStep: Function }} dependencies.planChecker the plan's final check
+ *   (outcomes' beginPlanCheck and startPlanCheck), which the person's Resume runs again at a plan held in it, and the
+ *   wait a plan's refused step leaves (refusedStep), which a refused Continue of a plan's step leaves too
  * @param {import("./types.js").ServerRun} dependencies.serverRun This editor process's run, which a steer's own turn
  *   names once its request takes it (joinSteering)
  * @param {(context: object, doing: string) => Promise<unknown>} [dependencies.pausePlanQueue] pauses the chat's plan
@@ -573,7 +574,7 @@ function createAssistantRoutingAdmission({
   pausePlanQueue = doNothing
 }) {
   let closing = false;
-  const { continueRequest, carryMasterPass } = createAssistantRoutingContinue({ records, decisions, delivery });
+  const { continueRequest, carryMasterPass } = createAssistantRoutingContinue({ records, decisions, delivery, planChecker });
 
   /**
    * A steer joins the running turn, so while a Save or Update holds the agent-write lock it goes straight to that turn

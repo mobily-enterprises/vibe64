@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { REQUEST_ENDED } from "@local/vibe64-runtime/shared/assistantRequestState";
+import { REQUEST_ENDED, requestView } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { readPlanState, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { createServerRun } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
@@ -86,6 +86,20 @@ const STOPS = [
     }
     await f.restart({ serverRun: await next() }).reconcile("session-1", f.context);
     f.connections.clear();
+    return f;
+  }],
+  // Review of item 17 (24 Dec 2026): the turn ended in this server run and its end event never arrived; recovery (the
+  // page's status check) finds no turn running and the native engine names none, or another, so nothing would ever act
+  // on the reported continue. Reconcile left the request open, "reported", with no turn to act on it.
+  ["a lost end event, the engine naming no turn,", "the AI engine stopped", async (t) => {
+    const f = await building(t);
+    await f.service.reconcile("session-1", f.context);
+    return f;
+  }],
+  ["a lost end event, the engine naming another turn,", "the AI engine stopped", async (t) => {
+    const f = await building(t);
+    f.agent.sessionState = async () => ({ turn: { active: false, id: "turn-elsewhere" } });
+    await f.service.reconcile("session-1", f.context);
     return f;
   }]
 ];
@@ -178,6 +192,27 @@ const MASTER_PASS_STOPS = [
     await f.service.reconcile("session-1", f.context);
     f.connections.clear();
     return f;
+  }],
+  // Review of item 17 (24 Dec 2026): restart recovery gave up on the turn (serviceTurnRecovery.js; its sender can no
+  // longer use the project, say) and its stop (stopUnrecovered) ended the Master pass where an engine stop waits.
+  ["restart recovery gave up on", /could not resume this turn after the restart/u, async (t, finishMasterPass) => {
+    const { first, next } = await twoServers(t);
+    const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true, serverRun: first });
+    f.service = f.restart({ finishMasterPass });
+    await startMasterPass(f);
+    f.service = f.restart({ serverRun: await next(), finishMasterPass });
+    assert.equal(await f.service.stopUnrecovered("session-1", {}, { messageId: "master-1",
+      error: "The person who sent it can no longer use this project." }), true);
+    return f;
+  }],
+  // Review of item 17 (24 Dec 2026): the turn ended in this server run without reporting and its end event never
+  // arrived; recovery found no turn running and ended the Master pass as a finished reply.
+  ["whose end event was lost", /stopped before this turn finished/u, async (t, finishMasterPass) => {
+    const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true });
+    f.service = f.restart({ finishMasterPass });
+    await startMasterPass(f);
+    await f.service.reconcile("session-1", f.context);
+    return f;
   }]
 ];
 
@@ -201,3 +236,47 @@ for (const [kind, error, stop] of MASTER_PASS_STOPS) {
     assert.deepEqual(ended, []);
   });
 }
+
+// Review of item 17 (24 Dec 2026): a plan's next step the engine refused as busy, because it had started the plan's
+// turn again by itself (a background task's notice), waits for the engine to be idle (stepWaitsForIdle), and that turn's
+// end sends it. When that end never arrives in this server run, recovery left the step "pending" for good: the plan
+// working with no turn running and nothing sending its step. Recovery that finds the engine idle sends it.
+test("a plan's step that waited for the engine to be idle goes once recovery finds it idle, the end of the turn beside it lost", async (t) => {
+  const f = await building(t);
+  const turnId = f.state().turnId;
+  f.agent.sessionState = async () => ({ turn: { active: true, id: turnId } });
+  f.rejectAdmission({ ok: false, delivered: false, code: "conversation_busy", error: "The conversation is busy." });
+  await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed", providerTurnId: turnId } } }, f.context);
+  assert.deepEqual([f.state().status, f.state().delivery, f.sends.length], ["working", "pending", 1], "the step waits for the engine");
+  f.rejectAdmission(null);
+  f.agent.sessionState = async () => ({ turn: { active: false } });
+  await f.service.reconcile("session-1", f.context);
+  assert.equal(f.sends.length, 2, "recovery sends the plan's next step");
+  assert.deepEqual([f.state().status, f.state().delivery, planRunState(await readPlanState(f.context))], ["working", "accepted", "working"]);
+  await f.service.reconcile("session-1", f.context);
+  assert.equal(f.sends.length, 2, "and only once");
+});
+
+// Review of item 17 (24 Dec 2026): the person's Continue of a plan's turn that ended without saying where it got, its
+// next turn refused before anything left, ended the request and left the plan building and on, with no turn running and
+// nothing on its way. It waits for the person, as a refused next step leaves it (refusedStep), and their next message
+// carries it on.
+test("a plan's Continue that couldn't start its turn leaves the plan waiting for the person; their message carries it on", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+  await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
+  const { revision } = await readWorkPlan(f.context);
+  await f.service.send("session-1", { messageId: "request-1", message: "Execute the plan", submissionKind: "send", planRevision: revision }, f.context);
+  await f.service.afterTurn("session-1", stopped(f, "completed"), f.context);
+  assert.deepEqual([f.state().status, requestView(f.state())], ["working", "unreported"], "Continue is offered");
+  f.rejectAdmission({ ok: false, delivered: false, code: "agent_unavailable", error: "The AI engine couldn't start the turn." });
+  await assert.rejects(f.service.send("session-1", { messageId: "request-1", message: "Execute the plan", reviewAction: "retry" }, f.context),
+    { message: "The AI engine couldn't start the turn." });
+  f.rejectAdmission(null);
+  const plan = await readPlanState(f.context);
+  assert.deepEqual([plan.on, plan.phase, plan.waiting?.kind, plan.waiting?.why], [true, "building", "ended", "the plan's next turn couldn't start"],
+    "the plan waits for the person, saying why");
+  assert.equal(f.state().status, REQUEST_ENDED);
+  await f.service.send("session-1", { messageId: "go-on", message: "Go on with the plan.", submissionKind: "send" }, f.context);
+  assert.equal(f.sends.length, 2, "the person's message starts the plan's next turn");
+  assert.deepEqual([f.state().messageId, planRunState(await readPlanState(f.context))], ["go-on", "working"]);
+});

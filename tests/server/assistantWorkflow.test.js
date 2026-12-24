@@ -277,8 +277,11 @@ for (const changed of ["nothing", "message", "plan"]) test(`a prepared step whos
   }
   await assert.rejects(retry, { code: "vibe64_assistant_routing_continuation_changed" });
   assert.equal(f.sends.length, 2, "nothing is sent over the newer conversation or plan");
-  assert.deepEqual([f.state().status, f.state().delivery, f.state().error], ["complete", "pending",
-    "The conversation or plan changed before continuation. Stop this handoff and send a new request."]);
+  // The plan waits for the person, saying why, as a refused next step leaves it (review of item 17, 24 Dec 2026: the
+  // request's error said so while the plan stayed building with no turn running and nothing on its way).
+  assert.deepEqual([f.state().status, f.state().delivery], ["complete", "pending"]);
+  assert.equal((await readPlanState(f.context)).waiting?.message, "The plan's next turn couldn't start: " +
+    "The conversation or plan changed before continuation. Stop this handoff and send a new request.");
 });
 
 for (const blocked of ["goal", "question", "approval", "access"]) test(`${blocked} prevents the plan's next step: the plan waits for the person`, async t => {
