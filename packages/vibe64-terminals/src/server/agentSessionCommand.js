@@ -112,14 +112,10 @@ const OUTCOME_FIELDS = Object.freeze({
   required: ["messageId", "turnId", "stage", "decision", "explanation", "progress"]
 });
 
-/**
- * The plan's Review and Deslop completes it only while each item's recorded pass holds on the code as it is now
- * (refuseStaleChecks).
- */
-async function refuseStaleCompletion(context, store, descriptor, sessionId) {
+/** The plan's Review and Deslop completes it only while each ticked item is proven (refuseStaleChecks). */
+async function refuseStaleCompletion(context) {
   const plan = await readWorkPlan(context);
-  const session = async () => ({ ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId });
-  if (plan) await refuseStaleChecks(context, session, plan);
+  if (plan) await refuseStaleChecks(context, plan);
 }
 
 // Every route but run is authorized by the control token rather than the
@@ -761,7 +757,7 @@ function createAgentSessionCommandService({
       // whs2's turn on 11 Dec ("Plan ready: 1 of 18 built" while it built Plan B the person had approved in chat): such
       // a turn now hears to run plan start at its first tick, so its plan is Building from then, as the backstop had it.
       if (operation === "write" && ["senior", "junior"].includes(role)) await refuseUnstartedBuild(context, input);
-      if (operation === "complete" && role === "review") await refuseStaleCompletion(context, store, descriptor, sessionId);
+      if (operation === "complete" && role === "review") await refuseStaleCompletion(context);
       // Inside a running Master pass the next pass's plan new replaces a completed plan whose archive had not run yet,
       // archiving it with no question: Vibe64 archives a completed plan anyway (finishPlan).
       const replacesCompleted = operation === "new" && runningMasterPass(request) &&

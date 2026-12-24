@@ -11,8 +11,8 @@
 // an agent's word never does. A runner Vibe64
 // doesn't know, or a host with no check runner, leaves the item Built with the reason and the fix. A check that passed
 // on the same tree is never run again: its record comes back (the project's check records, checkRecords.js). A pass
-// counts only on the tree it ran on (staleItems): checked again on a changed tree, an item whose test files are as they
-// were reuses its earlier run before the change and runs only green.
+// stays the item's proof after later changes (staleItems); checked again on a changed tree, an item whose test files are
+// as they were reuses its earlier run before the change and runs only green.
 //
 // The host runs the checks (its `vibe64-helper check` machinery, on a test machine or where the session is); Vibe64
 // supplies the host's check with what it must refuse: the whole Verification while a plan is in Implementation
@@ -776,77 +776,56 @@ const sameDigests = (files, then, now) => files.every((file) => Boolean(then?.[f
 /** Whether the connected copies start where they did for an earlier run before the change (its red's `connected`). */
 const sameStarts = (then, now) => JSON.stringify(then || []) === JSON.stringify(now.map(({ name, commit }) => ({ name, commit })));
 
-/** Whether an item check's record ran none of its tests: there is none, or it was refused before any run (no exit). */
-const ranNothing = (record) => !record || (record.passed !== true && !Number.isInteger(record.exit));
-
 /**
- * The plan's full-ticked items that name test files and whose recorded check doesn't prove them on the session's tree
- * as it is now: `stale`, it passed on another tree; `failed`, its last check failed; `unchecked`, no record of the item
- * as it is now worded (its title or Tests line changed since). `unreadable` when a pass must be compared with the tree
- * and the tree can't be read. Items proven another way never count: `Tests: refactor`, a deep run's parts, and a Checked
- * line by hand while the item's recorded check ran nothing (none, or a refusal with no exit, such as a browser suite's).
- * A by-hand line never hides a check whose tests ran: one that failed stays failed, and a pass holds only on its tree.
+ * The plan's full-ticked items that name test files and that nothing proves: `failed`, its last check failed;
+ * `unchecked`, no record of the item as it is now worded (its title or Tests line changed since). A recorded pass stays
+ * the item's proof after later changes, and a Checked line by hand is the item's proof whatever its records say (the
+ * owner's decision, 24 Dec 2026: the fixer's own recorded red-then-green run proves the item, and no separate plan check
+ * per item is demanded again before handoff). Items proven another way never count: `Tests: refactor` and a deep run's
+ * parts.
  * @param {object} context the plan's context
- * @param {{ sessionId: string, metadata?: Record<string, string> }} session
  * @param {{ text: string }} plan
- * @returns {Promise<{ stale: number[], failed: number[], unchecked: number[], unreadable: boolean }>}
+ * @returns {Promise<{ failed: number[], unchecked: number[] }>}
  */
-async function staleItems(context, session, plan) {
+async function staleItems(context, plan) {
   const parts = parseDeepRunPlan(plan.text);
   const deepRunParts = new Set(parts.request ? parts.parts.map((part) => part.item + 1) : []);
   const records = new Map(currentItemChecks(plan.text, await readItemChecks(context)).map((record) => [record.item, record]));
-  const proven = workPlanItems(plan.text).items.map((entry) => ({ entry, record: records.get(entry.item) }))
-    .filter(({ entry, record }) => entry.checked && !entry.tests?.refactor && entry.tests?.files.length > 0 &&
-      !deepRunParts.has(entry.item) && !(entry.byHand && ranNothing(record)));
-  const found = { stale: [], failed: [], unchecked: [], unreadable: false };
-  // The session is read only when a recorded pass has to be compared with the code (`session` may be its reader).
-  const tree = proven.some(({ record }) => record?.passed === true)
-    ? await treeIdentity(typeof session === "function" ? await session() : session) : null;
-  for (const { entry, record } of proven) {
+  const found = { failed: [], unchecked: [] };
+  for (const entry of workPlanItems(plan.text).items) {
+    if (!entry.checked || entry.tests?.refactor || !entry.tests?.files.length || deepRunParts.has(entry.item) || entry.byHand) continue;
+    const record = records.get(entry.item);
     if (!record) found.unchecked.push(entry.item);
     else if (record.passed !== true) found.failed.push(entry.item);
-    else if (!tree) found.unreadable = true;
-    else if (record.tree !== tree) found.stale.push(entry.item);
   }
   return found;
 }
 
-// How refuseStaleChecks names each kind of item whose recorded check doesn't prove it now, one item or several.
+// How refuseStaleChecks names each kind of item that nothing proves, one item or several.
 const NOT_PROVEN_NOW = Object.freeze({
-  stale: ["passed on code that has changed since", "passed on code that has changed since"],
   failed: ["failed its last check", "failed their last check"],
   unchecked: ["has no recorded check of its title and Tests line as they are now", "have no recorded check of their titles and Tests lines as they are now"]
 });
 
 /**
- * Refuses a report that the plan is finished, or its completion, while an item's recorded check doesn't prove it on the
- * code as it is now (staleItems), naming those items and why; and, when the code can't be read to tell, with a refusal of
- * its own.
+ * Refuses a report that the plan is finished, or its completion, while a ticked item has neither a passed check nor a
+ * Checked line by hand (staleItems), naming those items and why.
  * @param {object} context the plan's context
- * @param {{ sessionId: string, metadata?: Record<string, string> } | (() => Promise<object>)} session the session, or its
- *   reader, called only when a recorded pass is compared with the code
  * @param {{ text: string }} plan
  */
-async function refuseStaleChecks(context, session, plan) {
-  const found = await staleItems(context, session, plan);
+async function refuseStaleChecks(context, plan) {
+  const found = await staleItems(context, plan);
   const named = Object.entries(NOT_PROVEN_NOW).filter(([kind]) => found[kind].length > 0).map(([kind, [one, several]], index) => {
     const items = found[kind];
     return `${index === 0 ? "Item" : "item"}${items.length === 1 ? "" : "s"} ${items.join(", ")} ${items.length === 1 ? one : several}`;
   });
   if (named.length) {
-    const { stale, failed, unchecked } = found;
+    const { failed, unchecked } = found;
     throw vibe64Error(
-      `${named.join("; ")}: run vibe64-helper plan check --item N for each, then report again.`,
+      `${named.join("; ")}: run vibe64-helper plan check --item N for each, or write its Checked line by hand naming the ` +
+        "run that proved it, then report again.",
       "vibe64_work_plan_checks_stale",
-      { status: 409, params: { items: [...stale, ...failed, ...unchecked].sort((a, b) => a - b), stale, failed, unchecked } }
-    );
-  }
-  if (found.unreadable) {
-    throw vibe64Error(
-      "Vibe64 can't read the session's code, so it can't tell whether the items' recorded checks still hold on it: make it " +
-        "readable (Save and Update say what keeps it from being read), then report again.",
-      "vibe64_work_plan_checks_unreadable",
-      { status: 409 }
+      { status: 409, params: { items: [...failed, ...unchecked].sort((a, b) => a - b), failed, unchecked } }
     );
   }
 }

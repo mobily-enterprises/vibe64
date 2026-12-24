@@ -552,10 +552,10 @@ function createAssistantRoutingOutcomes({
       const finishReport = !checks && building && reportsPlanFinished(state) && plan?.status === "active" &&
         ["handoff", "complete"].includes(input.decision);
       const decision = finishReport ? "handoff" : input.decision;
-      // The server, not the marks alone, decides that a plan is finished: every item proven, on the code as it is now.
+      // The server, not the marks alone, decides that a plan is finished: every item proven.
       const open = finishReport ? workPlanStep(plan) : null;
       if (open?.step === "implementation") throw unfinishedPlanRefusal(open);
-      if (finishReport) await refuseStaleChecks(context, context.session, plan);
+      if (finishReport) await refuseStaleChecks(context, plan);
       await refuseUnmovedPlan(context, state, { involvesPlan: building, planReview, decision, plan });
       await refuseWholeSuiteRun(context, state, { involvesPlan: building, planReview, plan }, { turnShellRuns, records });
       // The plan's Review and Deslop is Done once the plan is completed: every item proven, then completed with the plan

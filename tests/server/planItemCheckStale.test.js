@@ -10,23 +10,24 @@ import { coverItems } from "../fixtures/planItemCoverage.js";
 import { readWorkPlan, writeItemCheck } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
 import { rememberAfterPlanBase } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
-import { staleItems, treeIdentity } from "../../packages/vibe64-terminals/src/server/planItemChecks.js";
+import { staleItems } from "../../packages/vibe64-terminals/src/server/planItemChecks.js";
 
-// A passed item check counts only on the code it ran on (22 Dec 2026: items stayed proven after later changes, and
-// nothing proved them again on the final code). Reporting the plan finished, or completing it in its Review and Deslop,
-// is refused while an item's recorded pass ran on code that has changed since, naming the item. Checking it again runs
-// it on the code as it is now, reusing its run before the change while its test files are as they were. The host's
-// runner here is a fake: a named file passes where form.js refuses a blank name, in the folder it is given.
+// The owner's decision, 24 Dec 2026: the fixer's own recorded red-then-green run is the item's proof, and Vibe64 no
+// longer demands a separate plan check per item before handoff. A recorded pass stays the item's proof after later
+// changes, and a Checked line by hand is the item's proof whatever its records say (an older or a failed check).
+// Reporting the plan finished, or completing it, is refused only while a ticked item has neither: its last check failed,
+// or no check of the item as it is now worded. Checking an item again on changed code reuses its run before the change
+// while its test files are as they were. The host's runner here is a fake: a named file passes where form.js refuses a
+// blank name, in the folder it is given.
 
 const PLAN = "Status: active\n# Required name\n\nA blank name is refused.\n\n" +
   "- [~] Refuse a blank name\n  Depends on: none\n  Tests: `tests/form.test.js`\n" +
   "- [ ] Show the refusal\n  Depends on: 1\n  Tests: `tests/form.test.js`\n" +
   "- [ ] Tidy the form\n  Depends on: 1\n  Tests: refactor\n\n## Technical details\nCheck in form.js.\n";
 const NODE = { verification: [{ label: "unit", argv: ["node", "--test"] }], testFiles: [], scripts: {} };
-const AGAIN = ": run vibe64-helper plan check --item N for each, then report again.";
-const STALE = `Item 1 passed on code that has changed since${AGAIN}`;
+const AGAIN = ": run vibe64-helper plan check --item N for each, or write its Checked line by hand naming the run that proved it, then report again.";
 // What staleItems finds when every item's proof holds.
-const NONE = Object.freeze({ stale: [], failed: [], unchecked: [], unreadable: false });
+const NONE = Object.freeze({ failed: [], unchecked: [] });
 
 function fakeRunner() {
   const runs = [];
@@ -73,7 +74,7 @@ async function world(t) {
     return plan({ operation: "write", text, expectedRevision: current.revision, expectedProgressRevision: current.progressRevision || "" });
   };
   const change = (text) => writeFile(path.join(source, "form.js"), text);
-  const stale = async () => staleItems(f.context, f.context.session, await readWorkPlan(f.context));
+  const stale = async () => staleItems(f.context, await readWorkPlan(f.context));
   return { f, plan, check, revisions, runner, tickAll, change, source, git, stale };
 }
 
@@ -82,44 +83,42 @@ const refused = (message, code = "vibe64_work_plan_checks_stale") => (error) => 
   assert.equal(error.message, message);
   return true;
 };
-const refusedStale = refused(STALE);
 // An item check's record as Vibe64 writes it, on the tree given.
 const recorded = (item, title, fields) => ({ item, title, files: ["tests/form.test.js"], at: "2026-12-01T09:00:00.000Z",
   command: "node --test", exit: 0, ...fields });
 
-test("a pass on code changed since refuses the finish report and the review's complete, naming the item; checked again it runs green only, reusing its red", async (t) => {
+test("a pass on code changed since still proves the item: the finish report and the review's complete go through with no check again", async (t) => {
   const { f, plan, check, revisions, runner, tickAll, change } = await world(t);
   const first = (await check(1)).check;
   assert.equal(first.passed, true, JSON.stringify(first));
   assert.deepEqual(runner.runs.map((run) => run.red), [false, true]);
   assert.match(first.fileDigests["tests/form.test.js"], /^[a-f0-9]{64}$/u);
   await tickAll();
-  // A change that is not the item's test: its pass no longer holds.
+  // A change that is not the item's test: its recorded pass is still its proof.
   await change("export const form = { name: 'required', trimmed: true };\n");
-  await assert.rejects(reportOutcome(f, "handoff", { involved: true }), refusedStale);
-  assert.deepEqual([f.state().stage, f.state().status], ["implementation", "working"]);
+  await finish(f, "handoff");
+  assert.deepEqual([f.state().stage, f.state().planReview], ["review", true]);
+  assert.deepEqual(runner.runs.map((run) => run.red), [false, true], "nothing ran again");
 
-  // Its test file is as it was: only green runs, and the record keeps the earlier run before the change.
+  // The Review and Deslop changes the code too and completes the plan with no check again.
+  await change("export const form = { name: 'required', trimmed: true, max: 80 };\n");
+  // The review records what checks each item, as completion needs (planItemCoverage.js).
+  await coverItems(f.context);
+  await plan({ operation: "complete", ...await revisions() });
+  assert.equal((await readWorkPlan(f.context)).status, "completed");
+  assert.deepEqual(runner.runs.map((run) => run.red), [false, true], "nothing ran again");
+});
+
+test("checked again on changed code, an item whose test file is as it was runs green only, reusing its red", async (t) => {
+  const { check, runner, change } = await world(t);
+  const first = (await check(1)).check;
+  await change("export const form = { name: 'required', trimmed: true };\n");
   const again = (await check(1)).check;
   assert.equal(again.passed, true, JSON.stringify(again));
   assert.deepEqual(runner.runs.map((run) => run.red), [false, true, false], "green only");
   assert.equal(again.redReusedFrom, first.at);
   assert.deepEqual(again.red, first.red);
   assert.notEqual(again.tree, first.tree);
-  await finish(f, "handoff");
-  assert.deepEqual([f.state().stage, f.state().planReview], ["review", true]);
-
-  // The Review and Deslop changes the code: it can't complete the plan until the item is checked again.
-  await change("export const form = { name: 'required', trimmed: true, max: 80 };\n");
-  await assert.rejects(plan({ operation: "complete", ...await revisions() }), refusedStale);
-  assert.equal((await readWorkPlan(f.context)).status, "active");
-  const third = (await check(1)).check;
-  assert.deepEqual([third.passed, third.redReusedFrom], [true, first.at], "the reuse names the run before the change that ran");
-  assert.deepEqual(runner.runs.map((run) => run.red), [false, true, false, false]);
-  // The review records what checks each item, as completion needs (planItemCoverage.js).
-  await coverItems(f.context);
-  await plan({ operation: "complete", ...await revisions() });
-  assert.equal((await readWorkPlan(f.context)).status, "completed");
 });
 
 test("a changed test file runs red again: its earlier run before the change no longer holds", async (t) => {
@@ -138,45 +137,36 @@ test("a changed test file runs red again: its earlier run before the change no l
 const ranNothing = (item, title) => ({ item, title, files: ["tests/form.test.js"], at: "2026-12-01T09:00:00.000Z", passed: false,
   browserSuite: "e2e", reason: "tests/form.test.js is a test of the browser suite `e2e`, which an item check can't run", fix: "" });
 
-test("refactor items, and by-hand items whose check ran nothing, are never stale, whatever their records say: only an item proven by its recorded check is", async (t) => {
+test("refactor items and by-hand items are proven whatever their records say, and a pass stays proof on changed code", async (t) => {
   const { f, check, tickAll, change, stale } = await world(t);
   assert.equal((await check(1)).check.passed, true);
-  // Item 2's check ran nothing, and its by-hand line is its proof (a by-hand line exempts only a check that ran nothing).
   await writeItemCheck(f.context, ranNothing(2, "Show the refusal"));
   await writeItemCheck(f.context, { ...recorded(3, "Tidy the form", { passed: true, tree: "0".repeat(64) }), files: [] });
   await tickAll();
-  assert.deepEqual(await stale(), NONE, "item 1 passed on the code as it is");
-  await change("export const form = { name: 'required', trimmed: true };\n");
-  assert.deepEqual(await stale(), { ...NONE, stale: [1] });
-  assert.equal((await check(1)).check.passed, true);
   assert.deepEqual(await stale(), NONE);
+  await change("export const form = { name: 'required', trimmed: true };\n");
+  assert.deepEqual(await stale(), NONE, "item 1's pass on older code is still its proof");
 });
 
-test("a by-hand line never hides a check whose tests ran and failed: the item stays failed", async (t) => {
+test("a by-hand line proves the item even when its last recorded check failed or passed on older code", async (t) => {
   const { f, check, tickAll, stale } = await world(t);
   assert.equal((await check(1)).check.passed, true);
   await writeItemCheck(f.context, recorded(2, "Show the refusal", { passed: false, tree: "0".repeat(64), exit: 1 }));
   await tickAll();
-  assert.deepEqual(await stale(), { ...NONE, failed: [2] });
-  // Its tests ran and passed, but the run before the change didn't fail: they ran, so it stays failed too.
+  assert.deepEqual(await stale(), NONE, "a failed record");
   await writeItemCheck(f.context, recorded(2, "Show the refusal", { passed: false, tree: "0".repeat(64), exit: 0 }));
-  assert.deepEqual(await stale(), { ...NONE, failed: [2] });
-  await writeItemCheck(f.context, ranNothing(2, "Show the refusal"));
-  assert.deepEqual(await stale(), NONE);
+  assert.deepEqual(await stale(), NONE, "a run before the change that didn't fail");
+  await writeItemCheck(f.context, recorded(2, "Show the refusal", { passed: true, tree: "0".repeat(64) }));
+  assert.deepEqual(await stale(), NONE, "a pass on older code");
+  await finish(f, "handoff");
+  assert.deepEqual([f.state().stage, f.state().planReview], ["review", true]);
 });
 
-test("a by-hand line never hides a pass on changed code; an item reworded since its check, or whose last check failed, is named so; an unreadable tree refuses", async (t) => {
-  const { f, plan, check, revisions, tickAll, change, stale } = await world(t);
+test("only an item with neither a passed check nor a by-hand line refuses: reworded since its check, or its last check failed", async (t) => {
+  const { f, check, tickAll, change, stale } = await world(t);
   assert.equal((await check(1)).check.passed, true);
   await tickAll();
   const handoff = () => reportOutcome(f, "handoff", { involved: true });
-
-  // Item 2's check passed on older code: its pass is its proof, and its by-hand line doesn't exempt it.
-  await writeItemCheck(f.context, recorded(2, "Show the refusal", { passed: true, tree: "0".repeat(64) }));
-  assert.deepEqual(await stale(), { ...NONE, stale: [2] });
-  await assert.rejects(handoff(), refused(`Item 2 passed on code that has changed since${AGAIN}`));
-  await writeItemCheck(f.context, recorded(2, "Show the refusal", { passed: true, tree: await treeIdentity(f.context.session) }));
-  assert.deepEqual(await stale(), NONE, "its pass on the code as it is holds");
 
   // Item 1's record is of its earlier wording: no pass of the item as it is now.
   const passed = (await check(1)).check;
@@ -184,36 +174,18 @@ test("a by-hand line never hides a pass on changed code; an item reworded since 
   assert.deepEqual(await stale(), { ...NONE, unchecked: [1] });
   await assert.rejects(handoff(), refused(`Item 1 has no recorded check of its title and Tests line as they are now${AGAIN}`));
 
-  // Item 1's last check failed: named as failed, with item 2's pass on code changed since.
+  // Item 1's last check failed: named as failed.
   await change("export const form = {};\n");
   assert.equal((await check(1)).check.passed, false);
-  assert.deepEqual(await stale(), { ...NONE, stale: [2], failed: [1] });
-  await assert.rejects(handoff(), refused(`Item 2 passed on code that has changed since; item 1 failed its last check${AGAIN}`));
+  assert.deepEqual(await stale(), { ...NONE, failed: [1] });
+  await assert.rejects(handoff(), refused(`Item 1 failed its last check${AGAIN}`));
   assert.deepEqual([f.state().stage, f.state().status], ["implementation", "working"]);
 
   await change("export const form = { name: 'required' };\n");
   assert.equal((await check(1)).check.passed, true);
-  // Item 2's check ran its tests and they failed: its by-hand line doesn't hide that.
-  await writeItemCheck(f.context, recorded(2, "Show the refusal", { passed: false, exit: 1 }));
-  assert.deepEqual(await stale(), { ...NONE, failed: [2] });
-  await assert.rejects(handoff(), refused(`Item 2 failed its last check${AGAIN}`));
-  // A check that ran nothing (a browser suite's files): its by-hand line is its proof.
-  await writeItemCheck(f.context, ranNothing(2, "Show the refusal"));
   assert.deepEqual(await stale(), NONE);
   await finish(f, "handoff");
   assert.deepEqual([f.state().stage, f.state().planReview], ["review", true]);
-
-  // The session's tree can't be read (its connected repository records are invalid): nobody can tell whether item 1's
-  // pass still holds, so the review can't complete the plan (Choice, R16).
-  const readable = f.metadata.connected_copies;
-  f.metadata.connected_copies = "{";
-  assert.deepEqual(await stale(), { ...NONE, unreadable: true });
-  const unreadable = "Vibe64 can't read the session's code, so it can't tell whether the items' recorded checks still hold " +
-    "on it: make it readable (Save and Update say what keeps it from being read), then report again.";
-  await assert.rejects(plan({ operation: "complete", ...await revisions() }), refused(unreadable, "vibe64_work_plan_checks_unreadable"));
-  assert.equal((await readWorkPlan(f.context)).status, "active");
-  f.metadata.connected_copies = readable;
-  assert.deepEqual(await stale(), NONE);
 });
 
 test("a changed package.json runs red again: its earlier run before the change no longer holds", async (t) => {
@@ -261,6 +233,8 @@ test("a connected copy that starts from another commit runs red again: its earli
   assert.deepEqual([again.redReusedFrom, again.red.connected], [undefined, [{ name: "lib", commit: moved }]]);
 });
 
-test("the plan guidance says a pass counts only on the code it ran on, and to check each proven item again after a change", () => {
-  assert.match(workPlanInstructions(), /A pass counts only on the code it ran on: after any later change, run vibe64-helper plan check --item N again for each item it proved before reporting the plan finished or completing it; its earlier run before the change \(red\) is reused while its inputs are unchanged\./u);
+test("the plan guidance says a recorded pass and a by-hand line stay the item's proof, with no check again before the plan is reported finished", () => {
+  const guidance = workPlanInstructions();
+  assert.ok(guidance.includes("A recorded pass stays the item's proof after later changes, and a Checked line by hand is its proof whatever its records say: no item is checked again before reporting the plan finished or completing it."));
+  assert.doesNotMatch(guidance, /A pass counts only on the code it ran on/u);
 });
