@@ -3087,9 +3087,15 @@ since-base request; `sameRun` matches a request worded "deeply" before Genesis
 `## Test locations` (Genesis's `inspect tests`, `listGenesisProjectTests`):
 Review judges code and the Test pass judges tests; every other pass's run, and
 a source that declares none, keeps them (`passLeavesOut`). A next run, once
-Genesis records the pass's last run finished at a commit (the commit of the
-pass's run the request names, else its `since-last` run's), lists only what
-changed since that commit, as Genesis lists it (`inspect changes --since
+Genesis records the pass's last run finished at a commit (its done commit,
+which Genesis's listing names as the pass's `since-last` run's while HEAD's
+history holds it), lists only what changed since that commit, whatever the
+request's wording, alone or in a Master pass run again (`runFrom`, the owner,
+24 Dec 2026: a Master pass has no catch-ups; running it again is how earlier
+passes see later changes); a commit the caller names wins, a pass never done
+reads every file, and one done at a commit HEAD's history no longer holds
+(`git merge-base --is-ancestor`) reads every file and its start says why. It
+is listed as Genesis lists it (`inspect changes --since
 <commit> --pass <id>`, `listGenesisProjectChanges`): each changed file with its
 changed lines and Genesis's ten lines of context as ranges, a file new since
 then whole, and files deleted since dropped; when Genesis says the changes
@@ -3379,7 +3385,11 @@ words. While it runs (`runningMasterPass` in `masterPassRecord.js`: task
   plan queue. Genesis's Master pass run status (`inspect run`) is the Master
   pass's record of its passes: `nextMasterPass` starts the first pass still
   `to-do` only while the run is `running`, every pass the plan recorded is
-  `settled` there and no pass is running, catching up or asking. The start is
+  `settled` there and no pass is running or asking, with no catch-up step
+  between passes (Genesis 1.10.66's `catching-up` state counts as running
+  until the pins move past it). After the last pass nothing starts: the
+  Master pass's own request goes on to its end, where Genesis's Master pass
+  asks the person once about the whole suite. The start is
   the queue's (`ownRequest`): a request of Vibe64's own in Main chat, under the
   turn-end lock, the Master pass's own request again (task `master-pass`,
   Genesis's request of the run) acting as the finished request's person, with

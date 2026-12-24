@@ -118,7 +118,7 @@ test("a next run lists each changed file with its changed ranges, a new file who
   assert.ok(readInFull([read(1, 5, 5, 1)], null));
 });
 
-test("a run starts since the pass's recorded commit unless its request is the whole app's or names none", async (t) => {
+test("a run starts since the pass's recorded commit whatever its request, unless its caller names none", async (t) => {
   const repo = await session(t);
   await repo.write("app.js", numbered(60, "line"));
   const recorded = repo.commit();
@@ -126,8 +126,9 @@ test("a run starts since the pass's recorded commit unless its request is the wh
   repo.commit();
   const listPasses = listing(recorded, ["review", "data-pass", "deslop"]);
 
+  // The owner, 24 Dec 2026: the pass's done commit decides, so a whole-app request of a recorded pass runs since it.
   const whole = await startPassLedger(repo.context, { pass: "review", request: REVIEW, listPasses, listTests });
-  assert.deepEqual([whole.run, whole.since, whole.unread], ["first", null, 1]);
+  assert.deepEqual([whole.run, whole.since, whole.unread], ["since", recorded, 1]);
   // A request that is none of the pass's runs counts from its recorded run.
   const recordedRun = await startPassLedger(repo.context, { pass: "data-pass", request: "Look over the data.", listPasses, listTests });
   assert.deepEqual([recordedRun.run, recordedRun.since], ["since", recorded]);
@@ -142,7 +143,8 @@ test("a pass run again in its session once its last run ended gets a new ledger;
   const repo = await session(t);
   await repo.write("app.js", numbered(60, "line"));
   const recorded = repo.commit();
-  const first = await startPassLedger(repo.context, { pass: "review", request: REVIEW, listPasses: listing(recorded), listTests });
+  const never = async () => ({ passes: [{ id: "review", lastRun: null, runs: [{ id: "whole", request: REVIEW }] }] });
+  const first = await startPassLedger(repo.context, { pass: "review", request: REVIEW, listPasses: never, listTests });
   assert.deepEqual([first.run, first.unread], ["first", 1]);
   assert.equal((await readPassLedger(repo.planFolder, "review")).unread, 1);
   await assert.rejects(startPassLedger(repo.context, { pass: "review", request: reviewSince(recorded), listPasses: listing(recorded), listTests }),
@@ -153,7 +155,7 @@ test("a pass run again in its session once its last run ended gets a new ledger;
   await repo.write("app.js", numbered(60, "line").replace("line 30\n", "line thirty\n"));
   repo.commit();
 
-  // A Master pass's catch-up, or the person's next Review, runs the pass again in the same session.
+  // The person's next Review, or a Master pass run again, runs the pass again in the same session.
   const next = await startPassLedger(repo.context, { pass: "review", request: reviewSince(recorded), listPasses: listing(recorded), listTests });
   assert.deepEqual([next.run, next.since, next.unread], ["since", recorded, 1]);
   const ledger = await readPassLedger(repo.planFolder, "review");

@@ -204,14 +204,17 @@ full, partly or not at all, as they are in the working tree or at a commit
 reads. It sees only this session's recorded conversations: reads in another
 session, or in a conversation an AI tool no longer keeps, are not counted.
 
-A run since the last one (or since a commit you name) reads only what changed:
-Genesis lists each changed piece of a file with ten lines around it, and its
-ledger line names those pieces, which count once every line of them was read.
-A file new since that commit is read whole, and a file deleted since is
-dropped. When the changes reach half of the app's code, the run covers the
-whole app instead, file by file, and says so. The commit is the one Genesis
-recorded the pass's last completed run at, or the one the run your request
-names counts from.
+A pass done before reads only what changed since its done commit, the commit
+Genesis recorded its last completed run at, whatever the request says: run
+alone or as one pass of a Master pass, and also when you chose **The full
+codebase**. Only a pass never done here reads every file. Genesis lists each
+changed piece of a file with ten lines around it, and its ledger line names
+those pieces, which count once every line of them was read. A file new since
+that commit is read whole, and a file deleted since is dropped. When the
+changes reach half of the app's code, the run covers the whole app instead,
+file by file, and says so. When the app's history was rewritten so that it no
+longer holds the done commit, the run reads every file, and its start says
+why.
 
 A Master pass has a live page from the start, without asking: as soon as its
 first pass writes its plan, Vibe64 publishes **Passes: Master pass**, a page
@@ -375,7 +378,10 @@ its own plan. There are three ways to start one:
 Vibe64 follows it while it runs:
 
 - **Each pass commits its work**, so the Master pass can tell each pass's
-  changes apart and re-check them in catch-up rounds.
+  changes apart. It runs no catch-ups: a pass that finished never runs again
+  inside the same Master pass. Running the Master pass again runs each pass
+  since its own done commit, which is how earlier passes see what later ones
+  changed; whether to run it again is your choice.
 - **Save and Update wait.** The **Save** and **Update this session** buttons,
   and the AI's `vibe64-helper session save` and `update`, are refused with
   **A Master pass is running in this session. Its passes keep commit ids that

@@ -9,6 +9,10 @@
 // that commit: one Genesis diff (`inspect changes --since`), each changed file with its changed lines and their context,
 // a file new since then whole, files deleted since dropped, and the same reasons leaving files out (the owner's design,
 // 24 Dec 2026). When the changes reach Genesis's share of the source, the run reads the whole app, as Genesis's does.
+// The pass's done commit decides which run it is, never the request's wording: a catch-up is the same as running the
+// Master pass again, where each pass reads only the diff from its own done commit, so a pass done before runs since it
+// alone or in a Master pass, and only a pass never done reads every file (the owner's correction, 24 Dec 2026; before,
+// a whole-app request gave a first run even after the pass was recorded).
 // The cost is a handful of Git calls for the whole source and, for each file no name rule leaves out, one lstat and one
 // read of at most its first 8 KiB, never a Git call per file.
 import { constants } from "node:fs";
@@ -21,7 +25,7 @@ import { planError } from "./assistantWorkPlanFiles.js";
 import { createPassLedger } from "./passLedger.js";
 import { clearEndedPassLedger } from "./passLedgerDone.js";
 import { ledgerRangesText } from "./passLedgerReads.js";
-import { LOCKFILES, generatedOrVendoredFiles, genesisFile, nulList, passLeavesOut, sameRun } from "./passLedgerRules.js";
+import { LOCKFILES, generatedOrVendoredFiles, genesisFile, nulList, passLeavesOut } from "./passLedgerRules.js";
 import { listSessionPasses } from "./planPasses.js";
 import { sourceGit } from "./readCoverage/sourceGit.js";
 
@@ -140,25 +144,60 @@ async function sinceRunLines({ sourceRoot, since, pass, leaveOut = [], listChang
 }
 
 /**
- * The commit a pass's run counts from, or null for a run over the whole app, as Genesis lists the session's passes: the
- * commit of the pass's run whose request this is (none for its whole-app run; its run since its last completed one, or
- * a Master pass's since its own, name theirs), and for a request that is none of its runs, the commit Genesis recorded
- * the pass's last completed run at (its `since-last` run's), or none while the pass never completed.
- * @param {{ passes: { id: string, runs?: { id?: string, request: string, commit?: string }[] }[] }} listing
- * @param {string} pass @param {string} request
+ * A pass's done commit, as Genesis lists the session's passes: the commit of its last completed run, which Genesis names
+ * as its `since-last` run's while HEAD's history holds it, whatever the request; `done` says whether the pass ever
+ * completed (`lastRun`), so a pass done at a commit Genesis no longer offers a run since is told from one never done.
+ * @param {{ passes: { id: string, lastRun?: string | null, runs?: { id?: string, commit?: string }[] }[] }} listing
+ * @param {string} pass
+ * @returns {{ commit: string | null, done: boolean }}
  */
-function recordedSince(listing, pass, request) {
-  const runs = listing.passes.find((entry) => entry.id === pass)?.runs || [];
-  const asked = runs.find((run) => sameRun(run.request) === sameRun(request));
-  return (asked ? asked.commit : runs.find((run) => run.id === "since-last")?.commit) || null;
+function doneCommit(listing, pass) {
+  const entry = listing.passes.find(({ id }) => id === pass);
+  const commit = entry?.runs?.find((run) => run.id === "since-last")?.commit || null;
+  return { commit, done: Boolean(commit || entry?.lastRun) };
+}
+
+/**
+ * The full id of a done commit HEAD's history holds, or null for one it doesn't hold (the history was rewritten since,
+ * or the commit is gone), whose run then reads the whole app.
+ * @param {string} sourceRoot @param {string} commit
+ */
+async function inHeadHistory(sourceRoot, commit) {
+  try {
+    const full = (await sourceGit(sourceRoot, ["rev-parse", "--verify", "--quiet", `${commit}^{commit}`])).trim();
+    await sourceGit(sourceRoot, ["merge-base", "--is-ancestor", full, "HEAD"]);
+    return full;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where a run counts from: the commit the caller names (null for the whole app), else the pass's done commit while
+ * HEAD's history holds it; `lost` says a pass was done at a commit HEAD's history no longer holds (its short id, or ""
+ * when Genesis no longer names it), so its first run says why it reads every file.
+ * @param {string} sourceRoot @param {Promise<object>} listing Genesis's listing of the session's passes
+ * @param {string} pass @param {string | null | undefined} since
+ * @returns {Promise<{ from: string | null, lost: string | null }>}
+ */
+async function runFrom(sourceRoot, listing, pass, since) {
+  if (since !== undefined) return { from: since, lost: null };
+  const { commit, done } = doneCommit(await listing, pass);
+  const from = commit && await inHeadHistory(sourceRoot, commit);
+  return { from: from || null, lost: done && !from ? String(commit || "").slice(0, 12) : null };
 }
 
 const plural = (count, [one, many]) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 
 // What a run's start says before what it leaves out: how many files it reads, and for a next run since what, how many
-// only at their changed lines, and how many deleted files it dropped.
-function startHead({ pass, unread, ranged, since, dropped, fallback, share }) {
+// only at their changed lines, and how many deleted files it dropped; for a pass whose done commit HEAD's history no
+// longer holds (`lost`), why it reads the whole app.
+function startHead({ pass, unread, ranged, since, lost, dropped, fallback, share }) {
   const files = plural(unread, ["file", "files"]);
+  if (lost !== null) {
+    return `Listed ${files} to read for the ${pass} pass, the whole app: the commit it was last done at` +
+      `${lost ? ` (${lost})` : ""} is not in HEAD's history any more`;
+  }
   if (!since) return `Listed ${files} to read for the ${pass} pass`;
   const short = since.slice(0, 12);
   if (fallback) {
@@ -191,13 +230,14 @@ function startText(head, leftOutFiles) {
 /**
  * Starts a pass's run: makes its ledger beside the session's plan, with HEAD as its base and now as its start (reads
  * from then on tick it), and answers the counts and the words the AI tells the person at once. Nothing waits for the
- * person. A first run lists every file of the session's source; a next run, once Genesis records the pass's last run
- * finished at a commit (recordedSince), only what changed since it (sinceRunLines). A pass whose ledger is still open
- * (no completed plan ended it) is refused (passLedger.js); one its plan ended gets a new ledger in its place.
+ * person. A pass with a done commit, run alone or in a Master pass and whatever its request says, lists only what
+ * changed since that commit (runFrom, sinceRunLines); a pass never done, or done at a commit HEAD's history no longer
+ * holds, lists every file of the session's source. A pass whose ledger is still open (no completed plan ended it) is
+ * refused (passLedger.js); one its plan ended gets a new ledger in its place.
  * @param {object} context the plan's context (its session, store and routed conversation, as planDirectory reads it)
  * @param {{ pass: string, request: string, since?: string|null, listPasses?: Function, listTests?: Function,
  *   listChanges?: Function }} run the pass's id and the request it runs; since: the commit the run counts from, or null
- *   for the whole app, instead of Genesis's record; listPasses, listTests and listChanges are Genesis's listings
+ *   for the whole app, instead of the pass's done commit; listPasses, listTests and listChanges are Genesis's listings
  * @returns {Promise<{ pass: string, run: "first"|"since", since: string|null, total: number, unread: number,
  *   leftOut: Record<string, number>, leftOutFiles: Record<string, string[]>, dropped: number, fallback: boolean,
  *   text: string }>} dropped: how many files deleted since the commit the ledger leaves off; fallback: whether the
@@ -209,10 +249,10 @@ async function startPassLedger(context, { pass, request, since, listPasses = lis
   if (!sourceRoot) throw planError("A pass reads the session's source, and this session has none.", "vibe64_pass_ledger_no_source");
   // One listing of the session's passes says both what the pass leaves out and where its run counts from.
   const listing = listSessionPasses(listPasses, context.session);
-  const [base, leaveOut, from] = await Promise.all([
+  const [base, leaveOut, { from, lost }] = await Promise.all([
     sourceGit(sourceRoot, ["rev-parse", "--verify", "HEAD^{commit}"]).then((out) => out.trim()),
     passLeavesOut({ session: context.session, request, listPasses: () => listing, listTests }),
-    since === undefined ? listing.then((found) => recordedSince(found, pass, request)) : since
+    runFrom(sourceRoot, listing, pass, since)
   ]);
   const run = from
     ? await sinceRunLines({ sourceRoot, since: from, pass, leaveOut, listChanges })
@@ -225,7 +265,8 @@ async function startPassLedger(context, { pass, request, since, listPasses = lis
   for (const line of lines) if (line.state === "left-out") (byReason[line.info] ||= []).push(line.path);
   const unread = lines.length - Object.values(byReason).reduce((sum, files) => sum + files.length, 0);
   const ranged = lines.filter((line) => line.state === "unread" && line.info).length;
-  const head = startHead({ pass, unread, ranged, since: from, dropped: run.dropped.length, fallback: run.fallback, share: run.share });
+  const { dropped, fallback, share } = run;
+  const head = startHead({ pass, unread, ranged, since: from, lost, dropped: dropped.length, fallback, share });
   return {
     pass,
     run: from ? "since" : "first",

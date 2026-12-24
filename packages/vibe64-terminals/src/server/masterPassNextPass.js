@@ -21,7 +21,10 @@ import { planDirectory } from "./assistantWorkPlan.js";
 import { read } from "./assistantRoutingRequests.js";
 import { MASTER_PASS_TASK } from "./masterPassRecord.js";
 
-// The run states of a pass the Master pass is still working: nothing starts beside it.
+// The run states of a pass the Master pass is still working: nothing starts beside it. A Master pass has no catch-ups
+// (the owner, 24 Dec 2026: running it again runs each pass since its own done commit), so the next pass starts once the
+// finished one settles; Genesis 1.10.66's text still asks for catch-ups, and its `catching-up` state counts as running
+// here until the pins move past it, so nothing starts in the middle of one.
 const MID_PASS = Object.freeze(["running", "catching-up", "questions"]);
 // The start a request under way owes to its end, beside Main chat's plan.
 const OWED = "master-pass-next.json";
@@ -30,7 +33,8 @@ const OWED = "master-pass-next.json";
  * The pass a running Master pass starts next once the passes a finished plan recorded (`finished`) are done, from
  * Genesis's Master pass run status, or null: the Master pass is not running (none logged, stopped, finished, or waiting
  * for the person), a finished pass is not one of its passes or is not settled there, another pass is still running or
- * catching up, or no pass is left to do (the Master pass ends as it does today).
+ * asking, or no pass is left to do: the Master pass's own request then goes on to its end, where Genesis's Master pass
+ * asks the person once about the whole suite.
  * @param {{ state?: string, request?: string, passes?: { id: string, title?: string, state: string }[] } | null} status
  * @param {string[]} finished the pass ids the finished plan's record names
  * @returns {{ id: string, title: string } | null}
