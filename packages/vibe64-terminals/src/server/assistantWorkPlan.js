@@ -41,6 +41,11 @@ function workPlanPath(context) {
   return path.join(id ? path.join(paths.conversationsRoot, id) : paths.sessionRoot, "plans", "current.md");
 }
 
+/**
+ * The folder of a session's (or a routed conversation's) plan files, `plans/`: where its `current.md` is, and its
+ * passes' ledgers (passLedger.js).
+ * @param {object} context
+ */
 function planDirectory(context) {
   return path.dirname(workPlanPath(context));
 }
@@ -1147,6 +1152,7 @@ export {
   writeItemCheck,
   writePlanState,
   readDeepRunStatus,
+  planDirectory,
   readWorkPlan,
   readWorkPlanMark,
   carryWorkPlanMark,
