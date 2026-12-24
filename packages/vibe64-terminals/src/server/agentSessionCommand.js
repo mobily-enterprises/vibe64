@@ -490,7 +490,7 @@ function createAgentSessionCommandService({
   now = Date.now,
   databaseServerScan = {},
   commandTimeoutMs = AGENT_SESSION_COMMAND_TIMEOUT_MS,
-  deepRunHomes = { claudeConfigRoot: () => "", codexHome: "" },
+  transcriptHomes = { claudeConfigRoot: () => "", codexHome: "" },
   passRunPages = NO_PASS_RUN_PAGES,
   notePassRunPage,
   waitForWorkspaceSetup
@@ -775,14 +775,14 @@ function createAgentSessionCommandService({
         // A turn whose role only ticks hears which turn it is and how the person gets the change.
         throw error?.code === "vibe64_work_plan_read_only" ? readOnlyPlanRefusal(request) : error;
       }
-      // A new plan's changes start at the session's HEAD now, whatever an earlier plan recorded (E71, 8 Dec 2026: a base
-      // from 29 Nov stayed a new plan's after 258 saved commits came in by Update, and its Review read them all); a plan
-      // reopened goes on from the base recorded for it, or HEAD where none is.
       if (await passPlanChange(context, input, request)) {
         const sourceRoot = async () =>
           sessionSourcePath({ ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId });
         void followPassPlan({ passRunPages, notePassRunPage, logger }, sessionId, sourceRoot, request);
       }
+      // A new plan's changes start at the session's HEAD now, whatever an earlier plan recorded (E71, 8 Dec 2026: a base
+      // from 29 Nov stayed a new plan's after 258 saved commits came in by Update, and its Review read them all); a plan
+      // reopened goes on from the base recorded for it, or HEAD where none is.
       if (input.operation === "new") await rememberAfterPlanBase(store, { ...descriptor, sessionId });
       // A Genesis pass makes its plan to build it: its plan new is the start plan start records (startPassPlan), only
       // while the pass's request is open (never one that ended, a stop included).
@@ -823,7 +823,7 @@ function createAgentSessionCommandService({
   const coverageFor = async ({ store, descriptor }, sessionId) => sessionReadCoverage({
     session: { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId },
     sessionRoot: store.paths(sessionId).sessionRoot,
-    homes: deepRunHomes
+    homes: transcriptHomes
   });
   // vibe64-helper coverage: what the session's agents received, judged by read coverage.
   const readSessionCoverage = createAgentCoverageCommand({ runInSessionProject, coverageFor });

@@ -100,7 +100,7 @@ function createRoutedTurnWakes({ logger, sessionAccess, authorize, noteMainChat,
  * @param {ServiceSessionAccess} dependencies.sessionAccess
  * @param {ServiceState} dependencies.state
  * @param {ServiceWorkspacePreparation} dependencies.workspacePreparation
- * @param {{ claudeConfigRoot: () => string, codexHome: string }} dependencies.deepRunHomes where Claude Code and Codex
+ * @param {{ claudeConfigRoot: () => string, codexHome: string }} dependencies.transcriptHomes where Claude Code and Codex
  *   keep the conversations the session's reads are measured from
  */
 function createServiceCommandServices({
@@ -129,7 +129,7 @@ function createServiceCommandServices({
   sessionAccess,
   state,
   workspacePreparation,
-  deepRunHomes
+  transcriptHomes
 }) {
   const codexGitCommand = createCodexGitCommandService({
     env,
@@ -233,7 +233,7 @@ function createServiceCommandServices({
   });
   const passesGroup = createPassesCommandGroup(passRunPages);
   const agentSessionCommand = createAgentSessionCommandService({
-    deepRunHomes,
+    transcriptHomes,
     // A turn that runs one command again and again is woken through the quiet-wait watchdog's note.
     commandRepeats,
     passRunPages,

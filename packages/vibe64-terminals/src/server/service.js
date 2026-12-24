@@ -385,12 +385,12 @@ function createService({
   });
   // Where Claude Code and Codex keep the conversations the session's reads are measured from (read coverage, a pass's
   // ticks, a turn's whole-suite runs).
-  const deepRunHomes = {
+  const transcriptHomes = {
     claudeConfigRoot: () => claudeConfigRoot({ env }),
     codexHome: codexProviderOptions.toolHomeSource ? path.join(codexProviderOptions.toolHomeSource, ".codex") : ""
   };
   const commands = createServiceCommandServices({
-    deepRunHomes,
+    transcriptHomes,
     env,
     inspectAssistantAccess: (sessionId, options) => assistant.inspectAssistantAccess(sessionId, options),
     logger,
@@ -487,7 +487,7 @@ function createService({
   assistantRouting = createAssistantRouting({
     systemRoot: codexProviderOptions.systemRoot,
     serverRun,
-    turnShellRuns: createTurnShellRuns(deepRunHomes),
+    turnShellRuns: createTurnShellRuns(transcriptHomes),
     checkRunner,
     noteQueuedPlanSender,
     logger,
@@ -636,7 +636,7 @@ function createService({
     sessionConversations
   });
   const agentConversations = createServiceAgentConversations({
-    deepRunHomes,
+    transcriptHomes,
     sessionAccess,
     assistantContext,
     mainConversations,

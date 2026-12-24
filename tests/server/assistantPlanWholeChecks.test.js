@@ -85,8 +85,8 @@ const recordedAt = (commit) => GENESIS_PASSES.map((pass) => ["review", "deslop"]
 // The owner, 13 Dec 2026: a plan's end-of-plan Review and Deslop stay light and never count as a Review or Deslop pass,
 // even where Genesis's own runs since their last record would have covered exactly the plan's changes: their marks move
 // only when the passes themselves run. Routing records a pass only through finishPlanPass (serviceSessionWork.js's
-// finishArchivedPlan), from the archived plan's own request, whose `Deep run:` line names the pass it ran: a plan with
-// none ran none, so Genesis records nothing.
+// finishArchivedPlan), from the archived plan's pass ledger, which names the pass it ran: a plan with none ran none, so
+// Genesis records nothing.
 test("a plan whose Verification passed on the host's runner records neither Review nor Deslop: its Review and Deslop never count as those passes", async (t) => {
   const finished = [];
   const finishPlanPass = async (_context, archivedPlan) => {

@@ -79,11 +79,11 @@ function ordinarySessionCommand(command = "", selected = null) {
 
 // The session control the agent's environment names (agentSessionCommandRun.js SESSION_RENAME_CONTROL_ENV).
 const CONTROL_ENV_NAME = "VIBE64_SESSION_RENAME_CONTROL";
-const READ_TOOLS = new Set(["read", "bash", "shell", "task"]);
+const READ_TOOLS = new Set(["read", "bash", "shell"]);
 
 /**
- * Hands a finished read, shell command or task, with what it returned, to the session's control, which records the reads
- * it proves (readCoverage/readCoverageHooks.js); any failure is the tool's no concern.
+ * Hands a finished read or shell command, with what it returned, to the session's control, which records the reads it
+ * proves (readCoverage/readCoverageHooks.js); any failure is the tool's no concern.
  */
 function recordRead(selected, event) {
   let control = null;
@@ -265,8 +265,8 @@ const Vibe64SessionEnvironment = async ({ client } = {}) => {
         text(process.env.PATH)
       ].filter(Boolean).join(path.delimiter);
     },
-    // Every read, shell command and task, a helper's too, with what it returned: the reads it proves are recorded as
-    // they happen. OpenCode keeps no transcript Vibe64 reads, so this is how its reads count.
+    // Every read and shell command, a helper's too, with what it returned: the reads it proves are recorded as they
+    // happen. OpenCode keeps no transcript Vibe64 reads, so this is how its reads count.
     "tool.execute.after": async (input = {}, output = {}) => {
       const tool = text(input.tool).toLowerCase();
       if (!READ_TOOLS.has(tool)) return;

@@ -79,7 +79,7 @@ function ephemeralInput(input = {}) {
  *   session a plan the person archives by hand was queued from (projectPlanQueue.js)
  */
 function createServiceAgentConversations({
-  deepRunHomes = { claudeConfigRoot: () => "", codexHome: "" },
+  transcriptHomes = { claudeConfigRoot: () => "", codexHome: "" },
   sessionAccess,
   assistantContext,
   mainConversations,
@@ -472,7 +472,7 @@ function createServiceAgentConversations({
       }
       const context = await assistantContext.assistantSessionOptions(sessionId);
       const { sessionRoot } = sessionPaths(context);
-      const coverage = sessionReadCoverage({ session: context.session, sessionRoot, homes: deepRunHomes });
+      const coverage = sessionReadCoverage({ session: context.session, sessionRoot, homes: transcriptHomes });
       const result = await coverage.read({
         files: String(input.files).split("\n").map((line) => line.trim()).filter(Boolean),
         ...(input.at ? { at: input.at } : {}),

@@ -17,8 +17,10 @@ function wrappedCommand(wrapperPath, command) {
 }
 
 // 12 Dec 2026: OpenCode keeps no transcript Vibe64 reads, so its reads went uncounted; its tool.execute.after now hands
-// each read, shell command and task, a helper's too, to the session's control (readCoverage/readCoverageHooks.js).
-test("OpenCode hands each finished read, print and task to the session's control, the command without the wrapper", async (t) => {
+// each read and shell command, a helper's too, to the session's control (readCoverage/readCoverageHooks.js). A task (a
+// helper's start) went too while a helper's brief filtered reads; since 24 Dec 2026 every agent's reads count, so a
+// task is nothing the control reads.
+test("OpenCode hands each finished read and print to the session's control, the command without the wrapper", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-opencode-read-hook-"));
   const registryPath = path.join(root, "sessions.json");
   const socketPath = path.join(root, "control.sock");
@@ -52,8 +54,10 @@ test("OpenCode hands each finished read, print and task to the session's control
     { title: "a.js", output: "<content>\n1: a\n</content>", metadata: { truncated: false } });
   await plugin["tool.execute.after"]({ sessionID: "child", tool: "bash", callID: "c2", args: { command: wrappedCommand(wrapperPath, "cat -n a.js") } },
     { title: "cat", output: "     1\ta\n", metadata: { exit: 0, truncated: false } });
-  // Edits and searches are no reads.
+  // Edits, searches and a helper's start are no reads.
   await plugin["tool.execute.after"]({ sessionID: "parent", tool: "edit", callID: "c3", args: {} }, { output: "" });
+  await plugin["tool.execute.after"]({ sessionID: "parent", tool: "task", callID: "c4", args: { prompt: "Read src/ in full." } },
+    { output: "<task>done</task>", metadata: { sessionId: "child" } });
   assert.deepEqual(requests.map(({ url, body }) => [url, body.engine, body.token, body.event]), [
     ["/agent-session-command/read-hook", "opencode", "token-1", { sessionID: "parent", parentSessionID: "", directory: root, tool: "read",
       args: { filePath: "a.js" }, output: "<content>\n1: a\n</content>", metadata: { truncated: false } }],

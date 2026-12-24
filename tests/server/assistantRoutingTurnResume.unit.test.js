@@ -508,6 +508,29 @@ test("a restart resumes the plan's Review and Deslop with “continue” and kee
   assert.equal(f.metadata.plan_review_commit, marker);
 });
 
+// A Review and Deslop sent before 24 Dec 2026 recorded a snapshot commit under the same key, not a time: a restart after
+// the release still finds that review sent and resumes it with "continue", and leaves its record as it was.
+test("a restart resumes a Review and Deslop recorded as a snapshot commit before 24 Dec with “continue”", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-turn-resume-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const first = createServerRun({ systemRoot: root });
+  await first.started;
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, serverRun: first, source: true });
+  await publishPlanFixture(f.context, planDocument());
+  await resumeReview(f);
+  const snapshot = "3f".repeat(20);
+  f.metadata.plan_review_commit = snapshot;
+  await first.recordPlannedStop("server-shutdown");
+  const run = createServerRun({ systemRoot: root });
+  await run.started;
+  await f.restart({ serverRun: run }).reconcile("session-1", f.context);
+  assert.equal(f.sends.length, 2, "resumed with exactly one message");
+  const resumed = f.sends[1].input.message;
+  assert.match(resumed, /\n\n\[[^\n]*\]\n\nContinue the plan's Review and Deslop from where it stopped\.$/u);
+  assert.doesNotMatch(resumed, /Original request:/u, "never the whole brief again");
+  assert.equal(f.metadata.plan_review_commit, snapshot, "the old record is kept as it was");
+});
+
 /** A native turn's end, as its engine reports it. */
 const end = (turnId, state = "completed", extra = {}) => ({ payload: { agentRun: { active: false, state, providerTurnId: turnId, ...extra } } });
 const turnRunning = (id) => async () => ({ turn: { active: true, id } });
