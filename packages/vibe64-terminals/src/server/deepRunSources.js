@@ -126,4 +126,4 @@ function deepRunSources(session, homes, { sessionRoot, stateRoot }, request = nu
   };
 }
 
-export { deepRunChanges, deepRunLeavesOut, deepRunSources };
+export { deepRunChanges, deepRunLeavesOut, deepRunSources, sameRun };

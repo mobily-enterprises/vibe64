@@ -1,22 +1,29 @@
 // A pass's first run: its ledger (passLedger.js) lists every file Git shows in the session's source, tracked and
 // untracked but not ignored, and leaves out, each with its reason, what is not source an agent reads line by line, so
 // the AI tells the person at once what it leaves out and starts (the owner's design, 24 Dec 2026). Connected copies are
-// out of scope, as the owner accepted in Online's own Review pass (6,123 files, 23 Dec 2026). The reasons are the ones
-// that pass left out by hand (links, deleted files, lockfiles, binaries, empty files) and the deep run's
+// out of scope, as the owner accepted in a Review pass of 6,123 files ledgered by hand (23 Dec 2026). The reasons are
+// the ones that pass left out by hand (links, deleted files, lockfiles, binaries, empty files) and the deep run's
 // (deepRunInventory.js: Genesis's own files, files `.gitattributes` marks generated or vendored, and what the pass
 // itself leaves out, deepRunSources.js's deepRunLeavesOut: Review's declared test files). Item 10 of the plan removes
 // the deep-run gate but keeps those two modules' rules, which this module reuses.
+// A next run, once Genesis records the pass finished at a commit (sessionPassRecords.js), lists only what changed since
+// that commit: one Genesis diff (`inspect changes --since`), each changed file with its changed lines and their context,
+// a file new since then whole, files deleted since dropped, and the same reasons leaving files out (the owner's design,
+// 24 Dec 2026). When the changes reach Genesis's share of the source, the run reads the whole app, as Genesis's does.
 // The cost is a handful of Git calls for the whole source and, for each file no name rule leaves out, one lstat and one
 // read of at most its first 8 KiB, never a Git call per file.
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import path from "node:path";
+import { listGenesisPasses, listGenesisProjectChanges } from "@local/vibe64-genesis/server";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { planDirectory } from "./assistantWorkPlan.js";
 import { planError } from "./assistantWorkPlanFiles.js";
 import { LOCKFILES, generatedOrVendoredFiles, genesisFile, nulList } from "./deepRunInventory.js";
-import { deepRunLeavesOut } from "./deepRunSources.js";
+import { deepRunLeavesOut, sameRun } from "./deepRunSources.js";
 import { createPassLedger } from "./passLedger.js";
+import { ledgerRangesText } from "./passLedgerReads.js";
+import { listSessionPasses } from "./planPasses.js";
 import { sourceGit } from "./readCoverage/sourceGit.js";
 
 // Git's own test for a binary file: a NUL byte in its first 8 KiB.
@@ -66,6 +73,24 @@ async function fileReason(root, file) {
   return contentReason(full, info.size);
 }
 
+// Each of `files`' reason to be left out (a key of REASONS), or "" for a file an agent reads, in the order given.
+async function leaveOutReasons({ sourceRoot, files, gone = new Set(), leaveOut, git }) {
+  const left = new Set(leaveOut);
+  const reasons = new Map();
+  for (const file of files) {
+    reasons.set(file, gone.has(file) ? "deleted" : lockfile(file) ? "lockfile" : genesisFile(file) ? "genesis" : left.has(file) ? "pass" : "");
+  }
+  const judged = () => [...reasons].filter(([, reason]) => !reason).map(([file]) => file);
+  for (const file of await generatedOrVendoredFiles(sourceRoot, judged(), git)) reasons.set(file, "generated");
+  const rest = judged();
+  for (let index = 0; index < rest.length; index += READ_BATCH) {
+    const batch = rest.slice(index, index + READ_BATCH);
+    const found = await Promise.all(batch.map((file) => fileReason(sourceRoot, file)));
+    batch.forEach((file, at) => reasons.set(file, found[at]));
+  }
+  return reasons;
+}
+
 /**
  * The first run's ledger lines for a source: every file Git shows there (tracked, and untracked but not ignored),
  * sorted, each `unread` or `left-out` with its reason (a key of REASONS).
@@ -78,36 +103,83 @@ async function firstRunLines({ sourceRoot, leaveOut = [], git = sourceGit }) {
     git(sourceRoot, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."]),
     git(sourceRoot, ["ls-files", "-z", "--deleted", "--", "."])
   ]);
-  const gone = new Set(nulList(deleted));
-  const left = new Set(leaveOut);
-  const reasons = new Map();
-  for (const file of [...new Set(nulList(listed))].sort()) {
-    reasons.set(file, gone.has(file) ? "deleted" : lockfile(file) ? "lockfile" : genesisFile(file) ? "genesis" : left.has(file) ? "pass" : "");
-  }
-  const judged = () => [...reasons].filter(([, reason]) => !reason).map(([file]) => file);
-  for (const file of await generatedOrVendoredFiles(sourceRoot, judged(), git)) reasons.set(file, "generated");
-  const rest = judged();
-  for (let index = 0; index < rest.length; index += READ_BATCH) {
-    const batch = rest.slice(index, index + READ_BATCH);
-    const found = await Promise.all(batch.map((file) => fileReason(sourceRoot, file)));
-    batch.forEach((file, at) => reasons.set(file, found[at]));
-  }
+  const files = [...new Set(nulList(listed))].sort();
+  const reasons = await leaveOutReasons({ sourceRoot, files, gone: new Set(nulList(deleted)), leaveOut, git });
   return [...reasons].map(([file, reason]) => reason ? { path: file, state: "left-out", info: reason } : { path: file, state: "unread", info: "" });
+}
+
+/**
+ * A next run's ledger lines: Genesis's one diff from the commit the pass's last run was recorded at to the source now,
+ * sorted, each changed file `unread` with its changed ranges (`a-b,c-d`, the changed lines with their context) and a
+ * file new since that commit with none, so it is read whole; left out with a first run's reasons, and files deleted
+ * since that commit not listed. When Genesis says the changes reach its share of the source (`fallback`), the run reads
+ * the whole app instead: a first run's lines.
+ * @param {{ sourceRoot: string, since: string, pass: string, leaveOut?: string[],
+ *   listChanges?: typeof listGenesisProjectChanges, git?: (root: string, args: string[]) => Promise<string> }} options
+ *   leaveOut: the files the pass itself leaves out
+ * @returns {Promise<{ lines: Array<{ path: string, state: "unread"|"left-out", info: string }>, dropped: string[],
+ *   fallback: boolean, share: number }>} dropped: the files deleted since the commit
+ */
+async function sinceRunLines({ sourceRoot, since, pass, leaveOut = [], listChanges = listGenesisProjectChanges, git = sourceGit }) {
+  const changes = await listChanges({ projectRoot: sourceRoot, since, pass });
+  const answer = { dropped: changes.deleted, fallback: changes.fallback, share: changes.share };
+  if (changes.fallback) return { ...answer, lines: await firstRunLines({ sourceRoot, leaveOut, git }) };
+  const files = changes.files.map((file) => file.path);
+  // The commit's own files, in one listing (of the source's folder, as `ls-files -- .` names them): any other is new.
+  const [reasons, existed] = await Promise.all([
+    leaveOutReasons({ sourceRoot, files, leaveOut, git }),
+    git(sourceRoot, ["ls-tree", "-r", "-z", "--name-only", since]).then((out) => new Set(nulList(out)))
+  ]);
+  const lines = changes.files.flatMap(({ path: file, ranges }) => {
+    const reason = reasons.get(file);
+    // A file deleted since Genesis's diff is dropped too: a next run lists no deleted file.
+    if (reason === "deleted") return [];
+    if (reason) return [{ path: file, state: "left-out", info: reason }];
+    return [{ path: file, state: "unread", info: existed.has(file) ? ledgerRangesText(ranges) : "" }];
+  });
+  return { ...answer, lines };
+}
+
+/**
+ * The commit a pass's run counts from, or null for a run over the whole app, as Genesis lists the session's passes: the
+ * commit of the pass's run whose request this is (none for its whole-app run; its run since its last completed one, or
+ * a Master pass's since its own, name theirs), and for a request that is none of its runs, the commit Genesis recorded
+ * the pass's last completed run at (its `since-last` run's), or none while the pass never completed.
+ * @param {{ passes: { id: string, runs?: { id?: string, request: string, commit?: string }[] }[] }} listing
+ * @param {string} pass @param {string} request
+ */
+function recordedSince(listing, pass, request) {
+  const runs = listing.passes.find((entry) => entry.id === pass)?.runs || [];
+  const asked = runs.find((run) => sameRun(run.request) === sameRun(request));
+  return (asked ? asked.commit : runs.find((run) => run.id === "since-last")?.commit) || null;
 }
 
 const plural = (count, [one, many]) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 
+// What a run's start says before what it leaves out: how many files it reads, and for a next run since what, how many
+// only at their changed lines, and how many deleted files it dropped.
+function startHead({ pass, unread, ranged, since, dropped, fallback, share }) {
+  const files = plural(unread, ["file", "files"]);
+  if (!since) return `Listed ${files} to read for the ${pass} pass`;
+  const short = since.slice(0, 12);
+  if (fallback) {
+    return `Listed ${files} to read for the ${pass} pass, the whole app: the changes since ${short} reach ` +
+      `${Math.round(share * 100)}% of its source`;
+  }
+  const lines = ranged ? ` (${ranged.toLocaleString("en-US")} at ${ranged === 1 ? "its" : "their"} changed lines)` : "";
+  const gone = dropped ? `; dropped ${plural(dropped, ["deleted file", "deleted files"])}` : "";
+  return `Listed ${files} changed since ${short} to read for the ${pass} pass${lines}${gone}`;
+}
+
 /**
- * What the AI tells the person as a first run starts: how many files it reads, and what it leaves out by reason, with a
- * few of each.
- * @param {string} pass
- * @param {number} unread
+ * What the AI tells the person as a run starts: how many files it reads, and what it leaves out by reason, with a few
+ * of each.
+ * @param {string} head what it reads (startHead)
  * @param {Record<string, string[]>} leftOutFiles every left-out path, by reason
  */
-function startText(pass, unread, leftOutFiles) {
+function startText(head, leftOutFiles) {
   const reasons = Object.keys(REASONS).filter((reason) => leftOutFiles[reason]?.length);
   const leftOut = reasons.reduce((sum, reason) => sum + leftOutFiles[reason].length, 0);
-  const head = `Listed ${plural(unread, ["file", "files"])} to read for the ${pass} pass`;
   if (!leftOut) return `${head}; left out none. Reading starts now; name any file to add.`;
   const parts = reasons.map((reason) => {
     const files = leftOutFiles[reason];
@@ -118,36 +190,53 @@ function startText(pass, unread, leftOutFiles) {
 }
 
 /**
- * Starts a pass's first run: makes its ledger beside the session's plan, every file of the session's source listed,
- * with HEAD as its base and now as its start (reads from then on tick it), and answers the counts and the words the AI
- * tells the person at once. Nothing waits for the person. A pass that already has a ledger is refused (passLedger.js).
+ * Starts a pass's run: makes its ledger beside the session's plan, with HEAD as its base and now as its start (reads
+ * from then on tick it), and answers the counts and the words the AI tells the person at once. Nothing waits for the
+ * person. A first run lists every file of the session's source; a next run, once Genesis records the pass's last run
+ * finished at a commit (recordedSince), only what changed since it (sinceRunLines). A pass that already has a ledger is
+ * refused (passLedger.js).
  * @param {object} context the plan's context (its session, store and routed conversation, as planDirectory reads it)
- * @param {{ pass: string, request: string, listPasses?: Function, listTests?: Function }} run the pass's id and the
- *   request it runs; listPasses and listTests are Genesis's listings deepRunLeavesOut reads
- * @returns {Promise<{ pass: string, total: number, unread: number, leftOut: Record<string, number>,
- *   leftOutFiles: Record<string, string[]>, text: string }>}
+ * @param {{ pass: string, request: string, since?: string|null, listPasses?: Function, listTests?: Function,
+ *   listChanges?: Function }} run the pass's id and the request it runs; since: the commit the run counts from, or null
+ *   for the whole app, instead of Genesis's record; listPasses, listTests and listChanges are Genesis's listings
+ * @returns {Promise<{ pass: string, run: "first"|"since", since: string|null, total: number, unread: number,
+ *   leftOut: Record<string, number>, leftOutFiles: Record<string, string[]>, dropped: number, fallback: boolean,
+ *   text: string }>} dropped: how many files deleted since the commit the ledger leaves off; fallback: whether the
+ *   changes since it reached Genesis's share of the source, so the run reads the whole app
  */
-async function startPassLedger(context, { pass, request, listPasses, listTests }) {
+async function startPassLedger(context, { pass, request, since, listPasses = listGenesisPasses, listTests, listChanges }) {
   const start = new Date().toISOString();
   const sourceRoot = sessionSourcePath(context.session);
   if (!sourceRoot) throw planError("A pass reads the session's source, and this session has none.", "vibe64_pass_ledger_no_source");
-  const [base, leaveOut] = await Promise.all([
+  // One listing of the session's passes says both what the pass leaves out and where its run counts from.
+  const listing = listSessionPasses(listPasses, context.session);
+  const [base, leaveOut, from] = await Promise.all([
     sourceGit(sourceRoot, ["rev-parse", "--verify", "HEAD^{commit}"]).then((out) => out.trim()),
-    deepRunLeavesOut({ session: context.session, request, scope: { kind: "whole" }, listPasses, listTests })
+    deepRunLeavesOut({ session: context.session, request, scope: { kind: "whole" }, listPasses: () => listing, listTests }),
+    since === undefined ? listing.then((found) => recordedSince(found, pass, request)) : since
   ]);
-  const lines = await firstRunLines({ sourceRoot, leaveOut });
-  await createPassLedger(planDirectory(context), { pass, request, run: "first", base, since: null, start }, lines);
+  const run = from
+    ? await sinceRunLines({ sourceRoot, since: from, pass, leaveOut, listChanges })
+    : { lines: await firstRunLines({ sourceRoot, leaveOut }), dropped: [], fallback: false, share: 0 };
+  const { lines } = run;
+  await createPassLedger(planDirectory(context), { pass, request, run: from ? "since" : "first", base, since: from || null, start }, lines);
   const byReason = {};
   for (const line of lines) if (line.state === "left-out") (byReason[line.info] ||= []).push(line.path);
   const unread = lines.length - Object.values(byReason).reduce((sum, files) => sum + files.length, 0);
+  const ranged = lines.filter((line) => line.state === "unread" && line.info).length;
+  const head = startHead({ pass, unread, ranged, since: from, dropped: run.dropped.length, fallback: run.fallback, share: run.share });
   return {
     pass,
+    run: from ? "since" : "first",
+    since: from || null,
     total: lines.length,
     unread,
     leftOut: Object.fromEntries(Object.entries(byReason).map(([reason, files]) => [reason, files.length])),
     leftOutFiles: Object.fromEntries(Object.entries(byReason).map(([reason, files]) => [reason, files.slice(0, EXAMPLES)])),
-    text: startText(pass, unread, byReason)
+    dropped: run.dropped.length,
+    fallback: run.fallback,
+    text: startText(head, byReason)
   };
 }
 
-export { firstRunLines, startPassLedger };
+export { firstRunLines, sinceRunLines, startPassLedger };

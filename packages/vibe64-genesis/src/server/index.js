@@ -706,21 +706,24 @@ async function listGenesisProjectTests(options) {
 /**
  * What a deep run since a commit reads, as Genesis lists it (`inspect changes --since <commit> [--pass review]`): each
  * changed source file's changed lines with their context, as ranges, and the share of the project's source lines they
- * change; `fallback` when that share reaches Genesis's threshold, and the run then covers the whole app instead. The
- * review's list leaves out the project's declared test files, as its run does.
+ * change; `fallback` when that share reaches Genesis's threshold, and the run then covers the whole app instead; and
+ * the source files the changes delete, which a pass's next run drops from its ledger (24 Dec 2026). The review's lists
+ * leave out the project's declared test files, as its run does.
  * @param {{ projectRoot: string, since: string, pass?: string | null }} options
- * @returns {Promise<{ files: { path: string, ranges: { start: number, end: number }[] }[], fallback: boolean,
- *   share: number }>}
+ * @returns {Promise<{ files: { path: string, ranges: { start: number, end: number }[] }[], deleted: string[],
+ *   fallback: boolean, share: number }>}
  */
 async function listGenesisProjectChanges({ projectRoot, since, pass = null }) {
   const result = await inspectGenesis(inspectChanges, { projectRoot, rootMode: "directory", since, ...(pass ? { pass } : {}) });
   const range = (entry) => Number.isInteger(entry?.start) && Number.isInteger(entry?.end) && entry.start >= 1 && entry.end >= entry.start;
   if (!Array.isArray(result?.files) || typeof result.fallback !== "boolean" || typeof result.share !== "number" ||
-    !result.files.every((file) => normalizeText(file?.path) && Array.isArray(file.ranges) && file.ranges.every(range))) {
+    !result.files.every((file) => normalizeText(file?.path) && Array.isArray(file.ranges) && file.ranges.every(range)) ||
+    !Array.isArray(result.deleted) || !result.deleted.every((file) => typeof file === "string" && file !== "")) {
     throw new Error("Genesis did not list the changed ranges since that commit.");
   }
   return {
     files: result.files.map((file) => ({ path: file.path, ranges: file.ranges.map(({ start, end }) => ({ start, end })) })),
+    deleted: [...result.deleted],
     fallback: result.fallback,
     share: result.share
   };

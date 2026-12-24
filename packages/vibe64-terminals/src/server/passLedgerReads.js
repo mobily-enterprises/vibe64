@@ -2,8 +2,37 @@
 // (read coverage's index, readCoverage.js), never an agent's word. A read counts against the file as it was when it was
 // read, its `total` the file's line count then, and is never compared with the file now: a pass's own fixes, or anyone's
 // change since, never send a read file back to be read (the owner's design, 24 Dec 2026). Reads join across agents and
-// transcripts, main and helpers alike, at one line count: Mercbot's Data pass (5,726 files, 23 Dec) ticked by hand this
-// way, and two of its 154 readers that ran out of context mid-file were finished by others reading the rest.
+// transcripts, main and helpers alike, at one line count: a project's Data pass (5,726 files, 23 Dec) ticked by hand
+// this way, and two of its 154 readers that ran out of context mid-file were finished by others reading the rest.
+import { planError } from "./assistantWorkPlanFiles.js";
+
+const LEDGER_RANGE = /^(\d+)-(\d+)$/u;
+
+/**
+ * The changed ranges a next run's ledger line keeps in its info, as the line writes them: `a-b,c-d`.
+ * @param {{ start: number, end: number }[]} ranges Genesis's changed ranges of one file
+ */
+const ledgerRangesText = (ranges) => ranges.map(({ start, end }) => `${start}-${end}`).join(",");
+
+/**
+ * An unread ledger line's info as the ranges readInFull takes: null for a whole file (no info), `[[a, b], [c, d]]` for
+ * a next run's `a-b,c-d`. A range that is not two line numbers from 1, its end not before its start, is refused, so a
+ * damaged line never counts as read by reads of no lines.
+ * @param {string} info an unread line's info (a left-out line's info is its reason, never ranges)
+ * @returns {[number, number][] | null}
+ */
+function parseLedgerRanges(info) {
+  if (!info) return null;
+  return String(info).split(",").map((part) => {
+    const match = LEDGER_RANGE.exec(part);
+    const [start, end] = match ? [Number(match[1]), Number(match[2])] : [0, 0];
+    if (!Number.isSafeInteger(end) || start < 1 || end < start) {
+      const message = `A ledger line's ranges read a-b,c-d with line numbers from 1, not ${JSON.stringify(info)}.`;
+      throw planError(message, "vibe64_pass_ledger_ranges_invalid", { info });
+    }
+    return [start, end];
+  });
+}
 
 /**
  * A ledger line's ranges as joined runs, sorted: what a line count's reads must cover.
@@ -75,4 +104,4 @@ async function passLedgerReads(coverage, { start, files }) {
   return { files: decided, unmeasured: found.unmeasured };
 }
 
-export { passLedgerReads, readInFull };
+export { ledgerRangesText, parseLedgerRanges, passLedgerReads, readInFull };

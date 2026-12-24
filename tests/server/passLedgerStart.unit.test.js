@@ -72,6 +72,10 @@ test("a first run lists every source file and leaves out each kind of non-source
   };
   assert.deepEqual(started, {
     pass: "review",
+    run: "first",
+    since: null,
+    dropped: 0,
+    fallback: false,
     total: 16,
     unread: 5,
     leftOut: Object.fromEntries(Object.entries(leftOut).map(([reason, files]) => [reason, files.length])),
