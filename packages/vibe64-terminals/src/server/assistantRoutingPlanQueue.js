@@ -598,8 +598,14 @@ function createAssistantRoutingPlanQueue({
       : ahead ? `, after ${workPlanTitleInText(ahead)}` : "";
     const held = paused ? ` The queue is paused: ${trimSentenceEnd(reason)}. Resume queue starts it.` : "";
     const behind = masterPass ? " It waits for the Master pass to end." : "";
-    return { position, ahead: waitsForImplement ? plan.title : ahead, startsNow: false, paused, reason,
-      line: `Queued ${ordinal(position)}${after}.${behind}${held}` };
+    return {
+      position,
+      ahead: waitsForImplement ? plan.title : ahead,
+      startsNow: false,
+      paused,
+      reason,
+      line: `Queued ${ordinal(position)}${after}.${behind}${held}`
+    };
   }
 
   /**

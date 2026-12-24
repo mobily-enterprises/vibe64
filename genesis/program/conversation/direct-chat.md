@@ -1984,6 +1984,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/workPlanQueue.js`
 - `packages/vibe64-terminals/src/server/serviceWorkPlanQueue.js`
 - `packages/vibe64-terminals/src/server/assistantWorkPlanAgentWrites.js`
+- `packages/vibe64-terminals/src/server/assistantWorkPlanProofs.js`
 - `packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js`
 - `packages/vibe64-terminals/src/server/planLeftovers.js`
 - `packages/vibe64-terminals/src/server/deepRunParts.js`
@@ -1994,6 +1995,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/readCoverage/agentCoverageCommand.js`
 - `packages/vibe64-terminals/src/server/readCoverage/sourceGit.js`
 - `packages/vibe64-terminals/src/server/deepRunCoverage.js`
+- `packages/vibe64-terminals/src/server/deepRunOwnChanges.js`
 - `packages/vibe64-terminals/src/server/deepRunSources.js`
 - `packages/vibe64-terminals/src/server/passRunPage.js`
 - `packages/vibe64-terminals/src/server/masterPassRecord.js`
@@ -3047,7 +3049,7 @@ asks for each part's files since it, judged at the working tree, counting the
 session agent and the helpers whose brief carries the `Deep run:` request, so
 a file changed since its read is read again, and a file the run deleted needs
 no read. The session's own changes never un-read the parts they fix, at any
-tick (the owner, 23 Dec 2026; `ownChangeVersions` in `deepRunCoverage.js`,
+tick (the owner, 23 Dec 2026; `ownChangeVersions` in `deepRunOwnChanges.js`,
 `OWN_CHANGES_RULE`, the one sentence the refusal and the plan command's help
 both say): a file not read in full as it is now stays read when it is now
 exactly as in the snapshot and was read in full, in the run's window, as it
@@ -3056,7 +3058,7 @@ snapshot back to where the run's own changes start changed it. The snapshot
 is `plan_review_commit` once the plan's Review and Deslop was sent; before
 that, the working tree itself over HEAD (`planOwnChanges` in `afterPlanBase.js`
 answers HEAD with `working`), whose own change `uncommittedChanges` in
-`deepRunCoverage.js` reads for the asked files only, as a snapshot commit's
+`deepRunOwnChanges.js` reads for the asked files only, as a snapshot commit's
 would be (HEAD's files as they are now, and each untracked file Git does not
 ignore): HEAD's listing, one `hash-object` of the asked files and one
 `ls-files --others` of the untracked ones, writing nothing (23 Dec 2026, hot
@@ -3237,7 +3239,7 @@ s) and any edit anywhere recounting every part (6 to 14 s); after an editor
 restart a 152-part run over 5,673 files counted for 94 s and the views that
 joined it waited 40 to 55 s). A count over many files costs a few Git calls
 whatever their number: a run since a commit follows its ranges through one
-listing of its start commit and one `git diff` per 500 files (`lineMaps`), not
+listing of its start commit and one `git diff` per 500 files (`lineMaps`, `deepRunOwnChanges.js`), not
 two Git calls a file. `complete` still judges every part afresh, against a
 snapshot taken again (`retakePlanReviewCommit`): one `git add -A` of the
 working tree and one count of every part, once per plan. A plan view works its counts out
@@ -3608,7 +3610,7 @@ explicit admitted review operation (the plan's Review and Deslop) at exact Plan 
 while an item's recorded check doesn't prove it on the tree as it is now (`vibe64_work_plan_checks_stale`, or
 `vibe64_work_plan_checks_unreadable` when the tree can't be read, below), and while
 Progress has no `## Item coverage` section with a `- N:` line for every checklist item (lines in fenced code count
-for nothing; `refuseUncoveredItems`, `vibe64_work_plan_coverage_missing`, `details.items`): the
+for nothing; `refuseUncoveredItems` in `assistantWorkPlanProofs.js`, `vibe64_work_plan_coverage_missing`, `details.items`): the
 plan's Review and Deslop is told (`planReviewInstructions`, `PLAN_ITEM_COVERAGE` in `assistantFinishing.js`) to
 write for every item `- N: <each part of the item's wording> → <the test and assertion, or the by-hand proof, that
 checks it>` and to fix any part nothing checks before completing. A deep run's plan (`Deep run:` line) is exempt:

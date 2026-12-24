@@ -453,7 +453,9 @@ async function placeGitCommand({ args, cwd, env, places, probeCache = null, remo
     // Git found a work tree here whose Git folder is the source's or a copy's (found: git folder, common folder, top level).
     const workTree = found.length === 3 && found[2].kind === "temp" && found.slice(0, 2).includes(changedSession) ? found[2] : null;
     return {
-      failure: workTree ? borrowedRepositoryFailure(changedSession, workTree, places.tempRoot) : mixedFailure(changedSession, places.tempRoot)
+      failure: workTree
+        ? borrowedRepositoryFailure(changedSession, workTree, places.tempRoot)
+        : mixedFailure(changedSession, places.tempRoot)
     };
   }
   const readPlaces = uniquePlaces([...sessionPlaces, ...found, ...reached].filter(isSessionPlace));

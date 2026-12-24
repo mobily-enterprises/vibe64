@@ -369,6 +369,34 @@ async function startPassPlan({ logger, startPlan }, sessionId, request) {
   }
 }
 
+/**
+ * plan check: Vibe64's run of an item's named tests, whose record alone makes the item Built, tests pass. The check goes
+ * on without its caller, which waits for it only until its answer time (planCheckRuns.js).
+ * @param {{ planChecks: ReturnType<typeof createPlanCheckRuns>, checkRunner: object, planCheckStack?: Function,
+ *   planCheckBrowserChecksMs?: number, publishSessionChanged: PublishSessionChanged }} checks
+ * @param {object} context the plan's context
+ * @param {object} session the session, as checkPlanItem reads it
+ * @param {string} sessionRoot
+ * @param {number} item
+ */
+async function planItemCheck(checks, context, session, sessionRoot, item) {
+  const { planChecks, checkRunner, planCheckStack, planCheckBrowserChecksMs, publishSessionChanged } = checks;
+  const checked = await planChecks.check({
+    key: `${sessionRoot}\0${item}`,
+    context,
+    item,
+    runner: checkRunner,
+    async start(runner) {
+      // Tests' own Stack and wait; undefined ones take checkPlanItem's.
+      const given = { stack: planCheckStack, browserChecksMs: planCheckBrowserChecksMs };
+      const ended = await checkPlanItem(context, session, item, { runner, ...given });
+      await publishSessionChanged(session.sessionId, { reason: "work-plan-changed", payload: { planNotice: "" } });
+      return ended;
+    }
+  });
+  return { ok: true, ...checked };
+}
+
 /** Whether a plan command writes a deep run's plan, whose session's pass-run page then follows it. */
 const deepRunPlanChange = (input) => ["new", "write"].includes(input.operation) && /^\s*Deep run:/mu.test(String(input.text || ""));
 
@@ -715,21 +743,8 @@ function createAgentSessionCommandService({
       if (operation === "check") {
         refuseUnreadFields(fields, { operation: "plan check", fields: ["item"] });
         const session = { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId };
-        // The check goes on without its caller, which waits for it only until its answer time (planCheckRuns.js).
-        const checked = await planChecks.check({
-          key: `${store.paths(sessionId).sessionRoot}\0${input.item}`,
-          context,
-          item: input.item,
-          runner: checkRunner,
-          async start(runner) {
-            // Tests' own Stack and wait; undefined ones take checkPlanItem's.
-            const given = { stack: planCheckStack, browserChecksMs: planCheckBrowserChecksMs };
-            const ended = await checkPlanItem(context, session, input.item, { runner, ...given });
-            await publishSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: "" } });
-            return ended;
-          }
-        });
-        return { ok: true, ...checked };
+        const checks = { planChecks, checkRunner, planCheckStack, planCheckBrowserChecksMs, publishSessionChanged };
+        return planItemCheck(checks, context, session, store.paths(sessionId).sessionRoot, input.item);
       }
       // A deep run's tick is Vibe64's proof: checked against the session's source and its agents' transcripts.
       const deepRun = async () => deepRunSources(
