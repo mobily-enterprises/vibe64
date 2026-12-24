@@ -3,7 +3,7 @@ import { useVibe64Voice } from "@local/vibe64-voice/client";
 import { ConversationDialog, VoiceConversationControls, VoiceConversationSettings, useVoiceLauncher } from "@jskit-ai/assistant-voice/client";
 import { useDisplay } from "vuetify";
 import { VNavigationDrawer } from "vuetify/components";
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useRealtimeEvent, useRealtimeSocket } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { VIBE64_TRAINING_LEARNER_CHANGED_EVENT } from "@local/vibe64-training/shared/learner-events";
 import { LOCAL_ASSISTANT_VIEWER, VIBE64_ASSISTANT_VIEWER_KEY, VIBE64_COLLEAGUE_LAUNCHER_KEY, VIBE64_COLLEAGUE_VIEW_KEY, VIBE64_LEARNING_KEY, VIBE64_PAGE_ACTIVITY_KEY } from "/src/lib/vibe64AssistantHost.js";
@@ -26,6 +26,7 @@ import { useColleagueWatchesAndOperations } from "./useColleagueWatchesAndOperat
 import ColleagueFreshDialog from "./ColleagueFreshDialog.vue";
 import ColleagueOperationsDialog from "./ColleagueOperationsDialog.vue";
 import ColleagueWatchesDialog from "./ColleagueWatchesDialog.vue";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 const props = defineProps({
   name: { type: String, default: "Colleague" },
@@ -141,7 +142,7 @@ const operationButton = ref(null);
 const modelMenu = ref(false);
 const modelButton = ref(null);
 const sendButton = ref(null);
-const clientId = crypto.randomUUID();
+const clientId = pageRandomUUID();
 let mounted = true;
 const isMounted = () => mounted;
 
@@ -180,6 +181,9 @@ const { conversation, working, voiceSession, staleVoice, voicePreview, bodyVisib
   onMessageSubmit: messageId => emit("message-submit", messageId), onVoiceVisual: visual => emit("voice-visual", visual),
   isMounted, reportFailure, openLink: followLink
 });
+// A screen reader reads the launcher's name, never what is inside it: the launcher says it is working in its
+// description, so its name (Open, Minimize, Reopen …) stays the one people and voice commands use.
+const workingDescriptionId = `vibe64-colleague-working-${useId()}`;
 // While a switch away from Colleague's voice waits for its answer, the voice
 // host's one window shows this conversation with that choice, so Colleague's own
 // drawer and dialog stay closed until Stay here or the switch answers it.
@@ -275,13 +279,14 @@ onBeforeUnmount(() => {
       icon variant="text" data-vibe64-guide="colleague"
       :aria-label="shown ? `Minimize ${voice.controller.state.binding?.label || name}` : minimizedVoice ? `Reopen ${voice.controller.state.binding.label || 'Assistant'} voice chat${listeningVoice ? ' · Listening' : ''}` : `Open ${name}`"
       :title="shown ? 'Minimize conversation' : listeningVoice ? 'Listening · Reopen voice chat' : minimizedVoice ? 'Reopen voice chat' : holdToTalk ? `${name} · Hold to talk` : name" aria-haspopup="dialog"
-      :aria-expanded="shown"
+      :aria-expanded="shown" :aria-describedby="working ? workingDescriptionId : undefined"
       @pointerdown="startAvatarPress" @pointerup="endAvatarPress" @pointercancel="cancelAvatarPress" @lostpointercapture="cancelAvatarPress"
       @click.capture="avatarClick" @click="toggleConversation($event).catch(reportFailure)" @contextmenu.prevent
     >
       <span class="vibe64-colleague__launcher-avatar"><slot name="avatar" :state="working ? 'thinking' : 'idle'" /></span>
       <span v-if="minimizedVoice" class="vibe64-colleague__voice-badge" :class="{ 'vibe64-colleague__voice-badge--listening': listeningVoice }" aria-hidden="true"><v-icon :icon="listeningVoice ? '$mic' : '$headphones'" size="14" /></span>
-      <span v-if="working" class="vibe64-colleague__working" :aria-label="`${name} is working`" />
+      <span v-if="working" class="vibe64-colleague__working" aria-hidden="true" />
+      <span v-if="working" :id="workingDescriptionId" class="d-sr-only">{{ name }} is working</span>
     </v-btn>
     <v-btn
       v-if="minimizedVoice" class="vibe64-colleague__voice-stop" :class="{ 'vibe64-colleague__voice-stop--floating': !launcherTarget }"

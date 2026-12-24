@@ -77,6 +77,27 @@ function errorResponse(error) {
   };
 }
 
+const MAX_INPUT_BYTES = 1024 * 1024;
+
+/**
+ * The session work child's request, read whole from its input (at most MAX_INPUT_BYTES) and parsed. Its bytes are
+ * decoded once, all together: a pipe read can end inside a character of several bytes.
+ * @param {AsyncIterable<Buffer | string>} input the child's stdin
+ */
+async function readSessionWorkOperationInput(input) {
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of input) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk || ""), "utf8");
+    bytes += buffer.length;
+    if (bytes > MAX_INPUT_BYTES) {
+      throw new Error("Session repository operation input is too large.");
+    }
+    chunks.push(buffer);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+}
+
 /**
  * One operation of the session work child, answered as the child writes it: `{ ok: true, value }`, or the failure.
  * @param {{ operation?: string, input?: object }} payload the child's request, without its host profile
@@ -102,4 +123,4 @@ async function performSessionWorkOperation(payload, { runCommand, recordPassFini
   }
 }
 
-export { errorResponse as sessionWorkOperationFailure, performSessionWorkOperation };
+export { errorResponse as sessionWorkOperationFailure, performSessionWorkOperation, readSessionWorkOperationInput };

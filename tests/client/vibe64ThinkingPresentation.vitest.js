@@ -73,8 +73,8 @@ describe("provider thinking presentation", () => {
 
   // Raw shape: the roles and summary counts Vibe64 saves; display: one progress update per summary.
   for (const [project, raw, progressLine] of [
-    ["beepollen", [["thinking", 4], ["thinking", 1]], /^Your development database is protected/u],
-    ["dogandgroom", [["thinking", 3], ["thinking", 1], ["thinking", 1], ["commentary", 1]], /^`PUBLIC_APP_URL` is missing/u]
+    ["shop", [["thinking", 4], ["thinking", 1]], /^Your development database is protected/u],
+    ["books", [["thinking", 3], ["thinking", 1], ["thinking", 1], ["commentary", 1]], /^`PUBLIC_APP_URL` is missing/u]
   ]) {
     it(`shows each summary of Claude's summarized thinking as its own progress update (${project})`, async () => {
       const turn = await savedClaudeTurn(claudeSummarizedThinkingRecordings[project]);

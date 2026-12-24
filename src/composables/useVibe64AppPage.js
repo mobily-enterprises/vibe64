@@ -480,7 +480,11 @@ function useVibe64AppPage() {
       if (result?.ok !== true || result?.runtime?.open !== true) {
         throw new Error(result?.error || "Project could not open. Try again.");
       }
-      if (key === projectOpenKey.value) openedProjectKey.value = key;
+      // Opened: an earlier failure of the same open (a refused return, then Reopen) no longer shows.
+      if (key === projectOpenKey.value) {
+        openedProjectKey.value = key;
+        if (projectOpenFailure.value?.key === key) projectOpenFailure.value = null;
+      }
       return result;
     } catch (error) {
       if (key === projectOpenKey.value) {

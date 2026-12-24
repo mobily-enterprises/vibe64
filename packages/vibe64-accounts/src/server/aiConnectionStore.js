@@ -9,6 +9,7 @@ import {
   OPENCODE_ZEN_PROVIDER_ID,
   RETIRED_ZEN_MODEL_ID,
   ZAI_PROVIDER_ID,
+  ZEN_MODEL_CHECK_ACTIVE_STATUSES,
   ZEN_MODEL_CHECK_DELAY_MS,
   apiKey,
   connectionFingerprint,
@@ -180,15 +181,20 @@ function createAiConnectionStore({
     });
   }
 
+  // The job ends here even when its end cannot be saved: the stored check then
+  // reads as interrupted, and the next check can start.
   async function finishZenModelCheck(job, status, message = "") {
-    await mutateZenModelCheck(job, (connection) => {
-      connection.zenModelCheck.currentModelId = "";
-      connection.zenModelCheck.finishedAt = new Date().toISOString();
-      connection.zenModelCheck.message = toText(message).slice(0, 320);
-      connection.zenModelCheck.status = status;
-    });
-    if (zenModelChecks.get(OPENCODE_ZEN_PROVIDER_ID) === job) {
-      zenModelChecks.delete(OPENCODE_ZEN_PROVIDER_ID);
+    try {
+      await mutateZenModelCheck(job, (connection) => {
+        connection.zenModelCheck.currentModelId = "";
+        connection.zenModelCheck.finishedAt = new Date().toISOString();
+        connection.zenModelCheck.message = toText(message).slice(0, 320);
+        connection.zenModelCheck.status = status;
+      });
+    } finally {
+      if (zenModelChecks.get(OPENCODE_ZEN_PROVIDER_ID) === job) {
+        zenModelChecks.delete(OPENCODE_ZEN_PROVIDER_ID);
+      }
     }
   }
 
@@ -489,7 +495,6 @@ function createAiConnectionStore({
           fingerprint: current.fingerprint,
           id: randomUUID()
         };
-        zenModelChecks.set(id, startedJob);
         current.zenEnabledModelIds = [];
         current.zenModelAccessMode = "verified";
         current.zenModelCheck = {
@@ -509,6 +514,8 @@ function createAiConnectionStore({
         current.updatedAt = now;
         state.updatedAt = now;
         await writeState(state);
+        // Registered only once its start is saved: a start that could not be saved never runs.
+        zenModelChecks.set(id, startedJob);
         return publicConnection(stateConnection(state, id), id, { activeZenCheck: true });
       });
       if (startedJob) {
@@ -543,7 +550,9 @@ function createAiConnectionStore({
           throw aiConnectionError("vibe64_ai_zen_key_required", "Add a Zen API key before changing model access.", 409);
         }
         const now = new Date().toISOString();
-        if (connection.zenModelCheck) {
+        // A check that already ended (complete, failed or cancelled) keeps its outcome, even while its job is still
+        // registered: a Cancel clicked as the end was being saved runs after that save.
+        if (ZEN_MODEL_CHECK_ACTIVE_STATUSES.includes(connection.zenModelCheck?.status)) {
           connection.zenModelCheck.status = running ? "cancelling" : "cancelled";
           connection.zenModelCheck.updatedAt = now;
           if (!running) {
@@ -573,9 +582,7 @@ function createAiConnectionStore({
       const now = new Date().toISOString();
       connection.zenEnabledModelIds = [];
       connection.zenModelAccessMode = mode;
-      if (connection.zenModelCheck && ["starting", "running", "cancelling"].includes(
-        connection.zenModelCheck.status
-      )) {
+      if (connection.zenModelCheck && ZEN_MODEL_CHECK_ACTIVE_STATUSES.includes(connection.zenModelCheck.status)) {
         connection.zenModelCheck.currentModelId = "";
         connection.zenModelCheck.finishedAt = now;
         connection.zenModelCheck.message = requestedOperation === "enable-all"

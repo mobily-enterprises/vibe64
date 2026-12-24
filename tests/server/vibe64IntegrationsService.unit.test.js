@@ -83,7 +83,7 @@ async function fixture(t, { locked = false, setup = false, prepareEnvironment, e
     }),
       createRuntimeWithoutSource(options) { return this.createRuntime(options); } }
   });
-  t.after(async () => { service.close(); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
   return { root, source, service, calls, environmentCalls, store, notifications };
 }
 
@@ -332,7 +332,9 @@ test("saved setup declaration executes through the service and real application 
   assert.equal(JSON.stringify(response).includes("fixture-private"), false);
 });
 
-test("setup refuses staging, missing integrations and personal account connections before command execution", async (t) => {
+// The service runs the session's development setup only; the setup action's schema refuses an environment such as
+// staging before it reaches here (vibe64IntegrationActionTools.unit.test.js).
+test("setup refuses missing integrations, personal account connections and invalid operations before Env or command execution", async (t) => {
   const { service, source, calls, environmentCalls } = await fixture(t, { setup: true });
   const config = configuration();
   config.integrations.calendar.accountMode = "per-user";
@@ -666,6 +668,18 @@ test("n8n OAuth discovery reads only public metadata and leaves project source a
 });
 
 
+// The paths Find in files reports for `query` once its index has caught up with every write it was told of.
+async function searchedPaths(service, query) {
+  for (let attempt = 0; attempt < 750; attempt += 1) {
+    const found = await service.search({ sessionId: "one", query });
+    assert.equal(found.ok, true, JSON.stringify(found));
+    assert.notEqual(found.index.state, "error", found.index.error);
+    if (found.index.state === "ready") return found.results.map((result) => result.path);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail("Find in files did not finish indexing.");
+}
+
 test("n8n client registration saves private Env before public source and rejects replay", async (t) => {
   const resource = "https://tools.example/mcp-server/http";
   const issuer = "https://auth.example/n8n";
@@ -694,8 +708,12 @@ test("n8n client registration saves private Env before public source and rejects
   } });
   const input = { sessionId: "one", integrationId: "n8n", baseHash: null, configuration: draft,
     callbackUrl: "https://app.example/integrations/n8n/callback", vibe64User: { role: "owner" } };
+  // Find in files has indexed the source before the client is registered.
+  assert.deepEqual(await searchedPaths(service, "created-client"), []);
   const result = await service.registerOAuthIntegration(input);
   assert.equal(result.ok, true, JSON.stringify(result));
+  // The file registration creates is found at once, like any other source write's.
+  assert.deepEqual(await searchedPaths(service, "created-client"), ["integrations.json"]);
   assert.equal(posts.length, 1); assert.equal(posts[0].url, oauth.registration_endpoint);
   assert.equal(envWrites.length, 1); assert.equal(envWrites[0].environment, "dev");
   assert.deepEqual(envWrites[0].values.N8N_CLIENT_SECRET, { value: "private-created-secret", secret: true });
@@ -755,7 +773,7 @@ test("n8n registration uses real project Env and nested session locking", { time
         code_challenge_methods_supported: ["S256"] });
     }
   });
-  t.after(async () => { service.close(); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
   const discovered = await service.discoverN8nIntegration({ sessionId: "one", serverUrl: resource });
   assert.equal(discovered.ok, true, JSON.stringify(discovered));
   const result = await service.registerOAuthIntegration({ sessionId: "one", integrationId: "n8n", baseHash: null,

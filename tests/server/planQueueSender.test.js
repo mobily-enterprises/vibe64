@@ -19,7 +19,7 @@ import { noteQueuedPlanToSender } from "../../packages/vibe64-terminals/src/serv
 // The session a plan was queued from gets a line of Vibe64's in its chat each time that plan starts, finishes
 // (completed and saved), pauses or is removed, naming the session it is in. A plan queued in its own session tells no
 // other chat, and a sender that is no longer active is skipped without failing the plan's own step. Through the real
-// routing service of the session the plan is in (Queen Katie, the fixture's session-1), whose note writes into the
+// routing service of the session the plan is in (Shop, the fixture's session-1), whose note writes into the
 // sender's chat as the project's session store keeps it.
 
 const SENDER = "2026-12-20_10-00-00";
@@ -42,7 +42,7 @@ async function senderChat(t, { sender = {} } = {}) {
   await chats.createSession({ runtimeKind: "genesis", sessionId: SENDER });
   const sessions = [
     ...(sender ? [{ sessionId: SENDER, sessionName: "Planning", status: "active", metadata: {}, ...sender }] : []),
-    { sessionId: HERE, sessionName: "Queen Katie", status: "active", metadata: {} }
+    { sessionId: HERE, sessionName: "Shop", status: "active", metadata: {} }
   ];
   const asked = { projects: 0, stores: 0 };
   const project = {
@@ -75,7 +75,7 @@ async function senderChat(t, { sender = {} } = {}) {
 }
 
 /**
- * Queen Katie's own plan, built and reported finished: its Review and Deslop is the next turn. Katia's plan from
+ * Shop's own plan, built and reported finished: its Review and Deslop is the next turn. Katia's plan from
  * Planning waits in its queue, then the owner's, queued here. Each save answers what `saved(f)` answers; `options` are
  * the fixture's.
  */
@@ -98,7 +98,7 @@ async function completeReview(f) {
   await finish(f, "complete");
 }
 
-/** Queen Katie's plan completes and is saved: Katia's plan from Planning starts by itself. */
+/** Shop's plan completes and is saved: Katia's plan from Planning starts by itself. */
 async function katiasStarted(t, options, review) {
   const chat = await senderChat(t, options);
   const s = await toReview(t, chat, review);
@@ -109,11 +109,11 @@ async function katiasStarted(t, options, review) {
   return { ...s, chat };
 }
 
-const STARTED = "Registers, part 2 started building in Queen Katie.";
+const STARTED = "Registers, part 2 started building in Shop.";
 
 test("a plan from another session that starts here writes that it started building here, in the sender's chat", async (t) => {
   const { f, chat, katias } = await katiasStarted(t);
-  assert.deepEqual(await chat.lines(), [STARTED], "Queen Katie's own plan, which was no queued plan, told nobody");
+  assert.deepEqual(await chat.lines(), [STARTED], "Shop's own plan, which was no queued plan, told nobody");
   const change = chat.published.find((published) => published.sessionId === SENDER);
   assert.equal(change.payload.conversationLogPatch.type, "upsert-turn", "the sender's open chat gets its line");
   assert.deepEqual(await readQueuedOrigin(f.context), { id: katias.id, title: "Registers, part 2", from: FROM },
@@ -130,24 +130,24 @@ test("a plan from another session completed and saved here writes so in the send
   await finish(f, "handoff");
   assert.equal(f.state().stage, "review");
   await completeReview(f);
-  assert.deepEqual(await chat.lines(), [STARTED, "Registers, part 2 was completed and saved in Queen Katie."]);
+  assert.deepEqual(await chat.lines(), [STARTED, "Registers, part 2 was completed and saved in Shop."]);
   // The owner's plan, queued here, started after it and writes nothing to Planning.
   const plan = await readWorkPlan(f.context);
   assert.equal(plan.title, "Registers, part 3");
   assert.equal(await readQueuedOrigin(f.context), null, "a plan queued here keeps no origin");
   assert.equal((await queueList(f.context)).entries.some((entry) => entry.id === owners.id), false, "taken off the queue");
-  assert.deepEqual(await chat.lines(), [STARTED, "Registers, part 2 was completed and saved in Queen Katie."]);
+  assert.deepEqual(await chat.lines(), [STARTED, "Registers, part 2 was completed and saved in Shop."]);
 });
 
 test("a plan from another session paused or stopped here writes why, in the sender's chat", async (t) => {
   const paused = await katiasStarted(t);
   await paused.f.service.send(HERE, { messageId: "pause-1", message: "Pause", planAction: "pause", submissionKind: "send" },
     { ...paused.f.context, vibe64User: ANA });
-  assert.deepEqual(await paused.chat.lines(), [STARTED, "Registers, part 2 is paused in Queen Katie: Ana paused it."]);
+  assert.deepEqual(await paused.chat.lines(), [STARTED, "Registers, part 2 is paused in Shop: Ana paused it."]);
 
   const stopped = await katiasStarted(t);
   await stopped.f.service.stop(HERE, { ...stopped.f.context, vibe64User: ANA });
-  assert.deepEqual(await stopped.chat.lines(), [STARTED, "Registers, part 2 is paused in Queen Katie: Ana stopped it."]);
+  assert.deepEqual(await stopped.chat.lines(), [STARTED, "Registers, part 2 is paused in Shop: Ana stopped it."]);
 });
 
 test("a plan from another session removed from the queue here writes who removed it, in the sender's chat", async (t) => {
@@ -160,12 +160,12 @@ test("a plan from another session removed from the queue here writes who removed
   assert.deepEqual(removed, { ok: true, removed: { id: katias.id, title: "Registers, part 2" } });
   assert.deepEqual((await queueList(f.context)).entries.map((entry) => entry.id), [owners.id]);
   assert.ok(f.events.some((event) => event.reason === "work-plan-changed"), "the plan view reads the queue again");
-  assert.deepEqual(await chat.lines(), ["Registers, part 2 was removed from Queen Katie's queue by Ana."]);
+  assert.deepEqual(await chat.lines(), ["Registers, part 2 was removed from Shop's queue by Ana."]);
   // The owner's plan, queued here, has no other session to tell: the project is not even asked.
   const asked = { ...chat.asked };
   await f.service.removeQueued(HERE, owners.id, { ...f.context, vibe64User: ANA });
   assert.deepEqual(chat.asked, asked);
-  assert.deepEqual(await chat.lines(), ["Registers, part 2 was removed from Queen Katie's queue by Ana."]);
+  assert.deepEqual(await chat.lines(), ["Registers, part 2 was removed from Shop's queue by Ana."]);
 });
 
 test("a plan from another session archived here by hand writes who archived it, in the sender's chat", async (t) => {
@@ -218,17 +218,17 @@ test("a plan from another session completed here but not saved writes why, in th
   assert.equal(f.state().stage, "review");
   await completeReview(f);
   assert.deepEqual(await chat.lines(), [STARTED,
-    "Registers, part 2 was completed in Queen Katie, but isn't saved: Automatic save didn't run: Save was refused."]);
+    "Registers, part 2 was completed in Shop, but isn't saved: Automatic save didn't run: Save was refused."]);
 });
 
 for (const [name, review, line] of [
   ["couldn't start", {
-    // Senior's AI connection went away as Queen Katie's plan was saved: Katia's plan's request can't be made.
+    // Senior's AI connection went away as Shop's plan was saved: Katia's plan's request can't be made.
     saved: (f) => {
       f.connections.set("codex:openai", { available: false });
       return "Saved automatically.";
     }
-  }, "Registers, part 2 is paused in Queen Katie: it couldn't start: The selected AI connection is unavailable."],
+  }, "Registers, part 2 is paused in Shop: it couldn't start: The selected AI connection is unavailable."],
   ["no longer has access", {
     resolveAssistantUser: async (user) => {
       if (user?.username === "katia") {
@@ -236,7 +236,7 @@ for (const [name, review, line] of [
       }
       return sessionAgentManagerDefaults.resolveAssistantUser(user);
     }
-  }, "Registers, part 2 is paused in Queen Katie: Katia no longer has access: Katia no longer has workspace access."]
+  }, "Registers, part 2 is paused in Shop: Katia no longer has access: Katia no longer has workspace access."]
 ]) {
   test(`a plan from another session that ${name} after the plan before it completed writes why, in the sender's chat`, async (t) => {
     const chat = await senderChat(t);

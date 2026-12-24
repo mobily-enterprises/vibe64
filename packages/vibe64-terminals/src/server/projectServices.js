@@ -235,13 +235,18 @@ function createProjectServices({
     const failures = results.filter(({ status }) => status === "rejected").map(({ reason }) => reason);
     if (failures.length) throw new AggregateError(failures, "Project service shutdown failed.");
   }
-  function assertOpen(context) {
-    if (projectState(context).status !== "open") {
-      throw vibe64Error(
-        "The destination project is closing or closed. Reopen it before sending.",
-        "vibe64_project_message_destination_closing"
-      );
-    }
+  /**
+   * Refuses while the project is closing or closed: with `refusal()`, the caller's own error naming what it was refused
+   * (a plan queue, a session listing, a Preview read), else a message's.
+   * @param {object} context
+   * @param {() => Error} [refusal]
+   */
+  function assertOpen(context, refusal) {
+    if (projectState(context).status === "open") return;
+    throw refusal ? refusal() : vibe64Error(
+      "The destination project is closing or closed. Reopen it before sending.",
+      "vibe64_project_message_destination_closing"
+    );
   }
   return Object.freeze({
     ensure,

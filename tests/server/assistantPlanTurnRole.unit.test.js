@@ -22,7 +22,16 @@ const OTHER_PLAN = "# Contact threads\n\n- [ ] One thread per contact\n";
 // now: the service's clock; onRequestRead: called as the command reads the chat's routing request.
 async function planCommand(t, { connected = [], listPasses, logger = silentLogger, now, onRequestRead = () => {} } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-turn-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // The session's command service, which this fixture opens below, closes before the folder is removed (node:test
+  // runs after hooks in the order they were added, this one first).
+  const closers = [];
+  t.after(async () => {
+    try {
+      for (const close of closers) await close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   const sessionId = "test-session";
   const sessionRoot = path.join(root, sessionId);
   const source = path.join(root, "sessions", "active", sessionId, "source");
@@ -49,7 +58,7 @@ async function planCommand(t, { connected = [], listPasses, logger = silentLogge
   }, publishSessionChanged: async () => {},
   startPlan: async () => ({ ok: true, state: "building", started: true }),
   ...(listPasses ? { listPasses } : {}), ...(now ? { now } : {}) });
-  t.after(() => service.closeAllForSession(sessionId));
+  closers.push(() => service.closeAllForSession(sessionId));
   await service.bindSession(sessionId, { wrapperHostDir: path.join(root, "commands") });
   await manageWorkPlan(context, { operation: "new", text: PLAN }, "senior");
   const plan = (input) => service.managePlan(sessionId, input);
@@ -156,6 +165,26 @@ test("a Genesis pass's turn makes and changes its plan as Senior; a Deslop or UI
     f.turn({ mode: "senior", resolvedMode: "senior", task, reason: "review", stage: null });
     await assert.rejects(f.write("new", OTHER_PLAN), { code: "vibe64_work_plan_read_only" }, task);
     assert.equal(await f.planText(), `Status: active\n${PLAN}`, `${task} made no plan`);
+  }
+});
+
+// The catch-up review (23 Dec 2026): Deslop or the UI pass Run from Passes (or a suggestion's Run) sends Genesis's request
+// by name (genesisTask), which Genesis runs as a deep run whose checklist is the host's plan; only a typed "Deslop" or UI
+// pass stays outside the plan. A read-only role refused the run its plan, so it could never finish or be recorded.
+test("Deslop and the UI pass run by name from Passes make and change their deep run's plan; typed ones still may not", async t => {
+  const f = await planCommand(t);
+  for (const [task, message] of [["deslop", "Deslop the whole app."], ["ui-pass", "UI pass the whole app."]]) {
+    f.turn({ mode: "senior", resolvedMode: "senior", task, reason: "review", stage: null, input: { genesisTask: task, message } });
+    await f.write("new", OTHER_PLAN);
+    assert.equal(await f.planText(), `Status: active\n${OTHER_PLAN}`, `${task} from Passes makes its plan`);
+    await f.write("write", `${OTHER_PLAN}- [ ] A new item\n`);
+    assert.equal(await f.planText(), `Status: active\n${OTHER_PLAN}- [ ] A new item\n`, `${task} from Passes changes its scope`);
+    await f.write("new", PLAN);
+  }
+  for (const [task, message] of [["deslop", "Deslop"], ["ui-pass", "UI pass"]]) {
+    f.turn({ mode: "senior", resolvedMode: "senior", task, reason: "review", stage: null, input: { message } });
+    await assert.rejects(f.write("new", OTHER_PLAN), { code: "vibe64_work_plan_read_only" }, `typed ${task}`);
+    assert.equal(await f.planText(), `Status: active\n${PLAN}`, `typed ${task} made no plan`);
   }
 });
 

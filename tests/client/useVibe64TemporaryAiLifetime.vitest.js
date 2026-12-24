@@ -137,6 +137,25 @@ describe("temporary AI mounted lifetime", () => {
     expect(patches[0][1].body.presentation.draft).toBe("Typed just before leaving.");
   });
 
+  it("still sends a draft whose save failed when the view is removed", async () => {
+    let failing = true;
+    http.request.mockImplementation(async (_path, options) => {
+      if (options?.method !== "PATCH") return { conversations: [{ conversationId: "conversation-1", status: "completed", messages: [] }] };
+      return failing ? { ok: false, error: "The server could not save." } : { ok: true };
+    });
+    const mounted = mountTemporaryAi({ openTask: false });
+    await vi.waitFor(() => expect(mounted.temporary.tasks.value).toHaveLength(1));
+    mounted.temporary.updateDraft("conversation-1", "Words worth keeping.");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(mounted.temporary.tasks.value[0].error).toBe("Draft could not be saved: The server could not save.");
+    failing = false;
+    mounted.unmount();
+    await vi.advanceTimersByTimeAsync(300);
+    const drafts = http.request.mock.calls.filter(([, options]) => options?.method === "PATCH")
+      .map(([, options]) => options.body.presentation.draft);
+    expect(drafts).toEqual(["Words worth keeping.", "Words worth keeping."]);
+  });
+
   it("sends a save queued behind an unfinished one when the session changes", async () => {
     let finishFirst;
     http.request.mockImplementation((_path, options) => {

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, utimes } from "node:fs/promises";
+import { mkdtemp, rm, utimes } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { seedConversationRecord } from "./vibe64TestHelpers.js";
+import { IO_COUNTED, bytesRead } from "./processIo.js";
 
 // A chat's ordinary reads and writes cost what the turns they handle cost, never what its history costs: each
 // operation below, run as the first one after another writer changed the chat (a restart's first read, a helper
@@ -49,10 +50,6 @@ function chatRecord(count) {
     turns.set(String(turn).padStart(6, "0"), { messages, metadata: { actorDisplayName: "Ada", actorId: "ada", engineId: "codex" } });
   }
   return { turns, metadata: {}, rewound: [] };
-}
-
-async function bytesRead() {
-  return Number(/^rchar: (\d+)$/mu.exec(await readFile("/proc/self/io", "utf8"))[1]);
 }
 
 /**
@@ -109,7 +106,7 @@ async function measure(store, sessionId, count) {
   return bytes;
 }
 
-test("a page, a turn count, a receipt and a message read the same bounded bytes at 500 turns as at 12,000", async (t) => {
+test("a page, a turn count, a receipt and a message read the same bounded bytes at 500 turns as at 12,000", IO_COUNTED, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-chat-history-bounds-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const results = {};

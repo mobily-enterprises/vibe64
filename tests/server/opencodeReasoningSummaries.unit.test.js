@@ -1,10 +1,10 @@
 import { createSessionConversationBinding, prepareSessionConversationCreation, prepareSessionConversationDisposal } from "../../packages/vibe64-terminals/src/server/mainConversationBinding.js";
 import assert from "node:assert/strict";
-import { readFile, rm } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createConversationRuntime, createConversationTranscript, createMemoryConversationStorage } from "@jskit-ai/assistant-core/server/conversation";
-import { controllerHarness } from "../fixtures/opencodeController.js";
+import { closeControllerHarness, controllerHarness } from "../fixtures/opencodeController.js";
 import { createSessionAgentManager } from "../../packages/vibe64-terminals/src/server/agent/sessionAgentManager.js";
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
 
@@ -59,8 +59,7 @@ async function fixture(t, { providers = [], readAccess = null, ...options } = {}
     }
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { recursive: true, force: true });
+    await closeControllerHarness(harness);
   });
   return harness;
 }
@@ -328,4 +327,40 @@ test("summaries and representable native subagents use central Helper and retain
   await harness.controller.waitForTurn("session-1");
   await until(async () => !(await harness.runtime.store.readAgentRun("session-1", "opencode_server")).reasoningSummaryHelper);
   assert.equal((await harness.runtime.store.readAgentRun("session-1", "opencode_server")).submittedBy.username, "collaborator");
+});
+
+test("a retained summary whose cleanup paths were changed is neither closed nor forgotten", async (t) => {
+  let allowDeletion = false;
+  let deleteCalls = 0;
+  const response = { pending: true, text: "", content: [part()] };
+  const harness = await fixture(t, {
+    assistantResponses: [response], helperResponse: summary,
+    beforeDeleteSession(id) {
+      if (id === "ses_native_1") return;
+      deleteCalls += 1;
+      if (!allowDeletion) throw new Error("Temporary deletion failure");
+    }
+  });
+  await harness.controller.sendMessage("session-1", { message: "Review", messageId: "tampered-cleanup" });
+  await until(() => harness.thinkingMessages.length === 1);
+  response.pending = false;
+  response.text = "Done.";
+  await harness.controller.waitForTurn("session-1");
+  await until(() => deleteCalls >= 2);
+  const readHelper = async () => (await harness.runtime.store.readAgentRun("session-1", "opencode_server")).reasoningSummaryHelper;
+  const retained = await readHelper();
+  const tampered = { ...retained, scope: { ...retained.scope, workdir: harness.session.metadata.source_path } };
+  const keep = (reasoningSummaryHelper) => harness.runtime.store.writeAgentRunEvent("session-1", "opencode_server", {
+    event: { kind: "reasoning-helper" }, patch: { reasoningSummaryHelper }
+  });
+  await keep(tampered);
+  allowDeletion = true;
+  const deletesBefore = deleteCalls;
+  const closed = await harness.controller.closeAllForSession("session-1").then(() => null, (error) => error);
+  if (closed) assert.match(closed.message, /invalid cleanup paths/u);
+  assert.equal(deleteCalls, deletesBefore, "the native helper is not closed through changed paths");
+  assert.deepEqual(await readHelper(), tampered, "the record is kept for an operator to see");
+  assert.equal((await stat(harness.session.metadata.source_path)).isDirectory(), true, "the session's source is left alone");
+  // The real record again, so the fixture's teardown closes the helper.
+  await keep(retained);
 });

@@ -87,8 +87,9 @@ function answerColleagueModel(reply = "Looking now.") {
 }
 
 // A composed host's assistant settings: the workspace's shared Colleague name,
-// and each person's Colleague and coding voice preferences, which its Colleague
-// loads before it opens voice.
+// and each person's Colleague and coding voice preferences, which that host's
+// Colleague loads before it opens voice. This app's own Colleague reads none of
+// them, so only the host-gated @colleague-hold group sets them up.
 async function mockColleagueHostSettings(page: Page) {
   const preferences: Record<string, Record<string, unknown>> = {
     colleague: { avatar: "merc", readAloud: false, avatarVisible: true },
@@ -1443,12 +1444,16 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
         await expect(selectedTab).toHaveAttribute("aria-label", "Direct chat. All work is saved.");
         await expect(otherTab).toHaveAttribute("aria-label", "Second session. 2 changes.");
         await expect(selectedTab).toHaveClass(/studio-ai-sessions__tab--active/u);
-        // Each tab's width and its state icon's box, which this change keeps as a mouse showed them before.
-        const layout = await page.locator(".studio-ai-sessions__tab:visible").evaluateAll((tabs) => tabs.map((tab) => {
+        // Every tab's state icon keeps the 14px box a mouse shows on touch screens too, so no tab grows there (below,
+        // its button is no larger than the icon).
+        const icons = await page.locator(".studio-ai-sessions__tab:visible").evaluateAll((tabs) => tabs.map((tab) => {
           const icon = tab.querySelector(".studio-ai-sessions__repository-state")?.getBoundingClientRect();
-          return { tab: tab.getAttribute("aria-label"), width: tab.getBoundingClientRect().width, icon: icon ? [icon.width, icon.height] : null };
+          return { tab: tab.getAttribute("aria-label"), icon: icon ? [icon.width, icon.height] : null };
         }));
-        console.log(`session tabs on a ${device.name}: ${JSON.stringify(layout)}`);
+        expect(icons).toEqual([
+          { tab: "Direct chat. All work is saved.", icon: [14, 14] },
+          { tab: "Second session. 2 changes.", icon: [14, 14] }
+        ]);
         const press = (control: Locator) => device.hasTouch ? control.tap() : control.click();
         const infoFor = (label: string) => page.locator(".studio-ai-sessions__info:visible").filter({ hasText: label });
 
@@ -2596,16 +2601,13 @@ async function openAiAccounts(page: Page) {
   await page.getByRole("tab", { name: "AI Accounts", exact: true }).click();
 }
 
-// The Colleague-host tests need a composed host: each group is skipped as declared, before any page or server
-// starts for its tests.
+// Colleague beside the session, as this app mounts it, served by the test server's real Colleague.
 test.describe(() => {
-  test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", "Requires a composed host with Colleague mounted.");
   for (const width of [320, 390, 820, 1280, 2048]) {
     colleagueHostTest(`@colleague-mobile session Send remains usable beside Colleague at ${width}px`, async ({ page, hintRealtime }, info) => {
       await page.setViewportSize({ width, height: 844 });
       const sent = hintRealtime.state.messages;
       await mockDirectChat(page);
-      await mockColleagueHostSettings(page);
       await routeColleagueVoice(page);
       const errors: string[] = [];
       page.on("pageerror", error => errors.push(error.message));
@@ -2665,8 +2667,15 @@ test.describe(() => {
   }
 });
 
+// The next two groups check what only a host composed on this editor adds: CPU and RAM meters in its project
+// shell's header, and hold-to-talk on Colleague's launcher (Vibe64Colleague's holdToTalk, which this app leaves
+// off). This app has neither, so they run only against such a host's running build: PLAYWRIGHT_BASE_URL points the
+// tests' pages at it (playwright.config.mjs, with the login state its host supplies in PLAYWRIGHT_STORAGE_STATE),
+// and VIBE64_E2E_COLLEAGUE_HOST=1 runs them. VIBE64_STATUS_E2E_DIST does not: it names the build only the status
+// server serves, at its own address, which these pages never open. Each group is skipped as declared, before any
+// page or server starts for its tests.
 test.describe(() => {
-  test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", "Requires the composed host project shell.");
+  test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", "Requires a host's build whose project shell shows CPU and RAM meters.");
   hintTest("@mobile-preview-resources hides meters only in mobile Preview", async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 720 });
     await mockDirectChat(page);
@@ -2690,7 +2699,7 @@ test.describe(() => {
 });
 
 test.describe(() => {
-  test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", "Requires a composed Colleague host.");
+  test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", "Requires a host's build that turns on hold-to-talk on Colleague's launcher.");
   for (const width of [320, 390, 820]) {
     colleagueHostTest(`@colleague-hold touch recording previews text before Send or Discard at ${width}px`, async ({ page, hintRealtime }, info) => {
       await page.setViewportSize({ width, height: 720 });
@@ -3073,11 +3082,12 @@ for (const width of [390, 820, 1280]) {
   });
 }
 
-// The passes a plan runs and the UI pass end to end in the browser: the Passes
-// After a plan and Deeply ticks, a plan's pass start notice, an explicit
-// UI pass's reply, and the refusals main chat shows when a turn started or a goal
-// is open. What the server decides from these messages is tested in
+// Passes and the UI pass end to end in the browser: the Passes menu (one line
+// per pass, nothing run after a plan), a running plan's one-row card, an
+// explicit UI pass's reply, and the refusals main chat shows when a turn started
+// or a goal is open. What the server decides from these messages is tested in
 // tests/server/assistantRoutingLifecycle.test.js and assistantWorkflow.test.js.
+
 // What the terminals' Send gives the conversation for a message routing refused
 // before admission (serviceAssistant's notSentDeliveryError): a definite rejection.
 function notSentRefusal(message: string, code: string, messageId: unknown) {
@@ -3111,7 +3121,7 @@ async function uiPassWorld(page: Page, { width, preferences }: { width: number; 
   }));
   await routeApiEndpoint(page, "/vibe64/accounts/model-routing", route =>
     fulfillJson(route, { ok: true, revision: 1, canConfigure: true, mainSelection: senior }));
-  // Genesis's list, none run yet; the Speed pass offers no deep run, so it has no Deeply tick.
+  // Genesis's list, none run yet; the Speed pass offers no deep run, so its sinceBase has none.
   const passes = GENESIS_PASSES.map((pass) => ({ ...pass, filesSince: 3, snoozedUntil: "", dismissed: false,
     ...(pass.id === "speed-pass" ? { sinceBase: { ...pass.sinceBase, deep: null } } : {}) }));
   await routeApiEndpoint(page, `/vibe64/sessions/${session.sessionId}/passes`, route =>
@@ -3677,8 +3687,10 @@ test("@helper-hydration delayed history opens at the failed request and reports 
     }));
     await page.goto(`${server.url}${DEVELOPMENT_PATH}`);
     const body = page.locator(".studio-autopilot__conversation .assistant-transcript__body");
+    // The reads before this load: each load waits for its own read, not one the first load already made.
+    let readsBefore = 0;
     for (let load = 1; load <= 2; load++) {
-      await expect.poll(reads).toBeGreaterThanOrEqual(load);
+      await expect.poll(reads).toBeGreaterThan(readsBefore);
       await expect(page.getByText("Keep this unsent request", { exact: true })).toHaveCount(0);
       releaseHistory();
       await expect(body.getByText("Keep this unsent request", { exact: true })).toBeVisible();
@@ -3688,6 +3700,7 @@ test("@helper-hydration delayed history opens at the failed request and reports 
       await expect(body.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
       if (load === 1) {
         historyReady = new Promise<void>(resolve => { releaseHistory = resolve; });
+        readsBefore = reads();
         await page.reload();
       }
     }

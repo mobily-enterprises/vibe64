@@ -14,6 +14,7 @@ import { publishError } from "../../errors.js";
 import { artifactFilesChecksum } from "../../artifactFilesChecksum.js";
 import { distributionFileVersion, normalizeProjectName } from "../../packers/pythonDist/index.js";
 import { pep440FromSemver } from "../../release/version.js";
+import { assertPublishedContents } from "../../stages.js";
 import {
   artifactFiles,
   commandPrefix,
@@ -171,8 +172,23 @@ function releaseFiles(listed, release) {
 async function readBack({ target, version, artifacts }) {
   const settings = pypiSettings(target);
   const release = distributions(artifacts, version);
-  const listed = releaseFiles(await readIndex({ index: settings.index, project: release.project }), release);
+  return publishedState({ settings, release, indexed: await readIndex({ index: settings.index, project: release.project }) });
+}
+
+/**
+ * What the index's files of the project say of this release: the read-back's answer.
+ */
+function publishedState({ settings, release, indexed }) {
+  const listed = releaseFiles(indexed, release);
   if (!listed.length) return { published: false };
+  // A file listed with no sha256 gives nothing to compare: neither ours nor another's.
+  const unhashed = listed.filter((entry) => !SHA256_HEX.test(entry.sha256)).map((entry) => entry.name).sort();
+  if (unhashed.length) {
+    throw publishError(
+      "VIBE64_PUBLISH_PYPI_INDEX_HASHES_ABSENT",
+      `The Python index lists ${unhashed.join(", ")} without ${unhashed.length === 1 ? "its" : "their"} sha256, so Vibe64 cannot prove what it holds.`
+    );
+  }
   const ours = new Map(release.files.map((file) => [file.name, file.sha256]));
   const differing = listed.filter((entry) => ours.get(entry.name) !== `sha256:${entry.sha256}`);
   // A partial upload of our own files resumes; anything else under this version is a conflict.
@@ -180,7 +196,7 @@ async function readBack({ target, version, artifacts }) {
     return { published: false, partial: listed.map((entry) => entry.name).sort() };
   }
   const files = listed
-    .map(({ name, sha256, yanked }) => ({ name, sha256: SHA256_HEX.test(sha256) ? `sha256:${sha256}` : "unknown", yanked }))
+    .map(({ name, sha256, yanked }) => ({ name, sha256: `sha256:${sha256}`, yanked }))
     .sort((left, right) => left.name.localeCompare(right.name));
   return {
     published: true,
@@ -266,6 +282,9 @@ async function dryRun({ target, version, artifacts, baseEnvironment, tempRoot })
     failureMessage: `twine check refused ${release.project} ${release.version}.`
   });
   const listed = await readIndex({ index: settings.index, project: release.project });
+  // The same version with other files is the conflict the publish would refuse, told now.
+  const before = publishedState({ settings, release, indexed: listed });
+  assertPublishedContents({ destination: pypiDestination, target, version, artifacts, result: before });
   const versions = [...new Set(listed.map((file) => distributionFileVersion(file.name)?.version).filter(Boolean))].sort();
   return {
     ok: true,
@@ -274,7 +293,7 @@ async function dryRun({ target, version, artifacts, baseEnvironment, tempRoot })
     project: release.project,
     version: release.version,
     files: release.files.map(({ name, size, sha256 }) => ({ name, size, sha256 })),
-    alreadyPublished: versions.includes(release.version),
+    alreadyPublished: before.published,
     publishedVersions: versions,
     report: check.output.slice(-4000)
   };

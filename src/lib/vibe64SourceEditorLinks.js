@@ -52,19 +52,28 @@ function normalizeSourceEditorDirectoryPaths(value = []) {
     .sort((left, right) => left.localeCompare(right));
 }
 
+// A path's segments resolved inside the source tree: "." stays, ".." goes up one. A path that climbs out of the tree,
+// wherever its ".." stands, or that names only the root, names no file in it ("").
+function pathInsideTree(segments = []) {
+  const parts = [];
+  for (const part of segments) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (!parts.length) return "";
+      parts.pop();
+    } else {
+      parts.push(part);
+    }
+  }
+  return parts.join("/");
+}
+
 function normalizeRelativeSourcePath(value = "") {
-  const normalized = normalizeSourceEditorPath(value).replace(/\/+/gu, "/");
-  if (
-    !normalized ||
-    normalized === "." ||
-    normalized === ".." ||
-    normalized.startsWith("../") ||
-    normalized.startsWith("/") ||
-    /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(normalized)
-  ) {
+  const normalized = normalizeSourceEditorPath(value);
+  if (normalized.startsWith("/") || /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(normalized)) {
     return "";
   }
-  return normalized;
+  return pathInsideTree(normalized.split("/"));
 }
 
 function sessionRelativeSourcePath(value = "") {
@@ -92,11 +101,15 @@ function sourceEditorLinkTarget({
   const withLocation = splitLineSuffix(candidate);
   const normalizedPath = withLocation.path.replace(/\/+$/u, "");
   if (root && (normalizedPath === root || normalizedPath.startsWith(`${root}/`))) {
-    return {
-      column: withLocation.column,
-      line: withLocation.line,
-      path: normalizedPath.slice(root.length + 1)
-    };
+    // The root itself, or a path that climbs out of it, names no file in the tree.
+    const rootRelativePath = normalizeRelativeSourcePath(normalizedPath.slice(root.length + 1));
+    return rootRelativePath
+      ? {
+          column: withLocation.column,
+          line: withLocation.line,
+          path: rootRelativePath
+        }
+      : null;
   }
 
   const sessionRelativePath = sessionRelativeSourcePath(withLocation.path);
@@ -154,17 +167,7 @@ function markdownDocumentLinkTarget(documentPath = "", href = "") {
     return "";
   }
   const base = linkPath.startsWith("/") ? [] : String(documentPath || "").split("/").slice(0, -1);
-  const parts = [];
-  for (const part of [...base, ...safeDecodePath(linkPath).split("/")]) {
-    if (!part || part === ".") continue;
-    if (part === "..") {
-      if (!parts.length) return "";
-      parts.pop();
-    } else {
-      parts.push(part);
-    }
-  }
-  return parts.join("/");
+  return pathInsideTree([...base, ...safeDecodePath(linkPath).split("/")]);
 }
 
 function sourcePathReferenceAtLineColumn(lineText = "", column = 0) {

@@ -16,7 +16,8 @@ import NextStep from "../../src/components/studio/vibe64-session/Vibe64NextStep.
 // The next step above Main chat's message box, rendered from assistantNextStep as the chat gives it: what waits, its
 // one action, and the action that stops it starting by itself.
 let app;
-afterEach(() => { app?.unmount(); feedback.report.mockReset(); problemReport.available = false; });
+// Each mounted card is unmounted once, by the test that mounted it.
+afterEach(() => { app?.unmount(); app = null; feedback.report.mockReset(); problemReport.available = false; });
 function mount(request, { width, step = null } = {}) {
   const props = ref({ request, step: assistantNextStep({ request, step, mode: "auto" }), active: true });
   const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
@@ -58,7 +59,7 @@ it("keeps normal routing and active review in chat, with no step above the messa
   }
 });
 
-// whs2, 10 Dec 2026: "Waits for you: changing the plan", Continue, and the same answer again. A request that ended
+// A project, 10 Dec 2026: "Waits for you: changing the plan", Continue, and the same answer again. A request that ended
 // without finishing says why, and offers nothing to press: the person's next message goes on.
 it("says why a request ended early, with no Continue and no Stop, at every stage", async () => {
   for (const stage of ["planning", "implementation", "review"]) {
@@ -115,6 +116,8 @@ it("offers no Continue for a request the person stopped: it ended, and their nex
 it("offers Implement plan and View plan only for a plan ready to start, once what answered has ended", async () => {
   const value = request("planning", "accepted", { workflow: false });
   const html = await render(value, null, { step: READY });
+  // Nothing runs, so it offers no Stop: Stop is only for what runs.
+  expect(html).not.toMatch(STOP);
   expect(html).toContain("Implement plan"); expect(html).toContain("View plan"); expect(html).not.toMatch(CONTINUE);
   for (const changed of [{ delivery: "uncertain" }, { status: "working" }, { helper: { executionId: "pending-cleanup" } }]) {
     expect(await render({ ...value, ...changed }, null, { step: READY })).not.toContain("Implement plan");
@@ -123,7 +126,7 @@ it("offers Implement plan and View plan only for a plan ready to start, once wha
     expect(await render(value, null, { step })).not.toContain("Implement plan");
   }
   // A Senior or Junior chat's ready plan offers it too (21 Dec 2026, mobilynet: every stop shows its action); a Custom
-  // chat's model only reads a plan.
+  // chat's doesn't, since Vibe64 starts no building turn there.
   expect(await render(value, null, { mode: "senior", step: READY })).toContain("Implement plan");
   expect(await render(value, null, { mode: "custom", step: READY })).not.toContain("Implement plan");
   const busy = await render(value, null, { busy: "turn", step: READY });
@@ -361,20 +364,25 @@ it("shows every status on one line, cut with an ellipsis, with a tooltip of the 
 it("keeps a focused label focusable once it is shown whole, and closes its tooltip then", async () => {
   const { effectScope } = await import("vue");
   const { useTruncatedTooltip } = await import("../../src/composables/useTruncatedTooltip.js");
-  const tip = effectScope().run(() => useTruncatedTooltip(() => "status"));
-  const element = { scrollWidth: 900, clientWidth: 300, matches: () => true };
-  tip.activatorProps({ ref: vi.fn() }).ref(element);
-  tip.measure();
-  expect(tip.focusable.value).toBe(true);
-  tip.on.focusin();
-  tip.request(true);
-  expect(tip.open.value).toBe(true);
-  // A wider column, or a new text: whole now, yet still focusable while it has focus, so focus never falls to the page.
-  element.scrollWidth = 120;
-  tip.measure();
-  expect([tip.truncated.value, tip.focusable.value, tip.open.value]).toEqual([false, true, false]);
-  tip.on.focusout();
-  expect(tip.focusable.value).toBe(false);
+  const scope = effectScope();
+  try {
+    const tip = scope.run(() => useTruncatedTooltip(() => "status"));
+    const element = { scrollWidth: 900, clientWidth: 300, matches: () => true };
+    tip.activatorProps({ ref: vi.fn() }).ref(element);
+    tip.measure();
+    expect(tip.focusable.value).toBe(true);
+    tip.on.focusin();
+    tip.request(true);
+    expect(tip.open.value).toBe(true);
+    // A wider column, or a new text: whole now, yet still focusable while it has focus, so focus never falls to the page.
+    element.scrollWidth = 120;
+    tip.measure();
+    expect([tip.truncated.value, tip.focusable.value, tip.open.value]).toEqual([false, true, false]);
+    tip.on.focusout();
+    expect(tip.focusable.value).toBe(false);
+  } finally {
+    scope.stop();
+  }
 });
 
 it("opens the status's tooltip as Material 3 does: on hover and keyboard focus when cut, on a long press on a touch screen, never on a tap", async () => {

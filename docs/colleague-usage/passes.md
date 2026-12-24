@@ -78,7 +78,10 @@ Select **Run**. A small dialog asks what the run covers:
   never completed here covers the full codebase, and the dialog says so: **It
   has never run here, so this covers the full codebase.** for one pass, or names
   the ones that never ran when you selected several (**None of them has run
-  here yet, so they cover the full codebase.** when none has).
+  here yet, so they cover the full codebase.** when none has). A pass whose last
+  record names no saved commit in the app's history covers the full codebase
+  too, and the dialog says **Vibe64 can't tell what changed since it last ran,
+  so this covers the full codebase.**, or names it when you selected several.
 - **The full codebase**: every file of the app, as it is now: the project's own
   code and screens in every part of it, never generated, vendored or dependency
   files.
@@ -114,9 +117,10 @@ first built tick needs no **Implement plan**; if Vibe64 can't start its plan,
 the AI hears why at once. It
 commits its own work as Genesis says, in small commits of one item or concern
 each, and leaves none of it uncommitted; it never pushes or deploys.
-**Deslop** and the **UI pass** started on their own make no plan and commit
-nothing. Save its work as usual, or let **Automatically save changes** save it
-once the work is finished.
+**Deslop** and the **UI pass** you type in main chat (below) make no plan; run
+from **Passes**, they make and build their run's plan, as any pass does.
+Either way they commit nothing. Save their work as usual, or let **Automatically save
+changes** save it once the work is finished.
 
 You can also type a pass in main chat: **Deslop**, or **UI pass: the bookings
 pages**, runs as that pass's own request on Senior, and a message such as
@@ -330,8 +334,9 @@ yes to it is just your yes, with no note.
 A pass run works through its scope as a plan (see [A deep run reads every file
 in full](#a-deep-run-reads-every-file-in-full)), and the pass is finished when
 that plan is archived completed: Vibe64 archives it once its final check
-passes (or as soon as its Review and Deslop completes it, with **Run full test
-suite after plan** off), or you archive it yourself once it is completed, for
+passes (with **Run full test suite after plan** off, once the project's quick
+check passes where the host has one, or as soon as its Review and Deslop
+completes it where it has none), or you archive it yourself once it is completed, for
 example after its final check failed and you decide the work is done
 (Colleague can do that archive for you, at your word). The AI in the chat never finishes
 a pass: no step of a pass asks it to record one, and its own archive of a plan
@@ -364,11 +369,13 @@ fails, its plan is archived unfinished, or a new request replaces it), Vibe64
 has Genesis record what it did in each pass that had settled, at the commit
 that pass had seen through, in a record commit of its own that Save keeps; the
 passes that had not settled keep their earlier records. The chat says which
-passes were recorded. Stopping a Master pass, or cancelling it, records it and
-saves its work once, as its finishing does. If the Master pass logged no run,
-or its log is another run's, nothing is recorded and the chat says why, and its
-work is still saved. If Genesis can't record it, the note says why and offers
-**Retry**: nothing is saved until **Retry** records it, then saves.
+passes were recorded. Stopping a Master pass, or cancelling it, records it and,
+when its chat's **Automatically save changes** is on, saves its work once, as
+its finishing does; with it off, nothing saves it: choose **Save** once it has
+ended. If the Master pass logged no run, or its log is another run's, nothing
+is recorded and the chat says why, and its work is still saved (with the switch
+on). If Genesis can't record it, the note says why and offers **Retry**:
+nothing is saved until **Retry** records it, then saves.
 
 ### A Master pass
 
@@ -398,8 +405,10 @@ Vibe64 follows it while it runs:
   **A Master pass is running in this session. Its passes keep commit ids that
   a Save or Update would rewrite, so Save and Update wait until it ends;
   Vibe64 saves its work then.**, whether it runs in main chat or in a
-  temporary chat; the AI is told not to run them again. Automatic save waits
-  too, saying so.
+  temporary chat; the AI is told not to run them again. When that chat's
+  **Automatically save changes** is off, the refusal ends instead with **Its
+  chat's Automatically save changes is off, so nothing saves its work then:
+  choose Save once it ends.** Automatic save waits too, saying so.
 - **One review per pass.** A pass plan's last step is one review of that
   plan's changes, diff by diff, since the commit it started from, in Genesis's
   own words: no Deslop, and nothing about saving; it commits its own fixes, as
@@ -420,8 +429,20 @@ Vibe64 follows it while it runs:
   words first. Until you
   reply, a pass, **Implement plan**, a message with attachments, and a message
   from Colleague or another session are refused, saying so. The waiting card
-  offers **Stop** (where a waiting plan offers **Pause**): it ends the Master
-  pass without a reply, recording and saving it once.
+  says why it waits. A pass plan that waits for anything but your answer
+  shows its own line (for example **Waiting for you: the final check was
+  stopped**) with **Retry**, which goes on as a reply would. A wait that
+  went wrong (two turns made no progress, or its next pass or step couldn't
+  start) reads **Waiting for you: the Master pass** and **Your next message
+  carries the Master pass on.**, with what went wrong in **More**'s
+  **Details** and **Report a problem**. Every other wait reads "It asked you
+  something" (or "It asked 2 questions" for numbered questions the chat
+  offers answers for): a question in any form, and also the AI's own wait
+  for something, which the card can't tell from a question (the chat's
+  notice says what it waits for). Each offers **Stop** (where a
+  waiting plan offers **Pause**): it ends the Master
+  pass without a reply, recording it and, when its chat's **Automatically
+  save changes** is on, saving it once.
 - **One save at its end.** However the Master pass ends, once Genesis has
   recorded its passes (see [When a pass is
   finished](#when-a-pass-is-finished)), Vibe64 saves its work once (Update
@@ -479,9 +500,10 @@ To have Review or Deslop count after a plan, run that pass. Inside a Master
 pass, a pass plan's last step is one review of its changes and no Deslop (see
 [A Master pass](#a-master-pass)).
 
-A resumed or retried Review and Deslop (after a restart, **Continue** or
-**Retry**) hears only to continue from where it stopped, and keeps its
-snapshot of the working tree, rather than starting over.
+A resumed or retried Review and Deslop (after a restart, **Continue**,
+**Retry**, or its own report that it goes on) hears only to continue from
+where it stopped, and keeps its snapshot of the working tree, rather than
+starting over.
 
 ## Which Genesis runs the passes
 

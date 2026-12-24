@@ -603,6 +603,111 @@ test("Save of copies alone pushes them without the session's own pull request ru
   assert.equal(f.session.metadata.canonical_commit, service.own.base);
 });
 
+// A pull request proposes the session's own commits: one whose only work is in a copy has nothing to propose. Before,
+// its Save pushed the copy straight to its main, then wrote an empty canonical and base commit into the session.
+test("a pull request of a session whose only work is in a copy is refused before any copy pushes, and its commits stay", async (t) => {
+  const f = await fixture(t);
+  const library = await githubRepository(f, "library");
+  await prepare(f, ["library"]);
+  const service = await sessionService(f);
+  await writeFile(path.join(copyPath(f, "library"), "work.txt"), "library work\n");
+  const libraryMain = await remoteMain(library);
+  Object.assign(f.session.metadata, {
+    github_pull_request: JSON.stringify({ baseRepository: "example/project", headBranch: "vibe64/proposal", headRepository: "example/project" }),
+    session_git_command_actor_scope: "owner",
+    session_git_command_actor_session_id: SESSION_ID,
+    session_git_command_actor_source_root: f.session.sourcePath,
+    session_git_command_actor_user_key: "owner"
+  });
+  const published = [];
+  service.project.publishSessionPullRequest = async (source) => {
+    published.push(source);
+    return { ...source, number: 7 };
+  };
+
+  await assert.rejects(service.work.createSessionPullRequest(SESSION_ID, {
+    destinationReview: { ...service.destinationReview, branch: "vibe64/proposal" },
+    operationId: "pull-request-1",
+    title: "Propose the library work"
+  }), { code: "vibe64_session_pull_request_no_own_work" });
+
+  assert.equal(await remoteMain(library), libraryMain, "the copy pushed nothing");
+  assert.deepEqual([f.session.metadata.canonical_commit, f.session.metadata.base_commit], [service.own.base, service.own.base]);
+  assert.deepEqual(published, []);
+});
+
+// Refused only inside its Save, the pull request had already linked the session to its proposal branch and pushed that
+// branch, so the "Save it instead" Save, and every later one, went to the proposal branch with no pull request.
+test("a pull request of a session whose only work is in a copy is refused before the session is linked or anything pushes", async (t) => {
+  const f = await fixture(t);
+  const library = await githubRepository(f, "library");
+  await prepare(f, ["library"]);
+  const service = await sessionService(f);
+  await writeFile(path.join(copyPath(f, "library"), "work.txt"), "library work\n");
+  const libraryMain = await remoteMain(library);
+  Object.assign(f.session.metadata, {
+    session_git_command_actor_scope: "owner",
+    session_git_command_actor_session_id: SESSION_ID,
+    session_git_command_actor_source_root: f.session.sourcePath,
+    session_git_command_actor_user_key: "owner"
+  });
+  const linked = { ...f.session.metadata };
+  service.project.preparePullRequestSource = async () => ({
+    baseRepository: "example/project", headBranch: "vibe64/proposal", headRepository: "example/project"
+  });
+
+  await assert.rejects(service.work.createSessionPullRequest(SESSION_ID, {
+    destinationReview: service.destinationReview,
+    operationId: "pull-request-1",
+    title: "Propose the library work"
+  }), { code: "vibe64_session_pull_request_no_own_work" });
+
+  assert.deepEqual(
+    ["github_pull_request", "source_remote_url", "repository_mode"].map(name => f.session.metadata[name]),
+    [undefined, linked.source_remote_url, linked.repository_mode],
+    "the session's Saves still go where they went"
+  );
+  assert.equal(await git(service.own.bare, ["for-each-ref", "refs/heads/vibe64/proposal"]), "", "no proposal branch was pushed");
+  assert.equal(await remoteMain(library), libraryMain, "the copy pushed nothing");
+
+  const saved = await service.work.saveSessionWork(SESSION_ID, { destinationReview: service.destinationReview, operationId: "save-1" });
+  assert.equal(await remoteMain(library), saved.connected[0].saveCommit, "Save, as the refusal says, saves the copy to its main");
+});
+
+// With no work anywhere, the pull request linked the session to its proposal branch and pushed it, and only then did
+// its Save refuse "no work to save": the session's later Saves went to a proposal branch with no pull request.
+test("a pull request of a session with no work at all is refused before the session is linked, with copies or without", async (t) => {
+  for (const connected of [["library"], []]) {
+    const f = await fixture(t);
+    if (connected.length) await githubRepository(f, "library");
+    await prepare(f, connected);
+    const service = await sessionService(f);
+    Object.assign(f.session.metadata, {
+      session_git_command_actor_scope: "owner",
+      session_git_command_actor_session_id: SESSION_ID,
+      session_git_command_actor_source_root: f.session.sourcePath,
+      session_git_command_actor_user_key: "owner"
+    });
+    const linked = { ...f.session.metadata };
+    service.project.preparePullRequestSource = async () => ({
+      baseRepository: "example/project", headBranch: "vibe64/proposal", headRepository: "example/project"
+    });
+
+    await assert.rejects(service.work.createSessionPullRequest(SESSION_ID, {
+      destinationReview: service.destinationReview,
+      operationId: "pull-request-1",
+      title: "Propose nothing"
+    }), { code: "vibe64_session_save_no_changes", message: "This session has no work to save." }, `copies: ${connected}`);
+
+    assert.deepEqual(
+      ["github_pull_request", "source_remote_url", "repository_mode"].map(name => f.session.metadata[name]),
+      [undefined, linked.source_remote_url, linked.repository_mode],
+      `copies: ${connected}: the session's Saves still go where they went`
+    );
+    assert.equal(await git(service.own.bare, ["for-each-ref", "refs/heads/vibe64/proposal"]), "", `copies: ${connected}: no proposal branch`);
+  }
+});
+
 test("a Save of the session and a copy gives both commits the message the session's AI recorded, word for word", async (t) => {
   const f = await fixture(t);
   const library = await githubRepository(f, "library");

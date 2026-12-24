@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { MessageChannel } from "node:worker_threads";
 import test from "node:test";
 import { createTrainingVisualPlayer } from "../../packages/vibe64-training/src/client/visualPlayer.js";
-import { alternateVisualResource } from "../fixtures/trainingVisualFixture.js";
+import { alternateVisualResource, browserVisualResource } from "../fixtures/trainingVisualFixture.js";
 
 async function fixture(t, options = {}) {
   const listeners = new Set();
@@ -51,6 +52,44 @@ async function fixture(t, options = {}) {
   }
   return { player, iframe, attributes, listeners, transfers, requests, handshake, connect, reply, until, ready, request };
 }
+
+// The installed steps fixture's own diagram, mounted as the player's frame
+// does (visualPlayer.js bootstrap): import the verified controller bytes and
+// call their mountVisual, or report the frame's bootstrap failure.
+test("the steps fixture's authored diagram mounts through the lesson player and plays its lesson's command", async t => {
+  const root = new URL("../fixtures/training/steps-v3/", import.meta.url);
+  const visualRoot = new URL("visuals/flow/", root);
+  const visual = JSON.parse(await readFile(new URL("visual.json", visualRoot), "utf8"));
+  const resource = browserVisualResource({ id: visual.id, visual, assets: [],
+    svg: { path: `flow/${visual.svg}`, bytes: await readFile(new URL(visual.svg, visualRoot)) },
+    controller: { path: `flow/${visual.controller}`, bytes: await readFile(new URL(visual.controller, visualRoot)) } });
+  const listeners = new Set();
+  const ports = [];
+  const animated = [];
+  const svg = { querySelector(selector) { return { animate() { animated.push(selector); return { finished: Promise.resolve() }; } }; } };
+  const view = { crypto: webcrypto, atob, btoa, MessageChannel,
+    addEventListener(name, listener) { listeners.add(listener); }, removeEventListener(name, listener) { listeners.delete(listener); } };
+  const iframe = { ownerDocument: { defaultView: view }, srcdoc: "", setAttribute() {}, removeAttribute() {},
+    contentWindow: { postMessage(value, origin, [port]) {
+      ports.push(port);
+      import(`data:text/javascript;base64,${resource.controller.bytes}`).then(controller => {
+        if (typeof controller.mountVisual !== "function") throw new Error("The diagram controller has no mountVisual operation.");
+        controller.mountVisual(svg, port, value.init);
+      }).catch(cause => port.postMessage({ protocolVersion: 1, playerInstanceId: value.playerInstanceId,
+        type: "bootstrap-failed", description: cause.message }));
+    } } };
+  const player = createTrainingVisualPlayer({ iframe, resource, attemptId: "attempt-one", onState() {} });
+  t.after(() => { player.dispose(); for (const port of ports) port.close(); });
+  const payload = JSON.parse(iframe.srcdoc.match(/\nbootstrap\((\{"playerInstanceId".*), url => import\(url\)\);<\/script>/u)[1]);
+  for (const listener of [...listeners]) listener({ source: iframe.contentWindow,
+    data: { type: "vibe64-visual-handshake", protocolVersion: 1, playerInstanceId: payload.playerInstanceId, token: payload.token } });
+  assert.equal((await player.ready).state, visual.initialState);
+  const lesson = JSON.parse(await readFile(new URL("lesson.json", root), "utf8"));
+  const [play] = lesson.steps.find(step => step.visual?.id === visual.id).visual.play;
+  const completed = await player.command({ commandId: "play-one", name: play.name, parameters: play.parameters });
+  assert.equal(completed.state, visual.commands.find(command => command.name === play.name).completionState);
+  assert.deepEqual(animated, ["#packet"]);
+});
 
 test("opaque sandbox handshake requires the exact window, nonce, instance and bounded ready declaration", async t => {
   const f = await fixture(t);

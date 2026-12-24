@@ -15,21 +15,11 @@ import {
   createCodexGitCommandService,
   prepareCodexGitCommand
 } from "@local/vibe64-terminals/server/codexGitCommand";
+import { SESSION_SOURCE_DESCRIPTOR_METADATA_NAMES } from "@local/vibe64-runtime/server/sessionRecordRules";
 import { endChildInput } from "./childInputTestHelpers.js";
 
 // The managed Git command's shared test fixtures: a session's source and service, the generated wrapper run as a
 // process, and gateways that answer as the editor's would.
-
-const SESSION_SOURCE_DESCRIPTOR_METADATA_NAMES = Object.freeze([
-  "base_commit",
-  "canonical_commit",
-  "repository_mode",
-  "source",
-  "source_kind",
-  "source_path",
-  "source_path_authority",
-  "source_removed"
-]);
 
 function runProcessWithInput(command, args = [], {
   cwd = "",
@@ -92,6 +82,9 @@ function githubSession(root = "", sessionId = "github-session") {
   return session;
 }
 
+// The service over a session store that answers as the real one does: the source descriptor holds only the store's
+// descriptor names (sessionRecordRules.js), so a value the service reads from neither that nor its own metadata read is
+// missing here as it is in the editor.
 function serviceForSession(session = {}, {
   authorizeActorAccess = null,
   commandBudgetMs,
@@ -100,6 +93,8 @@ function serviceForSession(session = {}, {
   metadataReads = null,
   storeReads = null,
   now,
+  osUserResolver,
+  pushCheckHooksDir,
   currentProjectSlug = () => "",
   readCurrentProject,
   refreshGithub,
@@ -111,6 +106,8 @@ function serviceForSession(session = {}, {
     env,
     logger,
     now,
+    osUserResolver,
+    pushCheckHooksDir,
     project: {
       currentProjectSlug,
       readCurrentProject,
@@ -319,7 +316,6 @@ function credentialGateway({
 }
 
 export {
-  SESSION_SOURCE_DESCRIPTOR_METADATA_NAMES,
   agentShellEnv,
   credentialGateway,
   githubSession,

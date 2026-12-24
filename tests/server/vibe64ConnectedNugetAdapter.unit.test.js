@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -414,7 +414,7 @@ test("nuget: an import naming a restore output folder outside the session's sour
 });
 
 test("nuget: a bump the feeds refuse puts the tracked files back where they are, never through a link swapped in meanwhile", async (t) => {
-  const { app, csproj, library, repositories, state, step } = await fixture(t);
+  const { app, csproj, library, project, repositories, state, step } = await fixture(t);
   const lockPath = path.join(app, "src", "App", "packages.lock.json");
   const lockEntry = { type: "Direct", requested: "[1.0.0, )", resolved: "1.0.0" };
   await writeFile(lockPath, `${JSON.stringify({ version: 1, dependencies: { "net10.0": { "Example.Library": lockEntry } } }, null, 2)}\n`);
@@ -423,25 +423,63 @@ test("nuget: a bump the feeds refuse puts the tracked files back where they are,
   await writeFile(csproj, "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <PackageId>Example.Library</PackageId>\n"
     + "    <Version>1.1.0</Version>\n  </PropertyGroup>\n</Project>\n");
   assert.equal((await step("apply")).ok, true);
+  const projectText = await readFile(project, "utf8");
   const outside = path.join(path.dirname(path.dirname(app)), "outside.lock.json");
   await writeFile(outside, "OUTSIDE");
   state.add = "unpublished";
   const runner = toolchain(state);
-  // The session swaps its lock file for a link while dotnet runs.
+  let swapped = false;
+  // The session swaps its lock file for a link while dotnet runs (which leaves the project file half-written).
   const swapping = async (request) => {
     if (request.command === "dotnet" && request.args[0] === "add") {
+      swapped = true;
       await rm(lockPath);
       await symlink(outside, lockPath);
     }
     return runner(request);
   };
-  await nugetAdapter.bump({
+  const refused = await nugetAdapter.bump({
     connection: repositories[0],
     connections: repositories,
     sessionSourceRoot: app,
     trees: [app, library],
     runCommand: swapping,
     writeGitExcludes: (tree, paths) => writeManagedGitExcludes(tree, paths, { section: "connected nuget packages" })
-  }).catch(() => null);
+  }).catch(error => error);
+  assert.equal(swapped, true);
+  // The project file is put back where it is; the lock file, now a link out, is refused rather than written through.
+  assert.equal(await readFile(project, "utf8"), projectText);
+  assert.equal(refused?.code, "vibe64_path_outside_root");
+  assert.equal((await lstat(lockPath)).isSymbolicLink(), true);
   assert.equal(await readFile(outside, "utf8"), "OUTSIDE");
+});
+
+// Directory.Packages.props and packages.lock.json are files of the session's source: one that is a
+// link out of it (the editor's own files) is not read, so nothing of it reaches the gap Vibe64 shows.
+test("nuget: a Directory.Packages.props or packages.lock.json that is a link out of the session's source is never read into the gap", async (t) => {
+  const { app, csproj, library, project, repositories } = await fixture(t);
+  await writeFile(csproj, "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <PackageId>Example.Library</PackageId>\n"
+    + "    <Version>1.1.0</Version>\n  </PropertyGroup>\n</Project>\n");
+  // Central package management: the project's reference names no version of its own.
+  await writeFile(project, "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Example.Library\" />\n"
+    + "  </ItemGroup>\n</Project>\n");
+  const outside = path.dirname(path.dirname(app));
+  await writeFile(path.join(outside, "editor-private.props"), "<Project><ItemGroup>\n"
+    + "<PackageVersion Include=\"Example.Library\" Version=\"7.7.7-SECRET\" />\n</ItemGroup></Project>\n");
+  await symlink(path.join(outside, "editor-private.props"), path.join(app, "Directory.Packages.props"));
+  const context = { connection: repositories[0], connections: repositories, sessionSourceRoot: app, trees: [app, library], runCommand: null };
+  const shown = async () => {
+    const locked = await nugetAdapter.locked(context).catch(error => error);
+    return `${locked?.message ?? ""} ${JSON.stringify(locked)}`;
+  };
+  assert.doesNotMatch(await shown(), /SECRET/u, "Directory.Packages.props");
+
+  await rm(path.join(app, "Directory.Packages.props"));
+  await writeFile(path.join(app, "Directory.Packages.props"), "<Project><ItemGroup>\n"
+    + "<PackageVersion Include=\"Example.Library\" Version=\"1.0.0\" />\n</ItemGroup></Project>\n");
+  await writeFile(path.join(outside, "editor-private.lock.json"), JSON.stringify({
+    version: 1, dependencies: { "net10.0": { "Example.Library": { type: "Direct", requested: "[1.0.0, )", resolved: "8.8.8-SECRET" } } }
+  }));
+  await symlink(path.join(outside, "editor-private.lock.json"), path.join(path.dirname(project), "packages.lock.json"));
+  assert.doesNotMatch(await shown(), /SECRET/u, "packages.lock.json");
 });

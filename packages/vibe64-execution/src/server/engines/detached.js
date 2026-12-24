@@ -108,11 +108,16 @@ async function runDetachedCommand(request = {}, options = {}) {
       holdProcessGroup(Number(child.pid));
       child.once("exit", () => {
         if (!processGroupExists(child.pid) && detachedExecutions.has(executionId)) {
-          detachedExecutions.set(executionId, {
-            child,
-            pid: Number(child.pid),
-            scopeEmpty: true
-          });
+          // One its caller already saw end leaves no record; any other is kept for its owner's stop.
+          if (detachedExecutions.get(executionId).ended) {
+            detachedExecutions.delete(executionId);
+          } else {
+            detachedExecutions.set(executionId, {
+              child,
+              pid: Number(child.pid),
+              scopeEmpty: true
+            });
+          }
           releaseProcessGroup(Number(child.pid));
         }
       });
@@ -301,6 +306,25 @@ async function stopDetachedExecution(executionId = "", options = {}) {
   };
 }
 
+/**
+ * Drops the record of a detached execution its caller saw end (endVibe64Execution): now when its group is empty, else
+ * once its command exits with nothing left in its group. A group still running after that stays held for a stop.
+ */
+function forgetEndedDetachedExecution(executionId = "") {
+  const execution = detachedExecutions.get(executionId);
+  if (!execution) return;
+  if (execution.scopeEmpty === true) {
+    detachedExecutions.delete(executionId);
+    return;
+  }
+  if (processGroupExists(execution.pid)) {
+    execution.ended = true;
+    return;
+  }
+  detachedExecutions.delete(executionId);
+  releaseProcessGroup(execution.pid);
+}
+
 function inspectDetachedExecution(executionId) {
   const execution = detachedExecutions.get(executionId);
   const running = Boolean(execution && !execution.scopeEmpty && processGroupExists(execution.pid));
@@ -317,6 +341,7 @@ function inspectDetachedExecution(executionId) {
 export {
   inspectDetachedExecution,
   drainProcessGroup,
+  forgetEndedDetachedExecution,
   signalProcessGroup,
   processGroupMembers,
   runDetachedCommand,

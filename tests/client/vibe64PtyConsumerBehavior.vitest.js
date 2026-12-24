@@ -65,6 +65,8 @@ const terminalMocks = vi.hoisted(() => {
   return {
     accountAuthSessions: null,
     attachmentCanAddFiles: null,
+    // The server's close of an agent terminal, which stops its process: Codex's and the native agents' alike.
+    closeAgentTerminal: vi.fn(),
     FakeFitAddon,
     FakeTerminal,
     loadXtermModules: vi.fn(),
@@ -105,7 +107,7 @@ vi.mock("@/components/studio/vibe64-session/Vibe64AttachmentQueue.vue", () => ({
 
 vi.mock("@/composables/useVibe64CodexCommands.js", () => ({
   useVibe64CodexCommands: () => ({
-    closeAgentTerminal: vi.fn().mockResolvedValue({ ok: true }),
+    closeAgentTerminal: terminalMocks.closeAgentTerminal,
     deleteAttachment: vi.fn(),
     sendAgentTerminalText: vi.fn().mockResolvedValue({ ok: true }),
     startAgentTerminal: vi.fn(),
@@ -115,7 +117,7 @@ vi.mock("@/composables/useVibe64CodexCommands.js", () => ({
 
 vi.mock("@/composables/useVibe64TerminalCommands.js", () => ({
   useVibe64TerminalCommands: () => ({
-    closeAgentTerminal: vi.fn().mockResolvedValue({ ok: true }),
+    closeAgentTerminal: terminalMocks.closeAgentTerminal,
     sendAgentTerminalText: vi.fn().mockResolvedValue({ ok: true }),
     startAgentTerminal: vi.fn()
   })
@@ -142,17 +144,6 @@ vi.mock("@/composables/useAgentTerminalAttachments.js", () => ({
     retryAttachment: vi.fn(),
     resetAttachmentDragState: vi.fn(),
     uploadAttachmentFiles: terminalMocks.uploadAttachmentFiles
-  })
-}));
-
-vi.mock("@/composables/useCodexTerminalOutput.js", () => ({
-  useCodexTerminalOutput: () => ({
-    appendTerminalOutput: vi.fn(),
-    clearCodexBusy: vi.fn(),
-    clearCodexWorking: vi.fn(),
-    markCodexBusy: vi.fn(),
-    resetTerminalOutput: vi.fn(),
-    writeTerminalOutput: vi.fn()
   })
 }));
 
@@ -345,6 +336,8 @@ describe("visible PTY consumer behavior", () => {
     FakeWebSocket.instances.length = 0;
     terminalMocks.FakeTerminal.instances.length = 0;
     terminalMocks.attachmentCanAddFiles = ref(true);
+    terminalMocks.closeAgentTerminal.mockReset();
+    terminalMocks.closeAgentTerminal.mockResolvedValue({ ok: true });
     terminalMocks.loadXtermModules.mockReset();
     terminalMocks.loadXtermModules.mockResolvedValue({
       FitAddon: terminalMocks.FakeFitAddon,
@@ -461,6 +454,40 @@ describe("visible PTY consumer behavior", () => {
       data: "status\r",
       type: "input"
     });
+  });
+
+  // Leaving the page only lets go of the terminal: its process keeps running on the server for the next visit.
+  it.each([
+    ["Codex", Vibe64CodexSession, {}],
+    ["OpenCode", Vibe64NativeAgentSession, { assistantSelection: { engineId: "opencode" } }]
+  ])("detaches an attached %s terminal on unmount without closing its process", async (_name, component, selection) => {
+    const container = terminalHostNode("root");
+    const session = reactive({
+      ...selection,
+      agentSession: { terminal: { id: "agent-terminal-1", status: "running" } },
+      sessionId: "session-1"
+    });
+    const app = testRenderer.createApp({
+      render: () => h(component, { allowStart: false, session, visible: true })
+    });
+    registerTestComponents(app);
+    app.provide(ssrContextKey, { modules: new Set() });
+    app.mount(container);
+
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0];
+    socket.dispatch("open");
+    await flushAsyncWork();
+    expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+
+    app.unmount();
+    await flushAsyncWork();
+    await flushAsyncWork();
+
+    expect(socket.readyState, "the stream is let go").toBe(FakeWebSocket.CLOSED);
+    expect(terminalMocks.closeAgentTerminal, "the terminal's process is not stopped").not.toHaveBeenCalled();
+    expect(socket.sentMessages().every((message) => ["input", "resize"].includes(message.type))).toBe(true);
+    expect(FakeWebSocket.instances, "nothing reconnects once unmounted").toHaveLength(1);
   });
 
   it("does not render attachment actions for session-less or read-only terminals", async () => {

@@ -27,7 +27,7 @@ const OTHER_SOFTWARE_LOCATIONS = new Set([
   "/opt/shop-tools"
 ]);
 // Known blocker: the privileged helper (every module of its folder), its test
-// files and its release packaging still describe the host they run on.
+// files and its real-host proofs still describe the host they run on.
 // They leave this repository together in the helper extraction; until then they
 // are the only exceptions.
 const HELPER_FOLDER = "packages/vibe64-execution/src/host";
@@ -40,8 +40,7 @@ const ALLOWED_FILES = new Set([
   // That test's real-host proof, which makes the helper's host inside its disposable VM, and
   // sessionEscapesHost.unit.test.js's, which does the same.
   "tooling/proof/systemd-workflow/run.sh",
-  "tooling/proof/session-escapes/run.sh",
-  "tooling/release/runtime-package.mjs"
+  "tooling/proof/session-escapes/run.sh"
 ]);
 
 function trackedFiles() {
@@ -57,14 +56,16 @@ function readText(file) {
   return content.includes(0) ? "" : content.toString("utf8");
 }
 
+/** The folders of its own in system locations that a line names. */
+const ownSystemLocations = (line) => [...line.matchAll(SYSTEM_LOCATION)].map(([location]) => location)
+  .filter((location) => !OTHER_SOFTWARE_LOCATIONS.has(location));
+
 test("public sources name no folders of their own in system locations", () => {
   const findings = [];
   for (const file of trackedFiles()) {
     if (ALLOWED_FILES.has(file)) continue;
     readText(file).split("\n").forEach((line, index) => {
-      for (const [location] of line.matchAll(SYSTEM_LOCATION)) {
-        if (!OTHER_SOFTWARE_LOCATIONS.has(location)) findings.push(`${file}:${index + 1}: ${line.trim().slice(0, 160)}`);
-      }
+      ownSystemLocations(line).forEach(() => findings.push(`${file}:${index + 1}: ${line.trim().slice(0, 160)}`));
     });
   }
   assert.deepEqual(findings, []);
@@ -84,19 +85,22 @@ test("public sources read no private workspace variable", () => {
 });
 
 // Public Vibe64 is the editor every host runs, so its files speak of a machine, a workspace and a host, never of one
-// hosting platform's machines, customers, repositories, accounts or pages, nor of a private project by name. Each term
-// is written here so it never matches itself, beside the neutral word that replaces it.
+// hosting platform's machines, customers, repositories, accounts or pages. Each term is written here so it never matches
+// itself, beside the neutral word that replaces it. The names private to a host (its people's projects, its accounts,
+// its test machines, its other apps) are its own checks' to refuse: written here, even spelt so they never match
+// themselves, they would be published with this file.
 const PLATFORM_TERMS = [
   { term: /\bV[P]S\b/u, neutral: "machine (\"a machine restart\")" },
   { term: /\b[Tt]enants?\b/u, neutral: "workspace, or the person or team it is for" },
   { term: /\b[Ff]leet\b/u, neutral: "the machines" },
   { term: /\bO[n]line\b/u, neutral: "a host" },
-  // A hosting platform's own repositories; npm's --prefer-online and systemd's network-online.target are not.
-  { term: /(?<!prefer|network)-o[n]line\b/u, neutral: "a host's own repository" },
+  // A hosting platform's own repositories; npm's --prefer-online, systemd's network-online.target and its
+  // systemd-networkd-wait-online.service are not.
+  { term: /(?<!prefer|network|wait)-o[n]line\b/u, neutral: "a host's own repository" },
   { term: /\bv64d[_]/u, neutral: "the workspace's own account (DAEMON_USERNAME_PREFIX, in the helper alone)" },
   { term: /\bKeys (?:&|and) a[c]counts\b|\bkeys-(?:and)-accounts\b|\/api\/vibe64\/k[e]ys\b/u, neutral: "the host's own pages" },
-  // A private project, in any case: its environment variables and its slugs too.
-  { term: /m[e]rcbot/iu, neutral: "an example project (\"shop\")" }
+  // A hosting platform's own release workflow and its canary; a fixture named "canary" is not.
+  { term: /\b[Pp]latfor[m] releases?\b|\b[Cc]anar[y]'s\b/u, neutral: "a host's release (\"a host's release check\")" }
 ];
 // Integrations keep their provider's own word for a customer (Microsoft directory IDs, Workday and Xero, multi-customer
 // apps), as does the voice access token API; Genesis's Agent Skills, synced verbatim into .agents/skills, keep its
@@ -106,13 +110,37 @@ const PROVIDER_VOCABULARY = {
   files: /^(?:genesis\/program\/source\/edit-and-review\.md$|packages\/vibe64-source-editor\/docs\/|tests\/e2e\/integrations\.spec\.ts$|tests\/server\/vibe64Voice\.unit\.test\.js$|\.agents\/skills\/genesis-)/u
 };
 
+/** The hosting platform's words a line uses. */
+const platformTerms = (line) => PLATFORM_TERMS.filter(({ term, unless }) => term.test(line) && !unless?.test(line));
+// The next line as it continues this one's text: without its indent and the comment marker it repeats.
+const CONTINUATION_MARKER = /^\s*(?:#+|\/\/+|\*(?!\/)|<!--|--)?\s*/u;
+/**
+ * The hosting platform's words each line uses, a phrase a line wrap splits counted on the line it starts on: the
+ * words this line and the next use together that neither uses alone.
+ */
+const platformTermsOfLines = (lines) => lines.map((line, index) => {
+  const own = platformTerms(line);
+  if (index + 1 >= lines.length) return own;
+  const next = lines[index + 1];
+  const nextOwn = platformTerms(next);
+  const joined = `${line.trimEnd()} ${next.replace(CONTINUATION_MARKER, "")}`;
+  const wrapped = platformTerms(joined).filter((found) => !own.includes(found) && !nextOwn.includes(found));
+  return [...own, ...wrapped];
+});
+// The files excepted one by one name system locations, and the helper's own account prefix where they make or name its
+// accounts; every other platform word stays refused in them. The helper's folder is excepted whole until it leaves.
+const HELPER_ACCOUNT_TERM = PLATFORM_TERMS.find(({ neutral }) => neutral.includes("DAEMON_USERNAME_PREFIX")).term;
+
 test("public sources use no hosting platform's words, only the neutral ones", () => {
   const findings = [];
   for (const file of trackedFiles()) {
-    if (ALLOWED_FILES.has(file)) continue;
-    readText(file).split("\n").forEach((line, index) => {
-      for (const { term, neutral } of PLATFORM_TERMS) {
-        if (!term.test(line) || (term === PROVIDER_VOCABULARY.term && PROVIDER_VOCABULARY.files.test(file))) continue;
+    if (ALLOWED_FILES.has(file) && file.startsWith(`${HELPER_FOLDER}/`)) continue;
+    const lines = readText(file).split("\n");
+    platformTermsOfLines(lines).forEach((terms, index) => {
+      const line = lines[index];
+      for (const { term, neutral } of terms) {
+        if (term === HELPER_ACCOUNT_TERM && ALLOWED_FILES.has(file)) continue;
+        if (term === PROVIDER_VOCABULARY.term && PROVIDER_VOCABULARY.files.test(file)) continue;
         findings.push(`${file}:${index + 1}: say ${neutral}: ${line.trim().slice(0, 160)}`);
       }
     });
@@ -120,8 +148,31 @@ test("public sources use no hosting platform's words, only the neutral ones", ()
   assert.deepEqual(findings, []);
 });
 
-test("the allowed exceptions still exist", () => {
+test("a hosting platform's phrase is found when a line wrap splits it, in prose and in comments", () => {
+  const word = "platfor" + "m";
+  const wrapped = [
+    [`A run on main always finishes: the ${word}`, "# release's CI gate reads it."],
+    [`  // the ${word}`, "  // release reads it"],
+    [`   * the ${word}`, "   * release reads it"],
+    [`The ${word}`, "release reads it."],
+    ["Open Keys and", "a" + "ccounts."]
+  ];
+  for (const lines of wrapped) assert.equal(platformTermsOfLines(lines)[0].length, 1, lines.join(" / "));
+  // Words on separate lines that make no phrase together are no finding.
+  assert.deepEqual(platformTermsOfLines([`the ${word}`, "# reads its release"]), [[], []]);
+});
+
+// An exception no file needs any more goes with what it let through, so that cannot come back unnoticed: each file
+// named one by one still names a folder or the helper's account prefix the exception lets through. The helper's folder
+// is excepted whole until it leaves.
+test("the allowed exceptions still exist and are each still needed", () => {
   for (const file of ALLOWED_FILES) assert.ok(existsSync(path.join(REPO_ROOT, file)), file);
+  const lines = (file) => readText(file).split("\n");
+  const unneeded = [...ALLOWED_FILES]
+    .filter((file) => !file.startsWith(`${HELPER_FOLDER}/`))
+    .filter((file) => !lines(file).some((line) => ownSystemLocations(line).length
+      || platformTerms(line).some(({ term }) => term === HELPER_ACCOUNT_TERM)));
+  assert.deepEqual(unneeded, []);
 });
 
 // Static import graph that follows the named bindings a module takes from a

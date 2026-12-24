@@ -22,9 +22,15 @@ async function sessionEnvironment(cwd = "") {
   return openCodeEnvironmentForDirectory(await sessionEnvironments(), cwd);
 }
 
-async function sessionEnvironmentForUpstreamSession(sessionId = "", client = null) {
+/**
+ * The registered environment of an OpenCode conversation, or of the nearest registered parent of a helper's.
+ * @param {string} sessionId
+ * @param {object | null} client OpenCode's client, asked for each parent up the chain
+ * @param {object[] | null} [environments] the registry already read, read again when not given
+ */
+async function sessionEnvironmentForUpstreamSession(sessionId = "", client = null, environments = null) {
   try {
-    return await openCodeEnvironmentForSession(await sessionEnvironments(), sessionId, client);
+    return await openCodeEnvironmentForSession(environments || await sessionEnvironments(), sessionId, client);
   } catch (error) {
     if (error.code === "assistant_opencode_parent_unverified") {
       throw new Error("Vibe64 could not verify the subagent's parent session.");
@@ -196,10 +202,15 @@ const Vibe64SessionEnvironment = async ({ client } = {}) => {
       const output = hookArguments[1] || {};
       const messages = Array.isArray(output.messages) ? output.messages : [];
       const environments = await sessionEnvironments();
+      // Every message of one conversation shares one lookup: a helper's walks its parents through OpenCode.
+      const lookups = new Map();
+      const environmentFor = (sessionID) => {
+        const id = text(sessionID);
+        if (!lookups.has(id)) lookups.set(id, sessionEnvironmentForUpstreamSession(id, client, environments));
+        return lookups.get(id);
+      };
       output.messages = await Promise.all(messages.map(async (message) => {
-        const selected = environments.find((entry) => (
-          text(entry?.upstreamSessionId) === text(message?.info?.sessionID)
-        )) || await sessionEnvironmentForUpstreamSession(message?.info?.sessionID, client);
+        const selected = await environmentFor(message?.info?.sessionID);
         if (!selected || !Array.isArray(message?.parts)) {
           return message;
         }

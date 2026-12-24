@@ -2,12 +2,18 @@
 // agentPlaywrightCommandSource.js (its escapes are the script's own; it uses that script's configCode, existsSync,
 // readFileSync and path): its warnings about a config that never reads what the host supplies, and the JSKIT harness
 // version that gives each worker its own database.
-const CONFIG_WARNINGS_SOURCE = `// A run with several app servers needs a config that gives each Playwright worker its own: JSKIT's
+const CONFIG_WARNINGS_SOURCE = `// The config Playwright loads when its command names none: the first of these at the application root, in
+// Playwright's own order (resolveConfigFileFromDirectory), else "".
+function defaultConfigName(applicationRoot = "") {
+  return [".ts", ".js", ".mts", ".mjs", ".cts", ".cjs"].map((extension) => "playwright.config" + extension)
+    .find((name) => existsSync(path.join(applicationRoot, name))) || "";
+}
+
+// A run with several app servers needs a config that gives each Playwright worker its own: JSKIT's
 // browserTestConfig() does, from PLAYWRIGHT_WORKER_TARGETS. Any other config sends every worker to the first server
 // and its database, so they overwrite each other's data.
 function warnWhenConfigIgnoresWorkers(applicationRoot = "", workerCount = 1) {
-  const configName = ["playwright.config.mjs", "playwright.config.js", "playwright.config.ts", "playwright.config.cjs"]
-    .find((name) => existsSync(path.join(applicationRoot, name)));
+  const configName = defaultConfigName(applicationRoot);
   if (!configName) {
     return;
   }
@@ -28,8 +34,7 @@ function warnWhenConfigIgnoresWorkers(applicationRoot = "", workerCount = 1) {
 // the test database) from @jskit-ai/jskit-catalog 0.2.113; an older one gives every worker the first server's, so their
 // data would mix. The version that harness has, when it is older, else "".
 function jskitHarnessWithoutWorkerDatabases(applicationRoot = "") {
-  const configName = ["playwright.config.mjs", "playwright.config.js", "playwright.config.ts", "playwright.config.cjs"]
-    .find((name) => existsSync(path.join(applicationRoot, name)));
+  const configName = defaultConfigName(applicationRoot);
   if (!configName) {
     return "";
   }
@@ -58,8 +63,7 @@ function jskitHarnessWithoutWorkerDatabases(applicationRoot = "") {
 // comment, names PLAYWRIGHT_STORAGE_STATE, or when JSKIT's browserTestConfig() builds it: that harness passes
 // the supplied login to use.storageState itself.
 function warnWhenConfigIgnoresLogin(applicationRoot = "") {
-  const configName = ["playwright.config.mjs", "playwright.config.js", "playwright.config.ts", "playwright.config.cjs"]
-    .find((name) => existsSync(path.join(applicationRoot, name)));
+  const configName = defaultConfigName(applicationRoot);
   if (!configName) {
     return;
   }

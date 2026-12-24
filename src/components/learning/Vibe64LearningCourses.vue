@@ -14,7 +14,7 @@ const props = defineProps({
   courses: { type: Object, required: true }
 });
 const learning = useVibe64Learning();
-const opened = operation => request(async owner => learning.opened(await operation(owner, { onAdmitted: learning.admitted })));
+const opened = operation => request(owner => learning.opened(operation(owner, { onAdmitted: learning.admitted })));
 // A Courses start reports failure on its card; Retry lesson start reports it here.
 const start = (selection, kind = "start") => request(owner => learning.startLesson(selection, owner.startLesson), kind);
 const route = useRoute();

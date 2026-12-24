@@ -161,5 +161,5 @@ connected prints: example-library-marker:connected-256749-26401-live
 == tracked files of the consuming app are untouched
 git status --porcelain: clean
 
-PROOF PASSED: custom-cmake connected development
+PASS custom-cmake connected development
 ```

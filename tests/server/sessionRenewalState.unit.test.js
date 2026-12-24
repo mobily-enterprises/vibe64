@@ -15,6 +15,7 @@ import process from "node:process";
 import test from "node:test";
 import { SESSION_RENEWAL_MAX_HANDOVER_CHARACTERS } from "../../packages/vibe64-terminals/src/server/sessionRenewalHandover.js";
 import { promisify } from "node:util";
+import { linuxAclToolsPresent } from "./linuxAclTestHelpers.js";
 
 import {
   createVibe64SessionStore
@@ -161,17 +162,10 @@ test("renewal state round trips durably with exact draft integrity", async () =>
 });
 
 test("renewal draft atomic replacement retains the managed group and inherited ACL contract", async (t) => {
-  if (process.platform !== "linux") {
+  // Off Linux there is nothing to prove; on Linux a missing getfacl or setfacl fails here, naming it.
+  if (!await linuxAclToolsPresent()) {
     t.skip("Managed ACL verification requires Linux ACL semantics.");
     return;
-  }
-  for (const command of ["getfacl", "setfacl"]) {
-    try {
-      await execFileAsync(command, ["--version"]);
-    } catch {
-      t.skip(`Managed ACL verification requires ${command}.`);
-      return;
-    }
   }
 
   const fixture = await managedAclFixture();

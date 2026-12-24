@@ -1,9 +1,11 @@
 # Back up and restore private learning state
 
-This explicit operator procedure covers the current schema-version-1 learner
-store: `progress.json`, its derived `active-lesson.json`, the code-authorship
-ledger, the version 2 lesson records `step-progress.json` (append-only step
-results) and `reader.json` (last reader position), and the learner's private
+This explicit operator procedure covers the current learner store:
+`progress.json` (schema version 2), its derived `active-lesson.json`, the
+learner's Learn mode `learning-mode.json`, the code-authorship ledgers
+`code-ledgers/`, the lesson records `step-progress.json` (schema version 3, step
+results) and `reader.json` (last reader position), the review receipt
+`review-helper.json` with its `review-helpers/`, and the learner's private
 teacher notes `teacher-notes.json`. Project archives and installed-content snapshots do not back up
 `training/users`. Use trusted local checkpoint directories owned by the same OS
 user as the state; do not import an archive or another installation's identities.
@@ -40,7 +42,7 @@ fi
 # Hold existing persistent lock inodes; never create or unlink a state lock.
 shopt -s nullglob dotglob
 held_locks=()
-for lock_file in "$users"/*/state.lock "$users"/*/preparation.lock "$users"/*/step-progress.lock "$users"/*/reader.lock "$users"/*/teacher-notes.lock; do
+for lock_file in "$users"/*/state.lock "$users"/*/preparation.lock "$users"/*/step-progress.lock "$users"/*/reader.lock "$users"/*/teacher-notes.lock "$users"/*/code-ledger.lock "$users"/*/review.lock; do
   test ! -L "$(dirname -- "$lock_file")"
   test -f "$lock_file"
   test ! -L "$lock_file"
@@ -57,7 +59,9 @@ still be copied as evidence; copying does not declare them restorable.
 The optional preparation lock spans project/session/setup effects between short
 state writes. Holding only `state.lock` does not exclude that operation. Step
 results, the reader position and the teacher notes have their own
-`step-progress.lock`, `reader.lock` and `teacher-notes.lock`. Every existing lock file must be canonical, empty and uncontended;
+`step-progress.lock`, `reader.lock` and `teacher-notes.lock`; code-ledger saves
+(`code-ledgers/`) hold `code-ledger.lock`, and a review of the learner's work
+(`review-helper.json`, `review-helpers/`) holds `review.lock`. Every existing lock file must be canonical, empty and uncontended;
 absent locks are not created by maintenance or validation.
 
 Create a new checkpoint. `cp -a` preserves bytes and modes, including corrupt
@@ -92,9 +96,11 @@ cp -a -- "$checkpoint/training/users" "$stage/training/users"
 
 Validate the candidate through the existing readers before touching live state.
 The function also verifies every saved published topic/lesson pin and its saved
-assessment/rubric/evidence and resume semantics, and every saved version 2 step
-result and receipt against its pinned lesson step, against the live installed
-content, including all ended attempts when no lesson is active. It creates no project, runs no check, repairs no summary
+assessment/rubric/evidence and resume semantics, and every saved step result and
+receipt against its pinned lesson step, against the live installed content,
+including all ended attempts when no lesson is active. Of the Learn mode it
+checks only that `learning-mode.json` is well formed and its learner's; it reads
+no installed content for it. It creates no project, runs no check, repairs no summary
 and prints no record bodies. It can assess a completed checkpoint too.
 
 ```bash
@@ -111,6 +117,7 @@ for (const key of await readdir(path.join(copyRoot, "training/users"))) {
   await state.readState({ actor: { username: identity }, includeCompletion: true });
   await state.readReader({ actor: { username: identity } });
   await state.readTeacherNotes({ actor: { username: identity } });
+  await state.readLearningMode({ actor: { username: identity } });
 }
 console.log("Reservation records and installed pins validated; no files changed.");
 NODE
@@ -165,13 +172,16 @@ This covers private learner reservation, preparation, assessment and resume stat
 coordinated restores of future project effects or assessments remain separate
 owner responsibilities.
 
-Optional `learning` fields retain immutable assessment submissions and the current
-lesson resume checkpoint. Their absence in an older schema-version-1 record is
-valid and does not trigger conversion. Staged validation above reuses the original
+`progress.json` is schema version 2 only and holds no assessment submissions or
+resume checkpoint: step results and receipts live in `step-progress.json` and the
+last reader position in `reader.json`. A schema-version-1 record, or one carrying
+an older `learning` field, is refused by validation, never converted; older
+learner files are retired by the `20261022-learning-space-reset` upgrade (below).
+Staged validation above reuses the original
 content-aware learner validator, with state read from the staged copy and exact
-pinned content read from the live installation. A valid-looking receipt or resume
-fact that conflicts with that descriptor blocks publication without changing any
-records. Default state reads remain content-independent for backup inspection. Restoring
+pinned content read from the live installation. A valid-looking step result or
+receipt that conflicts with its pinned lesson step blocks publication without
+changing any records. Default state reads remain content-independent for backup inspection. Restoring
 the complete users tree preserves exact attempts, evidence references and revision
 CAS. Do not selectively remove results, change a pass, replace a missing lesson
 with a new version, or retry an uncertain save under a new submission identity.
@@ -183,11 +193,12 @@ The same private copy preserves ended-attempt history and the versioned empty
 active summary; it never creates a replacement exercise or rebinds old practical
 evidence. Missing or valid stale summaries remain recoverable only against their
 retained attempt/end revision. Preserve every historical exact pin in the installed
-content cache before restoring this state. The store refuses growth beyond 32
-retained attempts, 64 KiB of progress, 64 step results per attempt or 1 MiB of
-step results rather than pruning evidence. A candidate supporting
+content cache before restoring this state. A new reservation drops the
+oldest ended attempts while more than 32 are retained or `progress.json` is over
+128 KiB, and is never refused for space; a step result past 64 per attempt or
+1 MiB of step results is refused, never pruned. A candidate supporting
 these explicit writes must complete the `20261007-training-attempt-history` ledger
-boundary before activation; older single-reservation records need no conversion.
+boundary before activation.
 Learning v2 discards older learner attempt state instead of converting it: the
 `20261022-learning-space-reset` upgrade retires these files (keeping
 `teacher-notes.json`), and an older release refuses the newer ledger.

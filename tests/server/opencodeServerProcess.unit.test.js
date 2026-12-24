@@ -399,6 +399,29 @@ test("OpenCode uses native provider routes when no URL override is supplied", ()
   assert.equal(JSON.stringify(native).includes("not-written-to-config"), false);
 });
 
+test("OpenCode refuses a provider route that is not one canonical HTTPS URL", () => {
+  for (const canonicalUrl of [
+    "http://gateway.example.test/v1",
+    "https://user:secret@gateway.example.test/v1",
+    "https://gateway.example.test/v1?key=secret",
+    "https://gateway.example.test/v1#fragment",
+    "https://GATEWAY.example.test/v1",
+    "https://gateway.example.test/a/../v1",
+    "gateway.example.test/v1"
+  ]) {
+    assert.throws(
+      () => openCodeInlineConfig({ canonicalUrl, modelProviderId: "private-zai" }),
+      { name: "TypeError", message: "OpenCode provider routes require a canonical HTTPS URL." },
+      canonicalUrl
+    );
+    assert.throws(
+      () => openCodeInlineConfig({ providerConnections: [{ canonicalUrl, modelProviderId: "private-zai" }] }),
+      { name: "TypeError", message: "OpenCode provider routes require a canonical HTTPS URL." },
+      canonicalUrl
+    );
+  }
+});
+
 test("OpenCode injects one low-cost subagent per configured provider helper model", () => {
   const config = JSON.parse(openCodeInlineConfig({
     providerConnections: [

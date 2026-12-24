@@ -150,7 +150,7 @@ test("a project without a baseline source is unconfigured until a session exists
 
 test("current app never inspects a project namespace as source", async () => {
   let inspected = false;
-  const projectNamespace = "/home/merc/.local/state/vibe64/managed-sources/merc/projects/demo";
+  const projectNamespace = "/home/kim/.local/state/vibe64/managed-sources/kim/projects/demo";
   const service = createService({
     env: process.env,
     inspectOutputs() {

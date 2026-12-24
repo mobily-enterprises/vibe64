@@ -39,10 +39,13 @@ whatever port it printed. Opened by another address (such as this computer's add
 cannot be reached, and the paste below needs a secure (`wss://`) address, so lend from the editor at `localhost`.
 
 Your browser can be lent to one session at a time: if it is lent elsewhere, the dialog says which project; stop it
-there first. **Your browser** in Account settings also shows where it is lent now, with **Stop**.
+there first. **Your browser** in Account settings also shows where it is lent, with **Stop**: it reads that when it
+opens, after its own **Stop** and when the editor's connection comes back, and follows other changes by itself only
+while the session the browser is lent to is open behind it. Open it again to see a loan that has ended since.
 
-A banner then shows **Using <you>'s browser until 14:30** (or **until you stop it**) to everyone who opens the
-session, with whether the extension is connected and the AI's newest command, and **Stop** for you. Until the
+A banner then shows **Using <you>'s browser until 14:30** (or **until you stop it**; to others, **until <you> stops
+it**) to everyone who opens the session, with whether the extension is connected and the AI's newest command, and
+**Stop** for you. Until the
 extension connects, the banner in the browser you lent from also offers you **Pair by pasting**, which opens the
 address and code again. Chrome also shows its own bar saying the extension is debugging the browser, while the AI
 uses a tab.

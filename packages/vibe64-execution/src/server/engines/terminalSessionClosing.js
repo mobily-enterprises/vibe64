@@ -152,7 +152,11 @@ async function closeTerminalSessionTargets(targets = []) {
   return closed;
 }
 
-/** Closes the namespace's detached terminals whose own idle timeout has passed, and reschedules the rest. */
+/**
+ * Closes the namespace's detached terminals whose own idle timeout has passed, and reschedules the rest. Never throws:
+ * it runs from a timer, where a rejection would end the editor. A terminal that does not close cleanly already shows
+ * why on its own record (closeError, and its subscribers' error), and the namespace's other idle terminals still close.
+ */
 async function closeDetachedTerminalSessions({ namespace }) {
   for (const { namespace: currentNamespace, session } of listStoredSessions({ namespace })) {
     if (!sessionUsesDetachedCleanup(session) || session.subscribers?.size) {
@@ -166,9 +170,18 @@ async function closeDetachedTerminalSessions({ namespace }) {
       scheduleDetachedCleanup(session, currentNamespace);
       continue;
     }
-    await closeTerminalSession(session.id, {
-      namespace: currentNamespace
-    });
+    try {
+      await closeTerminalSession(session.id, {
+        namespace: currentNamespace
+      });
+    } catch (error) {
+      console.warn("Vibe64 detached terminal idle cleanup could not close a terminal.", {
+        code: String(error?.code || ""),
+        id: session.id,
+        message: String(error?.message || error),
+        namespace: currentNamespace
+      });
+    }
   }
 }
 

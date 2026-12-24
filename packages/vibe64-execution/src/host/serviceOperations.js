@@ -137,19 +137,22 @@ function inspectStagingUnit(unitName = "", owner = {}) {
   printStagingUnit(unitName);
 }
 
-// A staging unit's state, then its newest output, for a unit its caller has checked is the caller's to read.
+// A staging unit's state, then its newest output, for a unit its caller has checked is the caller's to read. A journal
+// that cannot be read is said to be so: its error is journalctl's, never the service's output.
 function printStagingUnit(unitName = "", {
   lines = STAGING_JOURNAL_DEFAULT_LINES,
   since = "",
-  timestamps = false
+  timestamps = false,
+  runRoot = runRootCommand,
+  runRootAllowFailure = runRootCommandAllowFailure
 } = {}) {
-  const state = runRootCommand("systemctl", [
+  const state = runRoot("systemctl", [
     "show",
     unitName,
     "--no-pager",
     "--property=ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,NRestarts"
   ]);
-  const journalResult = runRootCommandAllowFailure("journalctl", [
+  const journalResult = runRootAllowFailure("journalctl", [
     "--unit",
     unitName,
     "--no-pager",
@@ -157,12 +160,12 @@ function printStagingUnit(unitName = "", {
     `--lines=${lines}`,
     ...(since ? [`--since=${since}`] : [])
   ]);
-  const journal = String(journalResult.stdout || journalResult.stderr || "").trim();
-  process.stdout.write([
-    "Service state:",
-    state,
-    ...(journal ? ["", "Recent service output:", journal] : [])
-  ].join("\n") + "\n");
+  const journal = String(journalResult.stdout || "").trim();
+  const output = journalResult.status !== 0
+    ? ["", `The service's output could not be read: ${String(journalResult.stderr || journalResult.error?.message ||
+      `journalctl ended with status ${journalResult.status}`).trim()}`]
+    : journal ? ["", "Recent service output:", journal] : [];
+  process.stdout.write(["Service state:", state, ...output].join("\n") + "\n");
 }
 
 function handleManagedServiceOperation(payload = {}) {
@@ -260,11 +263,18 @@ function stopManagedServiceUnit(unitName = "", {
 // it outlasts its stop time limit, and starts it again; a running unit that
 // Requires= it (a staging service) is stopped and started with it, so the
 // service is never pulled from under it. Data stays in place. A unit never
-// installed is "absent" and nothing runs.
+// installed is "absent" and nothing runs; a state systemd does not give is an
+// error, never "absent", so a restart that did nothing never reads as done.
 function restartManagedServiceUnit(unitName = "", {
   query = runRootCommandAllowFailure
 } = {}) {
-  if (String(query("systemctl", ["show", unitName, "--property=LoadState", "--value"]).stdout || "").trim() !== "loaded") {
+  const loaded = query("systemctl", ["show", unitName, "--property=LoadState", "--value"]);
+  const loadState = String(loaded.stdout || "").trim();
+  if (loaded.status !== 0 || !loadState) {
+    throw new Error(`Vibe64 could not read whether ${unitName} is installed: ` +
+      `${String(loaded.stderr || "").trim() || "systemctl gave no state"}`);
+  }
+  if (loadState !== "loaded") {
     return { ok: true, restarted: [], state: "absent" };
   }
   const stopped = (value) => value === "inactive" || value === "failed";

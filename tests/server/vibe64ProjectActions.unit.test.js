@@ -19,21 +19,26 @@ import { __testables, registerLearningModeReader } from "@local/vibe64-core/serv
 import { underActionPolicy, projectServiceCollaborators } from "./vibe64TestHelpers.js";
 import { createService } from "../../packages/vibe64-project/src/server/service.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
+import { validateSchemaPayload } from "@jskit-ai/kernel/shared/validators";
 
 const { LEARNING_MODE_PROJECT_MESSAGE, PRACTICE_PROJECT_MODE_MESSAGE } = __testables;
 
 const localUser = { username: "local", role: "owner" };
 
 /**
- * A project action as an authorized request runs it: for the project in its
- * URL, `catalogue` unless `context.projectSlug` names another.
+ * A project action as an authorized request runs it: its input checked by the
+ * action's schema first, as the catalogue checks it, then for the project in
+ * its URL, `catalogue` unless `context.projectSlug` names another.
  */
 function featureAction(project, actionId = "") {
   const declared = createProjectActions({ project }).find((candidate) => candidate.id === actionId);
   assert.ok(declared, `Expected feature action ${actionId} to be registered.`);
   const action = underActionPolicy(declared);
-  return { ...action, execute: (input, { projectSlug = "catalogue", ...context } = {}) =>
-    action.execute(input, { ...context, projectSlug, vibe64Action: { user: localUser, project: { slug: projectSlug } } }) };
+  return { ...action, execute: (input, { projectSlug = "catalogue", ...context } = {}) => {
+    const validated = validateSchemaPayload(action.input, input, { context: `Action ${actionId} input` });
+    assert.deepEqual(validated, input, `${actionId} changes this input`);
+    return action.execute(validated,{ ...context, projectSlug, vibe64Action: { user: localUser, project: { slug: projectSlug } } });
+  } };
 }
 
 test("Env read action forwards its input", async () => {
@@ -47,9 +52,7 @@ test("Env read action forwards its input", async () => {
     }
   };
   const action = featureAction(project, ACTION_READ_ENV);
-  const input = {
-    scope: "development"
-  };
+  const input = { environment: "dev", sessionId: "session-1" };
 
   await action.execute(input, {});
 
@@ -177,7 +180,7 @@ test("collaboration and prompt-hint mutations publish project realtime invalidat
   };
 
   for (const [actionId, input] of [
-    [ACTION_SAVE_COLLABORATION_SETTINGS, { tone: "direct" }],
+    [ACTION_SAVE_COLLABORATION_SETTINGS, { experience: "comfortable", explanationStyle: "concise", responseLength: "concise", tone: "direct", requirements: "" }],
     [ACTION_SAVE_PROJECT_PROMPT_HINTS, { promptHints: false }]
   ]) {
     const action = featureAction(project, actionId);
@@ -205,13 +208,7 @@ test("Env save action forwards user-owned values and publishes a project refresh
     }
   };
   const action = featureAction(project, ACTION_SAVE_ENV_USER_VALUES);
-  const input = {
-    records: [{
-      key: "API_URL",
-      value: "https://example.test"
-    }],
-    scope: "development"
-  };
+  const input = { environment: "dev", sessionId: "session-1", values: { API_URL: { value: "https://example.test", secret: false } } };
 
   const result = await action.execute(input, {});
   const event = await action.events[0]({ context: {}, input, result });

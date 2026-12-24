@@ -26,8 +26,8 @@ import {
 // window the pane opens gets in with a single-use ticket as the pane's held session: the pane and its window are one
 // app session. Anything else that comes in keeps the app's cookies in the browser, as before.
 
-const PREVIEW_ORIGIN = "https://v64preview-abcdef123456.merc.vibe64.app";
-const HTTP_PREVIEW_ORIGIN = "http://v64preview-abcdef123456.merc.users.localhost:3000";
+const PREVIEW_ORIGIN = "https://v64preview-abcdef123456.kim.vibe64.app";
+const HTTP_PREVIEW_ORIGIN = "http://v64preview-abcdef123456.kim.users.localhost:3000";
 const ACCESS_COOKIE = "__Host-vibe64_preview_token_443";
 const SESSION_COOKIE = "__Host-vibe64_preview_session_443";
 const PAGE_LOAD = { "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate", "sec-fetch-site": "cross-site" };

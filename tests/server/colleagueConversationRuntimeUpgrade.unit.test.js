@@ -289,32 +289,33 @@ test("native continuity restores the actual original UUID/account pin with exact
 });
 
 const nativeRefusals = [
-  ["active product", async f => { const saved = JSON.parse(await readFile(f.filePath, "utf8")); saved.status = "working"; await writeFile(f.filePath, JSON.stringify(saved)); }],
-  ["unknown effect", async f => { const saved = JSON.parse(await readFile(f.filePath, "utf8")); saved.retiredConversation.operation = { status: "unknown" }; await writeFile(f.filePath, JSON.stringify(saved)); }],
-  ["changed selection", async f => { const saved = JSON.parse(await readFile(f.filePath, "utf8")); saved.assistantSelection.modelId = "other"; await writeFile(f.filePath, JSON.stringify(saved)); }],
-  ["missing receipt", f => rm(f.receiptPath)],
-  ["running receipt", async f => { f.receipt.executionId = "still-owned"; await writeFile(f.receiptPath, JSON.stringify(f.receipt)); }],
-  ["unconfirmed receipt", async f => { f.receipt.state = "unknown"; await writeFile(f.receiptPath, JSON.stringify(f.receipt)); }],
-  ["different native turn", async f => { f.receipt.lastMessageId = "other"; await writeFile(f.receiptPath, JSON.stringify(f.receipt)); }],
-  ["missing account", async f => { delete f.receipt.accountIdentity; await writeFile(f.receiptPath, JSON.stringify(f.receipt)); }],
-  ["multiple provider pins", async f => { f.receipt.accountIdentities.deepseek = f.receipt.accountIdentity; await writeFile(f.receiptPath, JSON.stringify(f.receipt)); }],
-  ["foreign home", async f => { f.receipt.nativeWorkdir = f.root; await writeFile(f.receiptPath, JSON.stringify(f.receipt)); }],
-  ["partial newer user", async f => { await writeFile(f.nativePath, await readFile(f.nativePath, "utf8") + '{"type":"user","uuid":"newer"'); }],
-  ["complete newer user", async f => { await writeFile(f.nativePath, await readFile(f.nativePath, "utf8") + JSON.stringify({ type: "user", uuid: "newer", message: { content: "Unconfirmed work" } }) + "\n"); }],
-  ["active native goal", async f => { await writeFile(f.nativePath, await readFile(f.nativePath, "utf8") + JSON.stringify({ type: "attachment", timestamp: "2026-10-09T00:00:00Z", attachment: { type: "goal_status", condition: "Still working", met: false } }) + "\n"); }],
-  ["missing native answer", async f => { const frames = (await readFile(f.nativePath, "utf8")).trim().split("\n").map(JSON.parse); await writeFile(f.nativePath, frames.filter(frame => frame.uuid !== `${f.receipt.lastMessageId}-answer`).map(JSON.stringify).join("\n") + "\n"); }],
-  ["missing native file", f => rm(f.nativePath)],
-  ["symlink native file", async f => { const other = path.join(f.root, "other.jsonl"); await writeFile(other, await readFile(f.nativePath, "utf8")); await rm(f.nativePath); await symlink(other, f.nativePath); }],
-  ["symlink receipt", async f => { const other = path.join(f.root, "other.json"); await writeFile(other, await readFile(f.receiptPath, "utf8")); await rm(f.receiptPath); await symlink(other, f.receiptPath); }],
+  ["active product", async f => { const saved = JSON.parse(await readFile(f.filePath, "utf8")); saved.status = "working"; await writeFile(f.filePath, JSON.stringify(saved)); }, /changed selection or unfinished\/unsupported state/],
+  ["unknown effect", async f => { const saved = JSON.parse(await readFile(f.filePath, "utf8")); saved.retiredConversation.operation = { status: "unknown" }; await writeFile(f.filePath, JSON.stringify(saved)); }, /changed selection or unfinished\/unsupported state/],
+  ["changed selection", async f => { const saved = JSON.parse(await readFile(f.filePath, "utf8")); saved.assistantSelection.modelId = "other"; await writeFile(f.filePath, JSON.stringify(saved)); }, /changed selection or unfinished\/unsupported state/],
+  ["missing receipt", f => rm(f.receiptPath), /scoped Claude receipt is missing/],
+  ["running receipt", async f => { f.receipt.executionId = "still-owned"; await writeFile(f.receiptPath, JSON.stringify(f.receipt)); }, /does not prove a stopped completed turn and exact account pin/],
+  ["unconfirmed receipt", async f => { f.receipt.state = "unknown"; await writeFile(f.receiptPath, JSON.stringify(f.receipt)); }, /does not prove a stopped completed turn and exact account pin/],
+  ["different native turn", async f => { f.receipt.lastMessageId = "other"; await writeFile(f.receiptPath, JSON.stringify(f.receipt)); }, /does not prove a stopped completed turn and exact account pin/],
+  ["missing account", async f => { delete f.receipt.accountIdentity; await writeFile(f.receiptPath, JSON.stringify(f.receipt)); }, /does not prove a stopped completed turn and exact account pin/],
+  ["multiple provider pins", async f => { f.receipt.accountIdentities.deepseek = f.receipt.accountIdentity; await writeFile(f.receiptPath, JSON.stringify(f.receipt)); }, /Claude provider key/],
+  ["foreign home", async f => { f.receipt.nativeWorkdir = f.root; await writeFile(f.receiptPath, JSON.stringify(f.receipt)); }, /belongs to another credential home/],
+  ["partial newer user", async f => { await writeFile(f.nativePath, await readFile(f.nativePath, "utf8") + '{"type":"user","uuid":"newer"'); }, /incomplete frame/],
+  ["complete newer user", async f => { await writeFile(f.nativePath, await readFile(f.nativePath, "utf8") + JSON.stringify({ type: "user", uuid: "newer", message: { content: "Unconfirmed work" } }) + "\n"); }, /newer\/unconfirmed request, active goal or no final answer/],
+  ["active native goal", async f => { await writeFile(f.nativePath, await readFile(f.nativePath, "utf8") + JSON.stringify({ type: "attachment", timestamp: "2026-10-09T00:00:00Z", attachment: { type: "goal_status", condition: "Still working", met: false } }) + "\n"); }, /newer\/unconfirmed request, active goal or no final answer/],
+  ["missing native answer", async f => { const frames = (await readFile(f.nativePath, "utf8")).trim().split("\n").map(JSON.parse); await writeFile(f.nativePath, frames.filter(frame => frame.uuid !== `${f.receipt.lastMessageId}-answer`).map(JSON.stringify).join("\n") + "\n"); }, /no final carrier/],
+  ["missing native file", f => rm(f.nativePath), /native history is missing or not a regular file/],
+  ["symlink native file", async f => { const other = path.join(f.root, "other.jsonl"); await writeFile(other, await readFile(f.nativePath, "utf8")); await rm(f.nativePath); await symlink(other, f.nativePath); }, /native history is missing or not a regular file/],
+  ["symlink receipt", async f => { const other = path.join(f.root, "other.json"); await writeFile(other, await readFile(f.receiptPath, "utf8")); await rm(f.receiptPath); await symlink(other, f.receiptPath); }, /requires a regular file/],
   ["foreign current owner", async f => { const saved = JSON.parse(await readFile(f.filePath, "utf8")); const foreign = { ...saved, scopeId: "colleague_foreign", runtimeId: "other", retiredConversation: undefined,
-    conversationMetadata: { runtime: { version: 3, engine: "claude", segmentId: "foreign", lastEngine: "claude", configuration: {}, predecessors: [], seen: {}, binding: { conversationId: f.product.conversationId } } } }; await f.write("other", foreign); }]
+    conversationMetadata: { runtime: { version: 3, engine: "claude", segmentId: "foreign", lastEngine: "claude", configuration: {}, predecessors: [], seen: {}, binding: { conversationId: f.product.conversationId } } } }; await f.write("other", foreign); }, /claimed by another Colleague scope/]
 ];
-for (const [name, alter] of nativeRefusals) test(`native continuity refuses ${name} before any backup or product change`, async t => {
+// Each row names the refusal it proves, so a row whose own guard went missing fails even when a later one still throws.
+for (const [name, alter, refusal] of nativeRefusals) test(`native continuity refuses ${name} before any backup or product change`, async t => {
   const f = await nativeContinuityFixture(t);
   await alter(f);
   const before = await readFile(f.filePath, "utf8");
-  await assert.rejects(f.run(false));
-  await assert.rejects(f.run(true));
+  await assert.rejects(f.run(false), refusal);
+  await assert.rejects(f.run(true), refusal);
   assert.equal(await readFile(f.filePath, "utf8"), before);
   await assert.rejects(stat(f.backupRoot), { code: "ENOENT" });
 });
@@ -428,31 +429,34 @@ test("Codex tool-policy check is read-only and retirement preserves the original
   assert.equal(await readFile(f.filePath, "utf8"), afterBytes, "Retry keeps exact successor and operation identities");
 });
 
+const unknownPolicy = /tool policy is missing or unknown/;
+const unsettledWork = /active, pending or unconfirmed work/;
+const foreignBinding = /does not match its original private application scope or configuration path/;
 const codexPolicyRefusals = [
-  ["unknown policy", saved => { saved.conversationMetadata.runtime.binding.toolSchemaIdentity = "a".repeat(64); }],
-  ["missing policy", saved => { delete saved.conversationMetadata.runtime.binding.toolSchemaIdentity; }],
-  ["active application", saved => { saved.status = "working"; }],
-  ["pending request", saved => { saved.conversationMetadata.runtime.request = { messageId: "pending", text: "Retained pending words", attachments: [], at: "2026-10-10T00:00:00Z", attempted: false }; }],
-  ["active native receipt", saved => { saved.conversationMetadata.runtime.nativeTurn = { active: true }; }],
-  ["unconfirmed observation cleanup", saved => { saved.conversationMetadata.runtime.binding.observationLoss = { stopped: false }; }],
-  ["missing observation cleanup confirmation", saved => { saved.conversationMetadata.runtime.binding.observationLoss = {}; }],
-  ["pending native input", saved => { saved.conversationMetadata.runtime.binding.codexAppServerRun = { state: "completed", pendingUserMessageClientIds: ["unconfirmed"] }; }],
-  ["active saved run", saved => { saved.conversationMetadata.runtime.binding.codexAppServerRun = { state: "active" }; }],
-  ["running canonical turn", saved => { saved.conversationLog[0].metadata.runtime.status = "running"; }],
-  ["unknown effect", saved => { saved.conversationLog[0].metadata.applicationTools[0].status = "unknown"; }],
-  ["missing effect result", saved => { delete saved.conversationLog[0].metadata.applicationTools[0].result; }],
-  ["retired uncertain effect", saved => { saved.retiredConversation.operation = { status: "unknown" }; }],
-  ["reserved assignment", saved => { saved.assignments = [{ turns: [{ status: "reserved" }] }]; }],
-  ["foreign scope path", saved => { saved.conversationMetadata.runtime.binding.workdir += "/foreign"; }],
-  ["relative configuration", saved => { saved.conversationMetadata.runtime.binding.configRoot = "relative"; }],
-  ["unfinished Undo", saved => { saved.conversationMetadata.runtime.replacement = { reason: "rewind" }; }]
+  ["unknown policy", saved => { saved.conversationMetadata.runtime.binding.toolSchemaIdentity = "a".repeat(64); }, unknownPolicy],
+  ["missing policy", saved => { delete saved.conversationMetadata.runtime.binding.toolSchemaIdentity; }, unknownPolicy],
+  ["active application", saved => { saved.status = "working"; }, unsettledWork],
+  ["pending request", saved => { saved.conversationMetadata.runtime.request = { messageId: "pending", text: "Retained pending words", attachments: [], at: "2026-10-10T00:00:00Z", attempted: false }; }, unsettledWork],
+  ["active native receipt", saved => { saved.conversationMetadata.runtime.nativeTurn = { active: true }; }, unsettledWork],
+  ["unconfirmed observation cleanup", saved => { saved.conversationMetadata.runtime.binding.observationLoss = { stopped: false }; }, unsettledWork],
+  ["missing observation cleanup confirmation", saved => { saved.conversationMetadata.runtime.binding.observationLoss = {}; }, unsettledWork],
+  ["pending native input", saved => { saved.conversationMetadata.runtime.binding.codexAppServerRun = { state: "completed", pendingUserMessageClientIds: ["unconfirmed"] }; }, unsettledWork],
+  ["active saved run", saved => { saved.conversationMetadata.runtime.binding.codexAppServerRun = { state: "active" }; }, unsettledWork],
+  ["running canonical turn", saved => { saved.conversationLog[0].metadata.runtime.status = "running"; }, unsettledWork],
+  ["unknown effect", saved => { saved.conversationLog[0].metadata.applicationTools[0].status = "unknown"; }, unsettledWork],
+  ["missing effect result", saved => { delete saved.conversationLog[0].metadata.applicationTools[0].result; }, unsettledWork],
+  ["retired uncertain effect", saved => { saved.retiredConversation.operation = { status: "unknown" }; }, unsettledWork],
+  ["reserved assignment", saved => { saved.assignments = [{ turns: [{ status: "reserved" }] }]; }, unsettledWork],
+  ["foreign scope path", saved => { saved.conversationMetadata.runtime.binding.workdir += "/foreign"; }, foreignBinding],
+  ["relative configuration", saved => { saved.conversationMetadata.runtime.binding.configRoot = "relative"; }, foreignBinding],
+  ["unfinished Undo", saved => { saved.conversationMetadata.runtime.replacement = { reason: "rewind" }; }, /unfinished Undo operation/]
 ];
-for (const [name, alter] of codexPolicyRefusals) test(`Codex tool-policy refuses ${name} without backups, replay or product changes`, async t => {
+for (const [name, alter, refusal] of codexPolicyRefusals) test(`Codex tool-policy refuses ${name} without backups, replay or product changes`, async t => {
   const f = await codexPolicyFixture(t);
   alter(f.saved); await writeFile(f.filePath, JSON.stringify(f.saved));
   const before = await readFile(f.filePath, "utf8"), native = await readFile(f.nativePath, "utf8");
-  await assert.rejects(f.run(false));
-  await assert.rejects(f.run(true));
+  await assert.rejects(f.run(false), refusal);
+  await assert.rejects(f.run(true), refusal);
   assert.equal(await readFile(f.filePath, "utf8"), before);
   assert.equal(await readFile(f.nativePath, "utf8"), native);
   await assert.rejects(stat(f.backupRoot), { code: "ENOENT" });
@@ -623,7 +627,18 @@ test("native continuity keeps the original OpenCode scope/session/database and w
   assert.deepEqual(await readFile(f.databasePath), native);
 });
 
-for (const change of ["foreign directory", "pending native request", "newer user", "unfinished answer", "wrong final", "native journal", "missing original schema suffix", "changed original schema suffix"]) {
+const openCodeNewerWork = /newer or unconfirmed work, or no final answer/;
+const openCodeInput = /input does not match the last authored product request/;
+for (const [change, refusal] of [
+  ["foreign directory", /does not prove the original private scope and exact unrewound request/],
+  ["pending native request", /unpromoted native request/],
+  ["newer user", openCodeNewerWork],
+  ["unfinished answer", openCodeNewerWork],
+  ["wrong final", /answer differs from its written product reply/],
+  ["native journal", /journal sidecar/],
+  ["missing original schema suffix", openCodeInput],
+  ["changed original schema suffix", openCodeInput]
+]) {
   test(`native OpenCode continuity refuses ${change} before publishing any metadata`, async t => {
     const f = await openCodeContinuityFixture(t);
     const { DatabaseSync } = await import("node:sqlite");
@@ -640,13 +655,13 @@ for (const change of ["foreign directory", "pending native request", "newer user
         part.text = part.text.slice(0, -suffix.length) + (change === "changed original schema suffix" ? openCodeDetachedPrompt({ outputSchema: { type: "object" } }) : "");
         db.prepare("UPDATE part SET data = ? WHERE id = 'prt_original_input'").run(JSON.stringify(part));
       }
-      if (change === "wrong final") db.prepare("UPDATE part SET data = ?").run(JSON.stringify({ type: "text", text: JSON.stringify({ kind: "reply", text: "A different answer", toolName: "", arguments: "" }) }));
+      if (change === "wrong final") db.prepare("UPDATE part SET data = ? WHERE id = 'prt_original_final'").run(JSON.stringify({ type: "text", text: JSON.stringify({ kind: "reply", text: "A different answer", toolName: "", arguments: "" }) }));
       db.close();
     }
     const product = await readFile(f.filePath, "utf8");
     const native = await readFile(f.databasePath);
-    await assert.rejects(f.run(false));
-    await assert.rejects(f.run(true));
+    await assert.rejects(f.run(false), refusal);
+    await assert.rejects(f.run(true), refusal);
     assert.equal(await readFile(f.filePath, "utf8"), product);
     assert.deepEqual(await readFile(f.databasePath), native);
     await assert.rejects(stat(f.backupRoot), { code: "ENOENT" });
@@ -789,47 +804,49 @@ test("native continuity keeps the exact original Codex thread/scope/completed tu
   assert.equal(await readFile(f.filePath, "utf8"), written);
 });
 
+const codexScope = /does not prove this exact private native scope and provider/;
+const codexAdmitted = /exact final admitted product request with no newer native work/;
 const codexContinuityRefusals = [
-  ["foreign native scope", f => { f.rows[0].payload.cwd = f.root; return f.writeNative(); }],
-  ["foreign native provider", f => { f.rows[0].payload.model_provider = "deepseek"; return f.writeNative(); }],
-  ["foreign native thread", f => { f.rows[0].payload.id = "ffffffff-0123-4567-89ab-0123456789ab"; return f.writeNative(); }],
-  ["forked native history", f => { f.rows[0].payload.forked_from_id = "other"; return f.writeNative(); }],
-  ["different native tool policy", f => { f.rows[0].payload.dynamic_tools = [{ name: "unowned" }]; return f.writeNative(); }],
-  ["uncompleted native request", f => { f.rows.pop(); return f.writeNative(); }],
-  ["wrong completed native turn", f => { f.rows.at(-1).payload.turn_id = "ffffffff-0123-4567-89ab-0123456789ab"; return f.writeNative(); }],
-  ["different native final", f => { f.rows.at(-1).payload.last_agent_message = JSON.stringify({ kind: "reply", text: "Different", toolName: "", arguments: "" }); return f.writeNative(); }],
-  ["newer native work", f => { f.rows.push({ type: "event_msg", payload: { type: "task_started", turn_id: "ffffffff-0123-4567-89ab-0123456789ab" } }); return f.writeNative(); }],
-  ["native Undo", f => { f.rows.push({ type: "event_msg", payload: { type: "thread_rolled_back" } }); return f.writeNative(); }],
-  ["partial native tail", async f => writeFile(f.nativePath, await readFile(f.nativePath, "utf8") + '{"type":')],
-  ["live native goal journal", f => writeFile(`${f.goalPath}-wal`, "owned-live-native-wal")],
-  ["missing native goal store", f => rm(f.goalPath)],
-  ["ambiguous native rollout", async f => { await mkdir(path.join(f.configRoot, "archived_sessions")); await writeFile(path.join(f.configRoot, "archived_sessions", path.basename(f.nativePath)), await readFile(f.nativePath)); }],
-  ["different native model", f => { f.rows[2].payload.model = "other"; return f.writeNative(); }],
-  ["missing final turn context", f => { f.rows.splice(2, 1); return f.writeNative(); }],
-  ["known final native error", f => { f.rows.at(-1).payload.error = { message: "Fixture native failure" }; return f.writeNative(); }],
-  ["newer authored item in the native batch", f => { const input = JSON.parse(f.rows[3].payload.content[0].text); input.userMessages.push({ messageId: "newer", text: "Unwritten newer instruction" }); f.rows[3].payload.content[0].text = JSON.stringify(input); return f.writeNative(); }],
-  ["inherited native history", f => { f.rows[0].payload.history_base = { thread_id: "other" }; return f.writeNative(); }],
-  ["subagent inherited boundary", f => { f.rows[0].payload.subagent_history_start_ordinal = 0; return f.writeNative(); }],
-  ["subagent source", f => { f.rows[0].payload.source = { subagent: "other" }; return f.writeNative(); }],
-  ["autonomous input on an authored product reply", f => { const input = JSON.parse(f.rows[3].payload.content[0].text); input.autonomous = true; f.rows[3].payload.content[0].text = JSON.stringify(input); return f.writeNative(); }],
-  ["malformed final application input", f => { const input = JSON.parse(f.rows[3].payload.content[0].text); input.userMessages = "unverified"; f.rows[3].payload.content[0].text = JSON.stringify(input); return f.writeNative(); }],
-  ["malformed native tool policy", f => { f.rows[0].payload.dynamic_tools = "unknown"; return f.writeNative(); }],
-  ["unknown native history mode", f => { f.rows[0].payload.history_mode = "unknown"; return f.writeNative(); }],
-  ["different authored native input", f => { f.rows[3].payload.content[0].text = JSON.stringify({ userMessages: [{ messageId: "foreign", text: "Different" }] }); return f.writeNative(); }]
+  ["foreign native scope", f => { f.rows[0].payload.cwd = f.root; return f.writeNative(); }, codexScope],
+  ["foreign native provider", f => { f.rows[0].payload.model_provider = "deepseek"; return f.writeNative(); }, codexScope],
+  ["foreign native thread", f => { f.rows[0].payload.id = "ffffffff-0123-4567-89ab-0123456789ab"; return f.writeNative(); }, codexScope],
+  ["forked native history", f => { f.rows[0].payload.forked_from_id = "other"; return f.writeNative(); }, codexScope],
+  ["different native tool policy", f => { f.rows[0].payload.dynamic_tools = [{ name: "unowned" }]; return f.writeNative(); }, codexScope],
+  ["uncompleted native request", f => { f.rows.pop(); return f.writeNative(); }, codexAdmitted],
+  ["wrong completed native turn", f => { f.rows.at(-1).payload.turn_id = "ffffffff-0123-4567-89ab-0123456789ab"; return f.writeNative(); }, /completion does not match its active native turn/],
+  ["different native final", f => { f.rows.at(-1).payload.last_agent_message = JSON.stringify({ kind: "reply", text: "Different", toolName: "", arguments: "" }); return f.writeNative(); }, /answer differs from its written product reply/],
+  ["newer native work", f => { f.rows.push({ type: "event_msg", payload: { type: "task_started", turn_id: "ffffffff-0123-4567-89ab-0123456789ab" } }); return f.writeNative(); }, codexAdmitted],
+  ["native Undo", f => { f.rows.push({ type: "event_msg", payload: { type: "thread_rolled_back" } }); return f.writeNative(); }, /unsupported rewound history/],
+  ["partial native tail", async f => writeFile(f.nativePath, await readFile(f.nativePath, "utf8") + '{"type":'), /incomplete final record/],
+  ["live native goal journal", f => writeFile(`${f.goalPath}-wal`, "owned-live-native-wal"), /journal sidecar/],
+  ["missing native goal store", f => rm(f.goalPath), /ENOENT.*goals_1\.sqlite/],
+  ["ambiguous native rollout", async f => { await mkdir(path.join(f.configRoot, "archived_sessions")); await writeFile(path.join(f.configRoot, "archived_sessions", path.basename(f.nativePath)), await readFile(f.nativePath)); }, /rollout is missing, ambiguous or compressed/],
+  ["different native model", f => { f.rows[2].payload.model = "other"; return f.writeNative(); }, /turn context differs/],
+  ["missing final turn context", f => { f.rows.splice(2, 1); return f.writeNative(); }, codexAdmitted],
+  ["known final native error", f => { f.rows.at(-1).payload.error = { message: "Fixture native failure" }; return f.writeNative(); }, codexAdmitted],
+  ["newer authored item in the native batch", f => { const input = JSON.parse(f.rows[3].payload.content[0].text); input.userMessages.push({ messageId: "newer", text: "Unwritten newer instruction" }); f.rows[3].payload.content[0].text = JSON.stringify(input); return f.writeNative(); }, codexAdmitted],
+  ["inherited native history", f => { f.rows[0].payload.history_base = { thread_id: "other" }; return f.writeNative(); }, codexScope],
+  ["subagent inherited boundary", f => { f.rows[0].payload.subagent_history_start_ordinal = 0; return f.writeNative(); }, codexScope],
+  ["subagent source", f => { f.rows[0].payload.source = { subagent: "other" }; return f.writeNative(); }, codexScope],
+  ["autonomous input on an authored product reply", f => { const input = JSON.parse(f.rows[3].payload.content[0].text); input.autonomous = true; f.rows[3].payload.content[0].text = JSON.stringify(input); return f.writeNative(); }, codexAdmitted],
+  ["malformed final application input", f => { const input = JSON.parse(f.rows[3].payload.content[0].text); input.userMessages = "unverified"; f.rows[3].payload.content[0].text = JSON.stringify(input); return f.writeNative(); }, codexAdmitted],
+  ["malformed native tool policy", f => { f.rows[0].payload.dynamic_tools = "unknown"; return f.writeNative(); }, codexScope],
+  ["unknown native history mode", f => { f.rows[0].payload.history_mode = "unknown"; return f.writeNative(); }, codexScope],
+  ["different authored native input", f => { f.rows[3].payload.content[0].text = JSON.stringify({ userMessages: [{ messageId: "foreign", text: "Different" }] }); return f.writeNative(); }, codexAdmitted]
 ];
 for (const status of ["active", "blocked", "usage_limited", "budget_limited"]) {
   codexContinuityRefusals.push([`unsettled native goal ${status}`, f => {
     const database = new f.DatabaseSync(f.goalPath);
     database.prepare("INSERT INTO thread_goals VALUES (?,?,?,?,?,?,?,?,?)").run(f.product.conversationId, "abcdefab-0123-4567-89ab-0123456789ab", "Retained native goal", status, null, 0, 0, 1, 1);
     database.close();
-  }]);
+  }, /goal is not paused or complete/]);
 }
-for (const [name, alter] of codexContinuityRefusals) test(`native continuity refuses original Codex ${name} before backup/publication`, async t => {
+for (const [name, alter, refusal] of codexContinuityRefusals) test(`native continuity refuses original Codex ${name} before backup/publication`, async t => {
   const f = await codexContinuityFixture(t);
   await alter(f);
   const before = await readFile(f.filePath, "utf8"), native = await readFile(f.nativePath);
-  await assert.rejects(f.run(false));
-  await assert.rejects(f.run(true));
+  await assert.rejects(f.run(false), refusal);
+  await assert.rejects(f.run(true), refusal);
   assert.equal(await readFile(f.filePath, "utf8"), before);
   assert.deepEqual(await readFile(f.nativePath), native);
   await assert.rejects(stat(f.backupRoot), { code: "ENOENT" });
@@ -937,7 +954,10 @@ for (const carrier of ["StructuredOutput", "successful structured result"]) test
   assert.deepEqual(await readFile(f.nativePath), native);
 });
 
-for (const conflict of ["competing StructuredOutput", "recorded terminal failure"]) test(`native Claude continuity refuses ${conflict} despite an old completed receipt`, async t => {
+for (const [conflict, refusal] of [
+  ["competing StructuredOutput", /native Claude answer differs from its written product reply/],
+  ["recorded terminal failure", /newer\/unconfirmed request, active goal or no final answer/]
+]) test(`native Claude continuity refuses ${conflict} despite an old completed receipt`, async t => {
   const f = await nativeContinuityFixture(t);
   const frames = (await readFile(f.nativePath, "utf8")).trim().split("\n").map(JSON.parse);
   if (conflict === "competing StructuredOutput") frames.push({ type: "assistant", uuid: "competing_candidate", message: { content: [
@@ -946,8 +966,8 @@ for (const conflict of ["competing StructuredOutput", "recorded terminal failure
   else frames.push({ type: "result", uuid: "recorded_failure", subtype: "error_during_execution", is_error: true, errors: ["Native failed"] });
   await writeFile(f.nativePath, frames.map(JSON.stringify).join("\n") + "\n");
   const product = await readFile(f.filePath, "utf8"), native = await readFile(f.nativePath);
-  await assert.rejects(f.run(false));
-  await assert.rejects(f.run(true));
+  await assert.rejects(f.run(false), refusal);
+  await assert.rejects(f.run(true), refusal);
   assert.equal(await readFile(f.filePath, "utf8"), product);
   assert.deepEqual(await readFile(f.nativePath), native);
   await assert.rejects(stat(f.backupRoot), { code: "ENOENT" });
@@ -1236,18 +1256,19 @@ test("separate original interactive correction preserves native identity and his
   await f.run(false); // Current common owner is never reimported by the old script.
 });
 
-for (const [name, alter] of [
-  ["observed update", f => { f.input.observations.push({ id: "watched" }); }],
-  ["read-only update", f => { f.input.readOnly = true; }],
-  ["unknown protocol field", f => { f.input.foreign = true; }],
-  ["different authored words", f => { f.input.userMessages[0].text = "foreign"; }],
-  ["missing tools", f => { delete f.input.tools; }],
-  ["unfinished native turn", f => { f.rows.pop(); }],
-  ["different native final", f => { f.rows.at(-1).payload.last_agent_message = JSON.stringify({ kind: "reply", text: "foreign", toolName: "", arguments: "" }); }]
+const notOriginalInteractive = /not the known pre-autonomous interactive protocol/;
+for (const [name, alter, refusal] of [
+  ["observed update", f => { f.input.observations.push({ id: "watched" }); }, notOriginalInteractive],
+  ["read-only update", f => { f.input.readOnly = true; }, notOriginalInteractive],
+  ["unknown protocol field", f => { f.input.foreign = true; }, notOriginalInteractive],
+  ["different authored words", f => { f.input.userMessages[0].text = "foreign"; }, codexAdmitted],
+  ["missing tools", f => { delete f.input.tools; }, notOriginalInteractive],
+  ["unfinished native turn", f => { f.rows.pop(); }, codexAdmitted],
+  ["different native final", f => { f.rows.at(-1).payload.last_agent_message = JSON.stringify({ kind: "reply", text: "foreign", toolName: "", arguments: "" }); }, /answer differs from its written product reply/]
 ]) test(`original interactive correction refuses ${name} and leaves native/product bytes intact`, async t => {
   const f = await historicalInteractiveFixture(t); alter(f); await f.writeInput();
   const before = await readFile(f.filePath), native = await readFile(f.nativePath);
-  await assert.rejects(f.runHistorical(false)); await assert.rejects(f.runHistorical(true));
+  await assert.rejects(f.runHistorical(false), refusal); await assert.rejects(f.runHistorical(true), refusal);
   assert.deepEqual(await readFile(f.filePath), before); assert.deepEqual(await readFile(f.nativePath), native);
   await assert.rejects(stat(f.backupRoot), { code: "ENOENT" });
 });

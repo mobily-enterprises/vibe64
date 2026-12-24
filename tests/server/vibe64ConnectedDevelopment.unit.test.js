@@ -188,4 +188,17 @@ test("Save entries come after Prepare and Verify, need the Sources file and join
   ]) {
     assert.throws(() => vibe64ConnectedDevelopmentInspection({ status: "ready", lines: candidate }), { code: "VIBE64_CONNECTED_DEVELOPMENT_INVALID" });
   }
+  // Save entries come last, as the spec says: no entry of any kind follows them. A Custom runner may stand among the
+  // Prepare and Verify entries.
+  const custom = "- Custom runner with `nodejs`: `node`";
+  assert.equal(vibe64ConnectedDevelopmentInspection({ status: "ready", lines: [...lines, custom, save] }).status, "ready");
+  for (const candidate of [
+    [...lines, save, custom],
+    [...lines, save, "- Default package type: `npm`"],
+    ["- Default package type: `npm`", save, lines[0]]
+  ]) {
+    assert.throws(() => vibe64ConnectedDevelopmentInspection({ status: "ready", lines: candidate }), {
+      code: "VIBE64_CONNECTED_DEVELOPMENT_INVALID", message: /Save entries come last/u
+    }, candidate.at(-1));
+  }
 });

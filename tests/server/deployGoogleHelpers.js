@@ -27,19 +27,21 @@ function releaseOf(commit, stack, env = ENV) {
 
 /**
  * The stand-in, the client over it (directly, or through the stand-in's gateway) and the adapter, with a new record and
- * a Deploy helper that plans first and moves the stand-in on between steps.
- * @param {{ gateway?: boolean }} [options]
+ * a Deploy helper that plans first and moves the stand-in on between steps. `answering`, given the stand-in's fetch,
+ * returns the fetch the client uses: one that answers some requests as Google would where the stand-in can't.
+ * @param {{ gateway?: boolean, answering?: (google: typeof fetch) => typeof fetch }} [options]
  */
-function googleWorld({ gateway = false } = {}) {
+function googleWorld({ gateway = false, answering = (google) => google } = {}) {
   const standIn = createGoogleStandIn();
-  const client = createGoogleClient({ ...(gateway ? { baseUrl: standIn.gateway } : {}), credential: standIn.token(), fetch: standIn.fetch });
+  const client = createGoogleClient({ ...(gateway ? { baseUrl: standIn.gateway } : {}), credential: standIn.token(), fetch: answering(standIn.fetch) });
   const adapter = createGoogleAdapter({ client, project: standIn.project, region: standIn.region, nixpkgs: NIXPKGS, pause: async () => standIn.advance() });
   const record = newRecord({ app: "shop", environment: "production", provider: { id: "google", project: standIn.project } });
-  const run = async ({ stack = workersStack(), record: given, commit, env, choices = {}, decisions = {}, maxSteps = 300, secrets, report }) => {
+  // `pause` moves the stand-in on between the Deploy's steps; a test may watch what each step left.
+  const run = async ({ stack = workersStack(), record: given, commit, env, choices = {}, decisions = {}, maxSteps = 300, secrets, report, pause = () => standIn.advance() }) => {
     const plan = planOf({ needs: stack.needs, record: given, observed: await adapter.inventory(), offer: await adapter.offer(), choices, decisions });
     const result = await deploy({
       adapter, needs: stack.needs, record: given, choices, decisions, planHash: plan.hash, release: releaseOf(commit, stack, env), holder: "Vibe64 on laptop",
-      pause: () => standIn.advance(), maxSteps, ...(secrets ? { secrets } : {}), ...(report ? { report } : {})
+      pause, maxSteps, ...(secrets ? { secrets } : {}), ...(report ? { report } : {})
     });
     return { ...result, plan };
   };

@@ -161,7 +161,7 @@ viewport. Saving an existing name replaces that view with a visible notice.
 Views and the current layout belong to the session, not an individual user.
 Positions, pins, groups, focus and display choices are saved in one shared
 session artifact, separate from database tables and the schema snapshot. A
-successful save publishes a project/session-scoped refresh hint. Other active
+successful save sends a project/session-scoped refresh hint. Other active
 viewers reload protected state and apply the layout without saving it back;
 hidden workspaces catch up on activation. A remote move leaves the viewer's
 current camera and selection alone. Reload restores the shared saved zoom and
@@ -169,8 +169,10 @@ exact positions, even if cards overlap; automatic placement only moves new
 tables unless Reset positions was requested. Writes are serialized and assigned
 increasing revisions; older refreshes cannot replace newer acknowledged layouts,
 and acknowledging a viewer's own save never undoes a change that viewer made since.
-A viewer's save names the revision the server last acknowledged to it; one made
-while another viewer or an agent changed the layout is refused
+A viewer's save names the revision the server last acknowledged to it, or the
+one it took from the server; a newer layout that arrives while its saves wait is
+taken, revision and all, only once they end. A save made while another viewer or
+an agent changed the layout is therefore refused
 (`vibe64_database_erd_layout_conflict`, "The diagram changed meanwhile…") and the
 viewer takes the newer layout, so no save overwrites a change it did not see.
 Reading the layout only reads and normalises that shared artifact; it never writes.
@@ -334,7 +336,9 @@ shares and measured first, and only then are the connections handed over. Ports
 are plain elements Vue Flow measures as handles, connection ends are looked up in
 strict mode among their own kind of port, cards and connections receive only the
 values they draw, each connection draws its two paths itself, and immutable key
-sets, ports and route points stay outside Vue's deep reactivity.
+sets, ports and route points stay outside Vue's deep reactivity. Connection labels
+name their tables from one name map per schema (`erdTableNames`), so each drag
+frame's relabelling costs one lookup per connection, not a scan of every table.
 `sessionState.js` normalizes bounded layout/view data and stores the shared
 diagram through the existing session artifact boundary.
 

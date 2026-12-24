@@ -19,6 +19,15 @@
       </template>
     </Vibe64DashboardPageHeader>
 
+    <v-alert
+      v-if="copyError"
+      density="compact"
+      type="error"
+      variant="tonal"
+    >
+      {{ copyError }}
+    </v-alert>
+
     <Vibe64SessionFacts
       v-if="facts.length"
       :facts="facts"
@@ -54,12 +63,15 @@ const props = defineProps({
       projectContext?: object,
       statusColor?: string,
       statusLabel?: string,
-      copyText?: ((value: string) => unknown) | null
+      copyText?: ((value: string) => Promise<boolean>) | null
     }>} */ (Object)
   }
 });
 
+const COPY_REFUSED = "This browser would not copy. Select the text on this page and copy it yourself.";
+
 const copied = ref(false);
+const copyError = ref("");
 let copiedTimer = null;
 const dashboard = computed(() => props.dashboardContext || {});
 const facts = computed(() => vibe64SessionInfoFacts(
@@ -72,11 +84,23 @@ const copyContext = computed(() => vibe64SessionInfoText(facts.value, {
   status: dashboard.value.session?.status
 }));
 
-function copyText(value = "") {
-  // readable-check: allow method-probe - optional operation: a Dashboard outside a session view, or over a page that cannot copy, has no copyText, so nothing is copied
-  return typeof dashboard.value.copyText === "function"
-    ? dashboard.value.copyText(value)
-    : false;
+/**
+ * Copies the text through the Dashboard; true only once it is on the clipboard. A browser that refuses to copy says
+ * so on the page, and the person selects the text instead.
+ * @param {string} value
+ */
+async function copyText(value = "") {
+  copyError.value = "";
+  // readable-check: allow method-probe - optional operation: a Dashboard outside a session view has no copyText, so nothing is copied
+  if (typeof dashboard.value.copyText !== "function") {
+    return false;
+  }
+  try {
+    return await dashboard.value.copyText(value) === true;
+  } catch {
+    copyError.value = COPY_REFUSED;
+    return false;
+  }
 }
 
 function copyFact(value) {
@@ -84,7 +108,7 @@ function copyFact(value) {
 }
 
 async function copyAll() {
-  if (!copyContext.value || await copyText(copyContext.value) === false) {
+  if (!copyContext.value || !await copyText(copyContext.value)) {
     return false;
   }
   copied.value = true;

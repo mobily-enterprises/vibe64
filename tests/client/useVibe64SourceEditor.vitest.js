@@ -149,7 +149,7 @@ async function createLoadedEditor({
   currentText,
   navigateReferencedSource = leaveNavigationToEditor,
   openFile = true,
-  projectSlug = "beepollen",
+  projectSlug = "shop",
   sessionId = "session-1"
 } = {}) {
   const {
@@ -360,7 +360,7 @@ describe("useVibe64SourceEditor", () => {
           baseHash: "hash-1",
           originId: expect.stringMatching(/^tab:/u),
           path: "src/app.js",
-          projectSlug: "beepollen",
+          projectSlug: "shop",
           text: "console.log('two');\n"
         },
         method: "PUT"
@@ -555,7 +555,7 @@ describe("useVibe64SourceEditor", () => {
         body: {
           originId: expect.stringMatching(/^tab:/u),
           path: "src/pages/new-view.jsx",
-          projectSlug: "beepollen"
+          projectSlug: "shop"
         },
         method: "POST"
       }
@@ -653,6 +653,191 @@ describe("useVibe64SourceEditor", () => {
     expect(editor.downloadOnlyFile.value).toBeNull();
   });
 
+  it("saves edits still waiting for autosave to their own session when the session changes", async () => {
+    const sessionId = ref("session-1");
+    const currentText = ref("");
+    const editor = await createLoadedEditor({ currentText, sessionId });
+    currentText.value = "console.log('typed just before switching');\n";
+    editor.updateText();
+    mocks.requestResults.push(fileResponse({ hash: "hash-2", text: "" }), treeResponse());
+
+    sessionId.value = "session-2";
+    await nextTick();
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const writes = mocks.requestCalls.filter(([, options]) => options?.method === "PUT");
+    expect(writes).toHaveLength(1);
+    expect(writes[0][0]).toBe("/api/app/vibe64/sessions/session-1/source-editor/file");
+    expect(writes[0][1].body).toMatchObject({
+      baseHash: "hash-1",
+      path: "src/app.js",
+      projectSlug: "shop",
+      text: "console.log('typed just before switching');\n"
+    });
+    expect(editor.selectedPath.value).toBe("");
+    expect(editor.dirty.value).toBe(false);
+  });
+
+  it("saves edits typed during a save in flight to their own session when the session changes", async () => {
+    const sessionId = ref("session-1");
+    const currentText = ref("");
+    const editor = await createLoadedEditor({ currentText, sessionId });
+    let finishFirstSave;
+    mocks.requestResults.push(new Promise((resolve) => {
+      finishFirstSave = resolve;
+    }));
+    currentText.value = "console.log('saving');\n";
+    editor.updateText();
+    const saving = editor.saveNow();
+    await flushPromises();
+    currentText.value = "console.log('typed while saving');\n";
+    editor.updateText();
+    mocks.requestResults.push(treeResponse(), fileResponse({ hash: "hash-3", text: "" }));
+
+    sessionId.value = "session-2";
+    await nextTick();
+    // The editor now shows the other session.
+    currentText.value = "";
+    finishFirstSave(fileResponse({ hash: "hash-2", text: "" }));
+    await saving;
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const writes = mocks.requestCalls.filter(([, options]) => options?.method === "PUT");
+    expect(writes.map(([url]) => url)).toEqual([
+      "/api/app/vibe64/sessions/session-1/source-editor/file",
+      "/api/app/vibe64/sessions/session-1/source-editor/file"
+    ]);
+    expect(writes[1][1].body).toMatchObject({
+      baseHash: "hash-2",
+      path: "src/app.js",
+      projectSlug: "shop",
+      text: "console.log('typed while saving');\n"
+    });
+    expect(editor.selectedPath.value).toBe("");
+    expect(editor.savedHash.value).toBe("");
+    expect(editor.dirty.value).toBe(false);
+  });
+
+  it("opens a file in the new session once a refused save to the session left settles", async () => {
+    const sessionId = ref("session-1");
+    const currentText = ref("");
+    const editor = await createLoadedEditor({ currentText, sessionId });
+    currentText.value = "console.log('typed just before switching');\n";
+    editor.updateText();
+    let refuseSave;
+    mocks.requestResults.push(new Promise((resolve) => {
+      refuseSave = resolve;
+    }), treeResponse(), fileResponse({ hash: "hash-other", path: "src/other.js", text: "other\n" }));
+
+    sessionId.value = "session-2";
+    await nextTick();
+    await flushPromises();
+    currentText.value = "";
+    const opening = editor.openFile("src/other.js");
+    await flushPromises();
+    refuseSave({ ok: false, error: "That session is archived." });
+
+    await expect(opening).resolves.toBe(true);
+    const reads = mocks.requestCalls.filter(([url, options]) => !options?.method && url.includes("src%2Fother.js"));
+    expect(reads.map(([url]) => url.split("?")[0])).toEqual(["/api/app/vibe64/sessions/session-2/source-editor/file"]);
+    expect(editor.selectedPath.value).toBe("src/other.js");
+    expect(editor.saveError.value).toBe("");
+    // The catch-up review (23 Dec 2026): the refusal dropped the edits with no word to the person, who is still on the
+    // page. The editor shown stays clear of it; the person is told which file of which session was not saved, and why.
+    expect(mocks.feedbackErrors).toEqual([[
+      expect.objectContaining({
+        message: "Your edits to src/app.js in session session-1 were not saved: That session is archived."
+      }),
+      "Your edits to src/app.js in session session-1 were not saved."
+    ]]);
+  });
+
+  it("tells the person when the edits typed during a save in flight are refused once their session was left", async () => {
+    const sessionId = ref("session-1");
+    const currentText = ref("");
+    const editor = await createLoadedEditor({ currentText, sessionId });
+    let finishFirstSave;
+    mocks.requestResults.push(new Promise((resolve) => {
+      finishFirstSave = resolve;
+    }));
+    currentText.value = "console.log('saving');\n";
+    editor.updateText();
+    const saving = editor.saveNow();
+    await flushPromises();
+    currentText.value = "console.log('typed while saving');\n";
+    editor.updateText();
+    mocks.requestResults.push(treeResponse());
+
+    sessionId.value = "session-2";
+    await nextTick();
+    // What the new session reads is read before the first save answers; the left-behind edits' save is answered next.
+    await flushPromises();
+    currentText.value = "";
+    mocks.requestResults.length = 0;
+    mocks.requestResults.push({ ok: false, error: "This file changed on disk. Reload it before saving." });
+    finishFirstSave(fileResponse({ hash: "hash-2", text: "" }));
+    await saving;
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const writes = mocks.requestCalls.filter(([, options]) => options?.method === "PUT");
+    expect(writes).toHaveLength(2);
+    expect(mocks.feedbackErrors).toEqual([[
+      expect.objectContaining({
+        message: "Your edits to src/app.js in session session-1 were not saved: This file changed on disk. Reload it before saving."
+      }),
+      "Your edits to src/app.js in session session-1 were not saved."
+    ]]);
+    expect(editor.saveError.value).toBe("");
+  });
+
+  // Nothing opens in a session while a save to an earlier one is in flight, so a second switch finds no buffer of the
+  // session between to leave behind; the file asked for in that session must not then open in the next one.
+  it("keeps edits left at two session switches during a slow save, and opens nothing asked for in a session left", async () => {
+    const sessionId = ref("session-1");
+    const currentText = ref("");
+    const editor = await createLoadedEditor({ currentText, sessionId });
+    let finishFirstSave;
+    mocks.requestResults.push(new Promise((resolve) => {
+      finishFirstSave = resolve;
+    }));
+    currentText.value = "console.log('saving');\n";
+    editor.updateText();
+    const saving = editor.saveNow();
+    await flushPromises();
+    currentText.value = "console.log('typed while saving');\n";
+    editor.updateText();
+    mocks.requestResults.push(treeResponse());
+
+    sessionId.value = "session-2";
+    await nextTick();
+    await flushPromises();
+    currentText.value = "";
+    const opening = editor.openFile("src/other.js");
+    await flushPromises();
+    currentText.value = "typed in session-2 before its file opened\n";
+    editor.updateText();
+    await vi.advanceTimersByTimeAsync(1_000);
+    mocks.requestResults.push(treeResponse(), fileResponse({ hash: "hash-3", text: "" }));
+    sessionId.value = "session-3";
+    await nextTick();
+    await flushPromises();
+    currentText.value = "";
+    finishFirstSave(fileResponse({ hash: "hash-2", text: "" }));
+    await saving;
+
+    await expect(opening).resolves.toBe(false);
+    const writes = mocks.requestCalls.filter(([, options]) => options?.method === "PUT");
+    expect(writes.map(([url, options]) => [url, options.body.baseHash, options.body.text])).toEqual([
+      ["/api/app/vibe64/sessions/session-1/source-editor/file", "hash-1", "console.log('saving');\n"],
+      ["/api/app/vibe64/sessions/session-1/source-editor/file", "hash-2", "console.log('typed while saving');\n"]
+    ]);
+    expect(mocks.requestCalls.filter(([url]) => url.includes("src%2Fother.js"))).toEqual([]);
+    expect(editor.selectedPath.value).toBe("");
+  });
+
   it("reloads the source tree after another tab creates a file", async () => {
     const currentText = ref("");
     await createLoadedEditor({ currentText });
@@ -660,7 +845,7 @@ describe("useVibe64SourceEditor", () => {
       operation: "created",
       originId: "other-tab",
       path: "src/new.js",
-      projectSlug: "beepollen",
+      projectSlug: "shop",
       sessionId: "session-1"
     };
     const realtime = realtimeForEvent("vibe64.source-editor.file.changed");
@@ -697,7 +882,7 @@ describe("useVibe64SourceEditor", () => {
         operation: "created",
         originId: "other-tab",
         path,
-        projectSlug: "beepollen",
+        projectSlug: "shop",
         sessionId: "session-1"
       };
       if (realtime.enabled.value && realtime.matches({ payload })) realtime.onEvent({ payload });
@@ -742,7 +927,7 @@ describe("useVibe64SourceEditor", () => {
     const editor = useVibe64SourceEditor({
       active,
       navigateReferencedSource: leaveNavigationToEditor,
-      projectSlug: "beepollen",
+      projectSlug: "shop",
       readCurrentText: () => editor.text.value,
       sessionId,
       sessionsApiPath
@@ -753,7 +938,7 @@ describe("useVibe64SourceEditor", () => {
     const realtime = realtimeForEvent("vibe64.source-editor.file.changed");
     const payload = {
       operation: "created", originId: "other-tab", path: "old-source.js",
-      projectSlug: "beepollen", sessionId: "session-1"
+      projectSlug: "shop", sessionId: "session-1"
     };
     const requestCount = mocks.requestCalls.length;
     if (realtime.enabled.value && realtime.matches({ payload })) realtime.onEvent({ payload });
@@ -793,7 +978,7 @@ describe("useVibe64SourceEditor", () => {
     const requestCount = mocks.requestCalls.length;
     const payload = {
       hash: "hash-2", originId: "other-tab", path: "src/app.js",
-      projectSlug: "beepollen", sessionId: "session-1"
+      projectSlug: "shop", sessionId: "session-1"
     };
     if (realtime.enabled.value && realtime.matches({ payload })) realtime.onEvent({ payload });
     await flushPromises();
@@ -824,7 +1009,7 @@ describe("useVibe64SourceEditor", () => {
 
     useVibe64SourceEditor({
       navigateReferencedSource: leaveNavigationToEditor,
-      projectSlug: ref("beepollen"),
+      projectSlug: ref("shop"),
       readCurrentText: () => currentText.value,
       sessionId: ref("session-1"),
       sessionsApiPath: ref("/api/app/vibe64/sessions")
@@ -1501,7 +1686,7 @@ describe("useVibe64SourceEditor", () => {
         hash: "hash-2",
         originId: "other-tab",
         path: "src/app.js",
-        projectSlug: "beepollen",
+        projectSlug: "shop",
         sessionId: "session-1"
       }
     })).toBe(true);
@@ -1524,7 +1709,7 @@ describe("useVibe64SourceEditor", () => {
         hash: "hash-2",
         originId: "other-tab",
         path: "src/app.js",
-        projectSlug: "beepollen",
+        projectSlug: "shop",
         sessionId: "session-1"
       }
     });
@@ -1579,7 +1764,7 @@ describe("useVibe64SourceEditor", () => {
         hash: "hash-2",
         originId: "other-tab",
         path: "src/app.js",
-        projectSlug: "beepollen",
+        projectSlug: "shop",
         sessionId: "session-1"
       }
     });
@@ -1614,6 +1799,28 @@ describe("useVibe64SourceEditor", () => {
     expect(editor.text.value).toBe("console.log('filesystem');\n");
     expect(editor.savedHash.value).toBe("hash-2");
     expect(editor.dirty.value).toBe(false);
+  });
+
+  it("reads the open file again after a fatal file observation error, and only logs a transient one", async () => {
+    const currentText = ref("");
+    const editor = await createLoadedEditor({ currentText });
+    const fileSync = mocks.fileSyncOptions[0];
+    const requestCount = mocks.requestCalls.length;
+
+    fileSync.onError({ error: "Source file observation disconnected.", transient: true });
+    await flushPromises();
+    expect(mocks.requestCalls).toHaveLength(requestCount);
+    expect(editor.loadError.value).toBe("");
+
+    mocks.requestResults.push({ ok: false, error: "File no longer exists." });
+    fileSync.onError({ error: "File no longer exists.", fatal: true });
+    await flushPromises();
+
+    expect(mocks.requestCalls.slice(requestCount)).toEqual([
+      ["/api/app/vibe64/sessions/session-1/source-editor/file?path=src%2Fapp.js", {}]
+    ]);
+    expect(editor.loadError.value).toBe("File no longer exists.");
+    expect(editor.selectedPath.value).toBe("src/app.js");
   });
 
   it.each([false, true])("clears a recovered file refresh error without replacing the unchanged file (dirty: %s)", async (dirty) => {

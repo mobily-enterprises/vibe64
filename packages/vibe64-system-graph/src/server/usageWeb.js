@@ -174,6 +174,7 @@ function readImportsWeb(index, entry, input) {
   const response = {
     entry: entryView(entry),
     mode: "imports",
+    subsystemId: subsystemId || null,
     groups: index.groups,
     subsystems: index.subsystems.map((item) => ({
       id: item.id,
@@ -229,6 +230,7 @@ function readCallsWeb(index, callIndex, entry, input) {
     entry: entryView(entry),
     mode: "calls",
     certainty,
+    subsystemId: subsystemId || null,
     groups: index.groups,
     subsystems: [],
     crossings: [],
@@ -552,9 +554,22 @@ function joinFunctions(index, callIndex, input) {
 
 // ---------------------------------------------------------------- route templates
 
-// The snapshot's route entries by method and segment count, in entry order,
-// built once per snapshot index.
+// The snapshot's route entries by method and segment count, most specific
+// first, built once per snapshot index. A router serves a path by its most
+// specific route: at the first segment where two routes differ, a literal
+// beats `:name`, which beats `*`. Routes as specific as each other keep their
+// entry order.
 const routeTables = new WeakMap();
+
+const segmentRank = (part) => (part === "*" ? 2 : part.startsWith(":") ? 1 : 0);
+
+function bySpecificity(left, right) {
+  for (let position = 0; position < left.parts.length; position += 1) {
+    const difference = segmentRank(left.parts[position]) - segmentRank(right.parts[position]);
+    if (difference) return difference;
+  }
+  return 0;
+}
 
 function routeTable(index) {
   if (!routeTables.has(index)) {
@@ -568,16 +583,17 @@ function routeTable(index) {
       if (!table.has(key)) table.set(key, []);
       table.get(key).push({ parts, template: entry.title.split(" ").slice(1).join(" ") });
     }
+    for (const candidates of table.values()) candidates.sort(bySpecificity);
     routeTables.set(index, table);
   }
   return routeTables.get(index);
 }
 
 /**
- * Each recorded request's route template, in the order asked: the first route
- * entry whose template matches its method and path, where `:name` and `*`
- * stand for one segment; "" when no route matches. Every route in the scan is
- * considered, however many there are.
+ * Each recorded request's route template, in the order asked: the most
+ * specific route whose template matches its method and path, where `:name`
+ * and `*` stand for one segment; "" when no route matches. Every route in the
+ * scan is considered, however many there are.
  */
 function matchRoutes(index, input = {}) {
   const requests = Array.isArray(input.requests) ? input.requests : [];

@@ -12,24 +12,28 @@ function publication({ closing = false, restorePreviewAfterTurn } = {}) {
   const restored = [];
   const warnings = [];
   const work = [];
+  // Each other follow-up of a turn's end, in the order it ran.
+  const followUps = [];
+  const ran = (name, result) => async () => { followUps.push(name); return result; };
   const { publishAgentSessionChanged } = createServiceTurnPublication({
-    afterRoutedTurn: async () => {},
-    afterTemporaryTurn: async () => {},
-    cancelGoalIfMainAiChanged: async () => false,
-    continueGoalWhenLimitResets: async () => {},
-    conversationTurns: { settled: async () => {} },
-    finishInterruptedCloses: async () => {},
+    afterRoutedTurn: ran("afterRoutedTurn"),
+    afterTemporaryTurn: ran("afterTemporaryTurn"),
+    cancelGoalIfMainAiChanged: ran("cancelGoalIfMainAiChanged", false),
+    continueGoalWhenLimitResets: ran("continueGoalWhenLimitResets"),
+    conversationTurns: { settled: ran("conversationTurns.settled") },
+    finishInterruptedCloses: ran("finishInterruptedCloses"),
     restorePreviewAfterTurn: restorePreviewAfterTurn || ((sessionId) => { restored.push(sessionId); return null; }),
-    summarizeTurnCommands: () => null,
+    summarizeTurnCommands: () => { followUps.push("summarizeTurnCommands"); return null; },
     logger: { warn: (fields) => warnings.push(fields.event), info() {}, error() {}, debug() {} },
     providerUsage: { observe() {} },
-    publishSessionChanged: { agentTerminal: async () => {} },
-    resumeGoalAfterTurn: async () => false,
-    waitGoalForAccountAfterTurn: async () => false,
+    publishSessionChanged: { agentTerminal: ran("publishSessionChanged.agentTerminal") },
+    resumeGoalAfterTurn: ran("resumeGoalAfterTurn", false),
+    waitGoalForAccountAfterTurn: ran("waitGoalForAccountAfterTurn", false),
     state: { lifecycle: { closing }, trackShutdownWork: (promise) => { work.push(promise); return promise; } },
-    workspacePreparation: { ensureWorkspacePrepared: async () => {} }
+    workspacePreparation: { ensureWorkspacePrepared: ran("ensureWorkspacePrepared") }
   });
   return {
+    followUps,
     publish: async (reason) => {
       await publishAgentSessionChanged(SESSION, { reason });
       await Promise.all(work);
@@ -54,7 +58,18 @@ test("the end of a Main turn on any engine, or of a temporary chat's turn, resto
 });
 
 test("a turn-end restore that throws is logged, and the turn's other follow-ups still run", async () => {
-  const { publish, warnings } = publication({ restorePreviewAfterTurn: async () => { throw new Error("terminal host gone"); } });
-  await publish("claude-stream-turn-idle");
-  assert.deepEqual(warnings, ["vibe64.preview_tests.restore_after_turn_failed"]);
+  const restoreFails = async () => { throw new Error("terminal host gone"); };
+  const main = publication({ restorePreviewAfterTurn: restoreFails });
+  await main.publish("claude-stream-turn-idle");
+  assert.deepEqual(main.warnings, ["vibe64.preview_tests.restore_after_turn_failed"]);
+  assert.deepEqual([...main.followUps].sort(), [
+    "afterRoutedTurn", "cancelGoalIfMainAiChanged", "continueGoalWhenLimitResets", "conversationTurns.settled",
+    "ensureWorkspacePrepared", "finishInterruptedCloses", "publishSessionChanged.agentTerminal", "resumeGoalAfterTurn",
+    "summarizeTurnCommands", "waitGoalForAccountAfterTurn"
+  ]);
+
+  const temporary = publication({ restorePreviewAfterTurn: restoreFails });
+  await temporary.publish("temporary-agent-turn-idle");
+  assert.deepEqual(temporary.warnings, ["vibe64.preview_tests.restore_after_turn_failed"]);
+  assert.deepEqual([...temporary.followUps].sort(), ["afterTemporaryTurn", "publishSessionChanged.agentTerminal"]);
 });

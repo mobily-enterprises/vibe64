@@ -14,6 +14,11 @@ const VIBE64_SOURCE_EDITOR_AGENT_SPECS = Object.freeze([
     name: "integration-payments-laravel",
     title: "Implementing the integration setup payment operations in Laravel",
     text: guide("application-payments-laravel.md")
+  },
+  {
+    name: "integration-google-ads",
+    title: "Integration setup Google Ads Search operations, owned by the application",
+    text: guide("application-google-ads.md")
   }
 ]);
 

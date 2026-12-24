@@ -69,6 +69,9 @@ function isGlobalApiPathname(pathname = "") {
   return pathname === "/api/studio/health" ||
     pathname.startsWith("/api/studio/health/") ||
     pathname === "/api/studio/browser-lifecycle/ws" ||
+    // Report a problem's workspace collect and its one send route, which every page uses, a project's included.
+    pathname === "/api/studio/problem-report" ||
+    pathname.startsWith("/api/studio/problem-report/") ||
     pathname === "/api/vibe64/projects" ||
     pathname.startsWith("/api/vibe64/projects/") ||
     pathname === "/api/vibe64/colleague" ||

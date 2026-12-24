@@ -33,11 +33,12 @@
 // never completed), Later hides it for a week and Dismiss until it completes again. It only offers; the pass starts on
 // Run alone. The full test suite, which the server may suggest in place of a pass, has words of its own, and its Run
 // sends Main chat's full test suite request.
-import { computed } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import { FULL_TEST_SUITE_ID, counted, runKey, scopeRun } from "@/composables/useVibe64Passes.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const CLOCK_MS = 60_000;
 
 const props = defineProps({
   passes: { type: /** @type {import("vue").PropType<import("@/types.js").Vibe64Passes>} */ (Object), required: true },
@@ -49,8 +50,15 @@ const usualRun = computed(() => scopeRun(props.pass, "since-last"));
 const startKey = computed(() => (suite.value ? FULL_TEST_SUITE_ID : usualRun.value ? runKey(props.pass, usualRun.value) : ""));
 // What changed: a pass counts files (since it last completed, or in all), the full test suite commits.
 const changes = computed(() => (suite.value ? counted(props.pass.commitsSince, "commit") : counted(props.pass.filesSince, "file")));
+// The day count reads `now`, never Date.now(), so a suggestion left open counts on as days pass without a new read.
+const now = ref(Date.now());
+let clock = null;
+onMounted(() => {
+  clock = setInterval(() => { now.value = Date.now(); }, CLOCK_MS);
+});
+onBeforeUnmount(() => clearInterval(clock));
 const days = computed(() => {
-  const count = Math.max(1, Math.floor((Date.now() - Date.parse(props.pass.lastRun)) / DAY_MS));
+  const count = Math.max(1, Math.floor((now.value - Date.parse(props.pass.lastRun)) / DAY_MS));
   return `${count} ${count === 1 ? "day" : "days"}`;
 });
 const headline = computed(() => {

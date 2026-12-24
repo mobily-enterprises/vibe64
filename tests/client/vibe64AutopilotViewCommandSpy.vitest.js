@@ -4,7 +4,7 @@ import { compileScript, compileTemplate, parse } from "@vue/compiler-sfc";
 import { transformSync } from "esbuild";
 import * as vue from "vue";
 import { renderToString } from "@vue/server-renderer";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAssistantMessageDelivery } from "@jskit-ai/assistant-core/client/conversation-delivery";
 import { VoiceConversationControls } from "@jskit-ai/assistant-voice/client";
 import { sourceEditorLinkTarget } from "../../src/lib/vibe64SourceEditorLinks.js";
@@ -52,6 +52,11 @@ const temporaryAiComposablePaths = [
   "src/composables/useVibe64TemporaryAiTaskRecords.js",
   "src/lib/vibe64TemporaryAiTasks.js"
 ].map((file) => path.resolve(file));
+
+// A test that fails before its own finally still leaves the next one on real timers.
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 // Match the original Colleague client renderer: compile the actual SFC setup,
 // use the real Vue instance and the published voice launcher and controls, and
@@ -1037,7 +1042,7 @@ describe("Vibe64 direct session view", () => {
     expect(temporaryAiComposable).not.toContain("beforeunload");
     expect(temporaryAiComposable).toContain("watch([currentSessionId, currentSessionsApiPath, actorKey, () => readRefOrGetterValue(assistantReady)]");
     expect(temporaryAiComposable).toContain("() => void restoreTasks(), { immediate: true });");
-    expect(temporaryAiComposable).toContain("for (const taskId of new Set([...saveTimers.keys(), ...unsentSaveFields.keys()])) void saveTask(taskId, { flush: true });");
+    expect(temporaryAiComposable).toContain("for (const taskId of new Set([...saveTimers.keys(), ...unsentSaveFields.keys(), ...failedSaveIds])) {");
     expect(temporaryAiComposable).toContain("task.attachments.map((attachment) => attachment.attachmentId)");
     expect(temporaryAiComposable).toContain("attachments: record.attachments || []");
     expect(temporaryAiComposable).toContain("if (tasks.value.length === 0)");

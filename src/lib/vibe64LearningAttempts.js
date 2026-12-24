@@ -102,15 +102,21 @@ function createLearningAttempts({ state, request, pending, modes, practiceList }
    * After a confirmed start, resume or restart: Learn mode is on and the
    * attempt is the current lesson; show it in its Lesson pane. A resumed
    * lesson that is not the mode's attempt in progress stays this tab's
-   * current lesson.
+   * current lesson. `outcome` is the operation's outcome or its promise: one
+   * that arrives for another signed-in viewer than the one at the call opens
+   * nothing (null), so it never switches that person's mode.
    */
   async function opened(outcome) {
-    if (!outcome?.attemptId || outcome.current === false) return outcome;
-    const value = await modes.modeWith(outcome.attemptId);
-    state.trialAttemptId = value && value.currentAttemptId !== outcome.attemptId ? outcome.attemptId : "";
-    await modes.openLesson({ attemptId: outcome.attemptId });
+    const expected = viewer;
+    const value = await outcome;
+    if (expected !== viewer) return null;
+    if (!value?.attemptId || value.current === false) return value;
+    const current = await modes.modeWith(value.attemptId);
+    if (expected !== viewer) return null;
+    state.trialAttemptId = current && current.currentAttemptId !== value.attemptId ? value.attemptId : "";
+    await modes.openLesson({ attemptId: value.attemptId });
     void practiceList.readPractice();
-    return outcome;
+    return value;
   }
 
   /**
@@ -134,10 +140,12 @@ function createLearningAttempts({ state, request, pending, modes, practiceList }
    */
   async function startLesson(selection, start) {
     confirmArchive.value = null;
+    const expected = viewer;
     try {
-      return await opened(await start(selection, { onAdmitted: admitted }));
+      return await opened(start(selection, { onAdmitted: admitted }));
     } catch (cause) {
       if (cause?.code !== VIBE64_LESSON_IN_PROGRESS_CODE) throw cause;
+      if (expected !== viewer) return null;
       confirmArchive.value = Object.freeze({ next: selection, start, current: Object.freeze({
         attemptId: String(cause.details?.attemptId || modes.mode.value?.currentAttemptId || ""),
         lessonTitle: String(cause.details?.lessonTitle || modes.mode.value?.lessonTitle || modes.mode.value?.lessonCode || "") }) });
@@ -160,7 +168,7 @@ function createLearningAttempts({ state, request, pending, modes, practiceList }
     const value = confirmArchive.value;
     if (!value) return null;
     confirmArchive.value = null;
-    return opened(await value.start({ ...value.next, archiveCurrent: true }, { onAdmitted: admitted }));
+    return opened(value.start({ ...value.next, archiveCurrent: true }, { onAdmitted: admitted }));
   }
 
   function cancelArchive() { confirmArchive.value = null; }
@@ -176,7 +184,9 @@ function createLearningAttempts({ state, request, pending, modes, practiceList }
 
   /**
    * One change to the lesson in progress or an archive; then the mode, the
-   * current lesson and the In progress / Archived lists are reread.
+   * current lesson and the In progress / Archived lists are reread. Once
+   * another viewer is signed in, nothing of it lands: its outcome is null,
+   * and it leaves that viewer's busy state alone.
    */
   async function attemptAction(kind, url, body = () => ({}), fallback = "The change was not confirmed. Try again.") {
     if (!state.actorKey || state.busy) return null;
@@ -194,13 +204,14 @@ function createLearningAttempts({ state, request, pending, modes, practiceList }
           { heldAs, lostContact: ATTEMPT_LOST_CONTACT, notWorded: fallback })
         : await request(url, { method: "POST", body: sent });
       if (result?.ok !== true) throw new Error(result?.error || fallback);
-      if (expected === viewer) await Promise.all([modes.readLearningMode(), practiceList.readPractice()]);
-      return result;
+      if (expected !== viewer) return null;
+      await Promise.all([modes.readLearningMode(), practiceList.readPractice()]);
+      return expected === viewer ? result : null;
     } catch (cause) {
       if (expected === viewer) practiceList.showActionError(String(cause?.message || fallback));
       return null;
     } finally {
-      if (state.busy === kind) state.busy = "";
+      if (expected === viewer && state.busy === kind) state.busy = "";
     }
   }
 

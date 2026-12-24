@@ -15,7 +15,6 @@ import { eventually } from "./eventually.js";
 
 const FULL = "vibe64.session.changed";
 const SUMMARY = "vibe64.session.summary.changed";
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function recordingEvents() {
   const published = [];
@@ -141,7 +140,8 @@ test("a Preview change made outside any request reaches the session's viewers", 
   });
   t.after(() => controller.close());
   assert.equal((await controller.stopTerminal(sessionId, "")).ok, true);
-  await delay(0);
+  // The stop publishes its change without waiting for it, so the test waits for the change to arrive.
+  await eventually(() => viewersOf(published).length > 0, "the Preview stop was not published", { timeoutMs: 5_000 });
   assert.deepEqual(viewersOf(published), [{ room: `vibe64:project:alpha:session:${sessionId}` }]);
 });
 

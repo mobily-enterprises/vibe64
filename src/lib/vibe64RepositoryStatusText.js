@@ -144,7 +144,7 @@ function incomingVersions(repositoryStatus) {
 }
 
 /** @param {RepositoryStatusState} state */
-function updateDetail({ sessionId, changes, updates, history, repositoryStatus }) {
+function updateDetail({ sessionId, changes, updates, history, repositoryStatus, workState }) {
   if (!sessionId) {
     return "Select a session to check it against the project’s saved version.";
   }
@@ -174,7 +174,9 @@ function updateDetail({ sessionId, changes, updates, history, repositoryStatus }
     return `Someone saved new project work after this session started, and this session also has its own saved work. Vibe64 cannot simply move it forward. Updating this session will try to combine both without discarding either. If the same files conflict, nothing changes and Fix it with AI can help.${checked}`;
   }
   if (behind > 0) {
-    return `${newerSavedText(repositoryStatus, { selfSessionId: sessionId, unsaved: changes.payload?.unsaved === true })}${checked}`;
+    // The summary's own rule for unsaved work (pins included); not known while the session's changes are unread.
+    const unsaved = changes.loading || changes.error || !changes.payload ? null : changesUnsaved({ changes, workState });
+    return `${newerSavedText(repositoryStatus, { selfSessionId: sessionId, unsaved })}${checked}`;
   }
   if (relationship === "ahead" && ahead > 0) {
     return `There are no incoming updates. This session contains ${ahead} ${ahead === 1 ? "version" : "versions"} not yet in the saved project.${checked}`;

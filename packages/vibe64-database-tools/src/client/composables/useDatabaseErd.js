@@ -2,8 +2,9 @@ import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, toRaw } f
 
 import { buildErdRelationshipRoutes, erdRouteSnapshot } from "../../shared/erdRelationships.js";
 import { erdLayoutGroups, placeErdNodes, visibleErdNodes } from "../../shared/erdModel.js";
-import { emphasizeErdGraph, erdFlowEdges, erdFlowNodes, sameErdGraph, withDraggedPositions } from "../erdFlowGraph.js";
+import { emphasizeErdGraph, erdFlowEdges, erdFlowNodes, erdTableNames, sameErdGraph, withDraggedPositions } from "../erdFlowGraph.js";
 import { createErdLayoutWorker } from "../erdLayoutWorker.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 /**
  * The ERD's diagram: its tables and relationship routes, arranged and routed by its own layout worker, its column
@@ -38,6 +39,8 @@ function useDatabaseErd({ props, emit, feedback }) {
   // Schema refreshes replace the snapshot; its metadata is immutable between reads.
   const relationships = computed(() => toRaw(props.schema.relationships || []));
   const tables = computed(() => toRaw(props.schema.tables || []));
+  // Read once per schema, not once per route on every drag frame.
+  const tableNames = computed(() => erdTableNames(tables.value));
   let flow = null;
   let layoutWorker = null;
   let rebuildId = 0;
@@ -55,7 +58,7 @@ function useDatabaseErd({ props, emit, feedback }) {
   let disposed = false;
   let viewportSaveTimer = null;
 
-  function tableName(id) { return tables.value.find((table) => table.qualifiedName === id)?.name || id; }
+  function tableName(id) { return tableNames.value.get(id) || id; }
   function snapshot() {
     return {
       routes: erdRouteSnapshot(routes),
@@ -133,7 +136,7 @@ function useDatabaseErd({ props, emit, feedback }) {
     await nextTick();
     if (disposed || request !== graphRefreshId) return false;
     flow?.updateNodeInternals(nodes.value.filter((node) => !node.hidden).map((node) => node.id));
-    edges.value = erdFlowEdges(routes, tableName);
+    edges.value = erdFlowEdges(routes, tableNames.value);
     emphasize();
     return true;
   }
@@ -338,7 +341,7 @@ function useDatabaseErd({ props, emit, feedback }) {
   async function storeGroup(editingId, name, members) {
     checkpoint();
     const existing = groups.value.find((group) => group.name.toLowerCase() === name.toLowerCase());
-    const id = editingId || existing?.id || crypto.randomUUID();
+    const id = editingId || existing?.id || pageRandomUUID();
     groups.value = [...groups.value.filter((group) => group.id !== id), { id, name }];
     const memberTables = new Set(members);
     const saved = snapshot().nodes.map((node) => ({ ...node, group: memberTables.has(node.table) ? id : node.group === id ? "" : node.group }));
@@ -366,7 +369,7 @@ function useDatabaseErd({ props, emit, feedback }) {
    * @param {string} [matchingId] the id of the saved view with the same name
    */
   function storeView(name, matchingId) {
-    const id = matchingId || crypto.randomUUID();
+    const id = matchingId || pageRandomUUID();
     const view = { ...snapshot(), id, name };
     views.value = [...views.value.filter((item) => item.id !== id), view];
     persistPositions();

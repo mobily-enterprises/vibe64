@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { vibe64SessionViewersRoom } from "../../packages/vibe64-core/src/server/sessionRealtimeEvents.js";
 import { VIBE64_SESSION_PRESENCE_CHANGED_EVENT } from "../../packages/vibe64-runtime/src/shared/sessionPresence.js";
 import {
   __testables,
@@ -13,10 +14,10 @@ const { SESSION_PRESENCE_IDLE_MS, assertPresenceInput } = __testables;
 
 function presenceInput(overrides = {}) {
   return {
-    actorId: "merc",
+    actorId: "kim",
     displayName: "Tony",
     originId: "tab-1",
-    projectSlug: "beepollen",
+    projectSlug: "books",
     sequence: 1,
     sessionId: "session-1",
     typing: true,
@@ -68,9 +69,9 @@ function fakeClock(initialNow = Date.parse("2026-08-25T01:00:00.000Z")) {
 test("session presence derives the trusted actor and never needs a draft", () => {
   assert.deepEqual(presenceActor({
     preferredName: "  Tony  ",
-    username: "merc"
+    username: "kim"
   }), {
-    actorId: "merc",
+    actorId: "kim",
     displayName: "Tony"
   });
   assert.deepEqual(presenceActor({ username: "member" }), {
@@ -101,7 +102,7 @@ test("session presence validates origin and monotonic sequence", () => {
   });
 });
 
-test("session presence uses the authenticated-user audience without draft content", async () => {
+test("session presence reaches only the pages viewing its session, without draft content", async () => {
   const events = [];
   const publish = createSessionPresencePublisher({
     events: {
@@ -116,9 +117,14 @@ test("session presence uses the authenticated-user audience without draft conten
     expiresAt: "2026-08-25T01:00:03.000Z",
     updatedAt: "2026-08-25T01:00:00.000Z"
   });
-  assert.equal(events.length, 1);
+  // A temporary chat's typing goes to the same session's viewers, and another project's session is its own room.
+  await publish({ ...presenceInput({ conversationId: "temporary-one", projectSlug: "shop", sessionId: "session-2" }) });
+  assert.equal(events.length, 2);
   assert.equal(events[0].type, VIBE64_SESSION_PRESENCE_CHANGED_EVENT);
-  assert.equal(events[0].realtime.audience, "all_users");
+  assert.deepEqual(events.map((event) => event.realtime.audience), [
+    { room: vibe64SessionViewersRoom("books", "session-1") },
+    { room: vibe64SessionViewersRoom("shop", "session-2") }
+  ]);
   assert.equal(events[0].realtime.event, VIBE64_SESSION_PRESENCE_CHANGED_EVENT);
   assert.deepEqual(events[0].realtime.payload, {
     ...presenceInput(),

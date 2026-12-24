@@ -27,7 +27,7 @@ async function withFiles(run) {
 
 for (const platform of ["linux", "darwin"]) {
   test(`${platform}: an opened file inside the root is accepted`, async (t) => {
-    if (platform === "linux" && process.platform !== "linux") t.skip("needs /proc");
+    if (platform === "linux" && process.platform !== "linux") return t.skip("needs /proc");
     await withFiles(async ({ source }) => {
       const filePath = path.join(source, "result.txt");
       const handle = await open(filePath, "r");
@@ -40,7 +40,7 @@ for (const platform of ["linux", "darwin"]) {
   });
 
   test(`${platform}: a path whose directory resolves outside the root is refused`, async (t) => {
-    if (platform === "linux" && process.platform !== "linux") t.skip("needs /proc");
+    if (platform === "linux" && process.platform !== "linux") return t.skip("needs /proc");
     await withFiles(async ({ outside, source }) => {
       await symlink(outside, path.join(source, "linked"));
       const filePath = path.join(source, "linked", "secret.txt");

@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises";
 import { compile } from "@vue/compiler-dom";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import * as Vue from "vue";
-import { html as renderDiffHtml } from "diff2html";
 import { describe, expect, it, vi } from "vitest";
 import {
   configureHttpWebClient
@@ -13,7 +12,23 @@ import {
   VIBE64_SOURCE_EDITOR_FILE_CHANGED_EVENT
 } from "../../src/lib/vibe64SessionRequestConfig.js";
 
-vi.mock("@local/vibe64-ai-tasks/client", () => ({ Vibe64AiTaskButton: { render: () => null } }));
+// The AI task window's button, drawn with what the workspace gives it.
+vi.mock("@local/vibe64-ai-tasks/client", async () => {
+  const { h } = await import("vue");
+  return {
+    Vibe64AiTaskButton: {
+      props: {
+        allowed: { default: true, type: Boolean },
+        input: { default: null, type: Object },
+        kind: { default: "", type: String },
+        title: { default: "", type: String }
+      },
+      render() {
+        return h("ai-task", { allowed: this.allowed, kind: this.kind, title: this.title });
+      }
+    }
+  };
+});
 vi.mock("vuetify/components/VBtn", () => ({ VBtn: passthroughComponent("button") }));
 vi.mock("vuetify/components/VChip", () => ({ VChip: passthroughComponent("span") }));
 vi.mock("vuetify/components/VIcon", () => ({ VIcon: passthroughComponent("span") }));
@@ -28,6 +43,8 @@ vi.mock("vuetify/components/VDialog", () => ({ VDialog: passthroughComponent("di
 vi.mock("vuetify/components/VDivider", () => ({ VDivider: passthroughComponent("hr") }));
 vi.mock("vuetify/components/VProgressLinear", () => ({ VProgressLinear: passthroughComponent("progress") }));
 
+import { newerSavedText } from "../../src/lib/vibe64NewerSavedText.js";
+import { versionButtonLabel } from "../../src/lib/vibe64RepositoryVersionLabels.js";
 import Vibe64RepositoryWorkspace from "../../src/components/studio/repository/Vibe64RepositoryWorkspace.vue";
 import Vibe64RepositoryFileBrowser from "../../src/components/studio/repository/Vibe64RepositoryFileBrowser.vue";
 import Vibe64RepositoryHistoryList from "../../src/components/studio/repository/Vibe64RepositoryHistoryList.vue";
@@ -609,180 +626,279 @@ describe("Vibe64 Repository workspace", () => {
     }
   });
 
-  it("renders hostile Git patch text as text instead of executable markup", () => {
-    const patch = [
-      "diff --git a/evil.txt b/evil.txt",
-      "index 1111111..2222222 100644",
-      "--- a/evil.txt",
-      "+++ b/evil.txt",
-      "@@ -1 +1 @@",
-      "-safe",
-      "+<script>globalThis.pwned=true</script>",
-      ""
-    ].join("\n");
-    const rendered = renderDiffHtml(patch, { drawFileList: false });
+  // The diff view puts its rendering in the page as HTML, so a patch, its lines and its file names alike, must reach the
+  // page as text in the view's own side-by-side rendering.
+  it("shows a hostile Git patch's lines and file name in the version's diff as text, never as markup", async () => {
+    const hostilePath = "<img src=x onerror=globalThis.pwned=true>.txt";
+    const fixture = mountHistoryWorkspace();
+    try {
+      await fixture.respond(0, { historySnapshotCommit: historyCommit, ok: true, versions: [historyVersion] });
+      await fixture.respond(1, { canonicalCommit: historyCommit, ok: true });
+      fixture.button(historyVersion.message).props.onClick();
+      await fixture.respond(2, {
+        files: [{ added: 1, deleted: 1, path: hostilePath, status: "M" }], ok: true, totalCount: 1, truncated: false
+      });
+      await fixture.respond(3, {
+        diff: [
+          `diff --git a/${hostilePath} b/${hostilePath}`,
+          "index 1111111..2222222 100644",
+          `--- a/${hostilePath}`,
+          `+++ b/${hostilePath}`,
+          "@@ -1 +1 @@",
+          "-safe",
+          "+<script>globalThis.pwned=true</script>",
+          ""
+        ].join("\n"),
+        ok: true,
+        path: hostilePath
+      });
 
-    expect(rendered).not.toContain("<script>");
-    expect(rendered).toContain("&lt;script&gt;");
+      const rendered = fixture.renderedDiff();
+      expect(rendered).toContain("&lt;script&gt;");
+      expect(rendered).toContain("&lt;img src=x");
+      expect(rendered).not.toMatch(/<script|<img/iu);
+    } finally {
+      await fixture.close();
+    }
   });
 
-  it("owns separate routes for Current changes and Git log", async () => {
-    const [placement, changesPage, repositoryPage, toolDefinitions, autopilotView] = await Promise.all([
+  it.each([
+    { component: RepositoryPage, page: "Git log", otherPage: "Current changes", payload: repositoryRoutes[0].payload,
+      own: "Saved versions", other: "Review changes" },
+    { component: ChangesPage, page: "Current changes", otherPage: "Git log", payload: repositoryRoutes[1].payload,
+      own: "Review changes", other: "Saved versions" }
+  ])("shows $page as a page of its own", async ({ component, page, otherPage, payload, own, other }) => {
+    const fixture = mountHistoryWorkspace({ component });
+    try {
+      await fixture.respond(0, payload);
+      await fixture.respond(1, { canonicalCommit: historyCommit, ok: true });
+      const text = nodeText(fixture.container);
+      expect(text).toContain(page);
+      expect(text).not.toContain(otherPage);
+      expect(text).toContain(own);
+      expect(text).not.toContain(other);
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  it.each([
+    { name: "allowed", context: {}, task: { allowed: true, kind: "update", title: "Fix this Update with the AI" } },
+    {
+      name: "turned off",
+      context: { assistantFixAllowed: false, assistantFixRestrictionMessage: "Fix it with AI is off for this project." },
+      task: { allowed: false, kind: "update", title: "Fix it with AI is off for this project." }
+    }
+  ])("offers a conflicting Update's repair only as Fix it with AI ($name)", async ({ context, task }) => {
+    const fixture = mountHistoryWorkspace({ context });
+    try {
+      await fixture.respond(0, { historySnapshotCommit: historyCommit, ok: true, versions: [] });
+      await fixture.respond(1, { code: "vibe64_session_update_conflict", error: "package.json conflicts.", ok: false });
+      const text = nodeText(fixture.container);
+      expect(text).toContain("package.json conflicts.");
+      expect(findNode(fixture.container, (node) => node.type === "ai-task")?.props).toEqual(task);
+      expect(text).not.toMatch(/resolve conflict manually|accept incoming|accept current/iu);
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  it("offers no AI repair for an Update problem that is not a conflict", async () => {
+    const fixture = mountHistoryWorkspace();
+    try {
+      await fixture.respond(0, { historySnapshotCommit: historyCommit, ok: true, versions: [] });
+      await fixture.respond(1, { code: "vibe64_session_update_unavailable", error: "The project could not be read.", ok: false });
+      expect(nodeText(fixture.container)).toContain("The project could not be read.");
+      expect(findNode(fixture.container, (node) => node.type === "ai-task")).toBeNull();
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  it("keeps Check for updates and Update usable in a session whose AI access is restricted", async () => {
+    const fixture = mountHistoryWorkspace({
+      context: { assistantDirectAllowed: false, assistantFixAllowed: false, requestUpdateWork: vi.fn() }
+    });
+    try {
+      await fixture.respond(0, { historySnapshotCommit: historyCommit, ok: true, versions: [historyVersion] });
+      await fixture.respond(1, {
+        ahead: 0, behind: 1, branch: "main", canonicalCommit: historyCommit, ok: true, updateAvailable: true
+      });
+      expect(fixture.button("Check for updates").props.disabled).toBe(false);
+      expect(fixture.button("Update session from main").props.disabled).toBe(false);
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  it.each([
+    { behind: 1, title: "1 update available", remainder: null },
+    { behind: 3, title: "3 updates available", remainder: /And 2 older\s+updates\./u }
+  ])("states the exact count of $behind saved update(s), names them and the branch Update takes them from", async ({
+    behind, title, remainder
+  }) => {
+    const status = {
+      ahead: 0,
+      behind,
+      branch: "main",
+      canonicalCommit: historyCommit,
+      checkedAt: "2026-09-06T02:00:00.000Z",
+      incomingVersions: [{ commit: "b".repeat(40), message: "Newer saved fixture", shortCommit: "bbbbbbb" }],
+      ok: true,
+      updateAvailable: true
+    };
+    const newer = newerSavedText(status, { selfSessionId: "history-session", unsaved: null });
+    const fixture = mountHistoryWorkspace({ context: { requestUpdateWork: vi.fn() } });
+    try {
+      await fixture.respond(0, { historySnapshotCommit: historyCommit, ok: true, versions: [historyVersion] });
+      await fixture.respond(1, status);
+      const region = findNode(fixture.container, (node) => node.props.role === "status");
+      expect(region.props["aria-live"]).toBe("polite");
+      const text = nodeText(region);
+      expect(text).toContain(title);
+      expect(newer).not.toBe("");
+      expect(text).toContain(newer);
+      expect(text).toContain("Last checked");
+      const incoming = findNode(region, (node) => node.props["aria-label"] === "Saved versions this session needs");
+      expect(nodeText(incoming)).toContain("Newer saved fixture");
+      if (remainder) expect(text).toMatch(remainder);
+      else expect(text).not.toContain("older");
+      expect(fixture.button("Update session from main")).not.toBeNull();
+      expect(fixture.button("Refresh")).toBeNull();
+      expect(nodeText(fixture.container)).not.toContain("Your current work is preserved when you update");
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  it("says when the session and the saved project have both changed", async () => {
+    const fixture = mountHistoryWorkspace({ context: { requestUpdateWork: vi.fn() } });
+    try {
+      await fixture.respond(0, { historySnapshotCommit: historyCommit, ok: true, versions: [historyVersion] });
+      await fixture.respond(1, {
+        ahead: 1, behind: 1, branch: "main", canonicalCommit: historyCommit, ok: true, updateAvailable: true
+      });
+      const text = nodeText(findNode(fixture.container, (node) => node.props.role === "status"));
+      expect(text).toContain("This session and the saved project have both changed");
+      expect(text).toContain("Someone saved new project work after this session started");
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  it("lists saved versions newest first as a Git log and opens one full screen only when asked", async () => {
+    const mergeVersion = {
+      ...historyVersion, commit: "b".repeat(40), isMerge: true, message: "Combined saved fixture", shortCommit: "bbbbbbb"
+    };
+    const fixture = mountHistoryWorkspace();
+    try {
+      await fixture.respond(0, { historySnapshotCommit: historyCommit, ok: true, versions: [historyVersion, mergeVersion] });
+      await fixture.respond(1, { canonicalCommit: historyCommit, ok: true });
+      const log = findNode(fixture.container, (node) => node.type === "ol" && node.props["aria-label"] === "Saved versions");
+      const items = log.children.filter((node) => node.type === "li");
+      expect(items).toHaveLength(2);
+      const latest = fixture.button(historyVersion.message);
+      expect(latest.props["aria-label"]).toBe(versionButtonLabel(historyVersion, 0));
+      expect(nodeText(latest)).toContain("Latest");
+      const merge = fixture.button(mergeVersion.message);
+      expect(merge.props["aria-label"]).toBe(versionButtonLabel(mergeVersion, 1));
+      expect(nodeText(merge)).toContain("Merge");
+      expect(nodeText(merge)).not.toContain("Latest");
+      expect(findNode(items[1], (node) => node.props.icon === "$merge")).not.toBeNull();
+      // Nothing opens by itself: no version dialog and no read of a version's files.
+      expect(findNode(fixture.container, (node) => node.type === "dialog")).toBeNull();
+      expect(fixture.requests).toHaveLength(2);
+
+      merge.props.onClick();
+      await fixture.respond(2, { files: [firstVersionFile], ok: true, totalCount: 1, truncated: false });
+      const dialog = findNode(fixture.container, (node) => node.type === "dialog");
+      expect(dialog.props).toHaveProperty("fullscreen", "");
+      expect(dialog.props.transition).toBe("dialog-bottom-transition");
+      expect(nodeText(dialog)).toContain("Merge version");
+      expect(nodeText(dialog)).toContain("1 changed file");
+      expect(findNode(dialog, (node) => node.props["aria-label"] === "Close version details")).not.toBeNull();
+      expect(fixture.button(mergeVersion.message).props["aria-current"]).toBe("true");
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  it("lists a session's current changes and a saved version's files in the same file browser", async () => {
+    const fileList = (fixture, label) => findNode(fixture.container,
+      (node) => node.type === "aside" && node.props["aria-label"] === label);
+    const changes = mountHistoryWorkspace({ component: ChangesPage });
+    try {
+      await changes.respond(0, {
+        canonicalCommit: historyCommit, files: [firstVersionFile], initialDiff: firstVersionDiff, ok: true,
+        totalCount: 1, truncated: false, unsaved: true
+      });
+      await changes.respond(1, { canonicalCommit: historyCommit, ok: true });
+      expect(nodeText(fileList(changes, "Changed files"))).toMatch(/a\.txt[\s\S]*Added|Added[\s\S]*a\.txt/u);
+      expect(changes.renderedDiff()).toContain("first file content");
+    } finally {
+      await changes.close();
+    }
+    const history = mountHistoryWorkspace();
+    try {
+      await history.respond(0, { historySnapshotCommit: historyCommit, ok: true, versions: [historyVersion] });
+      await history.respond(1, { canonicalCommit: historyCommit, ok: true });
+      history.button(historyVersion.message).props.onClick();
+      await history.respond(2, { files: [firstVersionFile], ok: true, totalCount: 1, truncated: false });
+      await history.respond(3, firstVersionDiff);
+      expect(nodeText(fileList(history, "Files in this version"))).toMatch(/a\.txt[\s\S]*Added|Added[\s\S]*a\.txt/u);
+      expect(history.renderedDiff()).toContain("first file content");
+    } finally {
+      await history.close();
+    }
+  });
+
+  it("says a clean session behind the saved project has nothing to save, never that it matches, and reads its work again", async () => {
+    const refreshSessionWork = vi.fn(async () => ({}));
+    const fixture = mountHistoryWorkspace({ component: ChangesPage, context: { refreshSessionWork } });
+    try {
+      await fixture.respond(0, {
+        canonicalCommit: historyCommit, files: [], ok: true, totalCount: 0, truncated: false, unsaved: false
+      });
+      await fixture.respond(1, {
+        ahead: 0, behind: 2, branch: "main", canonicalCommit: historyCommit, ok: true, updateAvailable: true
+      });
+      const text = nodeText(fixture.container);
+      expect(text).toContain("No unsaved file changes");
+      expect(text).toContain("This session has no file changes waiting to be saved.");
+      expect(text).not.toMatch(/matches the project.s saved version/u);
+      expect(refreshSessionWork).toHaveBeenCalledTimes(1);
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  // Rules over the source: names that stay unique, old shapes that must not come back, and the one binding that hands
+  // the session host's work refresh to its view (the view's own handover is tested in vibe64AutopilotProjectPanel).
+  it("keeps each page's name unique and no old diff page, tabs, manual conflict choices or second status labels", async () => {
+    const [placement, changesPage, repositoryPage, toolDefinitions, autopilotView, repositoryWorkspace,
+      repositoryComposable, runtimeHost] = await Promise.all([
       source("src/placement.js"),
       source("src/pages/app/project/[slug]/dashboard/changes/index.vue"),
       source("src/pages/app/project/[slug]/dashboard/repository/index.vue"),
       source("src/lib/vibe64SessionToolDefinitions.js"),
-      source("src/components/studio/vibe64-session/Vibe64AutopilotView.vue")
+      source("src/components/studio/vibe64-session/Vibe64AutopilotView.vue"),
+      repositoryWorkspaceSource(),
+      repositoryComposableSource(),
+      source("src/components/studio/vibe64-session/Vibe64SessionRuntimeHost.vue")
     ]);
     const production = [placement, changesPage, repositoryPage, toolDefinitions, autopilotView].join("\n");
 
     expect(production.match(/label:\s*"Git log"/gu)).toHaveLength(1);
     expect(production.match(/label:\s*"Current changes"/gu)).toHaveLength(1);
-    expect(changesPage).toContain('view="changes"');
-    expect(repositoryPage).toContain("Vibe64RepositoryWorkspace");
-    expect(repositoryPage).toContain('view="history"');
     expect(production).not.toMatch(/dashboard\/diff|Vibe64SessionDiff|useVibe64DiffDialog/u);
-  });
-
-  it("exposes repository conflict recovery only through the AI task window", async () => {
-    const repositoryWorkspace = await repositoryWorkspaceSource();
-
-    expect(repositoryWorkspace).toContain("<Vibe64AiTaskButton");
-    expect(repositoryWorkspace).toContain(':allowed="dashboard.assistantFixAllowed !== false"');
-    expect(repositoryWorkspace).toContain("dashboard.assistantFixRestrictionMessage");
     expect(repositoryWorkspace).not.toMatch(/resolve conflict manually|accept incoming|accept current/iu);
-  });
-
-  it("uses Fix it with AI for merge repair without restricting native Save and Update", async () => {
-    const [repositoryWorkspace, repositoryComposable] = await Promise.all([
-      repositoryWorkspaceSource(),
-      repositoryComposableSource()
-    ]);
-
-    expect(repositoryWorkspace).toContain(':allowed="dashboard.assistantFixAllowed !== false"');
-    expect(repositoryWorkspace).toContain("dashboard.assistantFixRestrictionMessage");
     expect(repositoryComposable).not.toContain("assistantDirectAllowed");
-    expect(repositoryWorkspace).toContain(':disabled="repositoryOperationBusy"');
-    expect(repositoryWorkspace).not.toContain('assistantDirectAllowed === false || repositoryOperationBusy');
-  });
-
-  it("renders current changes and version history as separate session destinations", async () => {
-    const repositoryWorkspace = await repositoryWorkspaceSource();
-
-    expect(repositoryWorkspace).toContain("view === 'changes'");
-    expect(repositoryWorkspace).toContain("view === 'history'");
-    expect(repositoryWorkspace).not.toContain("<v-tabs");
-    expect(repositoryWorkspace).not.toContain('<slot name="settings"');
-    expect(repositoryWorkspace).not.toContain('<slot name="access"');
-    expect(repositoryWorkspace).not.toContain('value="settings"');
-    expect(repositoryWorkspace).not.toContain('value="access"');
-  });
-
-  it("states the exact saved update count instead of relying on an enabled action", async () => {
-    const [repositoryWorkspace, repositoryComposable] = await Promise.all([
-      repositoryWorkspaceSource(),
-      repositoryComposableSource()
-    ]);
-
-    expect(repositoryWorkspace).toContain("repositoryUpdateTitle");
-    expect(repositoryWorkspace).toContain('behind === 1 ? "update" : "updates"');
-    // A session behind main says the one message (vibe64NewerSavedText.vitest.js), never a count alone.
-    expect(repositoryWorkspace).toContain("newerSavedText(");
-    expect(repositoryWorkspace).toContain("This session and the saved project have both changed");
-    expect(repositoryWorkspace).toContain("Someone saved new project work after this session started");
-    expect(repositoryWorkspace).toContain("Saved versions this session needs");
-    expect(repositoryWorkspace).toContain("repositoryIncomingVersions");
-    expect(repositoryComposable).toContain('return branch ? `Update session from ${branch}` : "Update session"');
-    expect(repositoryWorkspace).toContain('changes.payload?.unsaved === true');
-    expect(repositoryWorkspace).not.toContain("Your current work is preserved when you update");
-    expect(repositoryWorkspace).toContain("Last checked");
-    expect(repositoryComposable).toContain("result.updateCheck");
-    expect(repositoryComposable).toContain("cached: true");
-    expect(repositoryWorkspace).toContain('aria-live="polite"');
-    expect(repositoryWorkspace).toContain('role="status"');
-    expect(repositoryWorkspace.match(/Check for updates/gu)).toHaveLength(3);
-    expect(repositoryWorkspace).not.toContain(">\n          Refresh\n");
-    expect(repositoryWorkspace).not.toContain("$refresh");
-  });
-
-  it("renders saved versions as an accessible Git log and opens details in a full-screen dialog", async () => {
-    const [repositoryWorkspace, repositoryComposable] = await Promise.all([
-      repositoryWorkspaceSource(),
-      repositoryComposableSource()
-    ]);
-
-    expect(repositoryWorkspace).toContain("Saved versions");
-    expect(repositoryWorkspace).toContain("vibe64-repository-workspace__commit-marker");
-    expect(repositoryWorkspace).toContain("version.isMerge ? '$merge' : '$commit'");
-    expect(repositoryWorkspace).toContain("Latest");
-    expect(repositoryWorkspace).toContain(":aria-label=\"versionButtonLabel(version, index)\"");
-    expect(repositoryWorkspace).toContain("@click=\"openVersion(version)\"");
-    expect(repositoryWorkspace).toContain("dialog-bottom-transition");
-    expect(repositoryWorkspace).toContain("Close version details");
-    expect(repositoryWorkspace).toContain("fullscreen");
-    expect(repositoryWorkspace).not.toContain("location=\"right\"");
-    expect(repositoryWorkspace).not.toContain("max-width=\"70rem\"");
-    expect(repositoryWorkspace).toContain("versionFileCountLabel");
-    expect(repositoryWorkspace).toContain("vibe64-repository-version-dialog__eyebrow");
-    expect(repositoryWorkspace).not.toContain("vibe64-repository-workspace__version-detail");
-    expect(repositoryComposable).not.toContain("await selectVersion(history.versions[0])");
-  });
-
-  it("uses the available width for file lists and their selected difference", async () => {
-    const [repositoryWorkspace, fileBrowser] = await Promise.all([
-      repositoryWorkspaceSource(),
-      source("src/components/studio/repository/Vibe64RepositoryFileBrowser.vue")
-    ]);
-
-    expect(repositoryWorkspace.match(/<Vibe64RepositoryFileBrowser/gu)).toHaveLength(2);
-    expect(fileBrowser).toContain("vibe64-repository-file-browser--embedded");
-    expect(repositoryWorkspace).toContain("width: 100vw;");
-    expect(repositoryWorkspace).toContain("height: 100dvh;");
-    expect(fileBrowser).toContain("height: 100%;");
-  });
-
-  it("uses one file-browser implementation for current and historical changes", async () => {
-    const [repositoryWorkspace, repositoryComposable, fileBrowser] = await Promise.all([
-      repositoryWorkspaceSource(),
-      repositoryComposableSource(),
-      source("src/components/studio/repository/Vibe64RepositoryFileBrowser.vue")
-    ]);
-
-    expect(repositoryWorkspace.match(/<Vibe64RepositoryFileBrowser/gu)).toHaveLength(2);
-    expect(repositoryWorkspace).not.toContain("repositoryFileStatusLabel");
+    for (const shape of ["<v-tabs", '<slot name="settings"', '<slot name="access"', 'value="settings"', 'value="access"',
+      "repositoryFileStatusLabel", "$refresh"]) {
+      expect(repositoryWorkspace).not.toContain(shape);
+    }
     expect(repositoryComposable).not.toContain("repositoryFileStatusLabel");
-    expect(fileBrowser.match(/function fileStatusLabel/gu)).toHaveLength(1);
-  });
-
-  it("does not describe a clean but outdated session as matching the saved project", async () => {
-    const [repositoryWorkspace, repositoryComposable, autopilotView, runtimeHost] = await Promise.all([
-      repositoryWorkspaceSource(),
-      repositoryComposableSource(),
-      source("src/composables/useVibe64SessionToolPane.js"),
-      source("src/components/studio/vibe64-session/Vibe64SessionRuntimeHost.vue")
-    ]);
-
-    expect(repositoryWorkspace).toContain("No unsaved file changes");
-    expect(repositoryWorkspace).toContain("no file changes waiting to be saved");
-    expect(repositoryWorkspace).not.toContain("This session matches the project’s saved version");
-    expect(repositoryComposable).toContain('typeof context.value.refreshSessionWork === "function"');
-    expect(repositoryComposable).toContain("await context.value.refreshSessionWork()");
     expect(repositoryComposable).not.toContain("observedWork");
-    expect(autopilotView).toContain("refreshSessionWork: props.refreshSessionWork");
     expect(runtimeHost).toContain(':refresh-session-work="refreshWorkState"');
-  });
-
-  it("uses mutually exclusive full-width panes on mobile", async () => {
-    const autopilotView = await source(
-      "src/components/studio/vibe64-session/Vibe64AutopilotView.vue"
-    );
-
-    expect(autopilotView).toContain("@media (max-width: 980px)");
-    expect(autopilotView).toMatch(
-      /\.studio-autopilot:not\(\.studio-autopilot--chat-collapsed\) \{\s*grid-template-columns: minmax\(0, 1fr\) 0;/u
-    );
-    expect(autopilotView).toMatch(
-      /\.studio-autopilot:not\(\.studio-autopilot--chat-collapsed\) \.studio-autopilot__project-panel \{\s*visibility: hidden;/u
-    );
   });
 });

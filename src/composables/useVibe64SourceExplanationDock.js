@@ -1,16 +1,20 @@
 import { nextTick, onBeforeUnmount, ref } from "vue";
 
 /**
- * The source editor's explanation dock: whether it is collapsed, and where
- * focus goes once the layout settles after the explanation collapses, expands
- * or closes. A click's event names the editor holding the control that was
- * used; without one, focus stays in this editor. The pending focus is dropped
- * when the editor unmounts.
+ * The source editor's explanation dock: whether it is collapsed, where focus
+ * goes once the layout settles after the explanation collapses, expands or
+ * closes, and the requests that start new AI work (explain the selection,
+ * retry, send a follow-up), which do nothing while no AI is available. A
+ * click's event names the editor holding the control that was used; without
+ * one, focus stays in this editor. The pending focus is dropped when the
+ * editor unmounts.
  * @param {object} options
+ * @param {() => boolean} options.assistantAvailable Whether the selected AI connection can take new work.
  * @param {import("@/types.js").Vibe64SourceEditor} options.editor
+ * @param {() => object} options.selectionRange The editor's current selection, for Explain.
  * @param {import("vue").Ref<HTMLElement | null>} options.sourceEditorElement The editor's root element.
  */
-function useVibe64SourceExplanationDock({ editor, sourceEditorElement }) {
+function useVibe64SourceExplanationDock({ assistantAvailable, editor, selectionRange, sourceEditorElement }) {
   const explanationCollapsed = ref(false);
   let explanationFocusTimer = null;
   let sourceEditorUnmounted = false;
@@ -56,11 +60,38 @@ function useVibe64SourceExplanationDock({ editor, sourceEditorElement }) {
     }
   }
 
+  function explainCurrentSelection() {
+    if (!assistantAvailable()) {
+      return false;
+    }
+    void editor.explainSelection(selectionRange());
+    return true;
+  }
+
+  function retryExplanation() {
+    if (!assistantAvailable()) {
+      return false;
+    }
+    void editor.retryExplanation();
+    return true;
+  }
+
+  function sendExplanationFollowup() {
+    if (!assistantAvailable()) {
+      return false;
+    }
+    void editor.sendExplanationFollowup();
+    return true;
+  }
+
   return {
     closeExplanationPanel,
     collapseExplanation,
     expandExplanation,
-    explanationCollapsed
+    explainCurrentSelection,
+    explanationCollapsed,
+    retryExplanation,
+    sendExplanationFollowup
   };
 }
 

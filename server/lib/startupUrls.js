@@ -17,7 +17,9 @@ function startupRedirectPathForRequest(requestUrl = "", options = {}) {
   if (path === "/app") {
     return "";
   }
-  const search = new URL(String(requestUrl || "/"), "http://localhost").search;
+  // The router matches an absolute target to "/" even when it is no address (a port past 65535), which a URL refuses.
+  const target = String(requestUrl || "/");
+  const search = URL.canParse(target, "http://localhost") ? new URL(target, "http://localhost").search : "";
   return `${path}${search}`;
 }
 

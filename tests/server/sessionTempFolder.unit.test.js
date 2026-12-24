@@ -433,7 +433,8 @@ test("a top-level folder holding a program is kept whole while any of its files 
 });
 
 // npm finds its cache's content through its index (`_cacache/index-v5`), and an entry whose content went makes it fail
-// ("Invalid response body while trying to fetch ...: ENOENT", v64tests-1, 19 Dec 2026): once content goes, its index goes.
+// ("Invalid response body while trying to fetch ...: ENOENT", a test machine, 19 Dec 2026): once content goes, its
+// index goes.
 test("an npm cache that loses content unused for a day loses its index with it; one whose content is in use keeps it", async (t) => {
   const root = await withRoot(t);
   const nowMs = Math.floor(Date.now() / 1000) * 1000;

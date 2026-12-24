@@ -3,6 +3,7 @@ import { createConversationHookBridge } from "@jskit-ai/assistant-core/server/co
 import { vibe64DriverInputFromRegistry } from "../src/server/promptContext.js";
 
 let source = "";
+process.stdin.setEncoding("utf8");
 for await (const chunk of process.stdin) {
   source += chunk;
   if (Buffer.byteLength(source) > 256 * 1024) throw new Error("Conversation instruction input exceeds 256 KiB.");

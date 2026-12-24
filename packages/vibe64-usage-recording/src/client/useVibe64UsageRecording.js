@@ -20,6 +20,7 @@ const FINAL_STATES = Object.freeze(["stopped", "failed", "unavailable"]);
 //   recording          Ref<recording | null> (the current or recently stopped one)
 //   active             ComputedRef<boolean>, true while starting, recording or stopping
 //   elapsedMs          ComputedRef<number>, from the server's startedAt and serverTime
+//   clockOffsetMs      ComputedRef<number>, the server's clock minus this browser's
 //   loading, error     Ref<boolean>, Ref<string>
 //   refresh()          reads GET /current
 //   readTargets()      reads GET /targets → { targets }
@@ -185,6 +186,7 @@ function useVibe64UsageRecording({ sessionId = "" } = {}) {
     recording,
     active,
     elapsedMs,
+    clockOffsetMs,
     loading,
     error,
     refresh,

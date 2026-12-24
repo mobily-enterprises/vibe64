@@ -16,15 +16,17 @@ import { currentProjectScopeKey } from "./projectRequestContext.js";
  * @param {{ code: string, error: string }} options.notFollowed
  * @param {string[]} options.scopeNames the log lines' names for the leading scope parts, such as `sessionId`; a
  *   part without a name is not logged. Required: `[]` when the scope has none.
+ * @param {number} [options.answerMs] how long a request waits for its work's result before the held answer (by
+ *   default two seconds; a test shortens it)
  */
-function createHeldRequests({ component, heldAs, logger, notFollowed, scopeNames }) {
+function createHeldRequests({ component, heldAs, logger, notFollowed, scopeNames, answerMs }) {
   if (!Array.isArray(scopeNames)) {
     throw new TypeError(
       `${component}'s held requests need scopeNames: pass scopeNames: [] or the scope's id names, `
       + "such as [\"sessionId\"]."
     );
   }
-  const held = createHeldWork({ component, logger });
+  const held = createHeldWork({ component, logger, answerMs });
 
   /**
    * @param {string[]} scope what the request id is unique within, besides the project (a session's id)

@@ -16,7 +16,8 @@ The five `vibe64.accounts.ai-connections.*` actions own provider list/catalogue,
 save/remove and model access. Standalone and catalogue HTTP adapters dispatch the
 same contracts. One AI management policy, the account runtime's
 `requireAiManagement` (default: only the workspace owner; a host may replace
-it), decides Claude and Codex sign-in, curated provider keys, saved
+it, with a policy that answers at once: one that answers with a promise is
+refused with a TypeError), decides Claude and Codex sign-in, curated provider keys, saved
 connections, model access and model routing save/preview/`canConfigure`, and
 the action enforces it on every lane, including direct execution. The existing store owns validation, credential writes,
 runtime invalidation and change publication. HTTP field selection derives from
@@ -38,10 +39,19 @@ key; overload calls for a later retry rather than credential replacement.
 The list read goes through the same AI management policy. A signed-in context freshly resolves the actor and rejects missing
 authentication before execution; standalone retains its original authorized
 loopback/no-login lane. Other account actions remain excluded.
+So the default policy sees no actor only in a standalone editor, which has no
+sign-in and whose one person is its owner, and it lets that person manage AI
+on every lane: the loopback-only HTTP routes and Colleague's tools alike. This
+differs on purpose from an owner-only operation's local owner
+(`actionContext.js`), which needs the loopback request itself, so requestless
+work never runs one.
 
 ## Sources
 
 - `packages/vibe64-accounts/src/server/accountsActions.js`
+- `packages/vibe64-accounts/src/server/accountsRuntime.js`
+- `packages/vibe64-accounts/src/server/aiConnectionError.js`
+- `packages/vibe64-accounts/src/server/aiConnectionRecords.js`
 - `packages/vibe64-accounts/src/server/inputSchemas.js`
 - `packages/vibe64-accounts/src/server/routingAssistantContracts.js`
 - `tests/server/vibe64AccountActionDispatch.unit.test.js`
@@ -160,6 +170,7 @@ loopback/no-login lane. Other account actions remain excluded.
 - `tests/server/editorSecurityHeaders.unit.test.js`
 - `server/lib/browserLifecycle.js`
 - `server/lib/upgradeSocketErrors.js`
+- `server/lib/editorSockets.js`
 - `server/lib/upgradeObserver.js`
 - `server/lib/upgradedSockets.js`
 - `tests/server/upgradeObserver.unit.test.js`
@@ -205,9 +216,13 @@ Native terminal and browser-lifecycle WebSockets require a browser Origin that
 matches the request host, port and HTTP(S) scheme, including the host's forwarded
 protocol. Authenticated cookie sockets cannot omit Origin; local command-line
 clients retain the loopback-only exception. Authentication does not bypass this
-check. Native incoming WebSocket messages are limited to 1 MiB; file attachments
-use their separate upload API. A peer that resets a connection never ends the
-editor: Node takes its own error listener off a WebSocket upgrade's connection
+check. Native incoming WebSocket messages are limited to 1 MiB, the `maxPayload`
+of the editor's @fastify/websocket server (`server/lib/editorSockets.js`), which
+every native socket route shares (a terminal, browser lifecycle, a lent
+browser's) and which closes a socket that sends a larger frame; realtime's
+Socket.IO server at `/socket.io` is a separate one with its own message limit;
+file attachments use their separate upload API. A peer that
+resets a connection never ends the editor: Node takes its own error listener off a WebSocket upgrade's connection
 before it hands it over, and a route's handler adds one only at its handshake,
 after every Fastify hook (a host's sign-in check among them), so `server.js`
 gives every upgrade's connection a listener before any handler sees it
@@ -216,7 +231,11 @@ anything on the connection (no handshake, no refusal) is logged at warn
 (`vibe64.server.upgrade_socket_error`, with the address's path, never its query),
 judged from the connection's own written bytes, never from which libraries'
 error listeners it carries; the connection is destroyed either way, and an
-answered one is its handler's to close. That listener, and the one keeping
+answered one is its handler's to close. Nor does a request line whose target
+is no address (`GET //`, a port past 65535), which Node's parser lets through:
+the local access gate, which reads each address before Fastify, answers it 400
+(`vibe64_request_address_invalid`) before it looks at the key
+(`server/lib/localAccess.js`). The upgrade error listener, and the one keeping
 each upgraded connection so a stop's drain ends it with the rest
 (`server/lib/upgradedSockets.js`), only observe: they run through
 `observeUpgrades` (`server/lib/upgradeObserver.js`), which wraps the server's
@@ -493,8 +512,9 @@ of their own (`AiSetupConnectSteps`, `AiSetupRoutingChoice`,
 `aiOnboardingProviders.js` is the only place for provider ranks, copy, each
 plan's official name and price with any budget advice beneath it,
 the monogram shape, sign-up URLs, the orchestrator and provider id each card connects
-through, and which saved connections count as that provider. DeepSeek and GLM
-connect as curated Codex providers (`deepseek`, `zai-coding-plan`). The GLM card
+through, and which saved connections count as that provider. DeepSeek connects
+as a curated provider inside Claude Code (`deepseek`), and GLM as a curated Codex
+provider (`zai-coding-plan`). The GLM card
 also carries the one free option (`free`): GLM-4.7 Flash with a free Z.AI
 account, free on Z.AI's regular API. It connects through OpenCode (`zai`) as a
 card of its own, shown inside the GLM card, with `AiOnboardingKeyConnect`: the
@@ -538,12 +558,14 @@ warning dispatch the same request while setup is needed, as does the exported
 `AiOnboardingSetUpPill` that account menus place in the top bar. On success the
 bridge's `sayHello` sends one ordinary Colleague message and settles on its
 reply, the failed turn's or conversation's error, or 15 seconds; the success
-check appears only after a reply (or when the person continues anyway), and a
+check appears only after a reply (or when the person continues anyway), a reply
+that comes once Done, another choice or a retry has replaced its attempt is
+dropped, and a
 failure offers Retry and Check connection. **Start building** asks the bridge
 to `reveal` Colleague with its composer focused. At the end of first-time setup (not a redo,
 not inline, not in Learn) the success screen, and the phone dock, also offers
-**Take a 5-minute tour** while the injected Learning controller has
-`openOrientation`; it asks that controller to start the course's orientation
+**Take a 5-minute tour** where the host injects a Learning controller (whose
+`openOrientation` is required); it asks that controller to start the course's orientation
 lesson and closes the flow with reason `tour`. Accounts names no lesson. Embedded,
 `NativeProviderConnections` shows only the key form under the flow's own step
 title, and `ProviderAccountsSetup` shows nothing before the first attempt; when
@@ -708,7 +730,9 @@ route, Claude Code through its provider environment with a placeholder token,
 and OpenCode through an inline `@ai-sdk/openai-compatible` provider. Studio
 Health adds an optional **Custom endpoint · <engine>** row per saved endpoint
 from one model-list read (`probeCustomEndpoint`); a stopped server warns and
-never blocks, even with runtime packs.
+never blocks, even with runtime packs. Saved endpoints Health cannot read (a
+damaged or unreadable file) warn in one optional **Custom endpoints** row, and
+every other row still shows.
 
 The connection store delegates Codex's private `config.toml` serialization and
 Responses key probe to JSKIT's existing Codex configuration owner, and its
@@ -884,7 +908,9 @@ Linux, PowerShell installers for Claude Code and Codex on Windows and
 Account sign-in completion arrives through actor-scoped realtime refresh hints
 when available. The hint contains only the session identity and status version;
 the browser rereads the protected auth-session endpoint for output and account
-state. A bounded fallback check remains available for missed events, but
+state. A cancelled sign-in publishes one last hint with status `cancelled`
+(`cancelAuthSession` in `authSessionViews.js`), and every other view following
+that session forgets it at once without reading it again. A bounded fallback check remains available for missed events, but
 repeated failures back off instead of keeping the browser in a tight retry
 loop.
 
@@ -935,7 +961,13 @@ The existing `<systemRoot>/auth/codex/status.json` marker owns a random local
 `loginId`, written atomically after native authentication succeeds. Each
 successful Vibe64 sign-in replaces it; status reads, token refreshes, runtime
 retirement retries and server restarts preserve it. Failed or cancelled sign-in
-attempts do not replace an existing identity. Logout removes the marker.
+attempts do not replace an existing identity. Logout removes the marker, and so
+does a live read where Codex itself answers that it is signed out. A read that
+gets no answer from Codex (it is missing, did not start, or timed out, an
+`error` row) changes nothing: the marker, its `loginId`, every Codex runtime and
+any pending transition stay as they were (`rememberCodexStatus` in
+`codexAccountStatus.js`); only the read that completes a sign-in still retires
+the earlier sign-in's runtimes whatever it finds.
 Ordinary status reads use the marker, except the server's first read while the
 marker is missing: it asks Codex itself (`accountStatusReads.js`,
 `codexAccountStatus.js`), so a Codex already signed in outside Vibe64 shows as
@@ -1008,7 +1040,7 @@ not be read and to try again in a minute, a Zen model's connection check is
 refused with that reason as a retryable 503, and Zen's list alone is read again
 by the first full-catalogue read a minute later, without starting the temporary
 service again. Any other failure of that read still fails the catalogue.
-Platform release 19's canary (1 Dec 2026) could not connect DeepSeek while
+A host's release check (1 Dec 2026) could not connect DeepSeek while
 Zen's list went unread once. This live Zen result shares the existing
 short-lived catalogue cache; it is loaded only by explicit full-catalogue
 operations, never by opening or creating a session or sending its first
@@ -1038,6 +1070,14 @@ revision checks still protect connection setup and other provider definitions,
 while current Zen ids independently control which models are presented. A keyed
 Zen connection's recommended model therefore remains connected and available
 when other models rotate or a prior session selection is no longer enabled.
+
+The Zen model check (`aiConnectionStore.js`) runs as one background job per
+store, registered only once its start is saved: a start that cannot be saved
+never runs and blocks nothing. The job ends in memory even when its end cannot
+be saved, so the stored check reads as interrupted and the next check starts.
+Cancel stops a running check, or marks a stored check that never ended
+cancelled; a check that already ended (complete, failed or cancelled) keeps
+its outcome.
 
 The short-lived private-credential-free catalogue snapshot is independent of
 credential-bearing assistant runtimes. Replacing or removing a connection
@@ -1079,10 +1119,11 @@ connection changes invalidate it and saves reload it. An AI account set
 [accountRealtimeEvents.js](../../../packages/vibe64-accounts/src/server/accountRealtimeEvents.js):
 a sign-in or account connected now, an API key saved, an OpenCode provider
 connected; never GitHub, a sign-out or a removal) also tells the terminals
-service to continue the turns an AI account stopped
-(`vibe64.accounts.turns-after-account-set` in
-[accountsSetup.js](../../../packages/vibe64-accounts/src/server/accountsSetup.js);
-[direct chat](../conversation/direct-chat.md#interrupted-turn-resumption)),
+service to continue the Main chat goals an AI account stopped
+(`vibe64.accounts.goals-after-account-set` in
+[accountsSetup.js](../../../packages/vibe64-accounts/src/server/accountsSetup.js),
+which calls `continueGoalsAfterAccountSet`; a chat's request is never continued
+by it; [direct chat](../conversation/direct-chat.md#interrupted-turn-resumption)),
 without waiting for them. Dispatch always resolves
 current access and catalogue compatibility independently. Missing roles and denied
 access fail before native catalogue discovery;

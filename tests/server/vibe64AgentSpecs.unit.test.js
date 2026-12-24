@@ -26,6 +26,8 @@ import { __testables as stackOperationTestables } from "../../packages/vibe64-ge
 import { STAGING_DATA_ENTRY_FORMS, parseVibe64StagingDataLines } from "../../packages/vibe64-genesis/src/server/stagingData.js";
 import { parseVibe64TestFilesLines } from "../../packages/vibe64-genesis/src/server/testFiles.js";
 import { parseVibe64WorkspaceSetupLines } from "../../packages/vibe64-genesis/src/server/workspaceSetup.js";
+import { MEMOBOT_DEPLOYMENT_LINES } from "../fixtures/deploymentServices.js";
+import { VIBE64_SOURCE_EDITOR_AGENT_SPECS } from "../../packages/vibe64-source-editor/src/server/agentSpecs.js";
 import { PREVIEW_APPLICATION_IDENTITY_LIMIT } from "../../packages/vibe64-core/src/server/previewAuth.js";
 import {
   VIBE64_BROWSER_SUITE_RULES,
@@ -98,6 +100,21 @@ test("spec lists every contract, prints one by name and rejects unknown names", 
   }
   for (const name of ["integration-setup-command", "integration-payments-laravel", "training-content"]) {
     assert.ok((await cli([name])).stdout.length > 1000, name);
+  }
+});
+
+// The integration setup spec sent agents to its Google Ads guide by a link to a file the spec command did not serve.
+test("every guide a served integration spec links to is served too", async () => {
+  const docs = new URL("../../packages/vibe64-source-editor/docs/", import.meta.url);
+  const served = await Promise.all(VIBE64_AGENT_SPECS.map(({ text }) => text()));
+  const linked = new Set();
+  for (const { text } of VIBE64_SOURCE_EDITOR_AGENT_SPECS) {
+    for (const [, file] of (await text()).matchAll(/\]\(([\w.-]+\.md)(?:#[^)]*)?\)/gu)) linked.add(file);
+  }
+  assert.ok(linked.size > 0);
+  for (const file of linked) {
+    const guide = await readFile(new URL(file, docs), "utf8");
+    assert.ok(served.includes(guide), `${file} is linked from a served spec but is not served`);
   }
 });
 
@@ -189,11 +206,26 @@ test("the Deployment spec states the APP_ENV contract and keeps Prepare and Buil
   assert.match(deployment, /`production`: everything is real\./u);
   assert.match(deployment, /Nor does one set `STAGING_REACHES_REAL_PEOPLE`, which a host gives a Staging only while the project's owner marks that real people use it\./u);
   assert.match(deployment, /When the host also gives `STAGING_REACHES_REAL_PEOPLE=true` \(real people use that Staging\), email and SMS go to the people they are for instead, and everything else stays as `staging` has it/u);
-  assert.match(deployment, /`TRUSTED_PROXIES`, `STAGING_REACHES_REAL_PEOPLE`, any `V64_` name\)/u);
   assert.match(deployment, /Vibe64 runs a session's commands and Preview with `development`, and automated test runs use `test`\./u);
   assert.match(deployment, /Read it when the application runs, never at build time\./u);
   assert.doesNotMatch(deployment, /Test copy|SIDE_EFFECTS ===/u);
   assert.match(deployment, /Prepare and Build never need the database or another managed service/u);
+});
+
+// Every name a service's Reaches or Setting is refused for: the host's own settings, its instance facts and SIDE_EFFECTS.
+const SERVICE_REFUSED_SETTINGS = Object.freeze(["APP_ENV", "HOST", "PORT", "APP_PUBLIC_URL", "TRUSTED_PROXIES",
+  "STAGING_REACHES_REAL_PEOPLE", "APP_REDIRECT_HOSTS", "SIDE_EFFECTS", "V64_COMPUTERS"]);
+
+test("the Deployment spec names every setting a service's Reaches or Setting is refused for", async () => {
+  const deployment = (await cli(["deployment"])).stdout;
+  const rule = deployment.match(/No Reaches or Setting names [^\n]*/u)?.[0] || "";
+  const setting = MEMOBOT_DEPLOYMENT_LINES.findIndex((line) => line.startsWith("- Setting `MEMOBOT_COMPUTERS_AGENT`"));
+  for (const name of SERVICE_REFUSED_SETTINGS) {
+    const lines = MEMOBOT_DEPLOYMENT_LINES.with(setting, `- Setting \`${name}\`: \`1\``);
+    assert.throws(() => parseVibe64DeploymentLines(lines), { code: "VIBE64_DEPLOYMENT_INVALID" }, name);
+    const named = name.startsWith("V64_") ? "any `V64_` name" : `\`${name}\``;
+    assert.ok(rule.includes(named), `the spec's rule names ${named}: ${rule}`);
+  }
 });
 
 test("the Deployment spec gives a host's production mode to Serve only and lets the project's own value win", async () => {

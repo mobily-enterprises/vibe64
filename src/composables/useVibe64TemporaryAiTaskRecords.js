@@ -37,6 +37,9 @@ function useVibe64TemporaryAiTaskRecords({
   const saveVersions = new Map();
   const creations = new Map();
   const saves = new Map();
+  // Tasks whose last save failed with nothing retrying it: their fields wait in pendingSaveFields, and a flush on
+  // view removal still sends them.
+  const failedSaveIds = new Set();
 
   function canApplyTaskResponse(task) {
     return !isDisposed() && tasks.value.some((current) => current.id === task.id && current.binding === task.binding);
@@ -76,7 +79,6 @@ function useVibe64TemporaryAiTaskRecords({
       body: {
         conversationId: task.id,
         ...(task.includeRecentChatContext ? { includeRecentChatContext: true } : {}),
-        agentSettings: current.agentSettings,
         presentation: temporaryAiTaskPresentation(current)
       }
     }).then((created) => {
@@ -114,6 +116,7 @@ function useVibe64TemporaryAiTaskRecords({
     if (!fields.size) return;
     const version = saveVersions.get(taskId);
     pendingSaveFields.delete(taskId);
+    failedSaveIds.delete(taskId);
     const unsent = unsentSaveFields.get(taskId) || new Set();
     unsent.add(fields);
     unsentSaveFields.set(taskId, unsent);
@@ -177,6 +180,8 @@ function useVibe64TemporaryAiTaskRecords({
         error: `${fields.has("draft") ? "Draft" : "Conversation state"} could not be saved: ${error.message}` });
       if (error.code === "vibe64_agent_write_mode_busy" && !closingTaskIds.has(taskId)) {
         scheduleSave(taskId, 1000);
+      } else {
+        failedSaveIds.add(taskId);
       }
       return false;
     });
@@ -189,16 +194,20 @@ function useVibe64TemporaryAiTaskRecords({
     }
   }
 
-  // Saves still waiting for their timer or for an earlier save. A Send cancels
-  // its draft's timer because the dispatched message carries that draft.
+  // Saves still waiting for their timer or for an earlier save, and those that
+  // failed. A Send cancels its draft's save because the dispatched message
+  // carries that draft.
   function flushPendingSaves() {
-    for (const taskId of new Set([...saveTimers.keys(), ...unsentSaveFields.keys()])) void saveTask(taskId, { flush: true });
+    for (const taskId of new Set([...saveTimers.keys(), ...unsentSaveFields.keys(), ...failedSaveIds])) {
+      void saveTask(taskId, { flush: true });
+    }
   }
 
-  /** Drops the task's queued save, as a Send or Close does. */
+  /** Drops the task's queued or failed save, as a Send or Close does. */
   function cancelScheduledSave(taskId) {
     clearTimeout(saveTimers.get(taskId));
     saveTimers.delete(taskId);
+    failedSaveIds.delete(taskId);
   }
 
   /** The task's save in flight, if any. */
@@ -216,6 +225,7 @@ function useVibe64TemporaryAiTaskRecords({
     for (const timer of saveTimers.values()) clearTimeout(timer);
     saveTimers.clear();
     pendingSaveFields.clear();
+    failedSaveIds.clear();
     saveVersions.clear();
   }
 
@@ -225,6 +235,7 @@ function useVibe64TemporaryAiTaskRecords({
     clearTimeout(saveTimers.get(taskId));
     saveTimers.delete(taskId);
     pendingSaveFields.delete(taskId);
+    failedSaveIds.delete(taskId);
     saveVersions.delete(taskId);
     task?.releaseBinding();
     tasks.value = tasks.value.filter((candidate) => candidate.id !== taskId);

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { previewLastPath, previewLogPath } from "@local/vibe64-terminals/server/previewDiagnosticFiles";
-import { writePreviewDiagnostic } from "../../packages/vibe64-terminals/src/server/launchPreviewDiagnostics.js";
+import {
+  readLatestPreviewDiagnostic,
+  writePreviewDiagnostic
+} from "../../packages/vibe64-terminals/src/server/launchPreviewDiagnostics.js";
 import { createLaunchPreviewProxyRegistry } from "../../packages/vibe64-terminals/src/server/launchPreviewProxy.js";
 import { ensureLaunchPreviewProxy } from "../../packages/vibe64-terminals/src/server/launchPreviewReadiness.js";
 
@@ -60,4 +63,53 @@ test("a frame load joins the session's Preview log and leaves the launch's lates
     await registry.closeAll();
     await rm(sessionRoot, { force: true, recursive: true });
   }
+});
+
+async function diagnosticSession(t, name) {
+  const sessionRoot = await mkdtemp(path.join(os.tmpdir(), `v64-preview-${name}-`));
+  t.after(() => rm(sessionRoot, { force: true, recursive: true }));
+  return { sessionId: `session-${name}`, sessionRoot };
+}
+
+// A running app's every output chunk rewrites the launch's latest record without waiting for it; a status read can
+// come at any moment, and the record the process's end writes after them is the one that stays.
+test("the launch's latest record is replaced whole and in call order: never read empty, torn or older", async (t) => {
+  const session = await diagnosticSession(t, "latest");
+  await writePreviewDiagnostic(session, { outputTail: "x".repeat(12000), reason: "process_output", status: "running" }, { append: false });
+  const writes = [];
+  const reads = [];
+  for (let chunk = 0; chunk < 50; chunk += 1) {
+    const outputTail = chunk % 2 ? "x".repeat(12000) : `chunk ${chunk}`;
+    writes.push(writePreviewDiagnostic(session, { outputTail, reason: "process_output", status: "running" }, { append: false }));
+    reads.push(readLatestPreviewDiagnostic(session));
+  }
+  writes.push(writePreviewDiagnostic(session, { exitCode: 1, reason: "process_exited_nonzero", status: "failed" }));
+  await Promise.all(writes);
+  for (const read of await Promise.all(reads)) {
+    assert.ok(["running", "failed"].includes(read?.status), "a read during the writes gets a whole record");
+  }
+  const latest = await readLatestPreviewDiagnostic(session);
+  assert.deepEqual([latest.status, latest.reason], ["failed", "process_exited_nonzero"]);
+});
+
+// Every start, exit, stop and failure of a long session's runs adds a record of up to 12,000 characters of output.
+test("the session's Preview log keeps its newest records within 2 MiB however many runs it records", async (t) => {
+  const session = await diagnosticSession(t, "log-bound");
+  const logBytes = async () => (await stat(previewLogPath(session))).size;
+  const record = (run) => writePreviewDiagnostic(session, {
+    message: `run ${run}`,
+    outputTail: "x".repeat(12000),
+    reason: "process_exited_nonzero",
+    status: "failed"
+  }, { latest: false });
+  for (let run = 0; run < 200; run += 1) await record(run);
+  const atTwoHundred = await logBytes();
+  for (let run = 200; run < 400; run += 1) await record(run);
+  const atFourHundred = await logBytes();
+  assert.ok(atTwoHundred <= 2 * 1024 * 1024, `200 runs leave ${atTwoHundred} bytes`);
+  assert.ok(atFourHundred <= 2 * 1024 * 1024, `400 runs leave ${atFourHundred} bytes`);
+  const runs = (await readFile(previewLogPath(session), "utf8")).trim().split("\n").map((line) => JSON.parse(line).message);
+  assert.equal(runs.at(-1), "run 399", "the newest record is kept");
+  assert.deepEqual(runs, Array.from({ length: runs.length }, (_, index) => `run ${400 - runs.length + index}`),
+    "the records kept are the newest, whole and in order");
 });

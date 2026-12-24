@@ -140,7 +140,9 @@ async function repoIncomingFolder(sourceRoot) {
 /**
  * Runs under the area's lock. Everything in the incoming folder is Files' own;
  * writing or renaming an item in refreshes its change time, so only items
- * abandoned by a stopped server look old.
+ * abandoned by a stopped server look old. An item it cannot remove (files
+ * another identity keeps in it) stays for the next sweep, and the write that
+ * started this one goes on: one leftover never closes the area to writes.
  */
 async function removeStaleIncoming(context) {
   const stats = await lstat(absoluteSourceEditorPath(context.sourceRoot, context.incoming)).catch(() => null);
@@ -149,7 +151,7 @@ async function removeStaleIncoming(context) {
   await withAreaFolder(context, context.incoming, async (incoming) => {
     for (const name of await readdir(incoming.at())) {
       const item = incoming.at(name);
-      if ((await lstat(item).catch(() => null))?.ctimeMs < cutoff) await removeIncomingItem(context, name);
+      if ((await lstat(item).catch(() => null))?.ctimeMs < cutoff) await removeIncomingItem(context, name).catch(leaveForSweep);
     }
   });
 }
@@ -160,7 +162,9 @@ async function removeStaleIncoming(context) {
  * stopped server can leave the staged second link only in the incoming
  * folder, which its sweep removes); a folder publishes by rename into a name
  * checked free. Replacing sets the old item aside in the incoming folder until
- * the new one is in place.
+ * the new one is in place. Once the item is published it returns: what it could
+ * not clear from the incoming folder (the staged link, the replaced item) stays
+ * there for the folder's sweep, so a published item is never reported failed.
  */
 async function placeIncoming(context, incoming, staged, target, options = {}) {
   const { replace = false, directory = false } = options;
@@ -176,7 +180,7 @@ async function placeIncoming(context, incoming, staged, target, options = {}) {
       if (error.code === "EEXIST") throw existsError(path.basename(target));
       throw error;
     }
-    await rm(staged, { force: true });
+    await rm(staged, { force: true }).catch(leaveForSweep);
     return;
   }
   const current = await lstat(target).catch((error) => {
@@ -197,8 +201,14 @@ async function placeIncoming(context, incoming, staged, target, options = {}) {
     });
     throw error;
   }
-  await removeIncomingItem(context, path.basename(aside));
+  await removeIncomingItem(context, path.basename(aside)).catch(leaveForSweep);
 }
+
+/**
+ * An incoming item that could not be removed: the incoming folder's sweep
+ * (removeStaleIncoming) tries it again at each later write, once it is old.
+ */
+function leaveForSweep() {}
 
 /**
  * Removes an item of the area's incoming folder, a folder with all it holds: the area's people can change what is in
@@ -214,6 +224,7 @@ export {
   removeStaleIncoming,
   repoIncomingFolder,
   incomingItem,
+  leaveForSweep,
   withAreaFolder,
   withOpenFolder,
   withIncoming,

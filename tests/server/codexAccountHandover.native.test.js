@@ -27,6 +27,23 @@ test("native account logout and credential restoration drain old processes and c
   process.env.VIBE64_RUNTIME_NAMESPACE = "native-handover";
   t.after(() => { if (previousNamespace === undefined) delete process.env.VIBE64_RUNTIME_NAMESPACE; else process.env.VIBE64_RUNTIME_NAMESPACE = previousNamespace; });
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-auth-"));
+  const children = [];
+  let api = null, controller = null;
+  // Registered before the first step that can fail, so a setup failure still closes what the test started and removes
+  // its folder.
+  t.after(async () => {
+    await controller?.invalidateAppServerRuntimes({ reason: "server-shutdown" });
+    for (const child of children) {
+      if (child.exitCode === null && child.signalCode === null) {
+        try { process.kill(-child.pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+      }
+    }
+    if (api?.listening) {
+      api.closeAllConnections();
+      await new Promise((resolve) => api.close(resolve));
+    }
+    await rm(root, { recursive: true, force: true });
+  });
   const toolHome = path.join(root, "home");
   const codexHome = path.join(toolHome, ".codex");
   const systemRoot = path.join(root, "system");
@@ -37,10 +54,9 @@ test("native account logout and credential restoration drain old processes and c
   const nativeEnv = { PATH: process.env.PATH, HOME: toolHome, CODEX_HOME: codexHome, RUST_LOG: "error" };
   const requests = [];
   const credentials = new Map();
-  const children = [];
   const providers = [];
   let stderr = "";
-  const api = createServer(async (request, response) => {
+  api = createServer(async (request, response) => {
     for await (const chunk of request) void chunk;
     if (!request.url.endsWith("/responses")) {
       response.writeHead(404).end();
@@ -118,7 +134,7 @@ test("native account logout and credential restoration drain old processes and c
     child.stderr.on("data", (chunk) => { stderr = (stderr + chunk).slice(-8_000); });
     return { ok: true, pid: child.pid, execution: { id: `native-${child.pid}` } };
   }
-  const controller = createCodexTerminalController({
+  controller = createCodexTerminalController({
     codexToolHomeSource: toolHome,
     codexAppServerProviderOptions: { systemRoot },
     env: { VIBE64_AGENT_RUNTIME_DIR: path.join(root, "agents"), VIBE64_RUNTIME_NAMESPACE: "native-handover" },
@@ -150,17 +166,6 @@ test("native account logout and credential restoration drain old processes and c
     const left = await processGroupMembersLeftRunning(child.pid);
     assert.deepEqual(left, [], `process group ${child.pid} has members still running: ${describeProcessGroupMembers(left)}`);
   }
-  t.after(async () => {
-    await controller.invalidateAppServerRuntimes({ reason: "server-shutdown" });
-    for (const child of children) {
-      if (child.exitCode === null && child.signalCode === null) {
-        try { process.kill(-child.pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
-      }
-    }
-    api.closeAllConnections();
-    await new Promise((resolve) => api.close(resolve));
-    await rm(root, { recursive: true, force: true });
-  });
   t.diagnostic(version.stdout.trim());
   let threadId = "";
   let previousSignature = "";

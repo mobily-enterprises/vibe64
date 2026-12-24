@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { createFileWake } from "@local/vibe64-execution/server/fileWake";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
+import { processStartIdentityPlatform, readProcessStart } from "@local/vibe64-execution/server";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { codedError } from "./codedError.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -19,17 +20,60 @@ const SESSION_POLICY_LOCK_TIMEOUT_MS = 300_000;
 // A wait for a held lock wakes when the locks folder says the lock file changed (its holder removed it); this timer is
 // only the safety check for a notification the watch missed (or could not be set up): createFileWake's pause.
 const LOCK_RELEASE_FALLBACK_MS = 1000;
+// Taking a gone owner's lock out of the way holds `<lock>.reclaim` for a read and a removal; one older than this was
+// left by a process that ended inside them.
+const RECLAIM_ABANDONED_MS = 10_000;
+const BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id";
+
+async function currentBootId() {
+  try {
+    return (await readFile(BOOT_ID_FILE, "utf8")).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What a lock records of the process that holds it: its pid and, where the platform says, the boot it runs in and its
+ * start time, so a later process that reuses the pid (a machine or container restart) is not taken for its holder.
+ */
+async function lockHolder() {
+  const [bootId, started] = await Promise.all([currentBootId(), readProcessStart(process.pid)]);
+  return {
+    pid: process.pid,
+    ...(bootId ? { bootId } : {}),
+    ...(started.status === "exact"
+      ? { startIdentityPlatform: processStartIdentityPlatform(), startTimeTicks: started.startTimeTicks }
+      : {})
+  };
+}
 
 function processAlive(pid) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) {
-    return false;
-  }
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
     return error?.code === "EPERM";
   }
+}
+
+/**
+ * Whether the process a lock names is gone: no such pid, another boot's, or a later process that reused its pid. A lock
+ * without a start identity (one an earlier release wrote) has only its pid to go by.
+ */
+async function lockHolderGone(owner) {
+  const pid = Number(owner.pid);
+  if (!Number.isSafeInteger(pid) || pid <= 0) return true;
+  if (owner.bootId) {
+    const bootId = await currentBootId();
+    if (bootId && bootId !== owner.bootId) return true;
+  }
+  if (owner.startTimeTicks && owner.startIdentityPlatform === processStartIdentityPlatform()) {
+    const running = await readProcessStart(pid);
+    if (running.status === "absent") return true;
+    if (running.status === "exact") return running.startTimeTicks !== String(owner.startTimeTicks);
+  }
+  return !processAlive(pid);
 }
 
 async function lockOwner(lockPath) {
@@ -40,24 +84,48 @@ async function lockOwner(lockPath) {
   }
 }
 
-async function removeStaleLock(lockPath) {
+/** Whether the lock at lockPath is one to take out of the way: its owner gone, or, with none it can read, it is old. */
+async function lockIsStale(lockPath) {
   const [owner, details] = await Promise.all([
     lockOwner(lockPath),
     // A lock file that is already gone has no details: nothing to remove.
     stat(lockPath).catch(() => null)
   ]);
-  if (!details) {
-    return true;
-  }
-  if (owner && processAlive(Number(owner.pid))) {
+  if (!details) return "missing";
+  if (owner) return await lockHolderGone(owner) ? "stale" : "held";
+  return Date.now() - details.mtimeMs >= DEFAULT_LOCK_TIMEOUT_MS ? "stale" : "held";
+}
+
+/**
+ * Takes a stale lock out of the way; true when the next try may take the lock. Every contender that finds the lock
+ * stale may try, and a removal by path would also remove a lock another contender took since it looked, so the
+ * removal runs holding `<lock>.reclaim`, which only one takes at a time, and only after judging the lock again there:
+ * nothing else removes a stale lock meanwhile, and a holder removes only its own.
+ */
+async function removeStaleLock(lockPath) {
+  const state = await lockIsStale(lockPath);
+  if (state !== "stale") return state === "missing";
+  const reclaimPath = `${lockPath}.reclaim`;
+  let claim;
+  try {
+    claim = await open(reclaimPath, "wx", vibe64SharedModes().file);
+  } catch (error) {
+    if (error?.code !== "EEXIST") throw error;
+    const claimed = await stat(reclaimPath).catch(() => null);
+    if (claimed && Date.now() - claimed.mtimeMs >= RECLAIM_ABANDONED_MS) {
+      await rm(reclaimPath, { force: true });
+      return true;
+    }
     return false;
   }
-  const staleForMs = Date.now() - details.mtimeMs;
-  if (owner || staleForMs >= DEFAULT_LOCK_TIMEOUT_MS) {
-    await rm(lockPath, { force: true });
-    return true;
+  try {
+    await claim.close();
+    const current = await lockIsStale(lockPath);
+    if (current === "stale") await rm(lockPath, { force: true });
+    return current !== "held";
+  } finally {
+    await rm(reclaimPath, { force: true });
   }
-  return false;
 }
 
 async function acquireProjectOperationLock(projectRuntimeRoot, lockName, options = {}) {
@@ -80,6 +148,7 @@ async function acquireProjectOperationLock(projectRuntimeRoot, lockName, options
   const lockPath = path.join(lockRoot, lockName);
   await mkdir(lockRoot, { recursive: true, mode: vibe64SharedModes().inheritingDirectory });
   const token = crypto.randomUUID();
+  const holder = await lockHolder();
   const deadline = Date.now() + Math.max(1, Number(timeoutMs) || DEFAULT_LOCK_TIMEOUT_MS);
   // Null until the lock is first found held.
   let release = null;
@@ -91,7 +160,7 @@ async function acquireProjectOperationLock(projectRuntimeRoot, lockName, options
         handle = await open(lockPath, "wx", vibe64SharedModes().file);
         await handle.writeFile(`${JSON.stringify({
           operation: normalizeText(operation),
-          pid: process.pid,
+          ...holder,
           token
         })}\n`, "utf8");
         await handle.close();
@@ -148,8 +217,9 @@ async function releaseProjectLock(lock) {
 
 /**
  * Runs `operation` holding the project's lock `lockName` (under its runtime root's locks folder), across processes. A
- * lock is never taken over while its owner's process lives: only one whose owner is gone, or, with no owner it can read,
- * one older than the lock's time limit. Waiting longer than that limit fails with the options' timeout error.
+ * lock is never taken over while its owner's process lives: only one whose owner is gone (its pid names no process, a
+ * process of another boot, or a later one that reused it), or, with no owner it can read, one older than the lock's
+ * time limit. Waiting longer than that limit fails with the options' timeout error.
  * @param {string} projectRuntimeRoot
  * @param {string} lockName
  * @param {() => Promise<unknown>} operation

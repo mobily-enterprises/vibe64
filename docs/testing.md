@@ -28,7 +28,7 @@ Each browser test also has JSKIT's own budget in `test-time-bounds.json`:
 by spec and title, with its measured time and reason. JSKIT's browser test time
 reporter, one of `browserTestConfig()`'s reporters, fails a run naming each
 test past its budget. A `--reporter` on Playwright's command line replaces the
-config's reporters, so the nightly run's names that one too.
+config's reporters, so a run that passes one names that one too.
 
 ## Hangs
 
@@ -94,8 +94,9 @@ the files given (`tests/server/testCommand.unit.test.js` refuses one that does).
 ## What every test process loads
 
 - `tooling/test-host-path-guard.mjs`, in every test process,
-  `npm run test:full` included, which runs with `APP_ENV=test`, as `jskit test`
-  gives it, whatever the shell says. It allows a test's own `TMPDIR` and
+  `npm run test:full` and `npm run test:client` included, which run with
+  `APP_ENV=test`, as `jskit test` gives it, whatever the shell says (a shell
+  whose `APP_ENV` is `staging` or `production` runs none). It allows a test's own `TMPDIR` and
   checkout wherever a host keeps them, and the run's `TMPDIR` too, which the
   runner names in the guard's `NODE_OPTIONS` entry (`withHostPathGuard`): a
   command a test starts with a `TMPDIR` of its own (a session's Preview) still
@@ -120,14 +121,23 @@ the files given (`tests/server/testCommand.unit.test.js` refuses one that does).
   session test's time. A test that proves a write durable still sees every
   flush call, in order (`tests/server/durableWriteTrace.js`).
 - An environment without the Vibe64 session the shell belongs to, from every
-  runner (`withoutHostSession` in `tooling/run-targeted-tests.mjs`): no
+  runner (`withoutHostSession` in `tooling/run-targeted-tests.mjs`; the client
+  runners take it, with the run home below, from `clientTestEnvironment` in
+  `tooling/run-client-tests.mjs`): no
   `VIBE64_SYSTEM_ROOT`, `GENESIS_*` or `VIBE64_CODEX_GIT_COMMAND_*`, and no
   managed Git wrapper on `PATH`. A test that needs one of these sets its own.
 - A home of the run's own, from every runner (`withRunHome` in
   `tooling/run-targeted-tests.mjs`): `HOME`, the XDG config, cache, data and
   state folders (which follow `HOME`) and npm's cache inside the run's `TMPDIR`, removed when the
   runner ends, so no test reads the account's Git identity, npm or tool
-  settings. A test that needs a Git identity, or a person's home, gives its
+  settings. Its Git reads no system settings either (`GIT_CONFIG_NOSYSTEM=1`),
+  and no `GIT_*` variable of the account's reaches a test: neither the
+  settings an environment passes Git (`GIT_CONFIG_COUNT` with its keys and
+  values, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_GLOBAL`), nor those that act as
+  settings (`GIT_TEMPLATE_DIR`), nor a Git identity (`GIT_AUTHOR_*`,
+  `GIT_COMMITTER_*`), nor the repository a runner started from a Git hook
+  inherits (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the rest), so no
+  test needs Git isolation of its own. A test that needs a Git identity, or a person's home, gives its
   own. Only Playwright's browsers stay the account's (`PLAYWRIGHT_BROWSERS_PATH`),
   and the guard lets a test start a browser from that folder, as it lets it
   start the Node running it.
@@ -141,6 +151,39 @@ the files given (`tests/server/testCommand.unit.test.js` refuses one that does).
   realtime provider gives it `"runtime.env": { APP_ENV: "test" }`, or the
   provider refuses to start (`tests/server/testRunAppEnv.unit.test.js` proves
   each).
+
+## Tools a Linux test host needs
+
+The managed-source ACL contract
+([`managed-session-filesystem-contract.md`](managed-session-filesystem-contract.md))
+is proved with `getfacl` and `setfacl` (the `acl` package). A test that runs
+either asks `linuxAclToolsPresent` (`tests/server/linuxAclTestHelpers.js`)
+first: off Linux it skips, as there is nothing to prove, and on a Linux host
+without them it fails, naming the missing tool, so the host gets the package
+instead of a pass without the proof. `tests/server/aclToolsRule.unit.test.js`
+refuses a test that runs an ACL tool without asking.
+
+## A test an operator runs on a prepared host
+
+`tests/server/vibe64StagingSandboxAllowances.integration.test.js` proves a
+Deployment's `Sandbox allows:` on a real host: it runs the exact unit lines the
+exec helper gives an application's commands (`accountUnitLines` in
+`packages/vibe64-execution/src/host/systemdUnits.js`) as transient systemd units
+through sudo, and shows that `fuse` and `gvisor` each allow what they name and
+need every namespace, system call group and device they add. It needs
+passwordless sudo, systemd, util-linux's `unshare` and `mount`, `/dev/fuse`,
+unprivileged user namespaces and gVisor's `runsc`, which no test machine has, so
+every other run skips it and says why. The unit tests
+(`tests/server/vibe64ExecutionStagingAccounts.unit.test.js`) compare those lines
+as text, so only this run notices a line systemd no longer honours. Run it on a
+host with those prerequisites after changing the sandbox lines in
+`systemdUnits.js` or the allowances the exec helper accepts, and after a host
+moves to another systemd, kernel or gVisor release:
+
+```sh
+VIBE64_TEST_STAGING_SANDBOX=1 VIBE64_TEST_RUNSC=/path/to/runsc \
+  npm test -- tests/server/vibe64StagingSandboxAllowances.integration.test.js
+```
 
 ## Tests that start Playwright
 

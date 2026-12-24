@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { GENESIS_MACHINE_CITY_PATH, genesisSymbolRange, validateArchitectureFacts } from "@local/vibe64-genesis/server";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { createSnapshotCache } from "@local/vibe64-core/server/snapshotCache";
 import {
   downloadSessionFile,
   readSourceEditorFile,
@@ -77,6 +78,12 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 /** @typedef {import("./types.js").SourceEditorExplanationStream} SourceEditorExplanationStream */
 
 const SOURCE_EDITOR_ARCHITECTURE_MAX_BYTES = 128 * 1024 * 1024;
+// The files and symbols of the analyses read most recently, one per session source, kept with the identity of the file
+// they were read from (device, inode, size and change times), so explaining another symbol of an unchanged analysis
+// neither reads nor parses it again; a re-scanned analysis replaces its session's own, and one nobody explained from for
+// a while is released, as the system graph keeps its snapshots.
+// readable-check: allow no-process-state - per-process: a cache of analysis files read from disk, keyed by their identity; another instance's miss rereads the file
+const readArchitectures = createSnapshotCache({ capacity: 4 });
 
 /**
  * Source explanations own their helper turns, conversation memory and cache.
@@ -447,7 +454,8 @@ async function sourceEditorExplanationInput(context, input) {
       // native index has its own bound, not the editable-file limit.
       const { fileHandle } = await downloadSessionFile(context, GENESIS_MACHINE_CITY_PATH);
       try {
-        if ((await fileHandle.stat()).size > SOURCE_EDITOR_ARCHITECTURE_MAX_BYTES) {
+        const stats = await fileHandle.stat({ bigint: true });
+        if (stats.size > BigInt(SOURCE_EDITOR_ARCHITECTURE_MAX_BYTES)) {
           throw sourceEditorError(
             "Symbol analysis exceeds the supported size. Use Code or explain a selection.",
             "vibe64_source_explanation_index_too_large",
@@ -455,22 +463,26 @@ async function sourceEditorExplanationInput(context, input) {
             413
           );
         }
-        const chunks = [];
-        for await (const chunk of fileHandle.createReadStream({
-          start: 0,
-          end: SOURCE_EDITOR_ARCHITECTURE_MAX_BYTES,
-          autoClose: false
-        })) chunks.push(chunk);
-        const buffer = Buffer.concat(chunks);
-        if (buffer.length > SOURCE_EDITOR_ARCHITECTURE_MAX_BYTES) {
-          throw sourceEditorError(
-            "Symbol analysis exceeds the supported size. Use Code or explain a selection.",
-            "vibe64_source_explanation_index_too_large",
-            {},
-            413
-          );
-        }
-        architecture = validateArchitectureFacts(JSON.parse(buffer.toString("utf8")).architecture);
+        const identity = `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
+        architecture = await readArchitectures.read(context.sourceRoot, identity, async () => {
+          const chunks = [];
+          for await (const chunk of fileHandle.createReadStream({
+            start: 0,
+            end: SOURCE_EDITOR_ARCHITECTURE_MAX_BYTES,
+            autoClose: false
+          })) chunks.push(chunk);
+          const buffer = Buffer.concat(chunks);
+          if (buffer.length > SOURCE_EDITOR_ARCHITECTURE_MAX_BYTES) {
+            throw sourceEditorError(
+              "Symbol analysis exceeds the supported size. Use Code or explain a selection.",
+              "vibe64_source_explanation_index_too_large",
+              {},
+              413
+            );
+          }
+          const { files, symbols } = validateArchitectureFacts(JSON.parse(buffer.toString("utf8")).architecture);
+          return { files, symbols };
+        });
       } finally {
         await fileHandle.close();
       }

@@ -6,12 +6,13 @@ import { conversationAttribution } from "@/lib/vibe64ConversationAttribution.js"
 import { turnInterruptionPresentation, turnStopPresentation } from "@/lib/vibe64ConversationPresentation.js";
 import { thinkingMessagesPresentation, usesCommentaryForThinking } from "@/lib/vibe64ThinkingPresentation.js";
 import { turnsWithSteerReplies } from "@/lib/vibe64SteerReplies.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 // The task fields a temporary conversation saves as its presentation.
 const TEMPORARY_AI_PRESENTATION_FIELDS = Object.freeze(["title", "draft"]);
 
 function temporaryAiId(prefix = "temporary") {
-  return `${prefix}_${crypto.randomUUID()}`;
+  return `${prefix}_${pageRandomUUID()}`;
 }
 
 function temporaryAiRequestError(response = {}, fallback = "Temporary AI request failed.") {

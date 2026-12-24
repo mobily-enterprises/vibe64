@@ -124,6 +124,8 @@ test("a target records only through tracers for its declared runtimes", () => {
   assert.deepEqual(usageTracersForRuntimes(["go"]), []);
   assert.equal(recordingUnavailableReason(["go"]), "Recording not available for `go`");
   assert.equal(recordingUnavailableReason(["go", "rust"]), "Recording not available for `go`, `rust`");
+  // A target that declares no runtime says so, rather than naming nothing.
+  assert.equal(recordingUnavailableReason([]), "Recording not available: this Output target declares no runtime");
   assert.deepEqual(usageRecordingEnvironment({ recordingDirectory: "/r", sourceRoot: "/s", targetKind: "web" }), {
     VIBE64_USAGE_RECORDING_DIR: "/r", VIBE64_USAGE_SOURCE_ROOT: "/s", VIBE64_USAGE_TARGET_KIND: "web"
   });
@@ -143,6 +145,9 @@ test("recording identifiers and limits follow the recording contract", () => {
   assert.equal(USAGE_RECORDING_LIMITS.hitsBytesPerProcess, 16 * 1024 * 1024);
   assert.equal(USAGE_RECORDING_LIMITS.hitsBytesPerRecording, 32 * 1024 * 1024);
   assert.equal(USAGE_RECORDING_LIMITS.traceLineBytes, 64 * 1024);
+  // The guide and the Program name these two.
+  assert.equal(USAGE_RECORDING_LIMITS.proxyRequestLines, 20_000);
+  assert.equal(USAGE_RECORDING_LIMITS.interactions, 500);
 });
 
 test("a recorded request path keeps no query and redacts each opaque segment before it is cut", () => {

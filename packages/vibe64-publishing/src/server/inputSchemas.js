@@ -51,7 +51,9 @@ const publishingAccountAddInput = validator({
   label: text(80),
   address: text(300),
   token: { type: "string", noTrim: true, required: false, maxLength: 4096 },
-  source: text(20)
+  source: text(20),
+  // Replace token: the id of the account whose token this replaces.
+  replace: text(64)
 });
 const publishingAccountInput = validator({ accountId: id() });
 const publishingRecoveryRestoreInput = validator({ passphrase: secret(1024), data: secret(8 * 1024 * 1024) });
@@ -60,6 +62,8 @@ const publishingShareInput = validator({
   releaseId: { type: "string", noTrim: false, required: true, minLength: 10, maxLength: 40 },
   targetId: id()
 });
+// The share a stop is for; without one, the stop ends whatever is shared.
+const publishingShareStopInput = validator({ shareId: text(64) });
 
 export {
   publishingAccountAddInput,
@@ -75,6 +79,7 @@ export {
   publishingRecoveryRestoreInput,
   publishingReleaseInput,
   publishingShareInput,
+  publishingShareStopInput,
   publishingStateInput,
   publishingTargetAddInput,
   publishingTargetInput,

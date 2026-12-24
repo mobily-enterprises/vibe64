@@ -1,6 +1,6 @@
 import { writeProjectRuntimeOpenState, clearProjectRuntimeOpenState } from "../../packages/vibe64-core/src/server/projectRuntimeOpenState.js";
 import assert from "node:assert/strict";
-import fs, { access, mkdir, readFile, utimes, writeFile } from "node:fs/promises";
+import fs, { access, copyFile, mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test from "node:test";
@@ -13,6 +13,7 @@ import {
   vibe64SessionStatusIsOpen
 } from "@local/vibe64-runtime/server/sessionStore";
 import { assertVibe64SessionStatus } from "@local/vibe64-runtime/server/sessionRecordRules";
+import { legacyTranscriptJson } from "@local/vibe64-runtime/server/sessionTranscriptLog";
 import {
   markHistoricalConversationRewound,
   projectRuntimeRoot,
@@ -140,7 +141,7 @@ async function commitPreparedRenewal(store, fixture, {
 
 test("session state requires an explicit runtime root", () => {
   assert.throws(
-    () => createVibe64SessionStore({ projectContextRoot: "/srv/host-data/merc/projects/example" }),
+    () => createVibe64SessionStore({ projectContextRoot: "/srv/host-data/kim/projects/example" }),
     (error) => error?.code === "vibe64_project_runtime_root_required"
   );
 });
@@ -595,6 +596,26 @@ test("a metadata write of the value the session holds already answers the revisi
   });
 });
 
+test("a session change answers the session's identity, manifest, revision and status, and its revision follows each save", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const store = createStore(targetRoot);
+    await store.createSession({ sessionId: "announced", metadata: {} });
+    const before = await store.readSessionChange("announced");
+    const manifest = await store.readManifest("announced");
+    assert.deepEqual(before, {
+      manifest,
+      revision: manifest.revision,
+      sessionId: "announced",
+      status: await store.readStatus("announced")
+    });
+    const written = await store.writeMetadataValue("announced", "label", "Renamed");
+    const after = await store.readSessionChange("announced");
+    assert.equal(after.revision, written.revision);
+    assert.ok(after.revision > before.revision, "a save raises the revision a change announces");
+    assert.deepEqual(after.manifest, await store.readManifest("announced"));
+  });
+});
+
 test("session reads reuse unchanged agent-run records and reread changed ones", async () => {
   await withTemporaryRoot(async (targetRoot) => {
     const store = createStore(targetRoot);
@@ -610,6 +631,7 @@ test("session reads reuse unchanged agent-run records and reread changed ones", 
     try {
       await store.readSession("runs");
       const parsed = runParses;
+      assert.ok(parsed > 0, "the first read parses the run file, so the spy sees run-file parses");
       for (let index = 0; index < 3; index += 1) assert.equal((await store.readSession("runs")).agentRuns[0].state, "active");
       assert.equal(runParses, parsed, "An unchanged run file is not parsed again.");
       const saved = realParse(await readFile(file, "utf8"));
@@ -1103,9 +1125,28 @@ test("renewal records are private to explicit store APIs", async () => {
       { code: "vibe64_session_renewal_predecessor_quiesced_elsewhere" }
     );
 
+    const hiddenSetup = { turnId: "000001", requestId: "a".repeat(64) };
+    const hiddenDelivery = { ...hiddenSetup, continuationMessageId: "message-1", engineId: "opencode", threadId: "thread-1" };
     for (const operation of [
       () => store.readSession(fixture.successorSessionId),
+      // Every session-change announcement reads through this; a hidden successor's id, revision and status stay unannounced.
+      () => store.readSessionChange(fixture.successorSessionId),
       () => store.readSessionSummary(fixture.successorSessionId),
+      () => store.readAgentRunActivity(fixture.successorSessionId),
+      () => store.readFirstUserMessage(fixture.successorSessionId),
+      () => store.readConversationTail(fixture.successorSessionId),
+      () => store.readIntegrationSetupRequest(fixture.successorSessionId, hiddenSetup.turnId),
+      () => store.skipIntegrationSetupRequest(fixture.successorSessionId, hiddenSetup),
+      () => store.completeIntegrationSetupRequest(fixture.successorSessionId, {
+        ...hiddenSetup, configurationHash: "b".repeat(64), verifiedAt: "2026-08-24T01:02:00.000Z"
+      }),
+      () => store.claimIntegrationContinuation(fixture.successorSessionId, hiddenDelivery),
+      () => store.acceptIntegrationContinuation(fixture.successorSessionId, hiddenDelivery),
+      () => store.readSessionConversation(fixture.successorSessionId, "side-conversation"),
+      () => store.listSessionConversations(fixture.successorSessionId),
+      () => store.writeSessionConversation(fixture.successorSessionId, "side-conversation", { title: "Private" }),
+      () => store.deleteSessionConversation(fixture.successorSessionId, "side-conversation"),
+      () => store.writeJsonArtifact(fixture.successorSessionId, "test/value.json", { value: true }),
       () => store.readStatus(fixture.successorSessionId),
       () => store.updateCurrentSession(fixture.successorSessionId),
       () => store.readManifest(fixture.successorSessionId),
@@ -1500,7 +1541,7 @@ test("renewal archive commit resumes every reachable closing-tree interruption",
           sourcePaths.closingSessionsRoot,
           fixture.sourceSessionId
         );
-        await assert.rejects(access(sourcePaths.manifestPath));
+        await assert.rejects(access(sourcePaths.manifestPath), { code: "ENOENT" });
         await access(path.join(closingRoot, "session.json"));
 
         const published = await store.commitRenewalArchive(fixture);
@@ -1520,18 +1561,18 @@ test("renewal archive commit resumes every reachable closing-tree interruption",
           (await store.readCurrentSession()).sessionId,
           fixture.successorSessionId
         );
-        await assert.rejects(access(closingRoot));
+        await assert.rejects(access(closingRoot), { code: "ENOENT" });
         await assert.rejects(access(path.join(
           sourcePaths.archivedSessionsRoot,
           ".renewals",
           fixture.sourceSessionId
-        )));
+        )), { code: "ENOENT" });
         await assert.rejects(access(path.join(
           sourcePaths.archivedSessionsRoot,
           ".renewals",
           ".publishing",
           fixture.sourceSessionId
-        )));
+        )), { code: "ENOENT" });
       });
     });
   }
@@ -1613,6 +1654,71 @@ test("activation rollback clears a partially written preparation marker", async 
       () => store.readSession(fixture.successorSessionId),
       { code: "vibe64_session_renewal_private" }
     );
+  });
+});
+
+test("renewal refuses an activating successor without its proof, a second commit with another marker, and removing an archived predecessor as a pending successor", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const store = createStore(targetRoot, { projectSessionSourceRoot: targetRoot });
+    const fixture = await createRenewalFixture(store);
+    await store.updateCurrentSession(fixture.sourceSessionId);
+    await store.transitionRenewalSuccessor({
+      acknowledgedAt: "2026-08-24T01:03:00.000Z",
+      renewedAt: "2026-08-24T01:04:00.000Z",
+      ...fixture
+    });
+    await store.prepareRenewalSessionArchive(fixture);
+    await store.activateRenewalSuccessor(fixture);
+    // An activating successor whose proof was lost is not taken as prepared.
+    await store.writeMetadataValueForRenewal(fixture.successorSessionId, "renewal_activation_prepared_at", "");
+    await assert.rejects(
+      () => store.activateRenewalSuccessor(fixture),
+      { code: "vibe64_session_renewal_activation_proof_missing" }
+    );
+    await store.writeMetadataValueForRenewal(fixture.successorSessionId, "renewal_activation_prepared_at", "2026-08-24T01:05:00.000Z");
+    await store.finalizeRenewalCurrentSession(fixture);
+    await store.commitRenewalArchive(fixture);
+    const committedAt = "2026-08-24T01:06:00.000Z";
+    await store.commitRenewalSuccessor({ committedAt, ...fixture });
+    assert.equal((await store.commitRenewalSuccessor({ committedAt, ...fixture })).status, VIBE64_SESSION_STATUS.ACTIVE);
+    await assert.rejects(
+      () => store.commitRenewalSuccessor({ committedAt: "2026-08-24T02:06:00.000Z", ...fixture }),
+      { code: "vibe64_session_renewal_commit_marker_mismatch" }
+    );
+    await store.commitRenewalCurrentSession(fixture);
+    await store.finalizeRenewalArchiveCommit(fixture);
+    await assert.rejects(
+      () => store.removeRenewalPendingSession({ renewalId: fixture.renewalId, sessionId: fixture.sourceSessionId }),
+      { code: "vibe64_session_renewal_archived_successor_removal" }
+    );
+    assert.equal((await store.readSessionForRenewal(fixture.sourceSessionId)).archived, true);
+  });
+});
+
+// These helpers read each temporary chat's record as conversation.json in its own folder, where upgrades ordered before
+// 20261203-trusted-records find it; a store that keeps it with the session's trusted records would hide every chat.
+test("the upgrade helpers that read chats' records in their former place refuse a store that keeps them with the trusted records", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const store = createStore(targetRoot);
+    const temporaryRoot = path.join(path.dirname(targetRoot), "upgrade-scratch");
+    await mkdir(temporaryRoot, { recursive: true });
+    await store.createSession({ runtimeKind: "genesis", sessionId: "chats" });
+    await store.writeSessionConversation("chats", "temporary-1", { title: "Repair" });
+    assert.ok(store.paths("chats").trustedRecordsRoot, "this store keeps each chat's record in the editor's private state");
+    const logRoot = path.join(store.paths("chats").conversationsRoot, "temporary-1", "conversation-log");
+    await mkdir(logRoot, { recursive: true });
+    await writeFile(path.join(logRoot, "transcript.json"),
+      `${JSON.stringify(legacyTranscriptJson({ metadata: {}, rewound: [], turns: new Map() }))}\n`);
+    const formerPlace = /former place/u;
+    await assert.rejects(() => store.prepareTemporaryConversationRemoval({ select: () => [], temporaryRoot }), formerPlace);
+    await assert.rejects(() => store.prepareConversationMessageDataUpgrade({ temporaryRoot, transform: () => [] }), formerPlace);
+
+    await store.writeStatus("chats", VIBE64_SESSION_STATUS.ARCHIVED);
+    await store.publishSessionArchive("chats");
+    const copy = path.join(temporaryRoot, "copies", "chats.tar.gz");
+    await mkdir(path.dirname(copy), { recursive: true });
+    await copyFile(path.join(store.paths().archivedSessionsRoot, "chats.tar.gz"), copy);
+    await assert.rejects(() => store.readArchivedConversations({ archivePath: copy, temporaryRoot }), formerPlace);
   });
 });
 
@@ -1960,7 +2066,7 @@ test("integration setup skip survives reopening, concurrent decisions and archiv
     await reopened.writeStatus("setup-skip", VIBE64_SESSION_STATUS.ARCHIVED);
     await reopened.publishSessionArchive("setup-skip");
     assert.equal((await reopened.readConversationLog("setup-skip"))[0].integrationSetup.outcome, "skipped");
-    await assert.rejects(reopened.skipIntegrationSetupRequest("setup-skip", selection));
+    await assert.rejects(reopened.skipIntegrationSetupRequest("setup-skip", selection), { code: "vibe64_session_archived" });
   });
 });
 
@@ -2028,7 +2134,7 @@ test("integration setup completion survives retry, reopening and archive with on
     await reopened.writeStatus("setup-complete", VIBE64_SESSION_STATUS.ARCHIVED);
     await reopened.publishSessionArchive("setup-complete");
     assert.deepEqual((await reopened.readConversationLog("setup-complete"))[0].integrationSetup, results[0]);
-    await assert.rejects(reopened.completeIntegrationSetupRequest("setup-complete", selection));
+    await assert.rejects(reopened.completeIntegrationSetupRequest("setup-complete", selection), { code: "vibe64_session_archived" });
   });
 });
 
@@ -2633,7 +2739,10 @@ test("ordinary and foreign learning stores refuse exact bound session reads and 
       practiceStore(root, { ...practiceScope(), attemptId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }),
       practiceStore(root, { ...practiceScope(), pin: { ...practiceScope().pin, lesson: { code: "OTHER", hash: "d".repeat(64) } } })]);
     for (const foreign of stores) {
-      for (const operation of [() => foreign.readSession(session.sessionId), () => foreign.readSessionSummary(session.sessionId),
+      for (const operation of [() => foreign.readSession(session.sessionId), () => foreign.readSessionChange(session.sessionId),
+        () => foreign.readSessionSummary(session.sessionId), () => foreign.readAgentRunActivity(session.sessionId),
+        () => foreign.readFirstUserMessage(session.sessionId), () => foreign.listSessionConversations(session.sessionId),
+        () => foreign.writeJsonArtifact(session.sessionId, "test/value.json", { value: true }),
         () => foreign.readMetadata(session.sessionId), () => foreign.readMetadataValue(session.sessionId, "label"),
         () => foreign.readConversationLog(session.sessionId), () => foreign.writeMetadataValue(session.sessionId, "label", "Foreign"),
         () => foreign.writeConversationUserMessage(session.sessionId, { messageId: "foreign", text: "Foreign" })]) {

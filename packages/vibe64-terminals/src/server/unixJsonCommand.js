@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { admitSessionControlCaller } from "@local/vibe64-execution/server";
+import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { vibe64ErrorResponse, vibe64StatusCode } from "@local/vibe64-core/server/serverResponses";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -25,6 +26,8 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
  * @typedef {object} SessionCommandServerEntry
  * @property {SessionCommandService} commandService
  * @property {string} generationId
+ * @property {string} projectSlug the project the server was prepared in: it decides reuse, what a handler is told and
+ * which servers closeForSession closes, since a session's id is unique only within its project
  * @property {string} sessionId
  * @property {string} socketPath
  * @property {string} token
@@ -234,9 +237,10 @@ async function listenUnixJsonCommandServer(server, socketPath = "") {
  * its own Unix socket and accepts only requests that carry its random token,
  * its session and its generation; the agent receives all three in its
  * environment. `routes` maps each route path to { handle, token, status }:
- * `handle` receives { commandService, input, fields, request, response,
- * sessionId }, where `fields` is the input without the token, session and
- * generation that admitted it, and returns the JSON result, or undefined after writing the response itself;
+ * `handle` receives { commandService, input, fields, projectSlug, request,
+ * response, sessionId }, where `fields` is the input without the token, session and
+ * generation that admitted it and `projectSlug` the project the server was prepared in (a session's id is unique only
+ * in its project), and returns the JSON result, or undefined after writing the response itself;
  * `token` names the entry token the route accepts (default "token"); `status`
  * maps a result to its HTTP status (default 200). `<routePrefix>/health` is
  * served for every server.
@@ -300,6 +304,7 @@ function createSessionCommandServers({
         commandService: entry.commandService,
         input,
         fields: Object.fromEntries(Object.entries(input).filter(([name]) => !["token", "sessionId", "generationId"].includes(name))),
+        projectSlug: entry.projectSlug,
         request,
         response,
         sessionId: entry.sessionId
@@ -348,13 +353,17 @@ function createSessionCommandServers({
 
   /**
    * @param {SessionCommandService} commandService
+   * @param {string} projectSlug
    * @param {string} sessionId
    * @param {string} socketPath
    */
-  async function prepare(commandService, sessionId, socketPath) {
+  async function prepare(commandService, projectSlug, sessionId, socketPath) {
     const existing = servers.get(socketPath);
-    if (existing?.commandService === commandService && existing.sessionId === sessionId &&
-      await healthy(existing, sessionId, socketPath)) {
+    // A socket's path is its session's own, so a preparation that knows no project keeps the server its project made,
+    // and one in a project keeps, with its credentials, a server made in no project, which becomes that project's.
+    if (existing?.commandService === commandService && (!projectSlug || !existing.projectSlug || existing.projectSlug === projectSlug) &&
+      existing.sessionId === sessionId && await healthy(existing, sessionId, socketPath)) {
+      existing.projectSlug ||= projectSlug;
       return existing;
     }
     await closeUnixJsonCommandServer(servers, socketPath, existing);
@@ -364,7 +373,7 @@ function createSessionCommandServers({
       ownerErrorMessage: `The managed ${label} socket is owned by an unverified listener.`,
       timeoutMs: healthTimeoutMs
     });
-    const entry = { commandService, generationId: randomUUID(), sessionId, socketPath, token: randomUUID() };
+    const entry = { commandService, generationId: randomUUID(), projectSlug, sessionId, socketPath, token: randomUUID() };
     for (const name of extraTokens) entry[name] = randomUUID();
     entry.server = http.createServer((request, response) => serve(entry, request, response));
     await listenUnixJsonCommandServer(entry.server, socketPath);
@@ -385,15 +394,18 @@ function createSessionCommandServers({
    * one at a time.
    * @param {object} request
    * @param {SessionCommandService} request.commandService
+   * @param {string} [request.projectSlug] the project the session's command is bound in, which its handlers are told;
+   *   the project the preparation runs in when not named
    * @param {string} [request.sessionId]
    * @param {string} [request.socketPath]
    */
-  async function ensure({ commandService, sessionId = "", socketPath = "" }) {
+  async function ensure({ commandService, projectSlug = "", sessionId = "", socketPath = "" }) {
     const normalizedSessionId = toText(sessionId);
+    const normalizedProjectSlug = toText(projectSlug) || toText(currentProjectRequestContext()?.slug);
     for (let pending = preparations.get(socketPath); pending; pending = preparations.get(socketPath)) {
       await pending.catch(() => null);
     }
-    const preparation = prepare(commandService, normalizedSessionId, socketPath);
+    const preparation = prepare(commandService, normalizedProjectSlug, normalizedSessionId, socketPath);
     preparations.set(socketPath, preparation);
     try {
       return await preparation;
@@ -410,12 +422,23 @@ function createSessionCommandServers({
     return entry?.server ? 1 : 0;
   }
 
-  async function closeForSession(sessionId = "") {
+  /**
+   * Closes the session's servers: those of its project, named by `projectSlug` or else the project the close runs in
+   * (another project's session of the same id keeps its own), with any server prepared in no project; else every
+   * server of that id.
+   * @param {string} [sessionId]
+   * @param {{ projectSlug?: string }} [session]
+   */
+  async function closeForSession(sessionId = "", { projectSlug = "" } = {}) {
     await Promise.all([...preparations.values()].map((preparation) => preparation.catch(() => null)));
     const normalizedSessionId = toText(sessionId);
+    const normalizedProjectSlug = toText(projectSlug) || toText(currentProjectRequestContext()?.slug);
     let closed = 0;
     for (const [socketPath, entry] of [...servers.entries()]) {
-      if (entry.sessionId === normalizedSessionId) closed += await close(socketPath);
+      if (entry.sessionId === normalizedSessionId &&
+        (!normalizedProjectSlug || !entry.projectSlug || entry.projectSlug === normalizedProjectSlug)) {
+        closed += await close(socketPath);
+      }
     }
     return closed;
   }
@@ -486,19 +509,19 @@ async function readJsonCommandRequest(request, options = {}) {
   const chunks = [];
   let size = 0;
 
+  // Past the limit the rest of the body is read and dropped, and the refusal answered once the caller has sent it all:
+  // closing the connection while the caller still sends resets it, and the caller would see that, never the refusal.
   const text = await new Promise((resolve, reject) => {
     request.on("data", (chunk) => {
       size += chunk.length;
-      if (size > maxBytes) {
-        const error = commandRequestError(tooLargeError, 413);
-        reject(error);
-        request.destroy(error);
-        return;
-      }
-      chunks.push(chunk);
+      if (size > maxBytes) chunks.length = 0;
+      else chunks.push(chunk);
     });
     request.once("error", reject);
-    request.once("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    request.once("end", () => {
+      if (size > maxBytes) reject(commandRequestError(tooLargeError, 413));
+      else resolve(Buffer.concat(chunks).toString("utf8"));
+    });
   });
 
   try {

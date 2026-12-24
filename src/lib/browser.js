@@ -19,33 +19,11 @@ function browserSessionStorage() {
   return window.sessionStorage;
 }
 
-/**
- * A random UUID from the browser; empty where the page has none (crypto.randomUUID needs https or localhost).
- * @param {{ crypto?: Crypto }} [root] the page's global object
- */
-function pageRandomUUID(root = globalThis) {
-  // readable-check: allow method-probe - platform object: browsers offer crypto.randomUUID only on secure (https or localhost) pages
-  return typeof root.crypto?.randomUUID === "function" ? root.crypto.randomUUID() : "";
-}
-
 /** Reloads the page, after a change only a fresh page shows; outside a browser there is no page to reload. */
 function reloadPage() {
   if (typeof window !== "undefined") {
     window.location.reload();
   }
-}
-
-/**
- * Writes text to the page's clipboard. Outside a browser there is no clipboard (false); a page without the clipboard
- * API, which browsers offer only on https or localhost pages, writes nothing (undefined).
- * @param {string} text
- */
-function writePageClipboardText(text) {
-  if (typeof navigator === "undefined") {
-    return false;
-  }
-  // readable-check: allow method-probe - platform object: browsers offer navigator.clipboard only on secure (https or localhost) pages
-  return typeof navigator.clipboard?.writeText === "function" ? navigator.clipboard.writeText(text) : undefined;
 }
 
 /**
@@ -94,8 +72,6 @@ export {
   dataTransferItemEntry,
   followMediaQuery,
   hasWindowFunction,
-  pageRandomUUID,
   reloadPage,
-  videoFrameCallbacksAvailable,
-  writePageClipboardText
+  videoFrameCallbacksAvailable
 };

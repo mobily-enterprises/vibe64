@@ -1,13 +1,14 @@
 import { createSessionConversationBinding, prepareSessionConversationDisposal } from "../../packages/vibe64-terminals/src/server/mainConversationBinding.js";
 import assert from "node:assert/strict";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createConversationRuntime } from "@jskit-ai/assistant-core/server/conversation";
 import { createSessionAgentManager } from "../../packages/vibe64-terminals/src/server/agent/sessionAgentManager.js";
 
-import { controllerHarness } from "../fixtures/opencodeController.js";
+import { closeControllerHarness, controllerHarness } from "../fixtures/opencodeController.js";
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
 
 function throughPersistentConversations(harness, controller = harness.controller) {
@@ -44,7 +45,7 @@ function throughPersistentConversations(harness, controller = harness.controller
 
 test("temporary OpenCode applies its own model and variant while main chat keeps its selection", async (t) => {
   const harness = await controllerHarness({ helperResponse: "Temporary reply." });
-  t.after(async () => { await harness.controller.closeAllForProject(); await rm(harness.root, { recursive: true, force: true }); });
+  t.after(() => closeControllerHarness(harness));
   const main = JSON.parse(harness.session.metadata.assistant_selection);
   const assistantSelection = { ...main, modelId: "deepseek-reasoner", variantId: "high" };
   const { conversationId } = await harness.controller.createConversation("session-1", { persistent: true }, { assistantSelection });
@@ -69,7 +70,7 @@ test("temporary OpenCode uses the main agent and project commands while keeping 
       }
     }
   });
-  t.after(async () => { await harness.controller.closeAllForProject(); await rm(harness.root, { recursive: true, force: true }); });
+  t.after(() => closeControllerHarness(harness));
   const workdir = harness.session.metadata.source_path;
   const previousHead = harness.git("rev-parse", "HEAD");
   await writeFile(path.join(workdir, "existing.txt"), "Unrelated local work");
@@ -107,9 +108,9 @@ test("OpenCode temporary Start returns admission while the provider is still wor
     reply.pending = false;
     reply.text = "Finished after the test released its provider.";
     releaseRead.resolve();
-    await start?.catch(() => null);
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    // Not awaited: a Start that never settles must fail this test by name, not hold its teardown.
+    start?.catch(() => null);
+    await closeControllerHarness(harness);
   });
   const conversation = await harness.controller.createConversation("session-1", { ephemeral: true });
   start = harness.controller.startConversationTurn("session-1", {
@@ -119,11 +120,10 @@ test("OpenCode temporary Start returns admission while the provider is still wor
     messageId: "temporary-admission"
   });
   await reading.promise;
-  const admitted = await Promise.race([
-    start,
-    new Promise((resolve) => setTimeout(() => resolve(null), 100))
-  ]);
-  assert.ok(admitted, "Start waited for a final answer, leaving the browser's Stop button disabled");
+  // The provider's read stays held until teardown, so a Start that waited for the final answer
+  // (leaving the browser's Stop button disabled) never settles and this test fails by name on the
+  // suite's per-test time limit.
+  const admitted = await start;
   assert.equal(admitted.status, "inProgress");
   assert.ok(admitted.runId);
   assert.equal(await harness.controller.hasActiveTemporaryConversation("session-1"), true);
@@ -132,10 +132,7 @@ test("OpenCode temporary Start returns admission while the provider is still wor
 test("OpenCode temporary Stop rejects an unconfirmed abort and permits retry", async (t) => {
   let attempts = 0;
   const harness = await controllerHarness({ interrupt: async () => ++attempts > 1 });
-  t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
-  });
+  t.after(() => closeControllerHarness(harness));
   const { conversationId } = await harness.controller.createConversation("session-1", { ephemeral: true });
   await assert.rejects(harness.controller.stopConversation("session-1", { conversationId }), {
     code: "vibe64_opencode_interrupt_unconfirmed",
@@ -153,10 +150,7 @@ test("OpenCode temporary reads remain working and failed Stop preserves the acti
     helperResponse: { pending: true, text: "Progress so far" },
     interrupt: async () => ++attempts > 1
   });
-  t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
-  });
+  t.after(() => closeControllerHarness(harness));
   const { conversationId } = await harness.controller.createConversation("session-1", { ephemeral: true });
   const admission = await harness.controller.startConversationTurn("session-1", {
     conversationId, message: "Keep working"
@@ -194,10 +188,7 @@ test("OpenCode temporary admission can retry and Stop cancels a held history rea
       });
     }
   });
-  t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
-  });
+  t.after(() => closeControllerHarness(harness));
   const { conversationId } = await harness.controller.createConversation("session-1", { ephemeral: true });
   harness.failPrompt();
   await assert.rejects(harness.controller.startConversationTurn("session-1", {
@@ -220,10 +211,7 @@ test("OpenCode temporary completion and observer failure remain readable", async
       if (failRead && signal) throw new Error("Provider history unavailable");
     }
   });
-  t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
-  });
+  t.after(() => closeControllerHarness(harness));
   const { conversationId } = await harness.controller.createConversation("session-1", { ephemeral: true });
   await harness.controller.startConversationTurn("session-1", { conversationId, message: "Work" });
   await harness.controller.waitForConversationTurn("session-1", { conversationId });
@@ -250,10 +238,7 @@ test("OpenCode temporary Stop times out and permits a confirmed retry", async (t
       });
     }
   });
-  t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
-  });
+  t.after(() => closeControllerHarness(harness));
   const { conversationId } = await harness.controller.createConversation("session-1", { ephemeral: true });
   await harness.controller.startConversationTurn("session-1", { conversationId, message: "Work" });
   await assert.rejects(harness.controller.stopConversation("session-1", { conversationId }), {
@@ -267,10 +252,7 @@ test("OpenCode temporary Stop times out and permits a confirmed retry", async (t
 
 test("OpenCode deletion retires only its own observer and shutdown retires the remainder", async (t) => {
   const harness = await controllerHarness({ helperResponse: { pending: true, text: "Still working" } });
-  t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
-  });
+  t.after(() => closeControllerHarness(harness));
   const first = await harness.controller.createConversation("session-1", { ephemeral: true });
   const second = await harness.controller.createConversation("session-1", { ephemeral: true });
   await harness.controller.startConversationTurn("session-1", { ...first, message: "First" });
@@ -302,7 +284,7 @@ test("temporary OpenCode observation loss stops admitted work and waits for an e
       ]);
     }
   });
-  t.after(async () => { await harness.controller.closeAllForProject(); await rm(harness.root, { force: true, recursive: true }); });
+  t.after(() => closeControllerHarness(harness));
   const { conversationId } = await harness.controller.createConversation("session-1", { ephemeral: true });
   await harness.controller.startConversationTurn("session-1", { conversationId, message: "Work" });
   loss.resolve();
@@ -331,7 +313,7 @@ test("temporary OpenCode retains ownership after an unverified stop and can retr
       await Promise.race([loss.promise, new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))]);
     }
   });
-  t.after(async () => { exited = true; await harness.controller.closeAllForProject(); await rm(harness.root, { force: true, recursive: true }); });
+  t.after(() => { exited = true; return closeControllerHarness(harness); });
   const { conversationId } = await harness.controller.createConversation("session-1", { ephemeral: true });
   await harness.controller.startConversationTurn("session-1", { conversationId, message: "Work" });
   loss.resolve();
@@ -361,10 +343,7 @@ test("shared OpenCode process loss stops temporary-only sessions without writing
       await (id === firstThread ? Promise.race([loss.promise, aborted]) : aborted);
     }
   });
-  t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
-  });
+  t.after(() => closeControllerHarness(harness));
   const second = structuredClone(harness.session);
   second.sessionId = "session-2";
   second.sessionRoot = path.join(harness.root, "session-state", second.sessionId);
@@ -397,11 +376,7 @@ test("durable OpenCode history survives a controller restart without starting an
   harness.controller = throughPersistentConversations(harness);
   const events = [];
   let restarted;
-  t.after(async () => {
-    await restarted?.closeAllForProject();
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
-  });
+  t.after(() => closeControllerHarness(harness, [restarted, harness.controller]));
   const { conversationId } = await harness.controller.createConversation("session-1", { persistent: true });
   const started = await harness.controller.startConversationTurn("session-1", {
     conversationId, persistent: true, messageId: "input", message: "Question"
@@ -430,7 +405,7 @@ test("durable OpenCode Close never kills main chat when an observed Stop is unco
   let attempts = 0;
   const harness = await controllerHarness({ interrupt: async () => ++attempts > 1 });
   harness.controller = throughPersistentConversations(harness);
-  t.after(async () => { await harness.controller.closeAllForProject(); await rm(harness.root, { force: true, recursive: true }); });
+  t.after(() => closeControllerHarness(harness));
   const { conversationId } = await harness.controller.createConversation("session-1", { persistent: true });
   await assert.rejects(harness.controller.stopConversation("session-1", { conversationId, persistent: true }), {
     code: "vibe64_opencode_interrupt_unconfirmed"
@@ -439,25 +414,45 @@ test("durable OpenCode Close never kills main chat when an observed Stop is unco
   assert.equal((await harness.controller.stopConversation("session-1", { conversationId, persistent: true })).stopped, true);
 });
 
-
-test("temporary OpenCode steers its observed conversation and follows the new prompt", async (t) => {
-  const reply = { pending: true, text: "" };
-  const harness = await controllerHarness({ helperResponse: reply });
-  t.after(async () => {
+// Steering takes the same path for a temporary (ephemeral) and a durable (persistent) conversation; each is proved.
+for (const kind of [{ name: "temporary", input: { ephemeral: true } }, { name: "durable", input: { persistent: true } }]) {
+  test(`${kind.name} OpenCode steers its observed conversation and follows the new prompt`, async (t) => {
+    const reply = { pending: true, text: "" };
+    const harness = await controllerHarness({ helperResponse: reply });
+    t.after(async () => {
+      reply.pending = false;
+      await closeControllerHarness(harness);
+    });
+    const { conversationId } = await harness.controller.createConversation("session-1", kind.input);
+    await harness.controller.startConversationTurn("session-1", { conversationId, ...kind.input, messageId: "first", message: "Investigate" });
+    const guided = await harness.controller.startConversationTurn("session-1", {
+      conversationId, ...kind.input, steer: true, messageId: "guidance", message: "Read logs first"
+    });
+    assert.equal(guided.deliveryMode, "steer");
+    assert.equal(harness.promptCalls.at(-1).input.delivery, "steer");
+    assert.equal(await harness.controller.hasActiveTemporaryConversation("session-1"), true);
     reply.pending = false;
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    reply.text = "Read the logs.";
+    const completed = await harness.controller.waitForConversationTurn("session-1", { conversationId, ...kind.input });
+    assert.equal(completed.runId, guided.runId);
+    assert.equal(completed.status, "completed");
+    assert.equal(completed.text, "Read the logs.");
+    assert.deepEqual(harness.userMessages, []);
   });
-  const { conversationId } = await harness.controller.createConversation("session-1", { persistent: true });
-  await harness.controller.startConversationTurn("session-1", { conversationId, persistent: true, messageId: "first", message: "Investigate" });
-  const guided = await harness.controller.startConversationTurn("session-1", { conversationId, persistent: true, steer: true, messageId: "guidance", message: "Read logs first" });
-  assert.equal(guided.deliveryMode, "steer");
-  assert.equal(harness.promptCalls.at(-1).input.delivery, "steer");
-  assert.equal(await harness.controller.hasActiveTemporaryConversation("session-1"), true);
-  reply.pending = false;
-  reply.text = "Read the logs.";
-  const completed = await harness.controller.waitForConversationTurn("session-1", { conversationId, persistent: true });
-  assert.equal(completed.runId, guided.runId);
-  assert.equal(completed.status, "completed");
-  assert.deepEqual(harness.userMessages, []);
+}
+
+test("a harness's temporary folder is removed even when closing its controllers is refused", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-opencode-teardown-"));
+  try {
+    await writeFile(path.join(root, "left-by-a-test.txt"), "x");
+    const closed = [];
+    const refusing = { async closeAllForProject() { closed.push("refusing"); throw new Error("OpenCode exit could not be verified"); } };
+    const closing = { async closeAllForProject() { closed.push("closing"); } };
+    await assert.rejects(closeControllerHarness({ root, controller: refusing }, [refusing, undefined, closing]),
+      /exit could not be verified/u, "the refusal still fails the test");
+    assert.deepEqual(closed, ["refusing", "closing"], "a refused close does not skip the next controller");
+    await assert.rejects(access(root), { code: "ENOENT" });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
 });

@@ -17,8 +17,11 @@ const props = defineProps({
 });
 const emit = defineEmits(["changed"]);
 const idPrefix = `vibe64-secret-question-${useId()}`;
+// Each asking answered here, until the session's record says it is answered: a name the AI asks for again is a new
+// asking, with its own time, and shows its card again.
 const answered = reactive(new Set());
-const questions = computed(() => vibe64SessionSecretQuestions(props.session).filter((question) => !answered.has(question.name)));
+const asking = (question) => `${question.name}\n${question.askedAt}`;
+const questions = computed(() => vibe64SessionSecretQuestions(props.session).filter((question) => !answered.has(asking(question))));
 const values = reactive({});
 // "give:NAME" or "decline:NAME" while one is sent.
 const pending = ref("");
@@ -44,13 +47,14 @@ const commands = {
 };
 
 async function run(kind, name) {
-  if (pending.value || (kind === "give" && !ready(name))) return;
+  const question = questions.value.find((entry) => entry.name === name);
+  if (pending.value || !question || (kind === "give" && !ready(name))) return;
   acting = name;
   pending.value = `${kind}:${name}`;
   try {
     await commands[kind].run();
     delete values[name];
-    answered.add(name);
+    answered.add(asking(question));
     emit("changed");
   } catch {
     // useCommand has already shown the failure; the field keeps what was typed, to try again.

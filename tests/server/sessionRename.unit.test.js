@@ -87,27 +87,32 @@ test("the real chat helper renames only its bound session and cannot use the she
     publishSessionChanged: f.publishSessionChanged,
     stopOwnedExecutions: async () => ({ supported: true, ok: true })
   });
-  t.after(() => service.closeAllForSession("one"));
-  const prepared = await prepareAgentSessionCommand({ commandService: service, sessionId: "one", wrapperHostDir });
-  await prepareAgentHelperCommand({ env: process.env, wrapperHostDir });
-  // A managed child has the rename capability, never the shell transport token.
-  const env = { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL };
-  const result = await execFileAsync(path.join(wrapperHostDir, "vibe64-helper"), ["session", "rename", "My renamed session"], { env });
-  assert.deepEqual(JSON.parse(result.stdout), { sessionName: "My renamed session" });
-  assert.equal(await f.store.readMetadataValue("one", "label"), "My renamed session");
-  assert.equal(f.events[0][1].reason, "session-renamed");
-  const control = JSON.parse(env.VIBE64_SESSION_RENAME_CONTROL);
-  for (const [route, extra] of [
-    ["/agent-session-command/rename", { sessionId: "other", name: "Stolen" }],
-    ["/agent-session-command/rename", { generationId: "old", name: "Stale" }],
-    ["/agent-session-command/rename", { token: prepared.env.VIBE64_AGENT_SESSION_COMMAND_TOKEN, name: "Wrong token" }],
-    ["/agent-session-command/run", { commandBase64: Buffer.from("echo bad").toString("base64url") }]
-  ]) {
-    assert.equal((await socketRequest(control, route, extra)).status, 403);
+  // The session's command socket and its runs live in the test's folder, which the fixture removes after the test:
+  // close them first, so nothing is removed while it is still in use.
+  try {
+    const prepared = await prepareAgentSessionCommand({ commandService: service, sessionId: "one", wrapperHostDir });
+    await prepareAgentHelperCommand({ env: process.env, wrapperHostDir });
+    // A managed child has the rename capability, never the shell transport token.
+    const env = { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL };
+    const result = await execFileAsync(path.join(wrapperHostDir, "vibe64-helper"), ["session", "rename", "My renamed session"], { env });
+    assert.deepEqual(JSON.parse(result.stdout), { sessionName: "My renamed session" });
+    assert.equal(await f.store.readMetadataValue("one", "label"), "My renamed session");
+    assert.equal(f.events[0][1].reason, "session-renamed");
+    const control = JSON.parse(env.VIBE64_SESSION_RENAME_CONTROL);
+    for (const [route, extra] of [
+      ["/agent-session-command/rename", { sessionId: "other", name: "Stolen" }],
+      ["/agent-session-command/rename", { generationId: "old", name: "Stale" }],
+      ["/agent-session-command/rename", { token: prepared.env.VIBE64_AGENT_SESSION_COMMAND_TOKEN, name: "Wrong token" }],
+      ["/agent-session-command/run", { commandBase64: Buffer.from("echo bad").toString("base64url") }]
+    ]) {
+      assert.equal((await socketRequest(control, route, extra)).status, 403);
+    }
+    assert.equal((await socketRequest(control, "/agent-session-command/rename", { name: "bad\nname" })).status, 400);
+    assert.equal(await f.store.readMetadataValue("one", "label"), "My renamed session");
+    project.projectRoot = path.join(f.root, "changed");
+    const rebound = await socketRequest(control, "/agent-session-command/rename", { name: "Wrong project" });
+    assert.equal(rebound.body.code, "vibe64_agent_session_command_project_binding_changed");
+  } finally {
+    await service.closeAllForSession("one");
   }
-  assert.equal((await socketRequest(control, "/agent-session-command/rename", { name: "bad\nname" })).status, 400);
-  assert.equal(await f.store.readMetadataValue("one", "label"), "My renamed session");
-  project.projectRoot = path.join(f.root, "changed");
-  const rebound = await socketRequest(control, "/agent-session-command/rename", { name: "Wrong project" });
-  assert.equal(rebound.body.code, "vibe64_agent_session_command_project_binding_changed");
 });

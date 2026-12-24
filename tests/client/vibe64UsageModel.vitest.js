@@ -184,6 +184,22 @@ describe("recordings", () => {
     expect(zoomed.map((node) => [node.title, node.count])).toEqual([["anonymous (line 8)", 1], ["handle", 1]]);
   });
 
+  it("orders recorded functions by their arrows with work that grows with the arrows, not nodes times arrows", () => {
+    // Each arrow's `from` is counted as it is read: a fixed number of reads per
+    // arrow at 100 and at 1,500 functions (Recording's cap) means linear work.
+    const readsPerArrow = (count) => {
+      let reads = 0;
+      const nodes = Array.from({ length: count }, (_, position) => ({ id: `fn:${position}` }));
+      const edges = Array.from({ length: count - 1 }, (_, position) => Object.defineProperty({ to: `fn:${position + 1}`, certainty: "exact" }, "from", {
+        enumerable: true,
+        get: () => { reads += 1; return `fn:${position}`; }
+      }));
+      expect(recordedDepths(nodes, edges).map((node) => node.depth)).toEqual(nodes.map((_, position) => position));
+      return reads / edges.length;
+    };
+    expect(readsPerArrow(1500)).toBe(readsPerArrow(100));
+  });
+
   it("names background scopes as not separated per request", () => {
     const background = { id: "bg_4242", functionCount: 3 };
     expect(requestTitle(background)).toBe("Not separated per request for this server");

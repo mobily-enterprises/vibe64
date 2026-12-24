@@ -76,7 +76,8 @@ schedule, from the project as last saved. Nothing runs between refreshes.
   at once. A task someone cancels in the session's AI task window ends its run
   as cancelled too. Archiving cancels a running refresh and stops the schedule; restoring
   starts it from then. Deleting the page deletes its refresh. When Vibe64 stops,
-  scripts are aborted; at start, a script run left behind ends as cancelled, and
+  scripts are aborted and its stop waits for each run under way to record how it
+  ended; at start, a script run left behind ends as cancelled, and
   a prompt refresh's task is followed again.
 - Storage: the project's private folder of the editor's private state,
   `editor-private/projects/<key>/pages/<page id>/refresh.json` (until 3 Dec 2026

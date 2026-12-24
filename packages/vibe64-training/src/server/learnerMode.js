@@ -59,7 +59,7 @@ function createLearnerMode({
     };
     if (attempt && includeTitle) {
       try {
-        const { lesson } = await verifyInstalled(attempt.pin);
+        const { lesson } = await verifyInstalled(attempt.pin, { admissionOnly: true });
         mode.lessonTitle = String(lesson?.title || "");
         mode.lessonStage = lesson?.schemaVersion === 3 ? lesson.stage : "";
       } catch { /* The code names it. */ }

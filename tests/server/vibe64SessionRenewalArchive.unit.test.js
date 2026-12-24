@@ -9,6 +9,7 @@ import {
   pathExists
 } from "@local/vibe64-core/server/core";
 import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
+import { checkpointRefRoot } from "@local/vibe64-execution/server";
 import {
   VIBE64_SESSION_STATUS,
   createVibe64SessionStore
@@ -378,11 +379,43 @@ test("renewal stages the connected copies with the source, restores them on fail
     assert.equal(await pathExists(path.join(connectedRoot, "tools", ".git")), true);
 
     await fixture.runtime.prepareSessionSourceForRenewal(fixture.sourceSessionId, options);
+    // Work that reaches a copy, or the source, after their recovery was saved refuses the stage, and nothing moves: the
+    // commit would delete what no recovery holds.
+    const library = path.join(connectedRoot, "library");
+    const stageRefused = async (code, pattern) => {
+      await assert.rejects(
+        () => fixture.runtime.stagePreparedSessionSourceForRenewal(fixture.sourceSessionId, options),
+        (error) => error.code === code && pattern.test(error.message)
+      );
+      assert.equal(await pathExists(fixture.sourcePath), true);
+      assert.equal(await pathExists(stagedRoot), false);
+    };
+    await writeProjectFile(library, "late.md", "written after the recovery\n");
+    await stageRefused("vibe64_session_renewal_source_proof_dirty", /library has unsaved work/u);
+    assert.equal(await readFile(path.join(library, "late.md"), "utf8"), "written after the recovery\n");
+    await git(library, ["add", "late.md"]);
+    await git(library, ["-c", "user.email=vibe64@example.test", "-c", "user.name=Vibe64 Test", "commit", "-m", "late"]);
+    await stageRefused("vibe64_session_renewal_recovery_commit_mismatch", /library changed since its recovery was saved/u);
+    await git(library, ["reset", "--hard", libraryHead]);
+    await writeProjectFile(fixture.sourcePath, "late.md", "written after the recovery\n");
+    await stageRefused("vibe64_session_renewal_source_proof_dirty", /exact clean source/u);
+    await rm(path.join(fixture.sourcePath, "late.md"));
     await fixture.runtime.stagePreparedSessionSourceForRenewal(fixture.sourceSessionId, options);
     await handoffAndFinalize(fixture);
     await fixture.runtime.store.prepareRenewalSessionArchive(fixture);
     await activateSuccessor(fixture);
     await commitPreparedRenewal(fixture);
+    // A staged copy that changed since is kept, with the source, until it matches its recovery again.
+    await writeProjectFile(path.join(stagedRoot, "library"), "late.md", "written in the stage\n");
+    await assert.rejects(
+      () => fixture.runtime.commitRenewalSessionSourceRemoval(fixture.sourceSessionId, options),
+      (error) => error.code === "vibe64_session_renewal_source_proof_dirty" && /library has unsaved work/u.test(error.message)
+    );
+    assert.equal(await readFile(path.join(stagedRoot, "library", "late.md"), "utf8"), "written in the stage\n");
+    assert.equal(await pathExists(renewalSourceStagePath(
+      await fixture.runtime.store.readSession(fixture.sourceSessionId), fixture.renewalId
+    )), true);
+    await rm(path.join(stagedRoot, "library", "late.md"));
     // The predecessor's throwaway files end with it.
     const temp = sessionTempPath(fixture.sourcePath);
     try {
@@ -398,6 +431,24 @@ test("renewal stages the connected copies with the source, restores them on fail
     } finally {
       await rm(temp, { force: true, recursive: true });
     }
+  });
+});
+
+test("renewal preparation that finds the source's recovery already saved still reports a connected copy's failed checkpoint backup", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const fixture = await createRenewalFixture(targetRoot, { connectedCopies: ["library"] });
+    const options = { renewalId: fixture.renewalId };
+    assert.equal((await fixture.runtime.prepareSessionSourceForRenewal(fixture.sourceSessionId, options)).changed, true);
+    // The copy now has a turn checkpoint, which Project Backups cannot take.
+    const library = path.join(path.dirname(fixture.sourcePath), "connected", "library");
+    await git(library, ["update-ref", `${checkpointRefRoot(fixture.sourceSessionId)}/turn-1`, "HEAD"]);
+    const { projectBackupsRoot } = fixture.runtime.store.paths();
+    await rm(projectBackupsRoot, { force: true, recursive: true });
+    await writeFile(projectBackupsRoot, "not a folder\n");
+    const repeated = await fixture.runtime.prepareSessionSourceForRenewal(fixture.sourceSessionId, options);
+    assert.equal(repeated.changed, false);
+    assert.deepEqual(repeated.checkpointBackupFailures?.map(({ repository }) => repository), ["library"]);
+    assert.ok(repeated.checkpointBackupFailures[0].error);
   });
 });
 

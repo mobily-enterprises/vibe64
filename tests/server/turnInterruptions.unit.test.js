@@ -100,8 +100,14 @@ test("a server run records the app's version, read from the app root wherever th
 
 test("a server run keeps the last runs' records and never the oldest beyond them", async t => {
   const root = await systemRoot(t);
-  for (let index = 0; index < 23; index += 1) await createServerRun({ systemRoot: root, now: () => Date.UTC(2026, 10, 24, 4, 0, index) }).started;
-  assert.equal((await readdir(path.join(root, "server-runs"))).length, 20);
+  const ids = [];
+  for (let index = 0; index < 23; index += 1) {
+    const run = createServerRun({ systemRoot: root, now: () => Date.UTC(2026, 10, 24, 4, 0, index) });
+    await run.started;
+    ids.push(run.id);
+  }
+  // The runs started at seconds 3 to 22 stay; the three oldest are gone.
+  assert.deepEqual((await readdir(path.join(root, "server-runs"))).sort(), ids.slice(3).map(id => `${id}.json`).sort());
 });
 
 test("an earlier run still runs only while its own process does: not this one, not a dead or reused pid", async t => {

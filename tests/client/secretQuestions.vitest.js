@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { createRenderer, ssrContextKey } from "vue";
+import { createRenderer, h, nextTick, reactive, ssrContextKey } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 
 // Each command the card makes, and what it sent: its method, path and body.
@@ -40,6 +40,17 @@ function mount(props) {
   app.provide(ssrContextKey, { modules: new Set() });
   app.mount({});
   return app._instance.setupState;
+}
+// Mounted under a parent whose props change, as the session's page reads the session again.
+function mountWithProps(initial) {
+  emitted = [];
+  const props = reactive({ ...initial });
+  const component = { ...SecretQuestions, render: () => null };
+  const renderer = createRenderer({ createComment: (text) => ({ text }), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
+  app = renderer.createApp({ render: () => h(component, { ...props, onChanged: () => emitted.push("changed") }) });
+  app.provide(ssrContextKey, { modules: new Set() });
+  app.mount({});
+  return { props, state: app._instance.subTree.component.setupState };
 }
 afterEach(() => {
   app?.unmount();
@@ -88,6 +99,23 @@ it("gives a value in the body of its own route, forgets it from the field, and d
   expect(emitted).toEqual(["changed", "changed"]);
   expect(state.questions).toEqual([]);
   for (const command of mocks.commands) expect(command).toMatchObject({ access: "never", writeMethod: "POST", suppressSuccessMessage: true });
+});
+
+// 23 Dec 2026: the card remembered each answered name for as long as the page stayed open, so a value the AI asked
+// for again (the server forgets a given one, or takes a declined name again) never showed its card until a reload.
+it("shows the card again when the AI asks again for a name already given or declined on this page", async () => {
+  const sessionsApiPath = "/api/app/shop/vibe64/sessions";
+  const mounted = mountWithProps({ session: session([question("API_TOKEN"), question("DB_PASSWORD")]), sessionsApiPath });
+  const state = mounted.state;
+  state.values.API_TOKEN = "sk_test_123";
+  await state.run("give", "API_TOKEN");
+  await state.run("decline", "DB_PASSWORD");
+  // The page has not read the session again yet: the answered cards stay away.
+  expect(state.questions).toEqual([]);
+  const askedAgain = (name) => ({ ...question(name), askedAt: "2026-11-30T10:05:00.000Z" });
+  mounted.props.session = session([askedAgain("API_TOKEN"), askedAgain("DB_PASSWORD")]);
+  await nextTick();
+  expect(state.questions.map(({ name }) => name)).toEqual(["API_TOKEN", "DB_PASSWORD"]);
 });
 
 it("masks each value in a field no saved sign-in fills, and says Production values never go there", () => {

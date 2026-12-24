@@ -240,7 +240,7 @@ describe("Vibe64StreamTerminal", () => {
     expect(stream.text()).toBe("first second third");
   });
 
-  it("writes a lone LF as CRLF and keeps ANSI colours", async () => {
+  it("writes a lone LF as CRLF and keeps ANSI colours, and its text is what it shows, without the colour codes", async () => {
     const { stream, terminal } = await mountStreamTerminal();
 
     stream.append("\u001b[31mred\u001b[0m\nplain\r\n\nend\n");
@@ -252,7 +252,11 @@ describe("Vibe64StreamTerminal", () => {
       "split\r",
       "\nafter\r\n"
     ]);
-    expect(stream.text()).toBe("\u001b[31mred\u001b[0m\nplain\r\n\nend\nsplit\r\nafter\n");
+    expect(stream.text()).toBe("red\nplain\r\n\nend\nsplit\r\nafter\n");
+    // A code cut across two chunks is still a code.
+    stream.append("\u001b[2");
+    stream.append("m… 3 KB of earlier output not shown …\u001b[0m\n");
+    expect(stream.text().endsWith("after\n… 3 KB of earlier output not shown …\n")).toBe(true);
   });
 
   it("stops following when the person scrolls up and resumes with followLatest", async () => {

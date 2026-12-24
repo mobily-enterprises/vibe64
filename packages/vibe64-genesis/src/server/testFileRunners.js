@@ -179,6 +179,9 @@ const MANAGERS = Object.freeze({
   pnpm: { run: (name) => ["pnpm", "run", name], exec: ["pnpm", "exec"], dashes: false },
   yarn: { run: (name) => ["yarn", "run", name], exec: ["yarn", "run"], dashes: false }
 });
+// npm takes every option before a `--` as its own, wherever it stands (`npm --prefix app run e2e --shard=1/2` runs the
+// script unsharded): what a command hands on to its script goes after a `--` of its own unless the command has one.
+const handsOnAfterDashes = (argv) => Boolean(MANAGERS[argv[0]]?.dashes) && !argv.includes("--");
 // A script Vibe64 reads as one command: words and globs, no shell of its own.
 const PLAIN_SCRIPT = /^[^;&|<>$`'"\\(){}\n]+$/u;
 const GLOB = /[*?[]/u;
@@ -251,10 +254,11 @@ function listingArgv(runner, { tokens, script }, at, take) {
  */
 function declaredPlan(command, named, listWith) {
   const call = scriptCall(command);
-  const listCommand = call ? [...call.manager.run(call.name), ...call.args] : command;
+  const dashes = handsOnAfterDashes(command) ? ["--"] : [];
+  const listCommand = call ? [...call.manager.run(call.name), ...call.args] : [...command, ...dashes];
   return {
     runner: "the project's own runner",
-    runArgv: [...command, ...(call?.dashes ? ["--"] : []), ...named],
+    runArgv: [...command, ...dashes, ...named],
     listArgv: [...listCommand, ...listWith, ...named],
     read: (output) => totalLine(output)
   };
@@ -362,15 +366,15 @@ function runnerOf({ argv, scripts = {} }) {
 
 /**
  * A sharded Verification part (its entry's `shard`, from `## Test files`' `Shards of`) as `n` checks, `n` held to 1..max:
- * each labelled `<label> (shard k of n)`, its argv the part's with the shard argument filled in (an npm script's after a
- * `--` of its own unless the command has one), `part` the part's label and `shard` with its `k` and `n`.
+ * each labelled `<label> (shard k of n)`, its argv the part's with the shard argument filled in (an npm command's after
+ * a `--` of its own unless it has one), `part` the part's label and `shard` with its `k` and `n`.
  * @param {{ label: string, argv: string[], shard: { argument: string, max: number } }} entry
  * @param {number} n the shards wanted: the free slots across ready machines at placement
  */
 function expandShards(entry, n) {
   const { argument, max } = entry.shard;
   const count = Math.min(max, Math.max(1, Math.floor(Number(n)) || 1));
-  const dashes = scriptCall(entry.argv)?.dashes ? ["--"] : [];
+  const dashes = handsOnAfterDashes(entry.argv) ? ["--"] : [];
   return Array.from({ length: count }, (_, index) => {
     const k = index + 1;
     return {

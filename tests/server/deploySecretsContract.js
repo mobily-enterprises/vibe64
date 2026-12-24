@@ -6,16 +6,17 @@ import { SECRET_ERRORS } from "../../packages/vibe64-deploy/src/secrets.js";
 // The contract every provider's Production secrets answer (secrets.js), run against each provider's stand-in by that
 // provider's own test file: list, read, set and remove; a set changes the revision; a removed secret is listed no more
 // and read or removed again answers secret_not_found; an empty value, a NUL and 4097 characters, and a name no
-// environment takes, are refused before any request reaches the stand-in; a value is in no list and no refusal.
+// environment takes, are refused before any request reaches the stand-in; a value is in no list and no refusal; a
+// provider that doesn't answer is said so without the value, so every stand-in can be taken down.
 
 const SENTINEL = "contract-sentinel-5d1e";
 
 /**
  * Registers the contract's tests for one provider.
  * @param {string} provider its name, in each test's title
- * @param {() => Promise<{ secrets: any, requests: () => number, down?: (on: boolean) => void, close?: () => Promise<void> | void }>} open
+ * @param {() => Promise<{ secrets: any, requests: () => number, down: (on: boolean) => void, close?: () => Promise<void> | void }>} open
  *   a fresh world each test: the adapter's ProductionSecrets of one deployment's app, how many requests its stand-in
- *   was asked so far, and (where the stand-in has it) a switch that makes it answer nothing
+ *   was asked so far, and a switch that makes it answer nothing
  */
 function secretsContract(provider, open) {
   const each = (title, run) => test(`${provider}: ${title}`, async (t) => {
@@ -99,7 +100,7 @@ function secretsContract(provider, open) {
   });
 
   each("a provider that doesn't answer a set says so without the value", async ({ secrets, down }) => {
-    if (!down) return;
+    assert.equal(typeof down, "function", `${provider}'s stand-in has no down switch, so its contract can't show a provider that doesn't answer`);
     down(true);
     const error = await secrets.set("STRIPE_KEY", `sk_${SENTINEL}`, { idempotencyKey: "contract-down" }).then(() => assert.fail("taken"), (thrown) => thrown);
     down(false);

@@ -158,11 +158,17 @@ function learningNativeExecutionRoot(session) {
   return path.join(session.stateRoot, "sessions", "active", session.sessionId, "native");
 }
 
+/**
+ * The learning session's native folder, refused when it is missing, or when it or a folder between it and the state
+ * root is a link: a link above the state root (a linked home, macOS's /var) is the host's, and changes nothing.
+ * @param {{ sessionId: string, stateRoot: string }} session
+ */
 async function requireLearningNativeDirectory(session) {
   const directory = learningNativeExecutionRoot(session);
   try {
     const info = await lstat(directory);
-    if (!info.isDirectory() || info.isSymbolicLink() || await realpath(directory) !== directory) {
+    const unaliased = path.join(await realpath(session.stateRoot), path.relative(session.stateRoot, directory));
+    if (!info.isDirectory() || info.isSymbolicLink() || await realpath(directory) !== unaliased) {
       throw new Error("Not a private native directory.");
     }
   } catch {

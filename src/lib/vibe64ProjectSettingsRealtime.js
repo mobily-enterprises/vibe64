@@ -21,6 +21,17 @@ const TURN_CHECKPOINT_REASON = "session-turn-checkpoint-updated";
 // Project changes that can change the settings: every save (an action's change, which gives no reason) and the
 // repository workflow. A runtime opening or closing, a message, an approval or a GitHub issue never does.
 const PROJECT_SETTINGS_REASONS = new Set(["repository-workflow-settings"]);
+// Project changes that leave the project's files as they were: its runtime opening or closing, a GitHub follow, the
+// pull request workflow and main chat's approvals. Every project change goes to every page of the workspace, so a page
+// that shows what its project's files say (Env, managed app identities) reads again on any other change of its own
+// project, a host's own reasons included, and never on these or another project's.
+const UNCHANGED_FILES_REASONS = new Set([
+  "github-refreshed",
+  "main-chat-approvals",
+  "repository-workflow-settings",
+  "runtime-closed",
+  "runtime-opened"
+]);
 const NO_READS = Object.freeze({ engineering: false, settings: false });
 const BOTH_READS = Object.freeze({ engineering: true, settings: true });
 
@@ -93,7 +104,18 @@ function projectSettingsProjectChangeShouldReload(event, projectSlug) {
   return sameProject(payload, projectSlug) && (!reason || PROJECT_SETTINGS_REASONS.has(reason));
 }
 
+/**
+ * Whether a project change can change what this project's files say (its Env, its managed app identities).
+ * @param {object} event the realtime event
+ * @param {string} projectSlug
+ */
+function projectFilesChangeShouldReload(event, projectSlug) {
+  const payload = eventPayload(event);
+  return sameProject(payload, projectSlug) && !UNCHANGED_FILES_REASONS.has(text(payload.reason));
+}
+
 export {
+  projectFilesChangeShouldReload,
   projectSettingsFileChangeReads,
   projectSettingsProjectChangeShouldReload,
   projectSettingsSummaryReads

@@ -2,7 +2,7 @@ import {
   createCodexSessionRenewalPreparation
 } from "./sessionRenewalReceipts.js";
 import {
-  createCodexContextRefreshMarker,
+  createCodexContextCompactionRecorder,
   recordCodexContextUsageSignal
 } from "./codexContextRenewalSignals.js";
 import {
@@ -469,14 +469,14 @@ function createCodexSessionRegistration({
     sessionEnvironment: codexSessionEnvironment,
     actorMetadata: currentConversationActorMetadata
   });
-  const markCodexAppServerContextRefreshPending = createCodexContextRefreshMarker({ project, runOwner: codexAppServerRunOwner });
+  const recordCodexAppServerContextCompaction = createCodexContextCompactionRecorder({ project, runOwner: codexAppServerRunOwner });
 
   function recordCodexAppServerProductSignal(kind, { store, sessionId, threadId, notification, reason }) {
     if (kind === "usage") {
       return recordCodexContextUsageSignal(store, sessionId, notification, { expectedThreadId: threadId });
     }
     if (kind === "context_refresh") {
-      return markCodexAppServerContextRefreshPending(sessionId, threadId, notification, { reason });
+      return recordCodexAppServerContextCompaction(sessionId, threadId, notification, { reason });
     }
     return null;
   }

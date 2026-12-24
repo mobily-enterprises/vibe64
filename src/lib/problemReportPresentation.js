@@ -1,5 +1,8 @@
+import { PROBLEM_REPORT_LIMITS } from "@local/vibe64-core/shared/problemReport";
+
 // What a problem report includes, in a line each, for the person reviewing it before it goes anywhere.
 
+const HOUR_MS = 60 * 60 * 1000;
 const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const count = (list) => (Array.isArray(list) ? list.length : 0);
 
@@ -16,6 +19,15 @@ function sessionLine(session) {
   return `${session.sessionId}: ${facts.join(", ")}; turns are described, never quoted`;
 }
 
+/** The time the report covers: its own window, else the window the server reads, up to when it was made. */
+function timeLine(bundle) {
+  const to = bundle.window?.to || bundle.createdAt || "";
+  if (!to) return "unknown";
+  const span = Date.parse(bundle.window?.to) - Date.parse(bundle.window?.from);
+  const hours = Math.round(((span > 0 ? span : PROBLEM_REPORT_LIMITS.windowMs) / HOUR_MS) * 10) / 10;
+  return `the ${plural(hours, "hour")} to ${to}`;
+}
+
 /**
  * @param {Record<string, any>} bundle a collected report
  * @returns {{ label: string, value: string }[]}
@@ -26,7 +38,7 @@ function describeProblemReport(bundle) {
   const lines = [
     { label: "Page", value: [bundle.place?.page, bundle.place?.route].filter(Boolean).join(" · ") || "unknown" },
     { label: "You", value: [bundle.reporter?.username, bundle.reporter?.role].filter(Boolean).join(", ") },
-    { label: "Time", value: `the 6 hours to ${bundle.window?.to || bundle.createdAt || ""}` },
+    { label: "Time", value: timeLine(bundle) },
     bundle.session ? { label: "Session", value: sessionLine(bundle.session) } : null,
     preview && !preview.unreadable ? { label: "Preview", value: [preview.state, preview.message].filter(Boolean).join(": ") } : null,
     ...(Array.isArray(bundle.host) ? bundle.host : []).map((section) => ({

@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { pauseAnimationsWhileHidden } from "../../src/lib/vibe64HiddenTabAnimationPause.js";
 
 // A document as far as the owner reads it: whether it is hidden, its root
-// element's attributes, and its visibilitychange and blur events.
-function fakeDocument({ hidden = false } = {}) {
+// element's attributes, its visibilitychange and blur events, and the window it is in.
+function fakeDocument({ hidden = false, defaultView = null } = {}) {
   const attributes = new Map();
   const target = new EventTarget();
   return Object.assign(target, {
+    defaultView,
     hidden,
     documentElement: {
       hasAttribute: (name) => attributes.has(name),
@@ -44,12 +45,22 @@ describe("hidden tab animation pause", () => {
   });
 
   it("keeps animations running when a visible window only loses focus", () => {
-    const doc = fakeDocument();
-    const stop = pauseAnimationsWhileHidden(doc);
-    doc.dispatchEvent(new Event("blur"));
-    globalThis.dispatchEvent?.(new Event("blur"));
-    expect(doc.documentElement.hasAttribute("data-v64-hidden")).toBe(false);
-    stop();
+    // The test runs without a browser window: one stands in, reached as window, as the page's global scope and as the
+    // document's own window, so a blur on it reaches whatever the owner could listen to.
+    const win = new EventTarget();
+    vi.stubGlobal("window", win);
+    vi.stubGlobal("addEventListener", win.addEventListener.bind(win));
+    vi.stubGlobal("removeEventListener", win.removeEventListener.bind(win));
+    try {
+      const doc = fakeDocument({ defaultView: win });
+      const stop = pauseAnimationsWhileHidden(doc);
+      doc.dispatchEvent(new Event("blur"));
+      win.dispatchEvent(new Event("blur"));
+      expect(doc.documentElement.hasAttribute("data-v64-hidden")).toBe(false);
+      stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("stops following visibility once stopped", () => {

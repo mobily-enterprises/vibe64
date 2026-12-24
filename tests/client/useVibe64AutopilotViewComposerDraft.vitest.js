@@ -518,7 +518,7 @@ describe("useVibe64AutopilotView direct chat", () => {
     expect(view.chatTurns.value[0].optimistic.status).toBe("accepted");
   });
 
-  // forking-lift, 20 Dec 2026: Claude got a steer, its acknowledgement was handled late, the turn stopped, and the message
+  // A project, 20 Dec 2026: Claude got a steer, its acknowledgement was handled late, the turn stopped, and the message
   // was left unconfirmed with its words back in the composer. Send stayed grey (the runtime refuses an unconfirmed
   // message's words) and only Cancel on that message freed it. Once no turn runs, Send settles such a message by the AI's
   // receipt and goes on: the person's next message goes on, whatever the engine (the chat reads only the receipt). JSKIT's
@@ -743,6 +743,27 @@ describe("useVibe64AutopilotView direct chat", () => {
     expect(view.thinkingLabel.value).toContain("not yet confirmed");
     props.session.agentSession.turn.active = false;
     expect(view.thinkingLabel.value).not.toContain("Compacting");
+  });
+
+  // A turn waiting only on its background tasks, all quiet for 10 minutes or more (the server's quiet-wait watchdog),
+  // carries its quiet stretch; Main chat's working line says how long, and counts on while the wait stays quiet.
+  it("says on the working line how long the background tasks have been quiet, counting on, and drops it once they stir", async () => {
+    const { props, view } = await createViewWithProps();
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(Date.parse("2026-12-23T10:12:30.000Z"));
+      props.session.agentSession.turn = { active: true, id: "turn-1", state: "active", phase: "background", backgroundTasks: 1,
+        quietWait: { since: "2026-12-23T10:00:00.000Z", items: 1 } };
+      await nextTick();
+      expect(view.thinkingLabel.value).toBe("Still working · waiting on 1 background task, quiet for 12 min…");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(view.thinkingLabel.value).toBe("Still working · waiting on 1 background task, quiet for 13 min…");
+      delete props.session.agentSession.turn.quietWait;
+      await nextTick();
+      expect(view.thinkingLabel.value).toBe("Still working · waiting on 1 background task…");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("animates the composer's activity only while work is really in progress", async () => {
@@ -2268,6 +2289,20 @@ describe("useVibe64AutopilotView direct chat", () => {
     expect(view.composerDraft.value).toBe("Please look at `src/main.js` and help me with this file.");
   });
 
+  // Ask assistant in the source editor adds its prompt below what the person already typed and
+  // brings the chat forward: on a phone the chat would otherwise stay hidden behind the editor.
+  it("keeps a typed draft when a source tool asks the assistant, and shows the chat", async () => {
+    const { emit, view } = await createViewWithProps();
+    view.composerDraft.value = "The header overlaps the menu.";
+
+    expect(view.askAssistantAboutFile("src/main.js")).toBe(true);
+    expect(view.composerDraft.value).toBe(
+      "The header overlaps the menu.\n\nPlease look at `src/main.js` and help me with this file."
+    );
+    expect(emit).toHaveBeenCalledWith("chat-attention");
+    expect(emit).not.toHaveBeenCalledWith("project-attention");
+  });
+
   it("keeps structured numbered questions in ordinary chat", async () => {
     const sendAgentMessage = vi.fn(async () => true);
     const view = await createView({
@@ -2550,6 +2585,24 @@ describe("useVibe64AutopilotView direct chat", () => {
     props.session = { ...props.session, sessionId: "different-session" };
     await nextTick();
     expect(view.saveWorkConnectedResults.value).toEqual([]);
+  });
+
+  // Save offered from the session list's status alone opened its dialog with no destination to review ("Refresh
+  // repository status to review the destination.") and kept Save disabled after the session's status arrived.
+  it("reviews a destination read after Save's dialog opened, and keeps the one it showed", async () => {
+    const destination = { sessionId: "session-1", mode: "github", repository: "example/app", branch: "main" };
+    const saveSessionWork = vi.fn(async () => ({ ok: true, status: "saved" }));
+    const { props, view } = await createViewWithProps({ saveSessionWork, workState: { unsaved: true, updateAvailable: false } });
+    expect(view.requestSaveWork()).toBe(true);
+    expect(view.saveWorkReview.value, "nothing to review yet: Save waits").toBeNull();
+    props.workState = { destination, unsaved: true, updateAvailable: false };
+    await nextTick();
+    expect(view.saveWorkReview.value, "the status arrived: Save can send it").toEqual(destination);
+    props.workState = { destination: { ...destination, branch: "release" }, unsaved: true, updateAvailable: false };
+    await nextTick();
+    expect(view.saveWorkReview.value, "a destination already shown stays the one reviewed").toEqual(destination);
+    await view.confirmSaveWork();
+    expect(saveSessionWork).toHaveBeenCalledExactlyOnceWith({ destinationReview: destination });
   });
 
   it("shows the Save action only in the active session chat", async () => {
@@ -2861,8 +2914,8 @@ describe("useVibe64AutopilotView direct chat", () => {
       workState: { unsaved: true }
     });
     expect(view.saveWorkDisabled.value).toBe(true);
-    expect(view.thinkingVisible.value).toBe(connectionStatus !== "failed");
-    if (connectionStatus !== "failed") expect(view.thinkingLabel.value).not.toBe("");
+    expect(view.thinkingVisible.value).toBe(true);
+    expect(view.thinkingLabel.value).not.toBe("");
     expect(view.requestSaveWork()).toBe(false);
     await expect(view.confirmSaveWork()).resolves.toBe(false);
     expect(props.saveSessionWork).not.toHaveBeenCalled();
@@ -3534,15 +3587,11 @@ describe("useVibe64AutopilotView direct chat", () => {
     expect(view.saveWorkDisabled.value).toBe(true);
     expect(view.saveWorkTitle.value).toBe("Wait for the current repository operation to finish");
   });
-});
 
-
-it("checks a local uncertain receipt and retries a conflicting failed route only once it is proven not sent", async () => {
-  accountMocks.useVibe64Accounts.mockReturnValue({ status: ref(null) });
-  const inspect = vi.fn();
-  const { view, props, scope } = await createViewWithProps({}, { runtimeOptions: { inspectConversationDelivery: inspect } });
-  const runtime = props.conversationRuntime;
-  try {
+  it("checks a local uncertain receipt and retries a conflicting failed route only once it is proven not sent", async () => {
+    const inspect = vi.fn();
+    const { view, props } = await createViewWithProps({}, { runtimeOptions: { inspectConversationDelivery: inspect } });
+    const runtime = props.conversationRuntime;
     await vi.waitFor(() => expect(runtime.canSubmit.value).toBe(true));
     const messageId = "uncertain-failed-route";
     const payload = { message: "Keep this exact request." };
@@ -3576,8 +3625,5 @@ it("checks a local uncertain receipt and retries a conflicting failed route only
     expect(props.sendAgentMessage).toHaveBeenCalledTimes(1);
     expect(props.sendAgentMessage.mock.calls[0][0]).toMatchObject({ messageId, message: payload.message });
     expect(view.composerDraft.value).toBe("A separate unsent draft.");
-  } finally {
-    scope.stop();
-    viewScopes.delete(scope);
-  }
+  });
 });

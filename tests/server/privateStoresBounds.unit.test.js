@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import * as stateUpgrades from "../../packages/vibe64-core/src/server/stateUpgrades.js";
+import { IO_COUNTED, processIo, rssGrowthDuring } from "./processIo.js";
 
 // An upgrade's cost follows what it changes, never what is stored (docs/state-upgrades.md, the size rule). The stores'
 // move (20261201) renames: on a workspace with GBs of archives and backups and thousands of files, its check and
@@ -14,6 +14,8 @@ import * as stateUpgrades from "../../packages/vibe64-core/src/server/stateUpgra
 // store's move (20261203-publishing-private-store) renames one folder, after an lstat of each entry in it.
 const MOVE_ID = "20261201-private-secret-stores";
 const REMOVAL_ID = "20261202-former-secret-stores-removed";
+// The archived Learn transcripts' move renames each attempt's conversation, after an lstat of each learner, attempt and
+// conversation; its own test below bounds it with hundreds of attempts beside GBs it leaves alone.
 const TRANSCRIPTS_ID = "20261203-archived-learn-transcripts";
 // The sessions' given values' move follows; sessionSecretsUpgrade.unit.test.js bounds its owner against real session records.
 const VALUES_ID = "20261203-session-secret-values";
@@ -35,23 +37,27 @@ const GiB = 1024 * MiB;
 const READ_BOUND = 4 * MiB;
 const READ_GROWTH = 2 * MiB;
 const MEMORY_GROWTH = 96 * MiB;
-// A large apply's whole time on a busy test host; release 20's copy of the large state takes minutes.
-const LARGE_APPLY_MS = 30_000;
+// A large apply's whole time on a busy test host: it takes about a second, and release 20's copy of the large state
+// minutes. It stays well below the 10 s each test of this file gets, setup included (JSKIT's testMs:
+// test-time-bounds.json gives this file no bound of its own), so a slow apply fails here with its summary instead of
+// being stopped by name without it.
+const LARGE_APPLY_MS = 5_000;
+
+// Only Linux counts the bytes a process reads (processIo.js); elsewhere (macOS) each test skips, saying so, and the
+// Linux runs (CI and the test machines) prove these bounds.
 
 /** The bytes this process has read through read calls so far (rchar) and from the disk (read_bytes). */
 function bytesRead() {
-  const fields = Object.fromEntries(readFileSync("/proc/self/io", "utf8").trim().split("\n")
-    .map(line => line.split(": ")).map(([key, value]) => [key, Number(value)]));
-  return { rchar: fields.rchar, disk: fields.read_bytes };
+  const { rchar, read_bytes: disk } = processIo();
+  return { rchar, disk };
 }
 
 async function measured(work) {
   const before = bytesRead();
   const started = performance.now();
-  const result = await work();
+  const { result, rssGrowth } = await rssGrowthDuring(work);
   const after = bytesRead();
-  return { result, ms: performance.now() - started, read: after.rchar - before.rchar, disk: after.disk - before.disk,
-    maxRssBytes: process.resourceUsage().maxRSS * 1024 };
+  return { result, ms: performance.now() - started, read: after.rchar - before.rchar, disk: after.disk - before.disk, rssGrowth };
 }
 
 async function put(root, relative, contents) {
@@ -128,7 +134,7 @@ async function copiedByRelease20(t, large) {
   return w;
 }
 
-test("the stores' move reads, holds and takes the same on a workspace with GBs of archives and thousands of files as on a small one", async t => {
+test("the stores' move reads, holds and takes the same on a workspace with GBs of archives and thousands of files as on a small one", IO_COUNTED, async t => {
   const runs = {};
   for (const [name, large] of [["small", false], ["large", true]]) {
     const w = await workspace(t, large);
@@ -144,12 +150,12 @@ test("the stores' move reads, holds and takes the same on a workspace with GBs o
     for (const name of ["small", "large"]) assert.ok(runs[name][phase].read < READ_BOUND, `${name} ${phase}: ${summary}`);
     assert.ok(runs.large[phase].read - runs.small[phase].read < READ_GROWTH, `${phase} read grows: ${summary}`);
   }
-  assert.ok(runs.large.apply.maxRssBytes - runs.small.check.maxRssBytes < MEMORY_GROWTH, `memory grows: ${summary}`);
+  assert.ok(runs.large.apply.rssGrowth - runs.small.check.rssGrowth < MEMORY_GROWTH, `memory grows: ${summary}`);
   assert.ok(runs.large.apply.ms < LARGE_APPLY_MS, `large apply time: ${summary}`);
   t.diagnostic(summary);
 });
 
-test("the removal of release 20's old copies reads only its record, however much they hold", async t => {
+test("the removal of release 20's old copies reads only its record, however much they hold", IO_COUNTED, async t => {
   const runs = {};
   for (const [name, large] of [["small", false], ["large", true]]) {
     const w = await copiedByRelease20(t, large);
@@ -162,6 +168,64 @@ test("the removal of release 20's old copies reads only its record, however much
   for (const name of ["small", "large"]) assert.ok(runs[name].read < READ_BOUND, `${name}: ${summary}`);
   assert.ok(runs.large.read - runs.small.read < READ_GROWTH, `read grows: ${summary}`);
   assert.ok(runs.large.ms < LARGE_APPLY_MS, `large removal time: ${summary}`);
+  t.diagnostic(summary);
+});
+
+/**
+ * A workspace whose ledger waits from the archived Learn transcripts' move, small or large: practice archives as
+ * Training's learning space left them (each attempt's record, conversation and project, the project's GBs sparse in the
+ * large one), beside thousands of files that never move.
+ */
+async function transcriptsWorkspace(t, large) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-learn-transcripts-bounds-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const systemRoot = path.join(root, "state");
+  await stateUpgrades.recordStateUpgradeBaseline({ systemRoot, report() {} });
+  const ledgerPath = path.join(systemRoot, "editor-private/upgrades/applied.json");
+  const ledger = JSON.parse(await readFile(ledgerPath, "utf8"));
+  ledger.applied = ledger.applied.slice(0, ledger.applied.findIndex(entry => entry.id === TRANSCRIPTS_ID));
+  await writeFile(ledgerPath, JSON.stringify(ledger));
+  const scale = large ? { learners: 25, attempts: 20, project: 4 * MiB, conversation: 256 * 1024, beside: 3000 }
+    : { learners: 1, attempts: 1, project: MiB, conversation: 256 * 1024, beside: 3 };
+  for (let learner = 0; learner < scale.learners; learner += 1) {
+    for (let attempt = 0; attempt < scale.attempts; attempt += 1) {
+      const bundle = `training/practice-archives/${Buffer.from(`${1000 + learner}`).toString("base64url")}/a${attempt}`;
+      await put(systemRoot, `${bundle}/attempt.json`, JSON.stringify({ attemptId: `a${attempt}` }));
+      await sparse(systemRoot, `${bundle}/conversation.json`, scale.conversation);
+      await sparse(systemRoot, `${bundle}/project/payload.bin`, scale.project);
+    }
+  }
+  for (let index = 0; index < scale.beside; index += 1) {
+    await put(systemRoot, `projects/k0/sessions/s${index}/record.json`, "{\"stays\":true}");
+  }
+  const attempts = scale.learners * scale.attempts;
+  return { systemRoot, attempts, bytes: attempts * (scale.project + scale.conversation) };
+}
+
+test("the archived Learn transcripts' move reads, holds and takes the same with hundreds of attempts beside GBs it leaves alone as on a small workspace", IO_COUNTED, async t => {
+  const runs = {};
+  const following = [TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID, RECORDS_ID, REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID];
+  for (const [name, large] of [["small", false], ["large", true]]) {
+    const w = await transcriptsWorkspace(t, large);
+    const messages = [];
+    const report = (level, message) => messages.push(`${level}: ${message}`);
+    const check = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, report, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag }));
+    const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag }));
+    assert.deepEqual(check.result.pending, following);
+    assert.deepEqual(apply.result.applied, following);
+    assert.ok(messages.includes(`info: ${TRANSCRIPTS_ID}: ${w.attempts} archived Learn transcript(s) moved into the editor's ` +
+      "private state by rename; nothing was copied."), messages.join("\n"));
+    runs[name] = { check, apply, attempts: w.attempts, bytes: w.bytes };
+  }
+  const summary = JSON.stringify(Object.fromEntries(Object.entries(runs).map(([name, { check, apply, attempts, bytes }]) =>
+    [name, { attempts, gib: bytes / GiB, checkRead: check.read, applyRead: apply.read, applyDisk: apply.disk,
+      checkMs: Math.round(check.ms), applyMs: Math.round(apply.ms) }])));
+  for (const phase of ["check", "apply"]) {
+    for (const name of ["small", "large"]) assert.ok(runs[name][phase].read < READ_BOUND, `${name} ${phase}: ${summary}`);
+    assert.ok(runs.large[phase].read - runs.small[phase].read < READ_GROWTH, `${phase} read grows: ${summary}`);
+  }
+  assert.ok(runs.large.apply.rssGrowth - runs.small.check.rssGrowth < MEMORY_GROWTH, `memory grows: ${summary}`);
+  assert.ok(runs.large.apply.ms < LARGE_APPLY_MS, `large apply time: ${summary}`);
   t.diagnostic(summary);
 });
 
@@ -193,7 +257,7 @@ async function publishingWorkspace(t, large) {
   return { systemRoot, bytes: large ? GiB + 30 * 64 * MiB : 0 };
 }
 
-test("the publishing store's move reads, holds and takes the same with a GB keys file beside thousands of files as on a small workspace", async t => {
+test("the publishing store's move reads, holds and takes the same with a GB keys file beside thousands of files as on a small workspace", IO_COUNTED, async t => {
   const runs = {};
   for (const [name, large] of [["small", false], ["large", true]]) {
     const w = await publishingWorkspace(t, large);
@@ -210,7 +274,7 @@ test("the publishing store's move reads, holds and takes the same with a GB keys
     for (const name of ["small", "large"]) assert.ok(runs[name][phase].read < READ_BOUND, `${name} ${phase}: ${summary}`);
     assert.ok(runs.large[phase].read - runs.small[phase].read < READ_GROWTH, `${phase} read grows: ${summary}`);
   }
-  assert.ok(runs.large.apply.maxRssBytes - runs.small.check.maxRssBytes < MEMORY_GROWTH, `memory grows: ${summary}`);
+  assert.ok(runs.large.apply.rssGrowth - runs.small.check.rssGrowth < MEMORY_GROWTH, `memory grows: ${summary}`);
   assert.ok(runs.large.apply.ms < LARGE_APPLY_MS, `large apply time: ${summary}`);
   t.diagnostic(summary);
 });

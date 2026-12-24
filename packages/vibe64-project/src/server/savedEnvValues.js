@@ -9,7 +9,7 @@ import { vibe64Error } from "@local/vibe64-core/server/core";
 import {
   RUNTIME_CONFIG_OWNERS,
   RUNTIME_CONFIG_SCOPES,
-  runtimeConfigKeyIsVibe64Reserved
+  runtimeConfigKeyIsUnlinkable
 } from "@local/vibe64-core/server/runtimeConfig";
 import { SAVED_ENV_VALUE_SOURCE } from "../shared/contracts.js";
 
@@ -67,8 +67,10 @@ function savedLabel(value, fallback) {
 }
 
 /**
- * The Development Env records a host fills for the selected project. Reserved
- * names (VIBE64_*, NODE_OPTIONS) are dropped; anything malformed fails the read.
+ * The Development Env records a host fills for the selected project. Names no
+ * linked value fills (VIBE64_*, NODE_OPTIONS and those a host sets itself, such
+ * as APP_ENV: runtimeConfigKeyIsUnlinkable) are dropped; anything malformed
+ * fails the read.
  * @param {SavedEnvValues} provider
  * @param {{ projectContextRoot: string, projectRuntimeRoot: string, projectSlug: string }} input
  */
@@ -91,7 +93,7 @@ async function savedEnvValueRecords(provider, input) {
       throw unavailable("Saved values were returned in an unknown format.");
     }
     seen.add(key);
-    if (runtimeConfigKeyIsVibe64Reserved(key) || key === "NODE_OPTIONS") continue;
+    if (runtimeConfigKeyIsUnlinkable(key)) continue;
     records.push({
       editable: false,
       key,

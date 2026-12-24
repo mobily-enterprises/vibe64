@@ -444,6 +444,11 @@ it("shows a member the queue read only: each plan can be read, but nothing moved
   await Vue.nextTick();
   expect(textOf(byTestId(root, "vibe64-plan-queue-idle")[0])).toContain("“Registers, part 2” starts once the owner resumes the queue.");
   expect(all(root).some((one) => one.tag === "v-btn" && /Resume queue/u.test(textOf(one)))).toBe(false);
+  // A queue paused without a reason names the owner, who alone resumes it, never the member as "you".
+  read.data.value = summary({ queue: queue({ paused: true }) });
+  await Vue.nextTick();
+  expect(textOf(byTestId(root, "vibe64-plan-queue-paused")[0])).toContain("Nothing queued starts until the owner resumes the queue.");
+  expect(textOf(root)).not.toContain("until you resume");
   // At compact width a member's row still reads its plan, with no menu.
   app.unmount();
   const compact = await mountPlan(summary(), { canChangeQueue: false, compact: true });

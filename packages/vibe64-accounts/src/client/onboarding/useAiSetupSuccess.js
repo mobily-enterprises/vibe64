@@ -35,13 +35,19 @@ function useAiSetupSuccess({ setup, learning, screen, chosen, outcome, verifying
     if (proving && !learn.value && !hello.value.state) sayHello();
   });
 
-  /** Asks Colleague for a hello on the chosen provider. */
+  /**
+   * Asks Colleague for a hello on the chosen provider. The reply belongs to the attempt that asked: one that comes
+   * after Done, another choice or a retry has replaced it is dropped.
+   */
   async function sayHello() {
+    const card = chosen.value;
     hello.value = { state: "waiting", reply: "", error: "" };
+    const asked = hello.value;
     const result = await setup.sayHello();
+    if (hello.value !== asked || chosen.value !== card) return;
     hello.value = result?.ok ? { state: "replied", reply: result.reply, error: "" }
       : { state: "failed", reply: "", error: result?.error || "No reply." };
-    announcement.value = result?.ok ? `${chosen.value.name} is ready.` : `Colleague couldn't reach ${chosen.value.name}.`;
+    announcement.value = result?.ok ? `${card.name} is ready.` : `Colleague couldn't reach ${card.name}.`;
   }
 
   /** Moves Colleague onto the chosen provider. */

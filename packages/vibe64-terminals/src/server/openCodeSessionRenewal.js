@@ -6,12 +6,11 @@ import {
   defineSessionRenewalApprovedHandover,
   defineSessionRenewalOperationId,
   parseSessionRenewalAcknowledgement,
-  parseSessionRenewalHandoverOutput,
   sessionRenewalClientMessageId,
   sessionRenewalHandoverPrompt,
   sessionRenewalSeedPrompt
 } from "./sessionRenewalHandover.js";
-import { sessionRenewalSeedAcknowledgementMetadata } from "./sessionRenewalReceipts.js";
+import { parseGeneratedSessionRenewalHandover, sessionRenewalSeedAcknowledgementMetadata } from "./sessionRenewalReceipts.js";
 import { openCodeError } from "./terminalShared.js";
 
 /** @typedef {import("./types.js").OpenCodeHostPreparation} OpenCodeHostPreparation */
@@ -34,9 +33,7 @@ async function completeOpenCodeSessionRenewalHandover({
   context
 }, nativeResult) {
   const result = { ...nativeResult, clientMessageId };
-  const parsed = parseSessionRenewalHandoverOutput(result.text, {
-    source: input.source
-  });
+  const parsed = parseGeneratedSessionRenewalHandover(result.text, input.source, { ...result, operationId });
   await writeOpenCodeSessionMetadata(context, {
     agent_renewal_handover_hash: parsed.handoverHash,
     agent_renewal_handover_operation_id: operationId,

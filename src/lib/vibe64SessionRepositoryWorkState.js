@@ -179,12 +179,12 @@ function sessionArchiveWorkNotice(workState = null) {
   if (state === "unsaved") {
     const changedCount = Number(workState?.changedCount || 0);
     const changes = changedCount === 1 ? "1 unsaved change" : `${changedCount || "some"} unsaved changes`;
-    // A pin Save would move is named, since no file shows it.
+    // A pin Save would move is named, since no file shows it; changed files alone need only their count.
     const detail = projectedChangesDetail(workState);
     return {
       confirmLabel: "Archive without saving",
       kind: "unsaved",
-      message: `This session has ${changes} that the project does not have yet${detail ? `: ${detail}.` : ", such as an added starter."} ${archiveOnly} To keep them, choose Cancel and use Save first.`
+      message: `This session has ${changes} that the project does not have yet${detail ? `: ${detail}` : ""}. ${archiveOnly} To keep them, choose Cancel and use Save first.`
     };
   }
   return {

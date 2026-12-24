@@ -54,21 +54,43 @@ function withShownBackgroundItems(turn, shown) {
 }
 
 const CODEX_BACKGROUND_ITEMS_REASON = "codex-background-items";
+// How many sessions' lists wait for a turn snapshot at once: a session that closes after its Main turn ended with nothing
+// listed gets no next snapshot, so its lists would otherwise stay for the server's lifetime.
+const WAITING_SESSIONS_LIMIT = 64;
 
 /**
  * Codex's Main turn snapshot with its background items, while it has any. JSKIT publishes Codex's turn snapshot and, apart from it, a
  * `background_tasks` diagnostic whenever its list of background commands changes. This keeps the last list for each
  * session and adds it to every turn snapshot published after it; a diagnostic that changes the list's ids or statuses
  * republishes the session's last turn snapshot with the new list, under a new session revision, as the page applies a
- * turn snapshot only with a newer one. Before any turn snapshot of this server, the list waits for the first.
+ * turn snapshot only with a newer one. Before a turn snapshot is held for the session (this server's first, or the
+ * next after a Main turn ended with nothing listed), Main's thread is not known: each thread's list waits, and the
+ * snapshot takes only its own thread's, as another thread's commands (a helper's) are not Main's. Lists wait for the
+ * newest WAITING_SESSIONS_LIMIT sessions only.
  * @param {{ createStore: (sessionId: string) => Promise<{ mutateSession: Function }> | { mutateSession: Function } }} dependencies
  */
 function createCodexBackgroundItems({ createStore }) {
   /** @type {Map<string, { agentSession?: object, items: ReturnType<typeof backgroundItemsFrom>, key: string }>} */
   const sessions = new Map();
+  /** @type {Map<string, Map<string, { items: ReturnType<typeof backgroundItemsFrom>, key: string }>>} */
+  const waiting = new Map();
 
   function withItems(agentSession, items) {
     return { ...agentSession, turn: { ...agentSession.turn, backgroundItems: items } };
+  }
+
+  /**
+   * The list that waited for the session's turn snapshot of Main thread `threadId`: that thread's, or one that named no
+   * thread; with no thread known, the last listed. The others are another thread's and are dropped.
+   * @param {string} sessionId
+   * @param {string} threadId
+   */
+  function waitingList(sessionId, threadId) {
+    const lists = waiting.get(sessionId);
+    if (!lists) return null;
+    waiting.delete(sessionId);
+    if (!threadId) return [...lists.values()].at(-1) || null;
+    return lists.get(threadId) || lists.get("") || null;
   }
 
   /**
@@ -80,13 +102,22 @@ function createCodexBackgroundItems({ createStore }) {
     const shown = sessions.get(sessionId);
     if (event?.type === "diagnostic" && event.stage === "background_tasks") {
       const agentSession = shown?.agentSession;
+      const threadId = text(event.threadId);
       // Another thread's commands (a helper's) are not Main's.
-      if (agentSession?.thread?.id && text(event.threadId) && text(event.threadId) !== agentSession.thread.id) return null;
+      if (agentSession?.thread?.id && threadId && threadId !== agentSession.thread.id) return null;
       const items = backgroundItemsFrom(event.tasks);
       const key = backgroundItemsKey(items);
-      if (shown?.key === key) return null;
+      if (!agentSession) {
+        const lists = waiting.get(sessionId) || new Map();
+        lists.delete(threadId);
+        lists.set(threadId, { items, key });
+        waiting.delete(sessionId);
+        waiting.set(sessionId, lists);
+        if (waiting.size > WAITING_SESSIONS_LIMIT) waiting.delete(waiting.keys().next().value);
+        return null;
+      }
+      if (shown.key === key) return null;
       sessions.set(sessionId, { agentSession, items, key });
-      if (!agentSession) return null;
       let revision;
       try {
         const store = await createStore(sessionId);
@@ -103,9 +134,10 @@ function createCodexBackgroundItems({ createStore }) {
     }
     const agentSession = event?.payload?.agentSession;
     if (!agentSession?.turn) return event;
-    const items = shown?.items || [];
+    const listed = shown || waitingList(sessionId, text(agentSession.thread?.id));
+    const items = listed?.items || [];
     if (!agentSession.turn.active && !items.length) sessions.delete(sessionId);
-    else sessions.set(sessionId, { agentSession, items, key: shown?.key ?? backgroundItemsKey(items) });
+    else sessions.set(sessionId, { agentSession, items, key: listed?.key ?? backgroundItemsKey(items) });
     // With nothing listed the snapshot goes as Codex's publisher made it, the same event the conversation gets; a list
     // that emptied was already published empty by its diagnostic.
     if (!items.length) return event;

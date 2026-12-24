@@ -1,5 +1,6 @@
 import path from "node:path";
 import { runVibe64Command } from "@local/vibe64-execution/server";
+import { commandFailureMessage } from "@local/vibe64-core/server/commandFailureDetail";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { validRepositoryBranch } from "@local/vibe64-core/server/projectRepository";
 import { githubApi, requireGithubRepository } from "./githubApi.js";
@@ -146,7 +147,7 @@ function branchRepository(project, input, { runCommand, env }) {
       timeout: 60_000,
       maxBuffer: 4 * 1024 * 1024
     });
-    if (!result.ok) throw new Error(result.stderr || result.error || "The repository branch operation failed.");
+    if (!result.ok) throw new Error(commandFailureMessage("The repository branch operation failed.", result));
     return String(result.stdout || "").trim();
   }
   return { api, repository, git };
@@ -156,7 +157,9 @@ function branchRepository(project, input, { runCommand, env }) {
  * Reads the project's branches, or creates one from a checked commit. A read answers what it shows: a page of at most
  * 10 branches in name order (`offset`, `limit`), those whose names match `search` when given, with their count and
  * the project branch's commit (`defaultCommit`), or one branch by its exact `name`; a GitHub project's read is one
- * request of GitHub (a page past the first 100 one more each 100), never every page of its branch list.
+ * request of GitHub (a page past the first 100 one more each 100), never every page of its branch list. Only creating a
+ * branch holds the project's source lock: a read changes nothing, and Git reads refs whole beside a writer, so the
+ * picker never waits behind a source operation (nor one behind it).
  * @param {object} project
  * @param {object} input
  * @param {object} options
@@ -177,30 +180,31 @@ async function repositoryBranches(project, input = {}, {
     });
   }
   const branches = api ? githubBranches(api, repository) : localBranches(refsListed);
-  return runExclusive(project.projectRuntimeRoot, async () => {
-    const defaultBranch = project.repository?.defaultBranch;
-    if (!input.selection) {
-      if (input.name !== undefined) {
-        const [found] = await branches.named([input.name]);
-        return { ok: true, branches: found ? [found] : [], defaultBranch, total: found ? 1 : 0, offset: 0, nextOffset: null };
-      }
-      const offset = input.offset || 0;
-      const limit = Math.min(input.limit || BRANCH_PAGE, BRANCH_PAGE);
-      const { rows, total, projectRow } = await branches.page({ search: input.search, offset, limit, projectBranch: defaultBranch });
-      return {
-        ok: true,
-        branches: rows,
-        defaultBranch,
-        defaultCommit: projectRow?.commit ?? null,
-        total,
-        offset,
-        nextOffset: offset + rows.length < total ? offset + rows.length : null
-      };
+  const defaultBranch = project.repository?.defaultBranch;
+  if (!input.selection) {
+    if (input.name !== undefined) {
+      const [found] = await branches.named([input.name]);
+      return { ok: true, branches: found ? [found] : [], defaultBranch, total: found ? 1 : 0, offset: 0, nextOffset: null };
     }
-    const { name, fromBranch, expectedCommit } = input.selection;
-    if (!validRepositoryBranch(name) || (fromBranch && !validRepositoryBranch(fromBranch))) {
-      throw vibe64Error("Choose a valid repository branch.", "vibe64_repository_branch_name_invalid");
-    }
+    const offset = input.offset || 0;
+    const limit = Math.min(input.limit || BRANCH_PAGE, BRANCH_PAGE);
+    const { rows, total, projectRow } = await branches.page({ search: input.search, offset, limit, projectBranch: defaultBranch });
+    return {
+      ok: true,
+      branches: rows,
+      defaultBranch,
+      defaultCommit: projectRow?.commit ?? null,
+      total,
+      offset,
+      nextOffset: offset + rows.length < total ? offset + rows.length : null
+    };
+  }
+  const { name, fromBranch, expectedCommit } = input.selection;
+  if (!validRepositoryBranch(name) || (fromBranch && !validRepositoryBranch(fromBranch))) {
+    throw vibe64Error("Choose a valid repository branch.", "vibe64_repository_branch_name_invalid");
+  }
+  /** The branch the selection names, its source checked against the commit the person reviewed. */
+  async function checkedSource() {
     const [source, existing] = await branches.named(fromBranch ? [fromBranch, name] : [name]);
     if (!source || !/^[a-f0-9]{40,64}$/u.test(expectedCommit || "") || source.commit !== expectedCommit) {
       throw vibe64Error(
@@ -208,19 +212,25 @@ async function repositoryBranches(project, input = {}, {
         "vibe64_repository_branch_source_changed"
       );
     }
-    if (fromBranch) {
-      if (existing) {
-        throw vibe64Error("That branch already exists. Open it as a session instead.", "vibe64_repository_branch_exists");
-      }
-      if (api) {
-        await api(`repos/${repository}/git/refs`, { ref: `refs/heads/${name}`, sha: source.commit });
-      } else {
-        await git(["push", "--push-option=vibe64-atomic", `--force-with-lease=refs/heads/${name}:`,
-          root, `${source.commit}:refs/heads/${name}`]);
-      }
+    return { source, existing };
+  }
+  if (!fromBranch) {
+    const { source } = await checkedSource();
+    return { name, commit: source.commit };
+  }
+  return runExclusive(project.projectRuntimeRoot, async () => {
+    const { source, existing } = await checkedSource();
+    if (existing) {
+      throw vibe64Error("That branch already exists. Open it as a session instead.", "vibe64_repository_branch_exists");
+    }
+    if (api) {
+      await api(`repos/${repository}/git/refs`, { ref: `refs/heads/${name}`, sha: source.commit });
+    } else {
+      await git(["push", "--push-option=vibe64-atomic", `--force-with-lease=refs/heads/${name}:`,
+        root, `${source.commit}:refs/heads/${name}`]);
     }
     return { name, commit: source.commit };
-  }, { operation: input.selection?.fromBranch ? "create-session-branch" : "read-repository-branches" });
+  }, { operation: "create-session-branch" });
 }
 
 export { branchRepository, githubRepositoryRead, repositoryBranches };

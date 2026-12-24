@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { flushSessionTimeline } from "@local/vibe64-core/server/sessionTimeline";
+import { SESSION_TIMELINE_DIRECTORY, flushSessionTimeline } from "@local/vibe64-core/server/sessionTimeline";
 import { readSessionTimeline } from "@local/vibe64-core/server/sessionTimelineCli";
 import { withRoutingTimeline } from "../../packages/vibe64-terminals/src/server/assistantRoutingTimeline.js";
 
@@ -81,8 +81,20 @@ test("a delivery that works, or one that only inspects, records nothing; the res
   assert.equal(f.delivery.other, "kept");
 });
 
-test("a timeline that cannot be written never fails or changes the delivery's own error", async () => {
+test("a timeline that cannot be written never fails or changes the delivery's own error", async (t) => {
   const refusal = Object.assign(new Error("refused"), { code: "vibe64_refused" });
   const delivery = withRoutingTimeline({ async deliver() { throw refusal; } });
-  await assert.rejects(delivery.deliver("not a session id!", { runtime: { stateRoot: "\0bad" } }, null, true), (error) => error === refusal);
+  // The project's timeline folder can't be made: a file holds its name, so the line's append fails.
+  const projectRuntimeRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-routing-timeline-"));
+  t.after(() => rm(projectRuntimeRoot, { recursive: true, force: true }));
+  const blocked = path.join(projectRuntimeRoot, SESSION_TIMELINE_DIRECTORY);
+  await writeFile(blocked, "not a folder");
+  await assert.rejects(delivery.deliver(SESSION, { runtime: { stateRoot: projectRuntimeRoot } }, { messageId: "m-1" }, true),
+    (error) => error === refusal);
+  await flushSessionTimeline();
+  assert.equal(await readFile(blocked, "utf8"), "not a folder", "nothing is written in its place");
+  // Building the line itself fails (the person who asked can't be read): the recording gives up, the delivery's error goes on.
+  const unreadable = { get username() { throw new Error("the person can't be read"); } };
+  await assert.rejects(delivery.deliver(SESSION, { runtime: { stateRoot: projectRuntimeRoot }, vibe64User: unreadable }, null, true),
+    (error) => error === refusal);
 });

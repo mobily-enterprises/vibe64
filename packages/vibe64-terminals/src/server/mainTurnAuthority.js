@@ -34,6 +34,23 @@ async function issueMainTurnAuthority({ actions, assistantRuntime, sessionId, pr
 }
 
 /**
+ * The refusal a turn's tool calls are answered with when its person was refused: the refusal itself when it is one
+ * (a 4xx with a code and a message), otherwise that their access could not be confirmed.
+ * @param {any} error
+ */
+function turnAuthorityRefusal(error) {
+  const status = Number(error?.status || error?.statusCode);
+  const code = String(error?.code || "").trim();
+  const message = String(error?.message || "").trim();
+  if (status >= 400 && status < 500 && code && message) return { status, code, message };
+  return {
+    status: 403,
+    code: "vibe64_main_turn_authority_unavailable",
+    message: "Vibe64 could not confirm that the person this turn runs for may still use this session."
+  };
+}
+
+/**
  * The authority for the Main turns Vibe64 sends for a person (routing's dispatch in service.js).
  * @param {object} dependencies
  * @param {ActionCatalogue | undefined} dependencies.actions
@@ -43,24 +60,29 @@ async function issueMainTurnAuthority({ actions, assistantRuntime, sessionId, pr
  */
 function createMainTurnAuthority({ actions, state, sessionAccess, logger }) {
   /**
-   * The authority a Main turn Vibe64 sends for a person carries for its application tools: that person's, as the
-   * assistant host resolves them now. A person it cannot resolve, or who may no longer open the session, gets none,
-   * so the turn still runs and each of its tool calls is refused.
+   * What a Main turn Vibe64 sends for a person carries for its application tools: that person's authority
+   * (`browserAuthority`), as the assistant host resolves them now. A person it cannot resolve, or who may no longer
+   * open the session, gets none, so the turn still runs, and carries the refusal (`turnAuthorityRefusal`) each of its
+   * tool calls is answered with (serviceMainConversationHost.js): the host's own refusal, or, when the check itself
+   * failed, one that says access could not be confirmed, never the failure's text.
    * @param {string} sessionId
    * @param {object | null | undefined} person who the send is for: the routing request's sender, or a project
    *   message's actor
+   * @returns {Promise<{ browserAuthority?: object, turnAuthorityRefusal?: { status: number, code: string, message: string } }>}
    */
   async function turnAuthorityFor(sessionId, person) {
     // Without an action catalogue Main has no application tools to authorize (serviceMainConversationHost.js).
-    if (!actions) return undefined;
+    if (!actions) return {};
     try {
-      return await issueMainTurnAuthority({
-        actions,
-        assistantRuntime: state.assistantRuntime,
-        sessionId,
-        projectSlug: sessionAccess.projectRuntimeContext().projectSlug,
-        actor: await state.assistantRuntime.resolveAssistantUser(person || null)
-      });
+      return {
+        browserAuthority: await issueMainTurnAuthority({
+          actions,
+          assistantRuntime: state.assistantRuntime,
+          sessionId,
+          projectSlug: sessionAccess.projectRuntimeContext().projectSlug,
+          actor: await state.assistantRuntime.resolveAssistantUser(person || null)
+        })
+      };
     } catch (error) {
       logOperationalEvent(logger, "warn", {
         component: "vibe64.agent_message",
@@ -69,7 +91,7 @@ function createMainTurnAuthority({ actions, state, sessionAccess, logger }) {
         code: error?.code || "",
         error: error?.message || String(error)
       }, "A turn Vibe64 sends runs without application tools: the person it is for was refused.");
-      return undefined;
+      return { turnAuthorityRefusal: turnAuthorityRefusal(error) };
     }
   }
 

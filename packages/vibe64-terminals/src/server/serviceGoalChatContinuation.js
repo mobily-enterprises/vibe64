@@ -17,9 +17,9 @@ const heldGoalRefusal = () => new AppError(409, "The person stopped or paused th
 /**
  * What the person's chat messages do to a goal. A goal the person stopped,
  * paused or cancelled (heldByPerson) is theirs: no message continues it, and
- * only their Continue does. After "Don't start it", which stops only an owed
- * request, their next message enrolls the still-active native goal's
- * continuation again. When they ask Main Claude to resume or continue a goal
+ * only their Continue does. After a Stop with reason `cancel-routing`, which
+ * stops only an owed request, their next message enrolls the still-active
+ * native goal's continuation again. When they ask Main Claude to resume or continue a goal
  * Claude or Vibe64 paused, or one blocked or waiting, Claude's Resume action
  * saves that request as the goal's continuation intent, and the goal continues
  * once that turn ends, through the canonical Resume the next step's Continue
@@ -49,7 +49,7 @@ function createServiceGoalChatContinuation({
   writeAgentGoal
 }) {
   /**
-   * "Don't start it" ends a goal's continuation until the person's next
+   * A `cancel-routing` Stop ends a goal's continuation until the person's next
    * message, which continues the still-active native goal: that message enrolls
    * the same goal's continuation again, so a restart during or after its turn
    * continues the goal, once. A goal the person stopped, and a paused, finished,
@@ -121,6 +121,15 @@ function createServiceGoalChatContinuation({
     error: error?.message
   }, "The goal the person asked to resume in chat could not continue.");
 
+  // A goal continuation asked for in chat runs beside the turn's other follow-up work, which ends without it: its start
+  // and end are logged, so what follows a turn's end can be known to have ended.
+  const logChatResume = (sessionId, stage, fields = {}) => logOperationalEvent(logger, "info", {
+    component: "vibe64.agent_goal",
+    event: `vibe64.agent_goal.chat_resume_${stage}`,
+    sessionId,
+    ...fields
+  }, stage === "started" ? "The goal the person asked to resume in chat continues." : "The goal's continuation asked for in chat ended.");
+
   /**
    * The Resume the person asked for, as the next step's Continue does it, as that
    * person; a goal no longer paused, blocked or waiting is left alone. A failure
@@ -130,10 +139,14 @@ function createServiceGoalChatContinuation({
    * @param {Record<string, any>} intent the claimed goal intent
    */
   async function resumeAsAsked(sessionId, context, intent) {
+    let outcome = "resumed";
     try {
       const actor = await state.assistantRuntime.authorizeProjectMessage(intent.actor, sessionAccess.projectRuntimeContext().projectSlug);
       const observed = await readCanonicalAgentGoal(sessionId, { vibe64User: actor });
-      if (!RESUMABLE_GOAL_STATUSES.includes(observed.goal?.status)) return;
+      if (!RESUMABLE_GOAL_STATUSES.includes(observed.goal?.status)) {
+        outcome = "not_resumable";
+        return;
+      }
       const result = await writeAgentGoal(sessionId, {
         action: "resume",
         vibe64User: actor,
@@ -143,12 +156,15 @@ function createServiceGoalChatContinuation({
       }, { canonical: true, continuesIntentId: intent.id });
       if (result?.ok === false) throw Object.assign(new Error(result.error || "Goal resume failed."), result);
     } catch (error) {
+      outcome = "failed";
       logResumeFailure(sessionId, error);
       await changeGoalIntent(sessionId, context, latest => latest?.active && latest.id === intent.id ? {
         ...latest,
         error: `Resuming the goal as asked in chat failed: ${String(error.message || "It could not be verified.").slice(0, 500)} ` +
           "Choose Continue to try again."
       } : null).catch(() => {});
+    } finally {
+      logChatResume(sessionId, "finished", { outcome });
     }
   }
 
@@ -170,7 +186,10 @@ function createServiceGoalChatContinuation({
         claimed = true;
         return { ...latest, resumeRequested: false };
       });
-      if (claimed) void state.trackShutdownWork(resumeAsAsked(sessionId, context, intent));
+      if (claimed) {
+        logChatResume(sessionId, "started");
+        void state.trackShutdownWork(resumeAsAsked(sessionId, context, intent));
+      }
       return claimed;
     } catch (error) {
       logResumeFailure(sessionId, error);

@@ -80,6 +80,7 @@
             :disabled="busy"
             :hint="field.name"
             :label="fieldLabel(field)"
+            :name="field.name"
             persistent-hint
             :persistent-placeholder="field.secret && field.set"
             :placeholder="field.secret && field.set ? 'Saved · leave empty to keep it' : ''"
@@ -367,6 +368,11 @@ function createHint(database) {
   if (isAdminUser(value(database, "username"))) {
     return `“${value(database, "username")}” is the server's administrator. Give this project its own user: Vibe64 can suggest one with a strong password.`;
   }
+  // A saved password is never sent back, so the command needs it typed again.
+  const password = database.fields.find((field) => field.semantic === "password");
+  if (password?.set && !value(database, "password") && value(database, "username") && value(database, "database")) {
+    return "Type the saved password in Password above to get the command, or let Vibe64 suggest a user and password: a suggested one replaces the saved password.";
+  }
   return "Choose a user and password above, or let Vibe64 suggest them.";
 }
 
@@ -392,13 +398,22 @@ async function saveAndCheck(database) {
       if (field.secret ? next === "" : next === String(field.value ?? "")) continue;
       values[field.name] = { secret: field.secret, value: next };
     }
-    const response = await saveCommand.run({ values });
+    let response;
+    try {
+      response = await saveCommand.run({ values });
+    } catch {
+      // The command already presents the failure through shared action feedback; the form keeps what was typed.
+      return;
+    }
     if (response?.ok === false) return;
     for (const field of database.fields) if (field.secret) form[field.name] = "";
     showSecret.value = false;
   }
   editing.value = false;
   await resource.reload();
+  // What was saved is now the saved value: the fields follow Env again on the next check.
+  touched.value = false;
+  resetForm();
 }
 </script>
 

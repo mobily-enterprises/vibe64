@@ -65,6 +65,8 @@ describe("useVibe64PromptHints", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    // A test's window stub ends with it, even when an assertion fails before its last line.
+    vi.unstubAllGlobals();
   });
 
   it("asks the server about empty conversations so their Blueprint is not bypassed", async () => {
@@ -275,7 +277,6 @@ describe("useVibe64PromptHints", () => {
     location.pathname = "/app";
     scope.stop();
     expect(request.mock.calls[1][0]).toBe("/api/app/training-0123/vibe64/sessions/session-1/prompt-hints/cancel");
-    vi.unstubAllGlobals();
   });
 
   it("previews only an empty composer and inserts editable text on selection", async () => {

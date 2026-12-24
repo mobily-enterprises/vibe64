@@ -40,8 +40,9 @@ function world({ status = STATUS, failInspect = false, gitDirectory = null, sess
   const scheduled = [];
   const gitAsked = [];
   let published = 0;
-  // Each page's current version, as the pages service keeps it: every write adds one.
+  // Each page's current version, as the pages service keeps it: every write adds one. An archived page stays readable.
   const versions = new Map([["page-1", 1], ["page-2", 1]]);
+  const archived = new Set();
   const written = (id) => {
     versions.set(id, (versions.get(id) || 0) + 1);
     return { id, title: "Passes: Master pass", link: `/app/project/shop/pages/${id}`, version: versions.get(id) };
@@ -61,9 +62,10 @@ function world({ status = STATUS, failInspect = false, gitDirectory = null, sess
       calls.push(["layout", input]);
       return { ok: true, page: written(input.pageId) };
     },
+    // A page that doesn't exist is refused as the pages service refuses it.
     readPage: async ({ pageId }) => {
-      if (!versions.has(pageId)) throw new Error("No such page.");
-      return { ok: true, page: { id: pageId, version: versions.get(pageId), archived: false } };
+      if (!versions.has(pageId)) throw Object.assign(new Error(`No page ${pageId} exists in this project.`), { code: "vibe64_pages_not_found", status: 404 });
+      return { ok: true, page: { id: pageId, version: versions.get(pageId), archived: archived.has(pageId) } };
     }
   };
   const store = {
@@ -89,7 +91,7 @@ function world({ status = STATUS, failInspect = false, gitDirectory = null, sess
     now: () => clock,
     schedule: (run, ms) => scheduled.push({ run, ms })
   });
-  return { passRunPages, store, calls, gitAsked, metadata, warnings, scheduled, versions, advance: (ms) => { clock += ms; } };
+  return { passRunPages, store, calls, gitAsked, metadata, warnings, scheduled, versions, archived, advance: (ms) => { clock += ms; } };
 }
 
 const decoded = (base64) => JSON.parse(Buffer.from(base64, "base64").toString("utf8"));
@@ -194,7 +196,7 @@ test("a plan change inside the 30 seconds reaches the page once they pass, sent 
   assert.equal(w.calls.filter(([kind]) => kind === "data").length, 2);
 });
 
-// The owner's case (matt's Master pass, release 60): nothing published the run's page and the AI hand-built one. Now a
+// The owner's case (a workspace's Master pass, release 60): nothing published the run's page and the AI hand-built one. Now a
 // Master pass needs no command: its first deep-run plan publishes the page, and the chat shows its link.
 const MASTER_PASS = { task: "master-pass", messageId: "m1", status: "working" };
 
@@ -243,7 +245,7 @@ test("the Master pass page's link joins the chat of the Master pass request, and
   assert.equal(notices.length, 1, "a request that replaced the Master pass shows no link");
 });
 
-// beepollen's Master pass (20 Dec 2026): an AI replaced the run page's layout with a better one of its own. Vibe64 gives a
+// A project's Master pass (20 Dec 2026): an AI replaced the run page's layout with a better one of its own. Vibe64 gives a
 // page its newer layout only while nobody else changed it since Vibe64 last wrote it; a page changed by hand keeps its
 // layout for good and gets only its data, with one warning.
 test("a page Vibe64 published, and nobody changed since, gets Vibe64's newer layout with its data", async () => {
@@ -295,6 +297,18 @@ test("an earlier editor's page, kept by its id alone, keeps its layout; a page g
   assert.equal(record(w).id, again.id);
 });
 
+test("an archived page is published again as a new page, and the session keeps the new one", async () => {
+  const w = world();
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.equal(record(w).id, "page-1");
+  w.archived.add("page-1");
+  const again = await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.deepEqual(w.calls.filter(([kind]) => ["publish", "data", "layout"].includes(kind)).map(([kind]) => kind), ["publish", "publish"],
+    "the archived page gets neither data nor layout");
+  assert.equal(again.id, "page-2");
+  assert.deepEqual([record(w).id, record(w).handMade], ["page-2", false]);
+});
+
 test("a refresh of several pages keeps every run's record", async () => {
   const w = world();
   await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
@@ -305,7 +319,7 @@ test("a refresh of several pages keeps every run's record", async () => {
   assert.deepEqual([record(w).version, record(w, "review").version], [2, 2]);
 });
 
-// beepollen's Master pass page (21 Dec 2026, version 66) shows the step running now in words, which Genesis's run
+// A project's Master pass page (21 Dec 2026, version 66) shows the step running now in words, which Genesis's run
 // status lacks: the Master pass ledger's `## Running now` section's first `- Now:` line, read from the session's Git
 // directory, bounded and through no link. Anything missing gives none, never an error.
 test("a Master pass page's data says the step running now in words, from the ledger; another run's page has none", async (t) => {
@@ -361,7 +375,7 @@ test("a ledger that is a link is never followed", async (t) => {
   assert.equal("nowStep" in lastData(w), false);
 });
 
-// beepollen's Master pass page (21 Dec 2026, version 66) shows the running pass's own steps, from the ledger's
+// A project's Master pass page (21 Dec 2026, version 66) shows the running pass's own steps, from the ledger's
 // `## Steps` section (the format agreed with Genesis: `Pass:`, then the five fixed steps), and counts each pass's
 // commits from the run log's `fix` events. Both are read bounded and through no link, for the Master pass's page only,
 // and anything missing or malformed gives none, never an error.

@@ -10,11 +10,14 @@ import {
   fsyncSync,
   lstatSync,
   mkdirSync,
+  opendirSync,
   openSync,
   readSync,
-  realpathSync
+  realpathSync,
+  statSync
 } from "node:fs";
 import path from "node:path";
+import process from "node:process";
 
 const DIRECTORY_NO_FOLLOW = fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW;
 const NEW_FILE_NO_FOLLOW = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW;
@@ -119,6 +122,52 @@ function readOwnedFile(directory, name = "", { maxBytes = 0, othersMayWrite = tr
   }
 }
 
+/**
+ * Makes `entry` (a path through a folder root holds open) as root's own 0700 folder, gives it its owner and mode, and
+ * returns it opened without following a link. Root makes each folder and hands it over before it makes anything in
+ * it, so a run cut off in between leaves root's own empty 0700 folder, which no one else can make: that one is handed
+ * over now. One that already holds something is handed over only below a folder only root can change, where nothing
+ * but root's own unfinished folder can be (an older helper made folders in one it kept as root's); below one another
+ * owner can change, it could be another folder of root's moved onto the path, and is never given away. One already
+ * there otherwise is returned as it is, for the caller to check; `handedOver` says whether this call gave it its
+ * owner.
+ * @param {string} entry
+ * @param {{ gid: number, mode: number, uid: number }} owner
+ */
+function openHandedOverDirectory(entry, { gid, mode, uid }) {
+  makeDirectory(entry, 0o700);
+  const descriptor = openSync(entry, DIRECTORY_NO_FOLLOW);
+  try {
+    const stats = fstatSync(descriptor);
+    // A setgid parent's bit is inherited; mkdir gives nothing else beyond 0700.
+    const handedOver = stats.uid === process.geteuid() && (stats.mode & 0o5777) === 0o700 &&
+      (onlyRootChanges(statSync(path.dirname(entry))) || directoryEmpty(descriptor));
+    if (handedOver) {
+      fchownSync(descriptor, uid, gid);
+      fchmodSync(descriptor, mode);
+    }
+    return { descriptor, handedOver };
+  } catch (error) {
+    closeSync(descriptor);
+    throw error;
+  }
+}
+
+// Whether only root can add, rename or remove a folder's entries: it is root's, and writable by no one else.
+function onlyRootChanges(stats) {
+  return stats.uid === process.geteuid() && (stats.mode & 0o022) === 0;
+}
+
+// Whether the folder root holds open has no entry, read through that descriptor and no further than its first.
+function directoryEmpty(descriptor) {
+  const directory = opendirSync(openedPath(descriptor));
+  try {
+    return directory.readSync() === null;
+  } finally {
+    directory.closeSync();
+  }
+}
+
 // Makes each of `parts` below `root` a folder of `uid` where it is missing (group `gid`, mode `modes[i]`), never
 // through a link, and refuses one that is anything else, or a `root` that is not `uid`'s folder below a parent only
 // `parentUid` (root) can change. A unit hides a folder there only while it exists, and pins the folders above it
@@ -135,14 +184,9 @@ function ensureOwnedFolders(root = "", parts = [], { gid, modes = [], parentUid 
       if (part) {
         folder = path.join(folder, part);
         const entry = openedPath(descriptor, directoryEntryName(part));
-        const made = makeDirectory(entry, 0o700);
-        const next = openSync(entry, DIRECTORY_NO_FOLLOW);
+        const next = openHandedOverDirectory(entry, { gid, mode: modes[index - 1], uid }).descriptor;
         closeSync(descriptor);
         descriptor = next;
-        if (made) {
-          fchownSync(descriptor, uid, gid);
-          fchmodSync(descriptor, modes[index - 1]);
-        }
       }
       if (fstatSync(descriptor).uid !== uid) {
         throw new Error(`Vibe64 exec helper refused ${folder}: it is not the workspace daemon's folder.`);
@@ -189,6 +233,7 @@ export {
   NEW_FILE_NO_FOLLOW,
   openDirectoryBelow,
   openedPath,
+  openHandedOverDirectory,
   openRootOwnedDirectory,
   readOwnedFile,
   relativePathParts

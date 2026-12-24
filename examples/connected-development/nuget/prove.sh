@@ -8,7 +8,6 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 adapter="$here/../vibe64-adapter.mjs"
-adapters="$here/../../../packages/vibe64-project/src/server/connectedAdapters"
 if ! command -v dotnet >/dev/null && [[ -n "${DOTNET_ROOT:-}" ]]; then PATH="$DOTNET_ROOT:$PATH"; fi
 command -v dotnet >/dev/null || { echo "dotnet SDK not found (set PATH or DOTNET_ROOT)" >&2; exit 1; }
 work="$(mktemp -d "${TMPDIR:-/tmp}/connected-nuget-proof.XXXXXX")"
@@ -32,41 +31,6 @@ node --version
 original="example-library-marker:original"
 modified="example-library-marker:connected-$$-$RANDOM"
 published_11="example-library-marker:published-1.1.0"
-
-# Save's step and the disconnection, as Vibe64 runs them: the adapter's locked and bump for each
-# connection, and the restore of connections that are gone.
-cat > "$work/save.mjs" <<'JS'
-import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-const [adapters, action, sourcesFile] = process.argv.slice(2);
-const sessionSourceRoot = process.cwd();
-if (action === "restore") {
-  const { restoreDisconnected } = await import(path.join(adapters, "index.js"));
-  for (const line of await restoreDisconnected({ repositories: [], sessionSourceRoot })) console.log(line);
-  process.exit(0);
-}
-const { nugetAdapter } = await import(path.join(adapters, "nuget.js"));
-const { writeManagedGitExcludes } = await import(path.join(adapters, "../projectEnvironmentFiles.js"));
-const { repositories } = JSON.parse(await readFile(sourcesFile, "utf8"));
-const connections = repositories.filter(entry => entry.relationship === "dependency" && entry.type === "nuget");
-const runCommand = ({ command, args, cwd, timeout, env }) => new Promise(resolve => execFile(command, args,
-  { cwd, timeout, env: { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => resolve(error
-    ? { ok: false, stdout, stderr, exitCode: error.code }
-    : { ok: true, stdout, stderr, exitCode: 0 })));
-for (const connection of connections) {
-  const context = {
-    connection, connections, sessionSourceRoot, runCommand,
-    trees: [sessionSourceRoot, ...connections.map(entry => entry.sourceRoot)],
-    writeGitExcludes: (tree, paths) => writeManagedGitExcludes(tree, paths, { section: "connected nuget packages" })
-  };
-  console.log(`locked: ${JSON.stringify(await nugetAdapter.locked({ ...context, runCommand: null }))}`);
-  const { bumped, lines } = await nugetAdapter.bump(context);
-  for (const line of lines) console.log(line);
-  console.log(`bumped: ${JSON.stringify(bumped)}`);
-}
-JS
-save() { (cd "$app" && node "$work/save.mjs" "$adapters" "$@"); }
 
 step "copy fixtures to $work"
 cp -R "$here/library" "$work/library-published"   # source of the published 1.0.0
@@ -108,7 +72,7 @@ cat > "$app/.development/connected.json" <<JSON
 ]}
 JSON
 
-# Vibe64's adapter steps, run from the consumer checkout as workspace preparation runs them.
+# Vibe64's own steps, run from the consumer checkout as preparation, Save and a disconnection run them.
 connected() { (cd "$app" && node "$adapter" "$1" .development/connected.json); }
 
 step "apply (1st)"; connected apply
@@ -150,8 +114,11 @@ echo "git status --porcelain: clean; connected checkout: only Marker.cs; cache: 
 
 step "Save: the checkout declares 1.1.0, which the feed does not have yet, so nothing moves"
 sed -i 's#<Version>1.0.0</Version>#<Version>1.1.0</Version>#' "$work/library/Example.Library.csproj"
-save bump .development/connected.json | tee "$work/save1.log"
-grep -q "Example.Library 1.1.0 is not published" "$work/save1.log" || fail "an unpublished version was not reported"
+connected bump | tee "$work/save1.log"
+grep -qx "\[Connected\] Example Library: Example.Library 1.1.0 is not published, so src/App/App.csproj keeps 1.0.0." "$work/save1.log" ||
+  fail "an unpublished version was not reported"
+grep -qx "\[Connected\] Example Library: this session runs the connected Example.Library; Staging and Production use the published 1.0.0 until 1.1.0 is published, which Save then moves this project to." "$work/save1.log" ||
+  fail "Save did not say what Staging and Production use"
 # Read first: inside [[ ]] a git status that failed read as a clean tree.
 unmoved="$(git -C "$app" status --porcelain --untracked-files=all)"
 [[ -z "$unmoved" ]] || fail "an unpublished version moved tracked files"
@@ -162,8 +129,10 @@ cp -R "$here/library" "$work/library-published-1.1.0"
 sed -i "s/$original/$published_11/" "$work/library-published-1.1.0/Marker.cs"
 sed -i 's#<Version>1.0.0</Version>#<Version>1.1.0</Version>#' "$work/library-published-1.1.0/Example.Library.csproj"
 dotnet pack "$work/library-published-1.1.0" -c Release -o "$work/published-feed" -nologo -v:q >/dev/null
-save bump .development/connected.json | tee "$work/save2.log"
-grep -q "Staging and Production now use the published Example.Library 1.1.0" "$work/save2.log" || fail "no bump reported"
+connected bump | tee "$work/save2.log"
+grep -qx "\[Connected\] Example Library: Staging and Production now use the published Example.Library 1.1.0." "$work/save2.log" || fail "no bump reported"
+grep -qx "\[Connected\] Example Library: this session runs the connected Example.Library; Staging and Production use the published 1.1.0." "$work/save2.log" ||
+  fail "Save did not say what Staging and Production now use"
 grep -q 'Include="Example.Library" Version="1.1.0"' "$app/src/App/App.csproj" || fail "App.csproj does not reference 1.1.0"
 grep -q '"resolved": "1.1.0"' "$app/src/App/packages.lock.json" || fail "packages.lock.json does not resolve 1.1.0"
 moved="$(git -C "$app" status --porcelain --untracked-files=all)"
@@ -171,11 +140,14 @@ moved="$(git -C "$app" status --porcelain --untracked-files=all)"
 connected proof
 out="$(dotnet run --project "$app/src/App")"; echo "connected prints: $out"
 [[ "$out" == "$live" ]] || fail "after the bump the connected app printed '$out'"
-save bump .development/connected.json > "$work/save3.log"
-grep -q '^bumped: \[\]$' "$work/save3.log" || fail "a second Save bumped again"
+connected bump | tee "$work/save3.log"
+if grep -q "now use the published" "$work/save3.log"; then fail "a second Save bumped again"; fi
+grep -qx "\[Connected\] Example Library: this session runs the connected Example.Library; Staging and Production use the published 1.1.0." "$work/save3.log" ||
+  fail "a second Save did not say what Staging and Production use"
 
-step "disconnect: Vibe64's restore removes its import; a locked restore gives Staging's view"
-save restore
+step "disconnect: the next preparation's restore removes its import; a locked restore gives Staging's view"
+printf '{"schema":"vibe64.connected-sources.v2","sessionId":"proof-session","repositories":[]}\n' > "$app/.development/connected.json"
+connected restore
 [[ ! -e "$app/src/App/Directory.Build.targets" ]] || fail "the import is still there"
 dotnet restore "$app/src/App" --locked-mode -nologo -v:q >/dev/null
 out="$(dotnet run --project "$app/src/App" --no-restore)"; echo "disconnected prints: $out"

@@ -171,6 +171,30 @@ test("a conflicting bring-in lists its files and changes nothing, and its review
   assert.equal(await git(repo.source, ["status", "--porcelain"]), "");
 });
 
+test("a person's unsaved edit of a conflicted file is never switched away by a stale review or a branch whose conflict went", async (t) => {
+  const repo = await divergedRepository(t, { shared: true });
+  let recovery;
+  await assert.rejects(bringIn(repo), (error) => {
+    recovery = error.details.conflictRecovery;
+    return error.code === "vibe64_session_update_conflict";
+  });
+  const edit = "tony's work\nmy own edit, not saved\n";
+  await writeFile(path.join(repo.source, "shared.txt"), edit);
+  // main puts shared.txt back as it was, so bringing it in no longer conflicts.
+  await writeFile(path.join(repo.seed, "shared.txt"), "initial\n");
+  await git(repo.seed, ["commit", "-am", "Back to the original"]);
+  await git(repo.seed, ["push", "origin", "main"]);
+  for (const reviewedConflictId of ["another-review", recovery.reviewId]) {
+    await assert.rejects(bringIn(repo, { conflictRecovery: recovery, reviewedConflictId }), (error) => {
+      assert.equal(error.code, "vibe64_session_bring_in_save_first", reviewedConflictId);
+      assert.deepEqual(error.details.unsavedPaths, ["shared.txt"]);
+      return true;
+    });
+    assert.equal(await readFile(path.join(repo.source, "shared.txt"), "utf8"), edit, reviewedConflictId);
+    assert.equal(await git(repo.source, ["rev-parse", "HEAD"]), repo.tonyCommit);
+  }
+});
+
 test("a bring-in is refused, changing nothing, for unsaved work, a session behind its own branch, its own branch or a missing one", async (t) => {
   const repo = await divergedRepository(t);
   const refused = async (input, code, words) => {

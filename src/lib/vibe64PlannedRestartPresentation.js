@@ -3,7 +3,12 @@
 // it stopped; after a planned sleep (the host stopping its machine while unused), when it slept and woke. Times are in
 // the viewer's own zone.
 
+import { PROJECT_RUNTIME_DORMANT_CLOSE_AFTER_MS } from "@local/vibe64-terminals/shared/projectRuntimeDormancy";
 import { localClockText } from "./vibe64CrashPresentation.js";
+
+// How long unused before a sleep: the editor's one idle rule, which closes an idle project and which a host that
+// sleeps its machine follows.
+const SLEEP_IDLE_MINUTES = Math.round(PROJECT_RUNTIME_DORMANT_CLOSE_AFTER_MS / 60_000);
 
 /** "07:40" in the viewer's zone, or "" for a time that does not parse. */
 function plannedRestartClock(iso) {
@@ -84,7 +89,7 @@ function plannedRestartAfterText(restarted, { updated = false } = {}) {
   const reload = updated ? "Reload to get the latest version." : "";
   if (restarted.kind === "sleep") {
     return [
-      `This workspace slept at ${plannedRestartClock(restarted.restartedAt)} after 30 minutes unused and woke at ` +
+      `This workspace slept at ${plannedRestartClock(restarted.restartedAt)} after ${SLEEP_IDLE_MINUTES} minutes unused and woke at ` +
         `${plannedRestartClock(restarted.backAt)}. Nothing was lost.`,
       stopped,
       reload

@@ -71,3 +71,12 @@ test("an ordinary command's output and result still read", async () => {
     assert.equal(await waitForCommandResult(commandRun.resultPath, { timeoutMs: 2000 }), "3");
   });
 });
+
+// A command that replaces its shell (exec) would end the runner's shell before its exit trap could write the result,
+// and its caller would wait out the command's whole time limit.
+test("a command that replaces its shell with exec still answers its exit status", async () => {
+  await withCommandRun(() => "echo before; exec sh -c 'echo after; exit 5'", async (commandRun) => {
+    assert.equal(await waitForCommandResult(commandRun.resultPath, { timeoutMs: 2000 }), "5");
+    assert.equal(await readBoundedFile(commandRun.outputPath), "before\nafter\n");
+  });
+});

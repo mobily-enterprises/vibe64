@@ -61,7 +61,9 @@ Kinds of crash:
   it ended (for example `oom-kill`). Its time reads **about 04:17**, the last
   time it was heard from.
 - **Its crash record could not be read**: the record's file is damaged. It is
-  shown, but not counted in the banner.
+  shown, without the red border, but not counted in the banner, and no
+  Acknowledge covers it: it says **This record can't be read, so it can't be
+  acknowledged.** Like any record, it goes once 100 newer crashes are kept.
 
 The latest 100 crashes are kept. Older ones are removed, and the page says how
 many: **Only the latest 100 crashes are kept: 3 older ones were removed.**

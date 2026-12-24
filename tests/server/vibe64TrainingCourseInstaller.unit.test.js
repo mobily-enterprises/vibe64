@@ -402,6 +402,10 @@ test("an install or update that would exceed the installed release limit fails c
   } };
   await assert.rejects(f.make({ catalogue }).installCourse({ courseId: "first-course", release: "0.1.0" }),
     error => error.code === "VIBE64_TRAINING_COURSE_LIMIT" && /operator can free a place by removing a release/u.test(error.message));
+  // The limit fails closed before downloading: only the catalogue was fetched, never the topic's repository.
+  const fetches = f.commands.filter(args => args.includes("fetch"));
+  assert.equal(fetches.length, 1, "only the catalogue is fetched");
+  assert.equal(fetches.some(args => args.includes(`file://${f.topicRoot}`)), false, "the topic is never downloaded");
   assert.deepEqual((await f.catalogue.readCatalogue()).courses, []);
   assert.deepEqual(await f.scratch(), []);
 });

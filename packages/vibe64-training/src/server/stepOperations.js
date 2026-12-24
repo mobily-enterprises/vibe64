@@ -126,6 +126,8 @@ async function runLessonOperation(operation, input, context) {
  * @param {TrainingLearningSpace} dependencies.learningSpace
  * @param {TrainingPublishLearnerChanged} dependencies.publishLearnerChanged
  * @param {RuntimeLogger} dependencies.logger
+ * @param {number} [dependencies.answerMs] how long the learner's Check waits for its result before answering that it
+ *   goes on (`createHeldWork`), by default two seconds
  */
 function createTrainingStepOperations({
   learners,
@@ -135,7 +137,8 @@ function createTrainingStepOperations({
   exercises,
   learningSpace,
   publishLearnerChanged,
-  logger
+  logger,
+  answerMs
 }) {
   const notify = async (actor, attempt, reason) => {
     await publishLearnerChanged({ actor, attemptId: attempt, reason });
@@ -143,7 +146,7 @@ function createTrainingStepOperations({
   // The learner's own Check and Check my work run a declared check or an AI review, which can outlast the hosted
   // edge's minute: their request answers within two seconds, as checking or reviewing while it goes on. A repeat with
   // the same requestId joins it, or once it has ended replays its saved result.
-  const heldSteps = createHeldWork({ component: "vibe64.training_step", logger });
+  const heldSteps = createHeldWork({ component: "vibe64.training_step", logger, answerMs });
 
   /**
    * The learner's browser request (`api`) of a step operation, held while it goes on; Colleague's waits for it.

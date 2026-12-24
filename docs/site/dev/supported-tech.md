@@ -56,7 +56,7 @@ Genesis for the selected project Stack and uses the returned portable contracts.
 <article class="vibe-adapter-card">
 <div class="vibe-adapter-card__top"><div class="vibe-adapter-icon">◇</div><span>NEUTRAL</span></div>
 <h3>No selected Stack</h3>
-<p>A valid starting state. Genesis still provides its Blueprint, engineering profile, Program, workflow skills, prompts, Codex/OpenCode session guidance, and explicit cleanup contract without assuming a language or package manager.</p>
+<p>A valid starting state. Genesis still provides its Blueprint, engineering profile, Program, workflow skills, prompts, Codex, Claude Code and OpenCode session guidance, and explicit cleanup contract without assuming a language or package manager.</p>
 </article>
 </div>
 </section>

@@ -1,7 +1,6 @@
 // A command of the AI's that carries the session's GitHub token runs no
 // program the AI chose (codexGitCommandToken.js).
 
-import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -9,10 +8,11 @@ import test from "node:test";
 import { currentOsUser } from "@local/vibe64-core/server/osUserIdentity";
 import { VIBE64_RUNTIME_NAMESPACE_ENV } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
 import { SESSION_SOURCE_PATH_AUTHORITY_MANAGED } from "@local/vibe64-core/server/sessionSourcePath";
-import { createCodexGitCommandService, prepareCodexGitCommand } from "@local/vibe64-terminals/server/codexGitCommand";
+import { prepareCodexGitCommand } from "@local/vibe64-terminals/server/codexGitCommand";
 import { PUSH_CHECK_ENV, PUSH_CHECK_HOOKS_DIR, PUSH_CHECK_SCRIPT } from "../../packages/vibe64-terminals/src/server/gitPushCheck.js";
 import { withTemporaryRoot } from "./vibe64TestHelpers.js";
 import { githubTokenTransportFixture, runProcess } from "./githubTokenTransportFixture.js";
+import { serviceForSession as fixtureService } from "./codexGitCommandFixtures.js";
 
 process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
 
@@ -42,33 +42,9 @@ function githubSession(root, username = currentOsUser().username) {
   };
 }
 
+// The shared fixtures' service, whose store answers as the real one does.
 function serviceForSession(session, runGatewayCommand, options = {}) {
-  return createCodexGitCommandService({
-    ...options,
-    env: process.env,
-    logger: silentLogger,
-    project: {
-      currentProjectSlug: () => "",
-      async createSessionStore() {
-        return {
-          mutateSession: (_sessionId, operation) => operation(),
-          async readMetadataValue(_sessionId, name) {
-            return session.metadata[name] || "";
-          },
-          async readMetadataValues(_sessionId, names) {
-            return Object.fromEntries(names.map((name) => [name, session.metadata[name] || ""]));
-          },
-          async writeMetadataValue(_sessionId, name, value) {
-            session.metadata[name] = value;
-          },
-          async readSessionSourceDescriptor(sessionId) {
-            return { metadata: { ...session.metadata }, sessionId };
-          }
-        };
-      }
-    },
-    runGatewayCommand
-  });
+  return fixtureService(session, { ...options, runGatewayCommand });
 }
 
 const isTokenRead = (request) => request.command === "gh" && request.args[0] === "auth";
@@ -373,7 +349,7 @@ test("a push with the token stops before anything runs when its check cannot run
   });
 });
 
-test("a push with the token checks every commit it sends, past ten thousand", { timeout: 120_000 }, async () => {
+test("a push with the token checks every commit it sends, past ten thousand", async () => {
   await withTemporaryRoot(async (root) => {
     const fixture = await strangerFixture(root);
     const base = await gitAs(fixture, fixture.source, ["rev-parse", "HEAD"]);

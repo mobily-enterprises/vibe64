@@ -75,8 +75,9 @@ afterwards). The app's other requirements come from the index as usual.
 
 ## Tool versions
 
-Python 3.14.4 (usone, with the venv's bundled pip 25.1.1), Git 2.53.0, Node v26.5.0;
-the proof took 10.6 s (run `cad-pyrust-3`, 2026-11-23).
+Python 3.13.18 (a test machine, with the venv's bundled pip
+26.2.2), Git 2.54.0, Node v26.15.1; the proof took about 23 s (the toolchain
+proof run, 2026-12-23).
 Editable installs of `pyproject.toml` projects need pip >= 21.3 (PEP 660).
 
 ## Limitations
@@ -104,31 +105,34 @@ mechanism; the project's script needs custom treatment (e.g. a `.pth` file in
 `.venv` or linking into the expected directory). This fixture proves only the
 `dependency` case.
 
-## Transcript (usone, 2026-11-23, temp path shortened to `$WORK`)
+## Transcript (a test machine, 2026-12-23, temp path shortened to `$WORK`)
 
 ```
-tools: Python 3.14.4, git version 2.53.0, node v26.5.0
+tools: Python 3.13.18, git version 2.54.0, node v26.15.1
 [Connected] Created the session's virtual environment .venv.
 [Connected] Library: acme-library installed editable from $WORK/library in .venv.
 [Connected] Library: acme-library installed editable from $WORK/library in .venv.
 [Connected] Library is in effect.
-venv pip: pip 25.1.1
+[Connected] Library: this session runs the connected acme-library; Staging and Production use the published 1.0.0.
+venv pip: pip 26.2.2
 app prints: library 1.0.0 + local change
 after another edit: library 1.0.0 + local change, edited again
 === the checkout moves past the app's pin (acme-library==1.0.0)
 [Connected] Library: acme-library installed editable from $WORK/library in .venv.
 [Connected] Library is in effect.
-[{"package":"acme-library","connected":"1.1.0","locked":"1.0.0"}]
+[Connected] Library: this session runs the connected acme-library; Staging and Production use the published 1.0.0 until 1.1.0 is published, which Save then moves this project to.
+{"name":"Library","published":[{"package":"acme-library","connected":"1.1.0","locked":"1.0.0"}]}
 === Save before 1.1.0 is published: nothing moves
-bumped: []
+[Connected] Library: this session runs the connected acme-library; Staging and Production use the published 1.0.0 until 1.1.0 is published, which Save then moves this project to.
 === publish acme-library 1.1.0 (a wheel in the find-links folder), then Save
 acme_library-1.1.0-py3-none-any.whl
 [Connected] Library: Staging and Production now use the published acme-library 1.1.0.
 [Connected] Library: acme-library installed editable from $WORK/library in .venv.
-bumped: [{"package":"acme-library","from":"1.0.0","to":"1.1.0"}]
+[Connected] Library: this session runs the connected acme-library; Staging and Production use the published 1.1.0.
  requirements.txt | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)
 [Connected] Library is in effect.
+[Connected] Library: this session runs the connected acme-library; Staging and Production use the published 1.1.0.
 app prints: library 1.0.0 + local change, edited again
 proof refused: connected proof: Connected Library is not in effect: .venv holds acme-library 1.1.0, not an editable install of $WORK/library; prepare the workspace again.
 PASS pip

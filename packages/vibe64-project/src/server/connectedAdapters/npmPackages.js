@@ -5,11 +5,23 @@ import { glob, lstat, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import semver from "semver";
 import { pathInsideOrEqual, vibe64Error } from "@local/vibe64-core/server/core";
+import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/u;
 
 async function readJsonFile(filePath) {
   return JSON.parse(await readFile(filePath, "utf8"));
+}
+
+// The session's trees and its connected copies are the session's to change, links included, and what a manifest says
+// reaches the proof's reasons: each package.json is read below its tree or copy by filesBeneath, so a link is followed
+// only while it stays inside it, and one out of it reads as no manifest.
+const TREE_FILES = Object.freeze({ area: "the session's tree" });
+const SOURCE_FILES = Object.freeze({ area: "the connected copy" });
+
+/** The JSON file at `filePath`, read below `root`. */
+async function jsonBeneath(root, filePath, options = TREE_FILES) {
+  return JSON.parse(await readFileBeneath(root, path.relative(root, filePath), { ...options, encoding: "utf8" }));
 }
 
 async function existingEntry(filePath) {
@@ -34,7 +46,7 @@ async function connectedNpmPackages(connection) {
   if (!(await existingEntry(path.join(root, "package.json")))?.isFile()) {
     throw repositoryError(connection, "its copy has no package.json, so it is not an npm package. Choose its real package type.");
   }
-  const rootManifest = await readJsonFile(path.join(root, "package.json"));
+  const rootManifest = await jsonBeneath(root, path.join(root, "package.json"), SOURCE_FILES);
   // npm's own form: a list of folder patterns.
   const patterns = rootManifest.workspaces ?? [];
   if (!Array.isArray(patterns)) throw repositoryError(connection, "its package.json workspaces must be npm's list of folders.");
@@ -53,7 +65,7 @@ async function connectedNpmPackages(connection) {
     const dir = await realpath(candidates[index]).catch(() => "");
     if (!dir || !pathInsideOrEqual(root, dir) || packages.has(dir)) continue;
     if (!(await existingEntry(path.join(dir, "package.json")))?.isFile()) continue;
-    const manifest = await readJsonFile(path.join(dir, "package.json"));
+    const manifest = await jsonBeneath(root, path.join(dir, "package.json"), SOURCE_FILES);
     packages.set(dir, manifest);
     for (const spec of Object.values({ ...manifest.dependencies, ...manifest.devDependencies, ...manifest.optionalDependencies })) {
       if (typeof spec === "string" && spec.startsWith("file:")) candidates.push(path.resolve(dir, spec.slice(5)));
@@ -72,11 +84,12 @@ async function connectedNpmPackages(connection) {
 }
 
 /**
- * Every installed copy of the named packages under one tree's node_modules, nested node_modules
- * included. A link is a copy only when it leads outside its own tree (an earlier link to a
- * connected checkout); a tree's links to its own workspace packages are its source, not copies.
+ * Every installed copy of the named packages (every package when `names` is null) under one tree's
+ * node_modules, nested node_modules included. A link is a copy only when it leads outside its own
+ * tree (an earlier link to a connected checkout); a tree's links to its own workspace packages are
+ * its source, not copies.
  * @param {string} tree an absolute tree root (the session source or a connected copy)
- * @param {Set<string>} names
+ * @param {Set<string> | null} names
  * @returns {Promise<Array<{ tree: string, dir: string, name: string, link: boolean }>>}
  */
 async function installedCopies(tree, names) {
@@ -87,11 +100,11 @@ async function installedCopies(tree, names) {
     if (!entry) return;
     if (entry.isSymbolicLink()) {
       const target = await realpath(dir).catch(() => "");
-      if (names.has(name) && target && !pathInsideOrEqual(treeReal, target)) copies.push({ tree, dir, name, link: true });
+      if ((!names || names.has(name)) && target && !pathInsideOrEqual(treeReal, target)) copies.push({ tree, dir, name, link: true });
       return;
     }
     if (!entry.isDirectory()) return;
-    if (names.has(name)) copies.push({ tree, dir, name, link: false });
+    if (!names || names.has(name)) copies.push({ tree, dir, name, link: false });
     await walk(path.join(dir, "node_modules"));
   }
   async function walk(nodeModules) {
@@ -129,7 +142,7 @@ async function resolveFromCopy(tree, fromDir, name, gone = new Set()) {
       const candidate = path.join(dir, "node_modules", name);
       const manifestPath = path.join(candidate, "package.json");
       if (!gone.has(candidate) && (await existingEntry(manifestPath))) {
-        const manifest = await readJsonFile(manifestPath).catch(() => null);
+        const manifest = await jsonBeneath(tree, manifestPath).catch(() => null);
         if (manifest) return { dir: candidate, real: await realpath(candidate), version: String(manifest.version || "") };
       }
     }
@@ -154,8 +167,8 @@ function accepts(version, range) {
   return Boolean(version) && (!semver.validRange(range) || semver.satisfies(version, range, { includePrerelease: true }));
 }
 
-/** The manifests of the packages npm installed directly in a copy's own node_modules. */
-async function nestedManifests(copyDir) {
+/** The manifests of the packages npm installed directly in a copy's own node_modules, below `tree`. */
+async function nestedManifests(tree, copyDir) {
   const nodeModules = path.join(copyDir, "node_modules");
   const manifests = [];
   for (const entry of await readdir(nodeModules, { withFileTypes: true }).catch(() => [])) {
@@ -164,7 +177,7 @@ async function nestedManifests(copyDir) {
       ? (await readdir(path.join(nodeModules, entry.name)).catch(() => [])).map(child => `${entry.name}/${child}`)
       : [entry.name];
     for (const name of names) {
-      const manifest = await readJsonFile(path.join(nodeModules, name, "package.json")).catch(() => null);
+      const manifest = await jsonBeneath(tree, path.join(nodeModules, name, "package.json")).catch(() => null);
       if (manifest) manifests.push(manifest);
     }
   }
@@ -190,9 +203,9 @@ async function swapPlan({ connected, copies, packages }) {
     let beside = null;
     for (const [name, range] of registryDependencies(packages.find(entry => entry.name === copy.name).manifest)) {
       if (connected.has(name)) continue;
-      const nested = String((await readJsonFile(path.join(copy.dir, "node_modules", name, "package.json")).catch(() => null))?.version ?? "");
+      const nested = String((await jsonBeneath(copy.tree, path.join(copy.dir, "node_modules", name, "package.json")).catch(() => null))?.version ?? "");
       if (!nested || accepts(nested, range)) continue;
-      beside ??= (await nestedManifests(copy.dir))
+      beside ??= (await nestedManifests(copy.tree, copy.dir))
         .map(manifest => connected.get(manifest.name)?.manifest ?? manifest);
       const past = (await resolveFromCopy(copy.tree, path.dirname(copy.dir), name))?.version;
       const stillNeeded = beside.some(manifest => registryDependencies(manifest)

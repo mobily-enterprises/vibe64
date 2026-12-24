@@ -83,7 +83,8 @@ not finish closing: <reason>. Resolve that, then try again.** and the session
 stays open; resolve the reason, often an AI account to reconnect, then retry
 **Archive session**. If a [Fix it with AI task](ai-tasks.md) is running, the dialog
 says **An AI task is still running. Archiving cancels it.** and archiving ends that
-fix as **Not done**.
+fix as **Not done**. If Vibe64 cannot check, the dialog says **Vibe64 couldn't
+check for a running AI task. Archiving cancels any that is running.**
 If the last open session cannot be archived, its chat is selected again so you
 can inspect the failure and retry. If another session is already selected, that
 selection stays in place and the failed session becomes available in its tab.
@@ -159,3 +160,11 @@ read its saved history; its **Session history** button opens the list again.
 A chat that cannot be loaded says **Archived session unavailable** and offers
 **Session history** and **Retry**. Desktop and mobile show the same list. Colleague can
 list archived sessions for you, sixty at a time, newest archival first.
+
+An archived session the page cannot open is not in the list: a **session needs
+attention** notice above it names each one and why. Either its archive could not
+be packed (its files are kept where they were, and each time the page opens it
+tries again), or its History record cannot be read (its archive is kept
+unchanged). Use **Check again** to read the list again; if the notice stays, use
+**Copy recovery details** and give them to your administrator. Colleague can
+explain the notice, but cannot repair the archive.

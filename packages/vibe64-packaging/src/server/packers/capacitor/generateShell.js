@@ -2,7 +2,9 @@
 // Vibe64's, never the project's: it holds exactly the native plugins installed in
 // the Content package, at the versions in that package's lockfile, plus the
 // pinned Capacitor runtime. Everything here is a pure function of its inputs, so
-// the same saved commit always gives the same shell files.
+// the same saved commit always gives the same shell files; the packages those
+// pin depend on are resolved by `npm install` when the shell is built
+// (shellTemplate/index.js).
 import { cp, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 

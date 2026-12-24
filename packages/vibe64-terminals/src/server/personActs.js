@@ -52,6 +52,9 @@ const PERSON_ACTS = Object.freeze([
 // The Save act's actions, by their ids: Sessions requires this package, so it can't be imported.
 const INSPECT_SESSION_WORK = "vibe64.sessions.work.inspect";
 const SAVE_SESSION_WORK = "vibe64.sessions.work.save";
+// The person's yes to an act other than accepting a deep run's part: their answer starts with yes; accept, which a
+// deep run's part also takes (deepRunCoverage.js saysYes), does nothing to it, nor does anything else.
+const YES = /^yes\b/iu;
 
 /**
  * An action as the person whose context it carries: the nested action resolves that person's authority itself, so
@@ -83,8 +86,9 @@ function personActsAnswered(asking, answer) {
     // An accept question's act is the acceptance (acceptParts), which reads the plan: a question naming no part by title
     // does something only while a deep run is the plan (deepRunCoverage.js acceptanceByAnswer).
     const act = PERSON_ACTS.find((entry) => entry.act === "accept-part" ? isAcceptQuestion(label) : label.startsWith(entry.asks));
-    // The person's yes: their answer starts with yes (or accept); anything else does nothing.
-    if (!act || !saysYes(answers.get(Number(question.number)))) return [];
+    // The person's yes: their answer starts with yes (a deep run's part also takes accept); anything else does nothing.
+    const reply = answers.get(Number(question.number)) || "";
+    if (!act || !(act.act === "accept-part" ? saysYes(reply) : YES.test(reply))) return [];
     return [{ act, asked: act.act === "accept-part" ? label : label.slice(act.asks.length).trim() }];
   });
 }
@@ -180,10 +184,11 @@ async function personActsFromAnswer({ assistantContext, executeAction, acceptPar
   const answered = (asking ? personActsAnswered(asking, input.message) : []).filter((entry) => open || entry.act.act === "accept-part");
   // Every part the message accepts is read from it at once (acceptParts): an accept question's yes, the person's own
   // words naming parts with no question before it, or a yes meant for an accept question that matched none, which says why.
-  const acts = answered.filter((entry) => entry.act.act !== "accept-part");
-  const accepting = answered.findIndex((entry) => entry.act.act === "accept-part");
-  if (accepting >= 0 || answerAcceptsParts(asking, input.message)) {
-    acts.splice(accepting >= 0 ? accepting : acts.length, 0, { act: PERSON_ACTS.find((entry) => entry.act === "accept-part"), asked: "" });
+  // Each act runs once, from the first question that asks it, however many ask it: two yeses to "Deploy to
+  // Production?" deploy once.
+  const acts = answered.filter((entry, index) => answered.findIndex((other) => other.act === entry.act) === index);
+  if (!acts.some((entry) => entry.act.act === "accept-part") && answerAcceptsParts(asking, input.message)) {
+    acts.push({ act: PERSON_ACTS.find((entry) => entry.act === "accept-part"), asked: "" });
   }
   const projectSlug = String(currentProjectRequestContext()?.slug || personContext.projectSlug || "");
   const asPerson = { ...personContext, projectSlug };

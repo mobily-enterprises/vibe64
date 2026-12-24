@@ -272,6 +272,24 @@ it("copies a value's name from its row, and shows the full name and value where 
   expect(classed(rowOf(root, "API_TOKEN"), "runtime-config-records-table__value").props.title).toBe("sk-live");
 });
 
+it("says on the row whether copying a value's name worked, and a refused copy raises nothing", async () => {
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const { root } = await mountRows();
+  const copyOf = (key) => all(rowOf(root, key)).find((one) => one.tag === "button");
+  await copyOf("API_URL").props.onClick();
+  await Vue.nextTick();
+  expect(classed(rowOf(root, "API_URL"), "runtime-config-records-table__copy-note")).toMatchObject({ props: { role: "status" } });
+  expect(textOf(classed(rowOf(root, "API_URL"), "runtime-config-records-table__copy-note"))).toBe("Copied API_URL.");
+
+  writeText.mockRejectedValueOnce(Object.assign(new Error("Document is not focused."), { name: "NotAllowedError" }));
+  await expect(copyOf("API_TOKEN").props.onClick()).resolves.toBeUndefined();
+  await Vue.nextTick();
+  expect(classed(rowOf(root, "API_URL"), "runtime-config-records-table__copy-note")).toBeUndefined();
+  expect(textOf(classed(rowOf(root, "API_TOKEN"), "runtime-config-records-table__copy-note")))
+    .toBe("The browser would not copy it. Select API_TOKEN here and copy it yourself.");
+});
+
 it("labels a linked value without a label as Linked, with its label as the title", async () => {
   const { root } = await mountRows({ records: [STRIPE_KEY, { ...STRIPE_KEY, key: "MAIL_KEY", label: "" }] });
   expect(classed(rowOf(root, "STRIPE_KEY"), "runtime-config-records-table__value").props.title).toBe("From Saved values: Stripe");

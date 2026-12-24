@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import process from "node:process";
-import test from "node:test";
+import test, { afterEach } from "node:test";
 import { createConversationRuntime } from "@jskit-ai/assistant-core/server/conversation";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { createAssistantRoutingStore } from "@local/vibe64-core/server/assistantRoutingStore";
@@ -14,7 +14,10 @@ import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionSt
 import { resolveVibe64AssistantSelection, serializeVibe64AssistantSelection } from "@local/vibe64-runtime/shared";
 import { createAiTaskActions } from "../../packages/vibe64-ai-tasks/src/server/aiTaskActions.js";
 import { createAiTaskKinds } from "../../packages/vibe64-ai-tasks/src/server/aiTaskKinds.js";
+import { createAiTask } from "../../packages/vibe64-ai-tasks/src/server/aiTaskMachine.js";
+import { Vibe64AiTasksFeature } from "../../packages/vibe64-ai-tasks/src/server/Vibe64AiTasksFeature.js";
 import { createAiTaskSave } from "../../packages/vibe64-ai-tasks/src/server/hostKinds.js";
+import { aiTaskInput, aiTaskStartInput } from "../../packages/vibe64-ai-tasks/src/server/inputSchemas.js";
 import { createAiTasksService } from "../../packages/vibe64-ai-tasks/src/server/service.js";
 import { createSessionAgentManager } from "../../packages/vibe64-terminals/src/server/agent/sessionAgentManager.js";
 import { createSessionAttachments } from "../../packages/vibe64-terminals/src/server/sessionAttachments.js";
@@ -474,6 +477,33 @@ test("a host's own kind runs like public's: only the person it allows starts it,
   }), /AI task kind save is defined twice\./u, "a host can't replace one of public's kinds");
 });
 
+const NO_OWNERS = { databaseTools: {}, hostKinds: [], pages: {}, project: {}, sessions: {}, terminals: {} };
+
+test("a kind is proved by Vibe64's check or finished by a person: one that would end Done on the AI's word is refused", () => {
+  for (const by of ["agent", "", undefined]) {
+    assert.throws(() => createAiTaskKinds({ ...NO_OWNERS, hostKinds: [{ id: "host-unproved", check: { by } }] }),
+      /AI task kind host-unproved must be checked by Vibe64 or a person\./u, `check.by ${by}`);
+  }
+  assert.deepEqual([...new Set(Object.values(createAiTaskKinds(NO_OWNERS)).map(kind => kind.check.by))].sort(), ["person", "vibe64"]);
+});
+
+test("public's kinds say which hold the repository: Colleague's requests, a page refresh and an archive fix hold none", () => {
+  const kinds = createAiTaskKinds(NO_OWNERS);
+  assert.deepEqual(Object.fromEntries(Object.values(kinds).map(kind => [kind.id, kind.repository === true])), {
+    update: true,
+    save: true,
+    "workspace-setup": true,
+    "session-archive": false,
+    "preview-identity": true,
+    "project-setup": true,
+    "database-overview": true,
+    "page-refresh": false,
+    "add-service": true,
+    colleague: false,
+    "colleague-review": false
+  }, "Colleague's requests and an archive fix leave Update, Save and Prepare to the person, as the main chat's AI does");
+});
+
 /**
  * A host's kind whose long check says what it is doing: Save names its step once it really saves, then the host's
  * own step reports its name, start and output and runs until `hooks.finish` is resolved.
@@ -610,6 +640,37 @@ test("a sign-in check with Preview stopped stops at the person, and Check now pa
   assert.deepEqual(f.signIns.map(input => input.identityName), ["developer", "developer"]);
   assert.equal(f.native.turns.length, 1, "the AI was not asked again");
 }, { updateFailure: null }));
+
+for (const code of ["vibe64_preview_application_identity_unsupported", "vibe64_preview_identity_command_unavailable"]) {
+  test(`a sign-in check answering ${code} stops at the person, with nothing sent to the AI`, () => withFixture(async (f) => {
+    const running = f.boot();
+    const { task } = await f.start(running.aiTasks, OWNER, "preview-identity", { identity: DEVELOPER, error: "Login failed." });
+    await f.quiet(running.aiTasks);
+    f.server.signIn = async () => ({ ok: false, code, error: "This preview has no identity command." });
+    await f.finishTurn(running);
+    const stuck = await f.task(task.id);
+    assert.deepEqual([stuck.phase, stuck.reason, stuck.message],
+      ["needs_you", "check_stuck", "This preview can't switch identity. Restart Preview, then Check now."]);
+    assert.equal(f.native.turns.length, 1, "the AI was not asked again");
+  }, { updateFailure: null }));
+}
+
+test("a preparation fix whose preparation is already running waits, and prepares again when a turn ends", () => withFixture(async (f) => {
+  const running = f.boot();
+  const { task } = await f.start(running.aiTasks, OWNER, "workspace-setup");
+  await f.quiet(running.aiTasks);
+  f.server.setup = async () => ({ ok: false, code: "vibe64_workspace_setup_running", error: "Workspace preparation is already running." });
+  await f.finishTurn(running);
+  const waiting = await f.task(task.id);
+  assert.deepEqual([waiting.phase, waiting.waiting, waiting.message], ["checking", true, "Preparation is already running"]);
+  assert.equal(f.native.turns.length, 1, "a running preparation is nothing for the AI to repair");
+  f.server.setup = async () => ({ ok: true, workspaceSetup: { status: "succeeded" } });
+  await running.aiTasks.onTurnSettled({ sessionId: SESSION, conversationId: "", failure: null });
+  await f.quiet(running.aiTasks);
+  assert.equal((await f.task(task.id)).phase, "done");
+  assert.equal(f.setups.length, 2);
+  running.aiTasks.closeRunner();
+}, { updateFailure: null, setupFailed: setupFailure }));
 
 test("a project setup repair ends Done once Vibe64's own inspection is ready", () => withFixture(async (f) => {
   f.server.onboarding = async () => onboardingAt("attention", [{ message: "Stack is missing Connected development." }]);
@@ -815,6 +876,29 @@ test("a message during a check is refused, and nothing reaches the AI", () => wi
   assert.equal(f.native.turns.length, 1);
 }));
 
+test("a message while a task is cancelling, or after it ended, is refused saying so, and nothing reaches the AI", () => withFixture(async (f) => {
+  const running = f.boot();
+  const { task } = await f.start(running.aiTasks);
+  await f.quiet(running.aiTasks);
+  const send = (conversations, messageId) => conversations.startTemporaryConversationTurn(SESSION, {
+    conversationId: task.id, messageId, message: "One more thing.", vibe64User: OWNER
+  }, { vibe64User: OWNER });
+  // A closed runner leaves the Cancel recorded and not yet settled; the AI's turn has ended meanwhile, so a message
+  // would start a turn of its own.
+  running.aiTasks.closeRunner();
+  Object.assign(f.native, { status: "completed", text: "" });
+  await running.aiTasks.cancel(SESSION, { taskId: task.id, vibe64User: OWNER });
+  assert.equal((await f.task(task.id)).phase, "cancelling");
+  await assert.rejects(send(running.conversations, "person-1"), error => error.code === "vibe64_ai_task_not_listening" &&
+    error.message === "This task is being cancelled, so it takes no more messages.");
+  const restarted = f.boot();
+  await f.quiet(restarted.aiTasks);
+  assert.equal((await f.task(task.id)).phase, "not_done");
+  await assert.rejects(send(restarted.conversations, "person-2"), error => error.code === "vibe64_ai_task_not_listening" &&
+    error.message === "This task has ended, so it takes no more messages.");
+  assert.equal(f.native.turns.length, 1);
+}));
+
 test("Stop in the chat ends the turn and leaves the task for the person", () => withFixture(async (f) => {
   const running = f.boot();
   const { task } = await f.start(running.aiTasks);
@@ -848,7 +932,30 @@ test("a send the AI refuses is an event, never a log line", () => withFixture(as
   assert.equal(saved.pending, null);
 }));
 
-test("an AI account change does nothing to a running task", () => withFixture(async (f) => {
+// Only a failure a person fixes in AI setup is the account's; an engine's error that merely names the model is the AI's.
+for (const [error, reason] of [
+  ["The model is overloaded, try again later.", "turn_failed"],
+  ["The model's maximum context length was exceeded.", "turn_failed"],
+  ["The model `main-model` does not exist or you do not have access to it.", "ai_unavailable"],
+  // The engines' own words for a model this account can't have.
+  ["The 'gpt-5-codex' model is not supported when using Codex with a ChatGPT account.", "ai_unavailable"],
+  ["There's an issue with the selected model (claude-x). It may not exist or you may not have access to it.", "ai_unavailable"],
+  ["The model gpt-x is not available", "ai_unavailable"]
+]) {
+  test(`a send refused with "${error}" stops at needs_you(${reason})`, () => withFixture(async (f) => {
+    f.native.startError = Object.assign(new Error(error), { delivery: "not-sent" });
+    const { aiTasks } = f.boot();
+    const { task } = await f.start(aiTasks);
+    await f.quiet(aiTasks);
+    const saved = await f.task(task.id);
+    assert.deepEqual([saved.phase, saved.reason, saved.message], ["needs_you", reason, error]);
+  }));
+}
+
+// AI tasks never react to an AI account change themselves: a change acts on the engine's own runtime
+// (invalidateAgentRuntimes), which this fixture's AI stands in for. What a page's read of the task list does is wake
+// the runner, and that wake leaves a working task's turn alone.
+test("a wake while a task works (a page reading the task list) neither stops nor sends its turn again", () => withFixture(async (f) => {
   const running = f.boot();
   const { task } = await f.start(running.aiTasks);
   await f.quiet(running.aiTasks);
@@ -857,6 +964,7 @@ test("an AI account change does nothing to a running task", () => withFixture(as
   const saved = await f.task(task.id);
   assert.equal(saved.phase, "working");
   assert.equal(f.native.stops, 0);
+  assert.equal(f.native.turns.length, 1, "the turn is sent once");
 }));
 
 // Crash injection: the wrapped call does its work (or not) and then never returns, as if the
@@ -1337,6 +1445,86 @@ test("one task at a time: the same problem reopens it, another is refused, an en
   assert.equal(f.published.some(event => event.payload?.aiTaskClosed?.id === task.id), true);
 }));
 
+const WRITE_BUSY = Object.freeze({ ok: false, code: "vibe64_agent_write_mode_busy", error: "This session is being updated. Try again when Update finishes.", retryable: true });
+
+test("a start or Close another change to the session holds up is refused as busy, and tells nobody of a change", () => withFixture(async (f) => {
+  let busy = true;
+  const running = f.boot({ terminalsWrap: terminals => ({ ...terminals,
+    createTemporaryConversation: (...args) => (busy ? WRITE_BUSY : terminals.createTemporaryConversation(...args)),
+    deleteTemporaryConversation: (...args) => (busy ? WRITE_BUSY : terminals.deleteTemporaryConversation(...args))
+  }) });
+  await assert.rejects(f.start(running.aiTasks), error => error.code === "vibe64_agent_write_mode_busy" && error.status === 409 &&
+    error.message === WRITE_BUSY.error);
+  assert.deepEqual(f.published, [], "a task that was never saved is never shown");
+  assert.deepEqual((await running.aiTasks.list(SESSION)).tasks, []);
+  busy = false;
+  const { task } = await f.start(running.aiTasks);
+  await f.quiet(running.aiTasks);
+  await running.aiTasks.cancel(SESSION, { taskId: task.id, vibe64User: OWNER });
+  await f.quiet(running.aiTasks);
+  assert.equal((await f.task(task.id)).phase, "not_done");
+  busy = true;
+  const told = f.published.length;
+  await assert.rejects(running.aiTasks.close(SESSION, { taskId: task.id, vibe64User: OWNER }),
+    error => error.code === "vibe64_agent_write_mode_busy" && error.status === 409);
+  assert.equal(f.published.length, told, "nobody is told the task closed");
+  assert.equal((await f.task(task.id)).phase, "not_done", "the ended task waits for Close");
+}));
+
+test("a start closes the ended task first, so one refused as busy at its own write has already closed it", () => withFixture(async (f) => {
+  let createBusy = false;
+  const running = f.boot({ terminalsWrap: terminals => ({ ...terminals,
+    createTemporaryConversation: (...args) => (createBusy ? WRITE_BUSY : terminals.createTemporaryConversation(...args))
+  }) });
+  const { task } = await f.start(running.aiTasks);
+  await f.quiet(running.aiTasks);
+  await running.aiTasks.cancel(SESSION, { taskId: task.id, vibe64User: OWNER });
+  await f.quiet(running.aiTasks);
+  assert.equal((await f.task(task.id)).phase, "not_done");
+  createBusy = true;
+  await assert.rejects(f.start(running.aiTasks), error => error.code === "vibe64_agent_write_mode_busy" && error.status === 409);
+  assert.equal(await f.task(task.id), undefined, "the ended task was closed before the new task's write was refused");
+  assert.equal(f.published.some(event => event.payload?.aiTaskClosed?.id === task.id), true, "and its Close was told");
+  assert.deepEqual((await running.aiTasks.list(SESSION)).tasks, [], "no new task was saved");
+  createBusy = false;
+  const retried = await f.start(running.aiTasks);
+  assert.notEqual(retried.task.id, task.id, "a retry starts the new task");
+  await f.quiet(running.aiTasks);
+  running.aiTasks.closeRunner();
+}));
+
+test("a named task whose id another chat holds is refused, and the chat stays as it was", () => withFixture(async (f) => {
+  const { aiTasks, conversations } = f.boot();
+  await conversations.createTemporaryConversation(SESSION, { conversationId: "chat", vibe64User: OWNER });
+  await assert.rejects(aiTasks.start(SESSION, { kind: "colleague", input: { message: "Tidy the README." }, taskId: "chat", vibe64User: OWNER }),
+    error => error.code === "vibe64_ai_task_id_taken" && error.status === 409);
+  assert.equal((await f.store.readSessionConversation(SESSION, "chat")).task, undefined);
+  assert.deepEqual(f.published, []);
+}, { updateFailure: null }));
+
+test("a task id the store can't keep is refused before anything changes, and the input schema refuses it first", () => withFixture(async (f) => {
+  const running = f.boot();
+  const { task } = await f.start(running.aiTasks);
+  await running.aiTasks.cancel(SESSION, { taskId: task.id, vibe64User: OWNER });
+  await f.quiet(running.aiTasks);
+  for (const taskId of ["a/b", "x".repeat(129)]) {
+    await assert.rejects(running.aiTasks.start(SESSION, { kind: "colleague", input: { message: "Tidy the README." }, taskId, vibe64User: OWNER }),
+      error => error.code === "vibe64_invalid_conversation_id");
+    assert.equal((await f.task(task.id)).phase, "not_done", `the ended task is still there after ${taskId.slice(0, 8)}`);
+    for (const schema of [aiTaskStartInput, aiTaskInput]) {
+      assert.ok(schema.schema.create({ sessionId: SESSION, kind: "colleague", taskId }).errors.taskId, `the schema refuses ${taskId.slice(0, 8)}`);
+    }
+  }
+  assert.equal(aiTaskInput.schema.create({ sessionId: SESSION, taskId: task.id }).errors.taskId, undefined, "a task's own id passes");
+}));
+
+test("a kind named like an object's own property is no AI task", () => withFixture(async (f) => {
+  const { aiTasks } = f.boot();
+  for (const kind of ["constructor", "toString", "hasOwnProperty", "__proto__"]) {
+    await assert.rejects(aiTasks.start(SESSION, { kind, vibe64User: OWNER }), error => error.code === "vibe64_ai_task_kind_unknown", kind);
+  }
+}, { updateFailure: null }));
+
 test("a task can't start without its problem, and Close refuses a task that hasn't ended", () => withFixture(async (f) => {
   const { aiTasks } = f.boot();
   await assert.rejects(f.start(aiTasks), error => error.code === "vibe64_ai_task_no_problem");
@@ -1477,10 +1665,97 @@ test("Colleague can list, read, start, cancel, finish and close tasks, and reads
   assert.match(tools.get("start").description, /one AI task at a time/);
 });
 
-async function waitFor(condition, message = "The condition never held.") {
-  for (let i = 0; i < 400; i += 1) {
-    if (await condition()) return;
-    await new Promise(resolve => setTimeout(resolve, 10));
+/**
+ * The records a previous server left, in a store that holds them by session: a conversation's write replaces its
+ * fields, as the session store's does.
+ * @param {Array<{ sessionId: string, conversationId: string, task: object }>} left
+ */
+function leftRecords(left) {
+  const records = new Map(left.map(record => [`${record.sessionId}/${record.conversationId}`, { state: "open", ...record }]));
+  const store = {
+    listSessionConversations: async sessionId => [...records.values()].filter(record => record.sessionId === sessionId),
+    readSessionConversation: async (sessionId, id) => records.get(`${sessionId}/${id}`) || null,
+    mutateSession: async (_sessionId, change) => change(),
+    async writeSessionConversation(sessionId, id, patch) {
+      const next = { ...records.get(`${sessionId}/${id}`), ...patch };
+      records.set(`${sessionId}/${id}`, next);
+      return next;
+    }
+  };
+  const sessionIds = [...new Set(left.map(record => record.sessionId))];
+  const runtime = { store, listSessionSummaries: async () => sessionIds.map(sessionId => ({ sessionId })) };
+  return { records, project: { createRuntimeWithoutSource: async () => runtime } };
+}
+
+test("a restart picks up every open session's task at once: one session's long check never holds back another's", async () => {
+  const sent = [];
+  const terminals = {
+    async startTemporaryConversationTurn(sessionId) { sent.push(sessionId); return { ok: true }; },
+    readConversationTurn: async () => null
+  };
+  const base = hostStepKind([])({ sessions: {}, terminals });
+  // Its check is a Save or an Update that takes minutes; here it never answers.
+  const kind = { ...base, check: { ...base.check, run: never } };
+  const left = id => createAiTask({ kind, problem: { key: id, summary: "The host step failed.", details: "", facts: {} },
+    taskInput: {}, startedBy: OWNER, at: "2026-12-23T10:00:00.000Z", sendId: `send-${id}` });
+  const { records, project } = leftRecords([
+    { sessionId: "checking", conversationId: "t1",
+      task: { ...left("t1"), phase: "checking", pending: { effect: "check", id: "check-1", reviewedConflictId: "", retryAi: false } } },
+    { sessionId: "sending", conversationId: "t2", task: left("t2") }
+  ]);
+  const aiTasks = createAiTasksService({ databaseTools: {}, hostKinds: [kind], logger: silentLogger, pages: {}, project,
+    publishSessionChanged: async () => {}, sessions: {}, terminals });
+  try {
+    void aiTasks.resumeInterruptedTasks();
+    await waitFor(() => sent.includes("sending"), "The second session's task waited for the first session's check to end.");
+    await waitFor(() => records.get("sending/t2").task.phase === "working", "The second session's task never went back to work.");
+    assert.equal(records.get("checking/t1").task.phase, "checking", "the first session's check still runs");
+  } finally {
+    aiTasks.closeRunner();
   }
-  assert.fail(message);
+});
+
+test("a boot whose pickup fails says so in the log, and leaves no rejection unhandled", async () => {
+  const warnings = [];
+  const logger = { debug() {}, info() {}, error() {}, warn: (fields, message) => warnings.push({ fields, message }) };
+  const unhandled = [];
+  const onUnhandled = reason => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    // What a boot can meet: the project's state or its open sessions can't be read.
+    const failure = Object.assign(new Error("The project's sessions can't be read."), { code: "EACCES" });
+    const project = { targetRoot: "/projects/shop", currentProjectSlug: () => "shop", runInProjectContext: (_slug, operation) => operation() };
+    Vibe64AiTasksFeature.boot({ logger, project }, { outputs: { aiTasks: { resumeInterruptedTasks: async () => { throw failure; } } } });
+    await waitFor(() => warnings.length === 1, "The failed pickup was never logged.");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(unhandled, []);
+    assert.equal(warnings[0].fields.event, "vibe64.ai_tasks.resume_failed");
+    assert.equal(warnings[0].fields.code, "EACCES");
+    assert.match(warnings[0].message, /next read/u);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+// A wait lasts until its condition holds, however slow a busy host makes the store's writes and the runner's wakes:
+// the test's own time limit bounds it, never a count of polls. A test's end (its limit included) ends the waits it
+// left, each failing with what it waited for.
+const waits = new Set();
+afterEach(() => {
+  for (const wait of waits) wait.abort();
+  waits.clear();
+});
+
+async function waitFor(condition, message = "The condition never held.") {
+  const wait = new AbortController();
+  waits.add(wait);
+  try {
+    while (!wait.signal.aborted) {
+      if (await condition()) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  } finally {
+    waits.delete(wait);
+  }
+  assert.fail(`${message} (still waiting when the test ended)`);
 }

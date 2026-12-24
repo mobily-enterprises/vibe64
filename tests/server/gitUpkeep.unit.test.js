@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { access, mkdir, open, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { access, mkdir, open, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -97,6 +98,43 @@ test("upkeep clears a dead maintenance run's lock and packs a repository that gr
       assert.deepEqual([request.mode, request.execution.kind, request.execution.lifecycle, request.timeout],
         ["capture", "job", "finite", GIT_UPKEEP_HANG_MS]);
     }
+  });
+});
+
+// Two sessions' Saves reach the same repository (the project's canonical one, its backup or its mirror) at once: the
+// shared `running` set lets one run at a time. The check and the claim were once apart, with a file check between them,
+// so both passed the check and ran Git's upkeep in the same repository together.
+test("two upkeeps reaching the same repository at once run in it one at a time", async () => {
+  await withTemporaryRoot(async (root) => {
+    const sourcePath = path.join(root, "source");
+    await mkdir(sourcePath, { recursive: true });
+    await git(sourcePath, ["init", "--initial-branch=main"]);
+    await writeFile(path.join(sourcePath, "app.txt"), "one\n");
+    await git(sourcePath, ["add", "app.txt"]);
+    await git(sourcePath, ["-c", "maintenance.auto=false", "commit", "-m", "one"]);
+    const running = new Set();
+    let active = 0;
+    let most = 0;
+    const counting = async (request) => {
+      active += 1;
+      most = Math.max(most, active);
+      try {
+        return await runCommand(request);
+      } finally {
+        active -= 1;
+      }
+    };
+    const upkeep = () => upkeepSessionRepositories({
+      logger: { warn() {} },
+      project: { repository: { defaultBranch: "main", mode: "local_source" }, repositoryMode: "local_source", slug: "shop" },
+      running,
+      runCommand: counting,
+      session: { metadata: { source_path: sourcePath }, sessionId: "s1", sourcePath }
+    });
+    const runs = await Promise.all([upkeep(), upkeep()]);
+    assert.deepEqual(runs.flat().map(result => result.repositoryPath), [sourcePath], "one upkeep ran there, the other left it to that one");
+    assert.equal(most, 1, "no two Git commands ran in the repository at once");
+    assert.deepEqual([...running], []);
   });
 });
 
@@ -288,7 +326,9 @@ async function sourceWithLeftovers(root) {
     written.child.stdin.end(content);
     return looseObject(sourcePath, (await written).stdout.trim());
   };
-  const expired = await hashed("unreachable, past its grace\n");
+  // Git counts loose objects' size in the disk blocks their files take, in whole KiB: big and incompressible, this one
+  // takes several wherever its filesystem has stored it (a small file kept inline takes none).
+  const expired = await hashed(`unreachable, past its grace\n${randomBytes(8192).toString("base64")}\n`);
   await age(expired, 21 * DAY_MS);
   const recent = await hashed("unreachable, within its grace\n");
   await age(recent, HOUR_MS);
@@ -305,6 +345,7 @@ test("upkeep removes a killed repack's leftovers and unreachable objects past th
       return runCommand({ args, command: "git", cwd: options.cwd });
     };
 
+    const expiredBlocks = (await stat(source.expired)).blocks;
     const result = await upkeepGitRepository({ repositoryPath: source.sourcePath, runGit });
 
     assert.equal(result.maintenance, "ran");
@@ -317,7 +358,13 @@ test("upkeep removes a killed repack's leftovers and unreachable objects past th
     assert.equal(await exists(source.recent), true, "an unreachable object within its grace stays");
     assert.equal(await exists(source.reachable), true, "a reachable object stays, however old");
     assert.equal(result.cleanup.pruned.count, 1);
-    assert.ok(result.cleanup.pruned.bytes > 0);
+    // What prune freed is what the filesystem counted for the object, in whole KiB. A test machine's ZFS counts a file
+    // written moments ago as one 512-byte block until it commits it, a few seconds later, so prune freed "0 bytes" of
+    // it there (23 Dec 2026); the object's own blocks, read before upkeep, say which this run saw.
+    assert.equal(result.cleanup.pruned.bytes % 1024, 0);
+    if (expiredBlocks * 512 >= 2048) {
+      assert.ok(result.cleanup.pruned.bytes > 0, `freed ${result.cleanup.pruned.bytes} bytes of an object in ${expiredBlocks} blocks`);
+    }
     assert.ok(requests.some(args => args[0] === "prune" && args.includes("--expire=2.weeks.ago")));
     await git(source.sourcePath, ["fsck", "--no-progress", "--no-dangling"]);
     assert.equal(await git(source.sourcePath, ["show", "HEAD:app.txt"]), "kept");

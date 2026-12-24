@@ -274,11 +274,10 @@ function defineSessionRenewalHandoverText(value = "", options = {}) {
   }
   if (source) {
     const expected = defineSessionRenewalSourceEnvelope(source);
-    const savedSourceStart = handover.indexOf("## Saved source");
-    const savedSourceEnd = handover.indexOf("## Touched areas", savedSourceStart + 1);
-    const savedSourceLines = handover
-      .slice(savedSourceStart, savedSourceEnd)
-      .split("\n");
+    // The section between its own heading line and the next required one, as found above: never text elsewhere that
+    // merely quotes the heading, nor a `###` line inside it.
+    const savedSource = SESSION_RENEWAL_REQUIRED_HANDOVER_HEADINGS.indexOf("## Saved source");
+    const savedSourceLines = handoverLines.slice(headingIndexes[savedSource] + 1, headingIndexes[savedSource + 1]);
     for (const [label, text] of sessionRenewalSavedSourceFields(expected)) {
       if (!savedSourceLines.includes(`- ${label}: ${text}`)) {
         throw sessionRenewalProtocolError(

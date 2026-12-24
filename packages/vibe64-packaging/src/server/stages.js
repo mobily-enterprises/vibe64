@@ -254,6 +254,7 @@ async function snapshotOutput(root, relativePath, target, artifactPath, entry = 
  * outputs snapshotted with checksums into the result store.
  * @param {object} input
  * @param {BaseEnvironment} input.baseEnvironment PATH and locale for the build steps
+ * @param {string} [input.tempRoot] the caller's own temporary folder, where the throwaway build HOME is made (else TMPDIR)
  */
 async function runBuildStage({
   planHash,
@@ -266,6 +267,7 @@ async function runBuildStage({
   baseEnvironment,
   cacheDirectory = "",
   projectSlug = "",
+  tempRoot = os.tmpdir(),
   signal
 }, {
   runCommand = runStageCommand
@@ -283,7 +285,7 @@ async function runBuildStage({
       throw publishError("VIBE64_PUBLISH_STAGE_PATH_OUTSIDE", `${candidate} is outside the build's allowed roots.`);
     }
   }
-  const home = await mkdtemp(path.join(os.tmpdir(), "vibe64-build-home-"));
+  const home = await mkdtemp(path.join(absolute(tempRoot, "Build temp root"), "vibe64-build-home-"));
   const partial = `${directory}.partial-${randomUUID()}`;
   try {
     await mkdir(path.join(home, "tmp"), { recursive: true });
@@ -406,6 +408,14 @@ async function readBackTarget({ destination, target, version, artifacts, obtainC
   if (!result || typeof result.published !== "boolean") {
     throw publishError("VIBE64_PUBLISH_READ_BACK_INVALID", `${destination.label} returned no read-back result.`);
   }
+  return { ...result, expected: assertPublishedContents({ destination, target, version, artifacts, result }) };
+}
+
+/**
+ * A version the destination already holds must hold exactly these artifacts: anything else is a conflict, which the
+ * read-back and every dry run refuse alike. Returns the expected checksum.
+ */
+function assertPublishedContents({ destination, target, version, artifacts, result }) {
   const expected = expectedChecksum(destination, artifacts);
   if (result.published && result.checksum !== expected) {
     throw publishError(
@@ -414,7 +424,7 @@ async function readBackTarget({ destination, target, version, artifacts, obtainC
       { target: target.id, version, published: result.checksum || null, expected }
     );
   }
-  return { ...result, expected };
+  return expected;
 }
 
 /**
@@ -483,6 +493,7 @@ const __testables = Object.freeze({ BUILD_ENVIRONMENT_PASSTHROUGH });
 export {
   VIBE64_PUBLISH_ARTIFACTS_CONTRACT,
   artifactsDigest,
+  assertPublishedContents,
   buildStageEnvironment,
   fileSha256Hex,
   passthroughEnvironment,

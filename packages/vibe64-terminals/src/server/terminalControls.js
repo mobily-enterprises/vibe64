@@ -12,7 +12,8 @@ import {
  * @param {object} dependencies
  * @param {(sessionId: string, terminalSessionId: string, options: object) => Promise<object>} dependencies.readAgentScreen
  * @param {(sessionId: string, terminalSessionId: string, data: string, input: object) => Promise<object>} dependencies.writeAgentInput
- * @param {(terminalSessionId: string) => Promise<object>} dependencies.readGlobalScreen
+ * @param {(terminalSessionId: string, options: object) => Promise<object>} dependencies.readGlobalScreen who asks, whose
+ *   Codex access the global terminal checks
  * @param {(terminalSessionId: string, data: string, options: object) => Promise<object>} dependencies.writeGlobalInput
  */
 function createTerminalControls({
@@ -42,12 +43,12 @@ function createTerminalControls({
     ));
   }
 
-  async function readGlobalCodexTerminalControl(terminalSessionId) {
-    return terminalSessionControlSnapshot(await readGlobalScreen(terminalSessionId));
+  async function readGlobalCodexTerminalControl(terminalSessionId, input) {
+    return terminalSessionControlSnapshot(await readGlobalScreen(terminalSessionId, input));
   }
 
   async function checkGlobalCodexTerminalText(terminalSessionId, input) {
-    return terminalSessionContainsText(await readGlobalScreen(terminalSessionId), input.text);
+    return terminalSessionContainsText(await readGlobalScreen(terminalSessionId, input), input.text);
   }
 
   async function writeGlobalCodexTerminalText(terminalSessionId, { text, ...input }) {

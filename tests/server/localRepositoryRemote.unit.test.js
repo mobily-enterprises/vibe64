@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -250,6 +250,39 @@ test("background refresh is throttled; manual fetch and failed refresh remain ob
   const failed = await f.call({ action: "fetch" });
   assert.ok(failed.checkedAt); assert.ok(failed.error); assert.equal(failed.incoming, null);
   assert.equal(f.events.at(-1).event, "vibe64.remote.failed");
+});
+
+// 23 Dec 2026: the once-a-minute background refresh, inside the project source lock, listed every remote-tracking ref
+// and ran a full working-tree status, neither of which the page reads: its answer grew with the remote's branches and
+// its time with the folder's files.
+test("a background refresh runs the same Git reads and answers the same fields at 1 and 41 remote-tracking branches", async (t) => {
+  const f = await fixture(t);
+  const ran = [];
+  const counting = { ...f.options, runCommand: (request) => { ran.push(request.args.join(" ")); return runCommand(request); } };
+  const refresh = () => localRepositoryRemote(f.project, { action: "fetch", background: true }, counting);
+  // The refresh that is due (the first, then once a minute) also asks the remote; the same fetch answers Fetch.
+  const due = () => localRepositoryRemote(f.project, { action: "fetch" }, counting);
+  await refresh();
+  ran.length = 0;
+  const small = await refresh();
+  const smallReads = ran.splice(0);
+  await due();
+  const smallDueReads = ran.splice(0);
+  execFileSync("git", ["update-ref", "--stdin"], { cwd: f.source, env,
+    input: Array.from({ length: 40 }, (_, index) => `create refs/remotes/company/topic-${index} HEAD\n`).join("") });
+  for (let index = 0; index < 40; index++) await writeFile(path.join(f.source, `untracked-${index}.txt`), "x\n");
+  const large = await refresh();
+  assert.deepEqual(ran.splice(0), smallReads);
+  await due();
+  assert.deepEqual(ran.splice(0), smallDueReads, "the due refresh's reads do not grow with branches or files either");
+  assert.ok(smallDueReads.some((args) => args.startsWith("ls-remote ")), "the due refresh asks the remote");
+  assert.deepEqual(Object.keys(large).sort(), Object.keys(small).sort());
+  assert.equal(large.branches, undefined);
+  assert.equal(large.dirty, undefined);
+  assert.deepEqual(large.localBranches, ["trunk"]);
+  for (const reads of [smallReads, smallDueReads]) {
+    assert.ok(!reads.some((args) => args.startsWith("status ") || args.includes("refs/remotes")), reads.join("\n"));
+  }
 });
 
 test("reviewed history recovery uses the ordinary conflict repair and rejects a changed baseline", async (t) => {

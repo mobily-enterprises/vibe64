@@ -810,7 +810,7 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
 /**
  * A whole Deploy through the engine: the plan read again and its hash compared with the one the owner confirmed, the
  * lease taken, then one step at a time until live or failed, the record kept after each (`save`), the lease renewed
- * at each step and given up at the end.
+ * at each step, waits included, and given up at the end, however the Deploy ended.
  * @param {object} options
  * @param {any} options.adapter
  * @param {any} options.needs
@@ -829,7 +829,8 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
  *   "start" | "done" | "refused", step, words, service?, resource?, refresh?, message? }`), each wait when its words
  *   change (`{ kind: "wait", words }`), each call the provider holds for a person (`{ kind: "wait", for: "approval",
  *   words, approval }`: mobilynet's approval of a request of a key that needs one, which its approver gives with `mn
- *   approve`), each call tried again (`{ kind: "retry", words, message }`) and the end (`{ kind: "end", outcome,
+ *   approve`), each call tried again (`{ kind: "retry", words, message }`), a lease the provider wouldn't give up at
+ *   the end (`{ kind: "lease", words, message }`, which ends by itself) and the end (`{ kind: "end", outcome,
  *   message?, migrations? }`, `migrations` "ran", "failed", "asked" or "skipped" where the provider runs them once as a
  *   release's task). A step that hands the migrations, or reads how they went, says so in its `message`, which names the
  *   instance whose logs hold their output.
@@ -895,8 +896,18 @@ async function deploySteps({
   const provided = await secretsBeforeDeploy({ adapter, asked: secrets, record: start, needs, release, observed, reading });
   // Taken once the release is read, so a release refused gives up no lease it holds.
   const lease = await takeDeployLease(adapter, start, holder);
+  // Renewed before each step but the first, a wait's included: a wait for a long build outlasts the lease.
+  const renewLease = async () => {
+    if (!lease) return;
+    try {
+      await adapter.lease.renew(lease.id, LEASE_SECONDS);
+    } catch (error) {
+      if (!retryable(error)) throw error;
+      tell({ kind: "retry", words: "Renewing the Deploy's lease", message: error.message });
+    }
+  };
   const run = { id: `run_${randomBytes(6).toString("hex")}`, release: release.id, planHash, state: "deploying", domain: null, services: {}, failure: null };
-  let record = await save({ ...(await settleLastRun(adapter, start, tell)), run });
+  let record = start;
   const steps = [];
   // Each step this run did, by its digest, and the one the Deploy last paused before doing again (the header's pauses).
   const done = new Set();
@@ -905,12 +916,15 @@ async function deploySteps({
   let failedReads = 0;
   let stopping = false;
   try {
+    // Its first reads and first save run under the lease, which the end gives up whatever they answer.
+    record = await save({ ...(await settleLastRun(adapter, start, tell)), run });
     if (provided) {
       Object.assign(full, await secretsUnderLease(provided, {
         asked: secrets, needs, title: adapter.title, keyOf: (name) => keyOf(record, "secret", "made", name), mask: masking.mask, tell
       }));
     }
     for (let count = 0; count < maxSteps; count += 1) {
+      if (count > 0) await renewLease();
       // A stop asked: tried again at the next boundary while the provider doesn't answer, and the wait said again after a
       // refusal.
       if (stopping || stopAsked()) {
@@ -997,21 +1011,20 @@ async function deploySteps({
             tell({ ...stepEvent(step, words), phase: "refused", message: error.message });
           }
         }
-        if (lease) {
-          try {
-            await adapter.lease.renew(lease.id, LEASE_SECONDS);
-          } catch (error) {
-            if (!retryable(error)) throw error;
-            tell({ kind: "retry", words: "Renewing the Deploy's lease", message: error.message });
-          }
-        }
       }
       // Never after a step that finished: the next one starts at once.
       if (polling) await pause();
     }
     throw deployError("production_deploy_unfinished", `The Deploy took more than ${maxSteps} steps; its record keeps where it stopped.`, 500);
   } finally {
-    if (lease) await adapter.lease.release(lease.id);
+    // A lease the provider won't give up never replaces how the Deploy went: it ends by itself.
+    if (lease) {
+      try {
+        await adapter.lease.release(lease.id);
+      } catch (error) {
+        tell({ kind: "lease", words: `Giving up the Deploy's lease failed: it ends by itself within ${LEASE_SECONDS / 60} minutes`, message: error?.message ?? String(error) });
+      }
+    }
   }
 }
 

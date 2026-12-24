@@ -31,6 +31,9 @@ function openIndex(directory, readOnly = false) {
   return db;
 }
 
+// What the editor cannot read either: a folder or file another identity keeps to itself, or one that went away.
+const UNREADABLE = ["ENOENT", "ENOTDIR", "ELOOP", "EACCES", "EPERM"];
+
 function fileStamp(stats) {
   return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
 }
@@ -45,7 +48,8 @@ async function* discoverFiles(sourceRoot, policy, directory = "") {
     if (!(await lstat(absolute)).isDirectory()) return;
     entries = await readdir(absolute, { withFileTypes: true });
   } catch (error) {
-    if (["ENOENT", "ENOTDIR"].includes(error.code)) return;
+    // An unreadable source root fails the refresh; an unreadable folder inside it is skipped.
+    if (["ENOENT", "ENOTDIR"].includes(error.code) || (directory && UNREADABLE.includes(error.code))) return;
     throw error;
   }
   entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -156,7 +160,7 @@ async function refresh({ sourceRoot, directory, policy }) {
         }
       } catch (error) {
         if (db.isTransaction) db.exec("ROLLBACK");
-        if (!["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) throw error;
+        if (!UNREADABLE.includes(error.code)) throw error;
         if (previous) {
           db.exec("BEGIN IMMEDIATE");
           removeChunks.run(previous.id);
@@ -243,6 +247,7 @@ function search({ directory, query, limit }) {
 }
 
 let request = "";
+process.stdin.setEncoding("utf8");
 for await (const chunk of process.stdin) request += chunk;
 const input = JSON.parse(request);
 try {

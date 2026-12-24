@@ -20,6 +20,7 @@ import { configureStudioProjectContext } from "@local/vibe64-core/server/studioP
 import { currentActorUser } from "@local/vibe64-execution/server";
 
 import { Vibe64BrowserLoanFeature } from "../../packages/vibe64-browser-loan/src/server/Vibe64BrowserLoanFeature.js";
+import { EDITOR_WEBSOCKET_OPTIONS } from "../../server/lib/editorSockets.js";
 import { requireLocalAccessToken } from "../../server/lib/localAccess.js";
 
 // The browser loan from start to finish in a real Chromium with the Vibe64 extension loaded unpacked, against a local
@@ -120,7 +121,7 @@ async function startEditor(cleanup, { scratch, targetRoot }) {
     for (const socket of fastify.websocketServer?.clients || []) socket.terminate();
     await fastify.close();
   });
-  await fastify.register(fastifyWebsocket);
+  await fastify.register(fastifyWebsocket, EDITOR_WEBSOCKET_OPTIONS);
   const actions = createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: false }) });
   const http = createCapabilityHttpRuntime({ fastify, actions });
   const helperGroups = [];

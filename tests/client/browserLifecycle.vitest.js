@@ -59,7 +59,8 @@ describe("browser lifecycle socket", () => {
     });
   });
 
-  it("does not close the browser window during page unload", () => {
+  // A page that unloads closes its socket on the way out; neither of the browser's unload events may close the window.
+  it.each(["pagehide", "beforeunload"])("does not close the browser window during page unload (%s)", (unloadEvent) => {
     const browserWindow = fakeBrowserWindow();
     const WebSocketCtor = fakeWebSocketConstructor();
 
@@ -76,7 +77,30 @@ describe("browser lifecycle socket", () => {
         type: "browser-lifecycle-state"
       })
     });
-    browserWindow.dispatch("pagehide");
+    browserWindow.dispatch(unloadEvent);
+    socket.dispatch("close");
+
+    expect(browserWindow.close).not.toHaveBeenCalled();
+    expect(browserWindow.dispatchEvent).not.toHaveBeenCalled();
+  });
+
+  // A socket the server refused, or one that failed before it opened, says nothing about the server going away.
+  it("does not close or announce anything when the socket closes without ever opening", () => {
+    const browserWindow = fakeBrowserWindow();
+    const WebSocketCtor = fakeWebSocketConstructor();
+
+    connectBrowserLifecycleSocket({
+      browserWindow,
+      WebSocketCtor
+    });
+    const socket = WebSocketCtor.instances[0];
+
+    socket.dispatch("message", {
+      data: JSON.stringify({
+        closeBrowserOnDisconnect: true,
+        type: "browser-lifecycle-state"
+      })
+    });
     socket.dispatch("close");
 
     expect(browserWindow.close).not.toHaveBeenCalled();

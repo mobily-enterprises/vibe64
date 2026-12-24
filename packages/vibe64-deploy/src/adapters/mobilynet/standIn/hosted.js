@@ -14,7 +14,8 @@ import { createStandInShares } from "./shares.js";
 // gives its consumer its fields, held under its need (`DB.host`, secret fields as secrets, environment.js linkValues),
 // which fill the names its need's settings name (design C), as it is made, through a settings refresh of the App
 // Service (services.js linkSettings); its create answers those names. It takes them out as it is removed (`revoking`, then
-// `revoked`). A link is checked against the release its consumer runs or, when that names no such need, the release
+// `revoked`). A link the service can't take or let go (a setting the release it runs requires given by nothing now) is
+// refused `422 settings_missing`, as are its removal and a delete with it, nothing changed. A link is checked against the release its consumer runs or, when that names no such need, the release
 // its refresh ahead moves it to, the refresh in progress (engine-support M14, mobilynet feat/engine-support): its
 // settings then go into that refresh and the changes of settings queued behind it (services.js linkSettingsAhead), and
 // should that refresh fail, the link ends as a deleted consumer's does, its settings out of those changes. While a move
@@ -274,6 +275,10 @@ function createStandInHosted(world, { services, prices }) {
     }
     const count = linksOf(one.id).filter((link) => HELD.includes(link.state)).length + planned.length;
     if (count >= MAX_LINKS) return { refusal: invalid({ consumer: `A hosted service has at most ${MAX_LINKS} links.` }) };
+    // Made against the release it runs, its settings go in a settings refresh, which a service lacking a setting that
+    // release requires refuses: refused now, nothing kept. A link's fields, held under its need (`DB.host`), give none.
+    const untaken = running?.need ? services.linkSettingsRefusal(service, {}) : null;
+    if (untaken) return { refusal: untaken };
     return { plan: { service, need, ahead: running?.need ? null : ahead.refresh } };
   }
 
@@ -313,17 +318,26 @@ function createStandInHosted(world, { services, prices }) {
     };
     links.set(id, link);
     const values = linkValues(need.as, one.interface, connectionOf(one), credential);
-    // Made against the refresh ahead, the link's settings go into that refresh; else, a settings refresh of a running
-    // service is refused only when its declaration's required settings are missing, which a service that runs a
-    // release never has: the link's settings are queued behind any refresh under way.
+    // Made against the refresh ahead, the link's settings go into that refresh; else into a settings refresh queued
+    // behind any refresh under way, which planLink asked first (services.js linkSettingsRefusal).
     if (ahead) services.linkSettingsAhead(service, ahead, { settings: values.settings, secrets: values.secrets });
     else services.linkSettings(service, { settings: values.settings, secrets: values.secrets });
     return { link, secrets: credential.secret, settings: { ...need.settings } };
   }
 
   /**
+   * Why a link can't end now, or null: its consumer, while it lives, can't let its fields go (services.js
+   * linkSettingsRefusal), so its removal, or its hosted service's delete with it, is refused with nothing changed.
+   * @param {any} link
+   */
+  function endRefusal(link) {
+    const reached = services.linkConsumer(link.consumerId, link.projectId);
+    return reached.service ? services.linkSettingsRefusal(reached.service, { remove: linkKeys(link.need, link.interface) }) : null;
+  }
+
+  /**
    * A link's ending (hostedLinks.js end): `revoking`, or `revoked` at once when its hosted service goes with it; its
-   * need's settings taken out of its consumer unless the consumer itself is going.
+   * need's settings taken out of its consumer unless the consumer itself is going (endRefusal asked first).
    */
   function endLink(link, { gone = false, consumerGoing = false } = {}) {
     Object.assign(link, { state: gone ? "revoked" : "revoking", changedAt: at(), ...(gone ? { revokedAt: at() } : {}) });
@@ -422,7 +436,11 @@ function createStandInHosted(world, { services, prices }) {
   function unlink(one, linkId) {
     const found = links.get(linkId);
     if (!found || found.hostedServiceId !== one.id) return notFound("link");
-    if (HELD.includes(found.state)) endLink(found);
+    if (HELD.includes(found.state)) {
+      const refused = endRefusal(found);
+      if (refused) return refused;
+      endLink(found);
+    }
     return answer(202, { link: linkView(found) });
   }
 
@@ -434,6 +452,8 @@ function createStandInHosted(world, { services, prices }) {
       return failure(409, "hosted_service_linked", `The hosted service has ${open.length} link${open.length === 1 ? "" : "s"}: remove them first, or delete it with links=revoke.`, { hostedServiceId: one.id, links: open.length });
     }
     if (!["running", "stopped", "failed"].includes(one.state)) return invalidState(one.state);
+    const unended = open.map(endRefusal).find(Boolean);
+    if (unended) return unended;
     for (const entry of open) endLink(entry, { gone: true });
     Object.assign(one, { state: "deleted", deletedAt: at(), changedAt: at() });
     const started = operation(one, "delete");
@@ -502,19 +522,23 @@ function createStandInHosted(world, { services, prices }) {
   }
 
   /**
-   * A refresh of an App Service failed (M14, hostedLinks.js refreshAbandoned): each held link whose need the release it
-   * still runs doesn't name (every one, when its first release failed) ends as a deleted consumer's does, its settings
-   * taken out of each change of settings still queued, so one queued behind runs on the release the service runs.
-   * STAND-IN ONLY: no refresh is aborted, so none other is under way as one ends, and no link is kept for the settings
-   * a refresh ahead carries, as mobilynet keeps it.
+   * A refresh of an App Service failed or was aborted (M14, hostedLinks.js refreshAbandoned): each held link whose need
+   * neither the release it still runs nor the one its refresh ahead, still under way, moves it to names (every one,
+   * when its first release ended and none other is under way) ends as a deleted consumer's does, its settings taken out
+   * of each change of settings still queued, so one queued behind runs on the release the service runs. A queued
+   * refresh aborted while a move is under way so leaves the links made ahead of that move, whose settings it carries;
+   * they end with it should it fail. STAND-IN ONLY: mobilynet's keeping them is the stand-in's safer reading (a link
+   * ended while the refresh carrying its credential rolls on would leave instances with a revoked login), not yet
+   * confirmed against mobilynet.
    * @param {any} service
    */
   function refreshFailed(service) {
-    const running = services.linkConsumer(service.id, service.projectId).declaration;
+    const { declaration: running, ahead } = services.linkConsumer(service.id, service.projectId);
+    const names = (declaration, entry) => Boolean(declaration?.needs.some((need) => need.as === entry.need && need.interface === entry.interface));
     const ended = [];
     for (const entry of links.values()) {
       if (entry.consumerKind !== "service" || entry.consumerId !== service.id || !HELD.includes(entry.state)) continue;
-      if (running?.needs.some((need) => need.as === entry.need && need.interface === entry.interface)) continue;
+      if (names(running, entry) || names(ahead?.declaration, entry)) continue;
       endLink(entry, { gone: Boolean(hosted.get(entry.hostedServiceId)?.deletedAt), consumerGoing: true });
       ended.push(...linkKeys(entry.need, entry.interface));
     }

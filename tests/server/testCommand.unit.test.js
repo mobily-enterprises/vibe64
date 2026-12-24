@@ -122,6 +122,48 @@ test("every test run is APP_ENV=test, as jskit test runs it, and none runs where
   }
 });
 
+// The client suite (npm run test:client, a part of npm run verify and CI's client job) runs as every other runner does:
+// without the shell's session, in a home of its own, under the guard naming the account's state, and as APP_ENV=test.
+test("the client suite runs without the shell's session, in a home of its own, as APP_ENV=test, and never where APP_ENV is staging or production", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../../package.json", import.meta.url)));
+  assert.equal(manifest.scripts["test:client"], "node tooling/run-client-tests.mjs");
+  const { clientTestRun } = await import("../../tooling/run-client-tests.mjs");
+  const shell = { ...process.env, VIBE64_SYSTEM_ROOT: "/host/system", GENESIS_SESSION_ID: "host-session",
+    HOME: "/etc/codex/someone", TMPDIR: os.tmpdir(), APP_ENV: "development", NODE_OPTIONS: "" };
+  const { args, env } = clientTestRun(["tests/client/a.vitest.js"], shell);
+  assert.match(args[0], /vitest\.mjs$/u);
+  assert.deepEqual(args.slice(1), ["run", "tests/client/a.vitest.js"], "the files given, and only those");
+  assert.equal("VIBE64_SYSTEM_ROOT" in env, false);
+  assert.equal("GENESIS_SESSION_ID" in env, false);
+  assert.ok(env.HOME.startsWith(`${os.tmpdir()}/`), env.HOME);
+  assert.equal(env.APP_ENV, "test");
+  assert.match(env.NODE_OPTIONS, /test-host-path-guard\.mjs\?run-tmpdir=[^ ]*&state-root=%2Fhost%2Fsystem/u);
+  for (const appEnv of ["staging", "production"]) {
+    assert.throws(() => clientTestRun([], { ...shell, APP_ENV: appEnv }), new RegExp(`APP_ENV is ${appEnv} here`, "u"));
+  }
+});
+
+// A runner of this checkout, outside any test runner, session or check, with `env` added.
+function outsideRunner(args, env = {}) {
+  const dropped = new Set(["NODE_TEST_CONTEXT", "VIBE64_SESSION_RENAME_CONTROL", "VIBE64_CHECK_ID", "APP_ENV"]);
+  const outside = Object.fromEntries(Object.entries(process.env).filter(([name]) => !dropped.has(name)));
+  return spawnSync(process.execPath, args, { cwd: fileURLToPath(new URL("../..", import.meta.url)), encoding: "utf8",
+    env: { ...outside, ...env }, timeout: 30_000 });
+}
+
+test("a single client file runs nowhere APP_ENV is staging or production", () => {
+  const refused = outsideRunner(["tooling/run-targeted-client-tests.mjs", "tests/client/missing.vitest.js"], { APP_ENV: "production" });
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.match(refused.stderr, /APP_ENV is production here/u);
+});
+
+test("a single client file that is missing gets the usage line, not a stack", () => {
+  const usage = outsideRunner(["tooling/run-targeted-client-tests.mjs", "tests/client/missing.vitest.js"]);
+  assert.equal(usage.status, 1, usage.stderr);
+  assert.match(usage.stderr, /tests\/client\/missing\.vitest\.js is not a file\. Pass exactly one client test file: /u);
+  assert.doesNotMatch(usage.stderr, /^\s+at /mu, "no stack");
+});
+
 test("the full server suite gives its run a home of its own inside its TMPDIR, never the account's", () => {
   const { env } = serverTestRun({ ...process.env, HOME: "/etc/codex/someone", TMPDIR: os.tmpdir() });
   assert.ok(env.HOME.startsWith(`${os.tmpdir()}/`), env.HOME);
@@ -299,7 +341,7 @@ test("a server run past its deadline is stopped with every process it started", 
 // naming files. tooling/run-targeted-tests.mjs is exempt by design: it runs exactly the one file it is given.
 test("a test suite's script names no test file or folder, only its runner's config does", async () => {
   const manifest = JSON.parse(await readFile(new URL("../../package.json", import.meta.url)));
-  const suiteRunner = /\b(?:playwright\s+test|vitest|jskit\s+test|run-server-tests\.mjs|node\s+--test)\b/u;
+  const suiteRunner = /\b(?:playwright\s+test|vitest|jskit\s+test|run-server-tests\.mjs|run-client-tests\.mjs|node\s+--test)\b/u;
   const testPath = /^(?:\.\/)?tests(?:\/|$)|\.(?:spec|test|vitest)\.[cm]?[jt]s$/u;
   const named = Object.entries(manifest.scripts)
     .filter(([, command]) => suiteRunner.test(command))
@@ -351,7 +393,7 @@ test("the browser suite stops at the whole run's failure limit when the host set
 test("the full suites run under the machine's test budget", async () => {
   const manifest = JSON.parse(await readFile(new URL("../../package.json", import.meta.url)));
   assert.equal(manifest.scripts["test:full"], "node tooling/run-server-tests.mjs");
-  assert.equal(manifest.scripts["test:client"], "vitest run");
+  assert.equal(manifest.scripts["test:client"], "node tooling/run-client-tests.mjs");
   for (const [scriptName, command] of Object.entries(manifest.scripts)) {
     assert.doesNotMatch(command, /node --test /u, `${scriptName} must run Node tests through a budgeted runner`);
     assert.doesNotMatch(command, /--test-concurrency|--maxWorkers|--no-file-parallelism|--workers|\s-j\s*\d/u, `${scriptName} must not fix its own concurrency`);

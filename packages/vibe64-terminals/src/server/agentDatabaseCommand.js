@@ -182,7 +182,7 @@ process.exit(Number.isInteger(payload.exitCode) ? payload.exitCode : (payload.ok
 const commandServers = createSessionCommandServers({
   routePrefix: "/agent-database-command",
   routes: {
-    "/agent-database-command/run": { handle: ({ commandService, input }) => commandService.run(input) }
+    "/agent-database-command/run": { handle: ({ commandService, input, projectSlug }) => commandService.run(input, { projectSlug }) }
   },
   label: "database",
   maxBytes: AGENT_DATABASE_COMMAND_REQUEST_MAX_BYTES,
@@ -237,7 +237,11 @@ function createAgentDatabaseCommandService({
     };
   }
 
-  async function run(input = {}) {
+  /**
+   * @param {object} [input]
+   * @param {{ projectSlug?: string }} [session] the project of the command server the request came through
+   */
+  async function run(input = {}, { projectSlug = "" } = {}) {
     const startedAt = Date.now();
     const parsed = parseArgs(input.args);
     const sessionId = toText(input.sessionId);
@@ -252,14 +256,14 @@ function createAgentDatabaseCommandService({
             if (parsed.command === "overview") return databaseTools.readOverview({ sessionId });
             if (parsed.positionals[1] === "apply") return databaseTools.moveErdTables({ sessionId, changes: input.changes });
             return databaseTools.readErd({ sessionId });
-          });
+          }, { projectSlug });
           if (payload?.ok === false) throw vibe64Error(payload.error, payload.code);
           result = { exitCode: 0, ok: true, stdout: `${JSON.stringify(payload, null, 2)}\n` };
         } else {
           const refreshed = await projectBinding.run(sessionId, () => databaseTools.refreshSchema({
             sessionId,
             source: "agent"
-          }));
+          }), { projectSlug });
           if (refreshed?.ok === false) {
             throw vibe64Error(
               refreshed.error || "Database schema refresh failed.",
@@ -300,11 +304,8 @@ function createAgentDatabaseCommandService({
     return result;
   }
 
-  async function closeAllForSession(sessionId = "") {
-    const normalizedSessionId = toText(sessionId);
-    const bound = Boolean(projectBinding.forget(normalizedSessionId));
-    const closed = await commandServers.closeForSession(normalizedSessionId);
-    return { closed: closed + (bound && closed === 0 ? 1 : 0), ok: true };
+  function closeAllForSession(sessionId = "") {
+    return projectBinding.closeSession(sessionId, commandServers);
   }
 
   return Object.freeze({
@@ -325,11 +326,12 @@ async function prepareAgentDatabaseCommand({ commandService, sessionId = "", wra
   const normalizedSessionId = toText(sessionId);
   const normalizedWrapperHostDir = toText(wrapperHostDir);
   if (!normalizedSessionId || !normalizedWrapperHostDir) return { env: {}, ok: false };
-  await commandService.bindSession(normalizedSessionId);
+  const binding = await commandService.bindSession(normalizedSessionId);
   const controlFilePath = agentControlFilePath(normalizedWrapperHostDir, "database");
   await writeExecutableFileIfChanged(wrapperHostPath(normalizedWrapperHostDir), commandWrapperSource(controlFilePath));
   const server = await commandServers.ensure({
     commandService,
+    projectSlug: binding?.projectSlug,
     sessionId: normalizedSessionId,
     socketPath: commandSocketHostPath(normalizedWrapperHostDir)
   });

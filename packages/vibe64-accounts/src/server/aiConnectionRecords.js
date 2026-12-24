@@ -16,6 +16,8 @@ const AI_CONNECTION_STORE_VERSION = 5;
 const OPENCODE_ZEN_PROVIDER_ID = "opencode";
 const RETIRED_ZEN_MODEL_ID = "big-pickle";
 const ZEN_MODEL_CHECK_DELAY_MS = 2_000;
+// The stored statuses of a check that has not ended.
+const ZEN_MODEL_CHECK_ACTIVE_STATUSES = Object.freeze(["starting", "running", "cancelling"]);
 const ZEN_MODEL_ACCESS_MODES = new Set(["all", "recommended", "verified"]);
 const ZEN_MODEL_CHECK_STATUSES = new Set([
   "cancelled",
@@ -214,7 +216,7 @@ function connectionModelAccess(connection = {}, id = "", options = {}) {
       : "recommended";
     const modelCheck = normalizedZenModelCheck(connection.zenModelCheck);
     const interrupted = modelCheck &&
-      ["starting", "running", "cancelling"].includes(modelCheck.status) &&
+      ZEN_MODEL_CHECK_ACTIVE_STATUSES.includes(modelCheck.status) &&
       !activeZenCheck;
     return {
       check: interrupted
@@ -276,6 +278,7 @@ export {
   OPENCODE_ZEN_PROVIDER_ID,
   RETIRED_ZEN_MODEL_ID,
   ZAI_PROVIDER_ID,
+  ZEN_MODEL_CHECK_ACTIVE_STATUSES,
   ZEN_MODEL_CHECK_DELAY_MS,
   apiKey,
   connectionFingerprint,

@@ -181,14 +181,17 @@ function vibe64SessionInfoText(facts = [], { status = "" } = {}) {
   const lines = (Array.isArray(facts) ? facts : [])
     .map((fact) => {
       const value = normalizeText(fact?.copyValue || fact?.value);
-      return value ? `${normalizeText(fact?.label) || "Value"}: ${value}` : "";
+      return value ? { key: fact?.key, text: `${normalizeText(fact?.label) || "Value"}: ${value}` } : null;
     })
     .filter(Boolean);
   const normalizedStatus = normalizeText(status);
   if (normalizedStatus) {
-    lines.splice(1, 0, `Status: ${normalizedStatus.replaceAll("_", " ")}`);
+    // Status follows the Session line, which a pull request session's lines come before; first without one.
+    lines.splice(lines.findIndex((line) => line.key === "session") + 1, 0, {
+      text: `Status: ${normalizedStatus.replaceAll("_", " ")}`
+    });
   }
-  return lines.join("\n");
+  return lines.map((line) => line.text).join("\n");
 }
 
 export {

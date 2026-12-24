@@ -1,4 +1,5 @@
-import { chmod, lstat, readdir, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { chmod, lstat, open, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
@@ -12,8 +13,9 @@ import process from "node:process";
 // does, gives the owner back read, write and search permission on each such
 // folder of this account's and then removes the tree. It does that walk only
 // when removal is refused for permission, so a tree with nothing read-only
-// costs nothing more. A link is never followed, and another account's folder is
-// left as it is: its removal still fails, saying so.
+// costs nothing more. A link is never followed, on Linux not even by a folder
+// swapped for one during the walk, and another account's folder is left as it
+// is: its removal still fails, saying so.
 // (tests/server/removeTree.unit.test.js also refuses a recursive rm anywhere else.)
 
 const PERMISSION_REFUSALS = new Set(["EACCES", "EPERM"]);
@@ -31,6 +33,19 @@ function missingAsNull(error) {
   throw error;
 }
 
+// Linux's O_PATH (Node names none): a folder opened for where it is alone, which needs no permission on it, so one no
+// one may enter is still held. Opened so, and never through a link, each folder's permission is changed and its entries
+// read through what was opened (/proc/self/fd/<n>), and each folder below is opened through it: a folder a session's
+// process swaps for a link after it was opened cannot lead the repair to what the link names (filesBeneath.js holds its
+// folders the same way).
+const O_PATH = 0o10000000;
+const HELD_FOLDER_FLAGS = O_PATH | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+
+/** The permission `info` gives, with the owner's read, write and search added, or null when it has them. */
+function withOwnerAccess(info) {
+  return (info.mode & OWNER_ACCESS) === OWNER_ACCESS ? null : (info.mode & 0o7777) | OWNER_ACCESS;
+}
+
 /**
  * Gives the owner read, write and search permission on `folder` and each folder
  * below it that is this account's, keeping their other bits (setgid, group).
@@ -38,12 +53,38 @@ function missingAsNull(error) {
  * @param {number | null} uid
  */
 async function restoreOwnerAccess(folder, uid) {
+  if (process.platform === "linux") return restoreHeldOwnerAccess(folder, uid);
+  // Elsewhere each folder is looked at and changed by its path, which a swap racing it can redirect.
   const info = await lstat(folder).catch(missingAsNull);
   if (!info?.isDirectory() || (uid !== null && info.uid !== uid)) return;
-  if ((info.mode & OWNER_ACCESS) !== OWNER_ACCESS) await chmod(folder, (info.mode & 0o7777) | OWNER_ACCESS);
+  const mode = withOwnerAccess(info);
+  if (mode !== null) await chmod(folder, mode);
   const entries = await readdir(folder, { withFileTypes: true }).catch(missingAsNull) || [];
   for (const entry of entries) {
     if (entry.isDirectory()) await restoreOwnerAccess(path.join(folder, entry.name), uid);
+  }
+}
+
+/** restoreOwnerAccess on Linux, through folders held open; `folder` may name one through a held folder. */
+async function restoreHeldOwnerAccess(folder, uid) {
+  const handle = await open(folder, HELD_FOLDER_FLAGS).catch((error) => {
+    // Gone, or a link (or no folder) now: nothing of it to open up.
+    if (["ENOENT", "ENOTDIR", "ELOOP"].includes(error?.code)) return null;
+    throw error;
+  });
+  if (!handle) return;
+  try {
+    const info = await handle.stat();
+    if (uid !== null && info.uid !== uid) return;
+    const held = `/proc/self/fd/${handle.fd}`;
+    const mode = withOwnerAccess(info);
+    if (mode !== null) await chmod(held, mode);
+    const entries = await readdir(held, { withFileTypes: true }).catch(missingAsNull) || [];
+    for (const entry of entries) {
+      if (entry.isDirectory()) await restoreHeldOwnerAccess(path.join(held, entry.name), uid);
+    }
+  } finally {
+    await handle.close();
   }
 }
 

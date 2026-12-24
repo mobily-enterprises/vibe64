@@ -3,7 +3,7 @@
 // plain index that never holds a value, and a recovery kit under a separate
 // passphrase that restores every key. Everything lives in temporary folders.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -96,4 +96,30 @@ test("a recovery kit restores every key on a new computer and tells whether it c
   clock += 5;
   await store.put("android-sideload:app", { value: "replaced", kind: "android-sideload-key", label: "Install key for Notes" });
   assert.equal(recoveryKitCovers(await store.status(), "android-sideload:app"), false, "a replaced key needs a new kit");
+});
+
+test("removing a key takes it from the sealed file, and a removal that cannot be sealed keeps it", async (t) => {
+  const root = await folder(t);
+  const store = createAgeStore({ directory: path.join(root, "keys"), workFactor: 10 });
+  await store.create({ passphrase: PASSPHRASE });
+  await store.put("account:npm-main", { value: SECRET, kind: "account" });
+  await store.put("account:pypi-main", { value: "pypi-TESTONLY", kind: "account" });
+
+  // The sealed file cannot be replaced (a folder stands in its place), so the removal fails and nothing changes.
+  const kept = path.join(root, "keys.age.kept");
+  await rename(store.file, kept);
+  await mkdir(store.file);
+  await writeFile(path.join(store.file, "in-the-way"), "");
+  await assert.rejects(store.remove("account:npm-main"));
+  assert.equal(store.has("account:npm-main"), true, "a failed removal keeps the key it could not remove");
+  assert.equal(store.read("account:npm-main").toString(), SECRET);
+  await rm(store.file, { recursive: true });
+  await rename(kept, store.file);
+
+  assert.deepEqual(await store.remove("account:npm-main"), { removed: "account:npm-main" });
+  assert.equal(store.has("account:npm-main"), false);
+  assert.deepEqual((await store.status()).entries.map(({ id }) => id), ["account:pypi-main"]);
+  await store.lock();
+  await store.unlock({ passphrase: PASSPHRASE });
+  assert.deepEqual([store.has("account:npm-main"), store.read("account:pypi-main").toString()], [false, "pypi-TESTONLY"]);
 });

@@ -107,6 +107,23 @@ describe("personal starred files", () => {
     expect(mocks.request).toHaveBeenCalledTimes(5);
     scope.stop();
   });
+  it("reads the saved list again after a star toggled while the first read was still loading", async () => {
+    const firstRead = Promise.withResolvers();
+    mocks.request.mockReturnValueOnce(firstRead.promise);
+    const { bookmarks, scope } = setup();
+    await flush();
+    const saved = [{ path: "a.js", available: true }, { path: "b.js", available: true }];
+    mocks.request.mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: true, files: saved });
+    await bookmarks.toggle("b.js");
+    firstRead.resolve({ ok: true, files: [{ path: "a.js", available: true }] });
+    await flush();
+    expect(bookmarks.paths.value).toEqual(["a.js", "b.js"]);
+    expect(mocks.request).toHaveBeenCalledTimes(3);
+    expect(mocks.request).toHaveBeenLastCalledWith("/api/vibe64/sessions/one/source-editor/stars", undefined);
+    expect(bookmarks.loading.value).toBe(false);
+    scope.stop();
+  });
   it("keeps a failed reconciliation retryable without repeating command feedback", async () => {
     const saved = [{ path: "first.js", available: true }];
     mocks.request.mockResolvedValueOnce({ ok: true, files: saved });

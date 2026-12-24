@@ -7,7 +7,7 @@ import {
 } from "@local/vibe64-core/shared";
 import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { sessionHasActiveAgentRun } from "./sessionRenewalRules.js";
-import { readSessionRenewalState, SESSION_RENEWAL_STATUS } from "./sessionRenewalState.js";
+import { readSessionRenewalState, SESSION_RENEWAL_STAGE, SESSION_RENEWAL_STATUS } from "./sessionRenewalState.js";
 import { nameIncomingVersions } from "./sessionNewerSaved.js";
 import { sessionResult } from "./sessionResults.js";
 import { normalizeObject, normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -275,8 +275,9 @@ function createSessionRepositoryUpdates({
             moved = headsMoved(cachedRepositoryUpdateCheck(session), read);
           }
           const renewal = !failure && moved ? await readSessionRenewalState(runtime, sessionId) : null;
+          // A renewal owns the session's recorded commits until it ends.
           const renewing = [SESSION_RENEWAL_STATUS.RUNNING, SESSION_RENEWAL_STATUS.COMPLETED].includes(renewal?.status) ||
-            renewal?.stage === "failure_restoring";
+            renewal?.stage === SESSION_RENEWAL_STAGE.FAILURE_RESTORING;
           if (!failure && moved && !renewing) {
             const check = await checkSessionUpdates(sessionId, { force: true });
             if (check?.ok === false) {

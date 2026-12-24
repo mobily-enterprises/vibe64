@@ -59,7 +59,8 @@ import { doNothing } from "@local/vibe64-core/shared/doNothing";
  */
 
 const MAIN_CHAT_ONLY = "Queued plans start in the main chat only.";
-// The chat modes whose turns build a plan, as Implement plan's: a Custom chat's model only reads a plan.
+// The chat modes Vibe64 starts a plan's building turn in, as Implement plan's: Vibe64 starts no building turn in a
+// Custom chat (a turn asked there to build a plan still builds it, plan start).
 const BUILDING_MODES = Object.freeze(["auto", "senior", "junior"]);
 // The person's fields a routing request acts as (its submittedBy), as admission records them.
 const SUBMITTER_FIELDS = Object.freeze(["username", "id", "role", "email", "preferredName"]);

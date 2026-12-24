@@ -16,6 +16,11 @@ import {
   initializeGenesisProject
 } from "../../packages/vibe64-genesis/src/server/index.js";
 import { resolveCommandEnv } from "../../packages/vibe64-execution/src/server/env/resolveCommandEnv.js";
+import {
+  currentProjectRequestContext,
+  runWithProjectRequestContext
+} from "../../packages/vibe64-core/src/server/projectRequestContext.js";
+import { requestUnixJsonCommand } from "../../packages/vibe64-terminals/src/server/unixJsonCommand.js";
 import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
@@ -667,4 +672,71 @@ test("on a managed host a session command's folder under /tmp is its temporary f
   } finally {
     release();
   }
+});
+
+// 23 Dec 2026: the session command's servers recorded no project, so closing one project's session closed the session
+// command server of another project's session of the same id, and that session's vibe64-helper commands stopped.
+test("two projects' sessions of one id each run their session commands in their own project, and closing one leaves the other's working", async (t) => {
+  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-agent-session-projects-"));
+  // A short TMPDIR of its own, so the sessions' sockets fit (as in the first test).
+  const editorTemp = await realpath(await mkdtemp("/tmp/v64-asp-"));
+  const previousTmpdir = process.env.TMPDIR;
+  process.env.TMPDIR = editorTemp;
+  const inProject = (slug, operation) => runWithProjectRequestContext({ slug }, operation);
+  const sessionId = "same-second";
+  // One hook, this one first (node:test runs after hooks in the order they were added): both sessions close while
+  // their sockets' folder is there and TMPDIR is still the test's own, then TMPDIR comes back, then the folders go.
+  let service = null;
+  t.after(async () => {
+    try {
+      if (service) {
+        assert.equal(process.env.TMPDIR, editorTemp, "the sessions close under the test's own TMPDIR");
+        for (const slug of ["blog", "shop"]) await inProject(slug, () => service.closeAllForSession(sessionId));
+      }
+    } finally {
+      if (previousTmpdir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previousTmpdir;
+      await rm(editorTemp, { force: true, recursive: true });
+      await rm(temporaryRoot, { recursive: true, force: true });
+    }
+  });
+  const slugHere = () => currentProjectRequestContext()?.slug;
+  const sourceRootOf = (slug) => path.join(temporaryRoot, slug, "sessions", "active", sessionId, "source");
+  // The project service answers for the project its request runs in, as the editor's does.
+  service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
+    publishSessionChanged: async () => null,
+    stopOwnedExecutions: async () => ({ closed: 0, processExitProofs: [], supported: true }),
+    project: {
+      async createSessionStore() {
+        const sourceRoot = sourceRootOf(slugHere());
+        return {
+          async readSessionSourceDescriptor() {
+            return { metadata: { source_kind: "session_clone", source_path: sourceRoot,
+              source_path_authority: "managed_session_source" }, sessionId };
+          },
+          async writeSessionLabel(_sessionId, name) { return `${slugHere()}: ${name}`; }
+        };
+      },
+      async readCurrentProject() { return { projectRoot: path.join(temporaryRoot, slugHere()), slug: slugHere() }; },
+      runInProjectContext: inProject
+    }
+  });
+  const prepare = (slug) => inProject(slug, async () => {
+    await mkdir(sourceRootOf(slug), { recursive: true });
+    const prepared = await prepareAgentSessionCommand({ commandService: service, sessionId,
+      wrapperHostDir: path.join(temporaryRoot, slug, "wrappers") });
+    return JSON.parse(prepared.env.VIBE64_SESSION_RENAME_CONTROL);
+  });
+  // Each session's agent renames its session through its own control, from outside any request.
+  const rename = (control, name) => requestUnixJsonCommand({ path: "/agent-session-command/rename", socketPath: control.socketPath,
+    body: { generationId: control.generationId, name, sessionId, token: control.token } });
+  const shop = await prepare("shop");
+  const blog = await prepare("blog");
+
+  assert.equal((await rename(shop, "Checkout")).payload.sessionName, "shop: Checkout");
+  assert.equal((await rename(blog, "Posts")).payload.sessionName, "blog: Posts");
+  await inProject("shop", () => service.closeAllForSession(sessionId));
+  const after = await rename(blog, "Drafts").catch((error) => ({ error: error.code }));
+  assert.equal(after.payload?.sessionName, "blog: Drafts", `blog's session command answered ${JSON.stringify(after)}`);
+  await assert.rejects(rename(shop, "Closed"), { code: "ENOENT" });
 });

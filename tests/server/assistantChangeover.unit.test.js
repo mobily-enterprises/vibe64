@@ -230,8 +230,11 @@ test("a new engine gets 30 recent bubbles; a returning engine gets all missed bu
   for (let i = 0; i < 20; i += 1) await h.send(`Earlier ${i}`);
   await h.select("opencode");
   await h.send("Switch now");
-  assert.doesNotMatch(h.calls.at(-1).message, /Earlier 0"/);
-  assert.match(h.calls.at(-1).message, /Earlier 19/);
+  // 20 turns are 40 bubbles (each request and its answer): the 30 most recent are turns 5 to 19, both bubbles each.
+  const quoted = JSON.parse(h.calls.at(-1).message.split("\n").find((line) => line.startsWith('{"messages":'))).messages;
+  assert.equal(quoted.length, 30);
+  assert.deepEqual([quoted[0].text, quoted.at(-1).text], ["Earlier 5", "codex answer to Earlier 19"]);
+  assert.doesNotMatch(h.calls.at(-1).message, /Earlier 4"/);
   for (let i = 0; i < 20; i += 1) await h.send(`Missed ${i}`);
   await h.select("codex");
   await h.send("Return now");
@@ -323,7 +326,7 @@ test("a saved authored bubble confirms acceptance even when native receipt inspe
   await h.send("Background");
   await h.select("opencode");
   h.failure = "lost-after-persist";
-  await assert.rejects(h.send("Continue", "saved-message"));
+  await assert.rejects(h.send("Continue", "saved-message"), /local delivery state was lost/u);
   await h.restart();
   h.inspectUnknown = true;
   h.failure = "";
@@ -338,7 +341,7 @@ test("uncertain receipt blocks replay but permits switching to another engine", 
   await h.send("Background");
   await h.select("opencode");
   h.failure = "lost-response";
-  await assert.rejects(h.send("Continue", "lost-message"));
+  await assert.rejects(h.send("Continue", "lost-message"), /connection lost after native acceptance/u);
   h.failure = "";
   h.inspectUnknown = true;
   await h.restart();
@@ -396,7 +399,7 @@ test("an uncertain Codex changeover blocks another model until its receipt is re
   await h.send("Background");
   await h.select("codex", "deepseek");
   h.failure = "lost-response";
-  await assert.rejects(h.send("Continue", "uncertain-deepseek"));
+  await assert.rejects(h.send("Continue", "uncertain-deepseek"), /connection lost after native acceptance/u);
   await h.restart();
   h.failure = "";
   h.inspectUnknown = true;
@@ -549,4 +552,32 @@ test("an AI without context usage gets a history budget only while a zap awaits 
   assert.equal(await binding.maximumHistoryBytes({ input: { message: "Hi" }, handover }),
     Buffer.byteLength(JSON.stringify({ messages: [], removedMessageIds: [] })));
   assert.equal(await binding.maximumHistoryBytes({ input: { message: "Hi" }, handover: "" }), Number.MAX_SAFE_INTEGER);
+});
+
+test("a summary that fails ends its reason as a sentence before the chat-is-saved sentence", async (t) => {
+  const h = await harness(t);
+  const runtime = { store: h.store, getSessionWithoutSource: id => h.store.readSession(id) };
+  let reason = "";
+  // A Claude-shaped host whose context is nearly full and whose summary fails with `reason`.
+  const provider = { id: "claude", async prepareConversationHost() {
+    return { namespace: "claude", native: {}, state: {}, context: { runtime, session: await h.store.readSession("changeover") },
+      readContextUsage: async () => ({ usedTokens: 990_000, windowTokens: 1_000_000 }),
+      compactContext: async () => { throw new Error(reason); } };
+  } };
+  const binding = await createSessionConversationBinding(provider, "changeover");
+  const refusal = async () => {
+    try {
+      await binding.maximumHistoryBytes({ input: { message: "Hi" }, handover: "", setPhase: async () => {} });
+    } catch (error) {
+      return error;
+    }
+    throw new Error("a failed summary refuses the message");
+  };
+  reason = "Claude stopped the summary";
+  const error = await refusal();
+  assert.equal(error.code, "vibe64_assistant_context_full");
+  assert.equal(error.message, "The assistant's memory is full and could not be summarised automatically: " +
+    "Claude stopped the summary. Your chat is saved; try again.");
+  reason = "Claude stopped the summary!";
+  assert.match((await refusal()).message, /: Claude stopped the summary! Your chat is saved; try again\.$/u, "a reason already ended keeps its end");
 });

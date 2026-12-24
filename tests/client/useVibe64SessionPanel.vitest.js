@@ -432,13 +432,18 @@ describe("repository work state presentation", () => {
     expect(repositoryWorkStateDescription({ repositoryWorkState: { state: "saved" } })).toBe("All work is saved");
   });
 
-  it("warns before archiving work the project does not have, such as an unsaved starter", async () => {
+  it("warns before archiving work the project does not have", async () => {
     const { sessionArchiveWorkNotice } = await import("../../src/lib/vibe64SessionRepositoryWorkState.js");
     const unsaved = sessionArchiveWorkNotice({ changedCount: 69, state: "unsaved" });
     expect(unsaved).toMatchObject({ confirmLabel: "Archive without saving", kind: "unsaved" });
     expect(unsaved.message).toContain("69 unsaved changes");
     expect(unsaved.message).toContain("Save");
     expect(sessionArchiveWorkNotice({ changedCount: 1, state: "unsaved" }).message).toContain("1 unsaved change ");
+    // Edited files with no pin to move: the count says it all, and the warning claims nothing about what they are.
+    expect(sessionArchiveWorkNotice({ changedCount: 3, state: "unsaved" }).message).toBe(
+      "This session has 3 unsaved changes that the project does not have yet. Archiving keeps them only in the session " +
+      "archive, which cannot restore them to the project. To keep them, choose Cancel and use Save first."
+    );
     for (const state of ["saved", "update_available"]) {
       expect(sessionArchiveWorkNotice({ state })).toBeNull();
     }

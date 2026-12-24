@@ -403,10 +403,10 @@ function upgradePersonRegistry(workspace = "", {
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
-    const staging = `.${workspace}.upgrading`;
-    rmSync(openedPath(root, staging), { force: true, recursive: true });
-    mkdirSync(openedPath(root, staging), { mode: 0o755 });
-    const directory = openRootOwnedDirectory(openedPath(root, staging), registryUid);
+    const incoming = `.${workspace}.upgrading`;
+    rmSync(openedPath(root, incoming), { force: true, recursive: true });
+    mkdirSync(openedPath(root, incoming), { mode: 0o755 });
+    const directory = openRootOwnedDirectory(openedPath(root, incoming), registryUid);
     const imported = [];
     const refused = [];
     try {
@@ -433,7 +433,7 @@ function upgradePersonRegistry(workspace = "", {
     } finally {
       closeSync(directory);
     }
-    renameSync(openedPath(root, staging), openedPath(root, workspace));
+    renameSync(openedPath(root, incoming), openedPath(root, workspace));
     fsyncSync(root);
     return { imported, refused };
   } finally {

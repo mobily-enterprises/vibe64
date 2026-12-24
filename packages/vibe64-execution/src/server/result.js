@@ -60,6 +60,19 @@ function commandErrorResult(message = "", code = "vibe64_command_failed", extra 
 }
 
 /**
+ * How a failed command ended: "timed out", "ended by SIGKILL" or "exit status 1". What a command printed before its
+ * time limit or a signal stopped it never says so, so a message made from a stopped command's output names this first
+ * (commandFailureMessage, in vibe64-core's commandFailureDetail, which every package after this one uses).
+ * @param {{ exitCode?: number, signal?: string, timedOut?: boolean } | null | undefined} result
+ */
+function commandFailureStatus(result) {
+  const { exitCode, signal = "", timedOut } = result ?? {};
+  if (timedOut === true) return "timed out";
+  if (String(signal || "").trim()) return `ended by ${String(signal).trim()}`;
+  return Number.isSafeInteger(exitCode) ? `exit status ${exitCode}` : "";
+}
+
+/**
  * Whether a command's processes may still be running: its stop could not prove its execution scope empty.
  * A command stopped this way ended with that failure, not as cancelled.
  * @param {{ code?: string } | null | undefined} result
@@ -70,6 +83,7 @@ function executionCleanupRequired(result) {
 
 export {
   commandErrorResult,
+  commandFailureStatus,
   commandResult,
   executionCleanupRequired
 };

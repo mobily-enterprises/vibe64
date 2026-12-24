@@ -199,6 +199,17 @@ updating.
 
 To open the coding agent's own terminal, or leave it on a phone, see [Open the coding agent's terminal](session-terminal.md).
 
+## Copy a session's details
+
+The session's **Session info** tool shows its paths, branch and agent
+identifiers. **Copy context** copies them all as text, and each detail's copy
+button copies that one; the button says **Copied** only once the text is on your
+clipboard. When the browser refuses to copy (some browsers copy only while the
+page has focus, and some block copying altogether), the page says **This
+browser would not copy** instead: select the text on the page and copy it
+yourself. Colleague can open Session info for
+you; copying is yours to do. This works the same on desktop and mobile.
+
 ## Lessons and session navigation
 
 The session tabs and chat panel list the project's ordinary sessions. The **L**

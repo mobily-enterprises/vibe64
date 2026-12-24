@@ -20,6 +20,9 @@ function useAiTaskConversationSaves({ conversation, closedConversationIds, isDis
   const unsentSaveFields = new Map();
   const saveVersions = new Map();
   const saves = new Map();
+  // Conversations whose last save failed with nothing retrying it: their fields wait in pendingSaveFields, and a
+  // flush on view removal still sends them.
+  const failedSaveIds = new Set();
 
   /** Whether a response for this conversation still belongs to the one bound now. */
   function canApply(value) {
@@ -78,6 +81,7 @@ function useAiTaskConversationSaves({ conversation, closedConversationIds, isDis
       });
     }
     if (error.code === "vibe64_agent_write_mode_busy") scheduleSave(id, 1000);
+    else failedSaveIds.add(id);
     return false;
   }
 
@@ -111,6 +115,7 @@ function useAiTaskConversationSaves({ conversation, closedConversationIds, isDis
     if (!fields.size) return;
     const version = saveVersions.get(id);
     pendingSaveFields.delete(id);
+    failedSaveIds.delete(id);
     const unsent = unsentSaveFields.get(id) || new Set();
     unsent.add(fields);
     unsentSaveFields.set(id, unsent);
@@ -144,15 +149,18 @@ function useAiTaskConversationSaves({ conversation, closedConversationIds, isDis
     }
   }
 
-  /** Sends the saves still waiting for their timer or for an earlier save. */
+  /** Sends the saves still waiting for their timer or for an earlier save, and those that failed. */
   function flushPendingSaves() {
-    for (const id of new Set([...saveTimers.keys(), ...unsentSaveFields.keys()])) void saveConversation(id, { flush: true });
+    for (const id of new Set([...saveTimers.keys(), ...unsentSaveFields.keys(), ...failedSaveIds])) {
+      void saveConversation(id, { flush: true });
+    }
   }
 
-  /** Drops the conversation's queued save, as a Send does: the message carries the draft. */
+  /** Drops the conversation's queued or failed save, as a Send does: the message carries the draft. */
   function cancelScheduledSave(id) {
     clearTimeout(saveTimers.get(id));
     saveTimers.delete(id);
+    failedSaveIds.delete(id);
   }
 
   /** The conversation's save in flight, if any. */
@@ -165,6 +173,7 @@ function useAiTaskConversationSaves({ conversation, closedConversationIds, isDis
     for (const timer of saveTimers.values()) clearTimeout(timer);
     saveTimers.clear();
     pendingSaveFields.clear();
+    failedSaveIds.clear();
     saveVersions.clear();
   }
 

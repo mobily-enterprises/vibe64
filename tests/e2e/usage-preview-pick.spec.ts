@@ -286,6 +286,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await expect(page).toHaveURL(/view=usage/u, { timeout: 20_000 });
     expect(Object.fromEntries(new URL(page.url()).searchParams)).toMatchObject({ entry: COMPONENT_ENTRY, mode: "calls", view: "usage" });
     expect(seen.usage.some((request) => request.startsWith("entries?") && request.includes("SessionList.vue"))).toBe(true);
+    // The app's own click handler never ran: it counts each run before its first request leaves.
+    expect(await app.locator("body").evaluate(() => (window as typeof window & { __vibe64TestAdded?: number }).__vibe64TestAdded ?? 0)).toBe(0);
     expect(seen.appRequests.filter((request) => request.path.startsWith("/api/"))).toEqual([]);
 
     const usage = page.getByRole("region", { name: "Usage" });

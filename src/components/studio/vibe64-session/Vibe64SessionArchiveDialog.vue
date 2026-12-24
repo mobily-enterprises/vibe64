@@ -46,6 +46,17 @@
         >
           An AI task is still running. Archiving cancels it.
         </v-alert>
+        <v-alert
+          v-else-if="aiTaskCheckFailed"
+          class="mt-3"
+          data-vibe64-archive-ai-task-unchecked
+          density="compact"
+          role="status"
+          type="info"
+          variant="tonal"
+        >
+          Vibe64 couldn't check for a running AI task. Archiving cancels any that is running.
+        </v-alert>
       </v-card-text>
       <v-card-actions class="studio-ai-session-archive-dialog__actions">
         <v-btn
@@ -94,13 +105,22 @@ const props = defineProps({
 });
 const workNotice = computed(() => sessionArchiveWorkNotice(props.workState));
 const aiTaskRunning = ref(false);
+const aiTaskCheckFailed = ref(false);
+// Each opening's own check: an answer for an earlier opening, or for a dialog closed since, arrives too late to count.
+let aiTaskCheck = 0;
 // Worth a look only when the dialog opens: the task itself says whether it is running.
-watch(() => props.archive.open, async (open) => {
+watch([() => props.archive.open, () => props.archive.sessionId], async ([open, sessionId]) => {
+  const check = ++aiTaskCheck;
   aiTaskRunning.value = false;
+  aiTaskCheckFailed.value = false;
   if (!open) return;
-  const path = `${readRefOrGetterValue(props.sessionsApiPath)}/${encodeURIComponent(props.archive.sessionId)}/ai-tasks`;
-  const answer = await aiTaskRequest(path, { method: "GET" }).catch(() => ({ tasks: [] }));
-  aiTaskRunning.value = answer.tasks.some(task => task.active);
+  const path = `${readRefOrGetterValue(props.sessionsApiPath)}/${encodeURIComponent(sessionId)}/ai-tasks`;
+  try {
+    const answer = await aiTaskRequest(path, { method: "GET" });
+    if (check === aiTaskCheck) aiTaskRunning.value = (answer?.tasks || []).some(task => task.active);
+  } catch {
+    if (check === aiTaskCheck) aiTaskCheckFailed.value = true;
+  }
 });
 
 function updateOpen(open) {

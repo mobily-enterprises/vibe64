@@ -7,7 +7,7 @@ import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/sr
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
 import { assistantPlanReviewMessage } from "@local/vibe64-runtime/shared/assistantFinishing";
 
-// 22 Dec 2026, whs2: a plan's items were ticked proven while parts of their wording were unmet. The plan's Review and
+// 22 Dec 2026, a project: a plan's items were ticked proven while parts of their wording were unmet. The plan's Review and
 // Deslop now records in Progress, under ## Item coverage, what checks each part of every item, and Vibe64 refuses to
 // complete the plan while an item has no line there. Plan-writing guidance asks for items a test can check whole.
 

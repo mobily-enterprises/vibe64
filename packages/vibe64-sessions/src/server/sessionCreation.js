@@ -55,6 +55,7 @@ const CREATION_NOT_FOLLOWED = Object.freeze({
  * page's, held while it goes on (`heldRequests.js`), and `close`, at shutdown,
  * resolves once every held creation has ended.
  * @param {object} dependencies
+ * @param {number} [dependencies.answerMs] the page's held answer window (`createHeldRequests`), by default two seconds
  * @param {SessionAssistant} dependencies.assistant
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
  * @param {ProjectService} dependencies.project
@@ -64,6 +65,7 @@ const CREATION_NOT_FOLLOWED = Object.freeze({
  * @param {SessionWorkspaceSetup} dependencies.workspaceSetup
  */
 function createSessionCreation({
+  answerMs,
   assistant,
   logger,
   project,
@@ -243,6 +245,7 @@ function createSessionCreation({
   }
 
   const heldCreations = createHeldRequests({
+    answerMs,
     component: "vibe64.session_creation",
     heldAs: "creating",
     logger,

@@ -139,6 +139,31 @@ test("an apply whose backups and staged files do not fit is refused by its check
   assert.equal(await readFile(file, "utf8"), "n".repeat(64 * 1024));
 });
 
+// The apply then publishes each file into the state itself, a full copy beside it renamed over it, so the state's
+// filesystem also holds what the published files add (all of a new file) beside the backups and the staged copy.
+test("an apply whose published files do not fit beside its backups and staged files is refused by its check", async t => {
+  const f = await stateBeforeRevisions(t);
+  const file = path.join(f.systemRoot, "added.txt");
+  const contents = "n".repeat(64 * 1024);
+  const revisions = context => publishStateUpgradeFiles({ ...context,
+    prepareUpdates: async () => [{ filePath: file, original: null, contents }] });
+  const before = await readFile(f.ledgerPath, "utf8");
+  const real = fsPromises.statfs;
+  // Room for the backups (64 KiB) and the staged copy (64 KiB), all on one filesystem here, but not for the published
+  // file's 64 KiB as well.
+  fsPromises.statfs = async (...args) => ({ ...await real(...args), bavail: 40, bsize: 4096 });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(runUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
+      upgradeChatHistoryRevisions: revisions }), /Not enough free space for this apply/u);
+  } finally {
+    fsPromises.statfs = real;
+    syncBuiltinESMExports();
+  }
+  assert.equal(await readFile(f.ledgerPath, "utf8"), before, "nothing is recorded begun");
+  await assert.rejects(readFile(file), { code: "ENOENT" });
+});
+
 test("a refused check records nothing, so the release before still starts", async t => {
   const f = await stateBeforeRevisions(t);
   const before = await readFile(f.ledgerPath, "utf8");

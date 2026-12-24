@@ -116,7 +116,9 @@ destination remain visible in chat and session info.
 
 Create pull request is available in session actions and in the PR browser for
 the selected session, and is the recommended GitHub action in Review changes.
-The form captures and submits the reviewed source destination, explains the
+The form shows and submits the reviewed source destination (the session's when
+it opens, or the first one read while it is open; Create waits while none is
+read), which the server checks against its own, explains the
 head-to-base direction and code-only effects, preserves its text on failure and defaults to a
 draft. Members do not need AI access to publish a PR; optional commit naming
 follows Save's access check and non-AI fallback. The server serializes publication with the existing assistant/repository

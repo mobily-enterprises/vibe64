@@ -14,6 +14,7 @@ import { browserSuiteDatabaseEnvironment } from "../../packages/vibe64-project/s
 import { createAgentPreviewCommandService, prepareAgentPreviewCommand } from "../../packages/vibe64-terminals/src/server/agentPreviewCommand.js";
 import { closeTerminalSessionsForNamespace, startTerminalSession } from "../../packages/vibe64-execution/src/server/engines/terminalSessions.js";
 import { outputTargetTerminalNamespace } from "../../packages/vibe64-terminals/src/server/terminalShared.js";
+import { readSleepingPreviews, recordSleepingPreview } from "../../packages/vibe64-terminals/src/server/previewSleepRecord.js";
 import { configureVibe64Host } from "../../packages/vibe64-execution/src/server/index.js";
 import { runCaptureCommand, stopCaptureExecution } from "../../packages/vibe64-execution/src/server/engines/capture.js";
 import { runDetachedCommand, stopDetachedExecution } from "../../packages/vibe64-execution/src/server/engines/detached.js";
@@ -213,6 +214,8 @@ process.stdout.write(JSON.stringify({
     getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async resolvePromptEnvironment() { return {}; },
     store: {
+      // Where a sleeping Preview is recorded for a restart (previewSleepRecord.js).
+      paths() { return { stateRoot: path.join(root, "state") }; },
       async mutateSession(_id, operation) { return operation(); },
       async readMetadataValue(_id, key) { return session.metadata[key]; },
       async writeMetadataValue(_id, key, value) { session.metadata[key] = value; },
@@ -531,9 +534,30 @@ test("back-to-back test runs skip starting the person's app between them, each o
   });
   assert.deepEqual(finished, { ok: true, exitCode: 0 });
   assert.deepEqual(f.previewStarts.slice(startsBefore), ["test-app", "app"]);
+  const { metadata } = await (await f.project.createRuntime()).getSession(f.sessionId);
+
+  // Idle cleanup while a restore waits: the Preview sleeps as the person's, and its wake starts their app, never the
+  // test target.
+  assert.equal((await testRun()).previewRestorePending, true);
+  await f.controller.closeAllForSession(f.sessionId, { dormant: true });
+  assert.match(metadata.output_target_preview_asleep || "", /^\d{4}-/u, "the Preview sleeps");
+  assert.equal(metadata.output_target_preview_restore, undefined, "the person's target is handed back, not left waiting");
+  // This loopback Preview names no public origin, so its sleep names it in no record; a sleep at one would have, and the
+  // wake's start removes the entry once it clears the sleep (outputTargetMetadata.js, writePreviewStopState).
+  const sleepingRecordRoot = path.join(f.root, "state");
+  await recordSleepingPreview(sleepingRecordRoot, f.sessionId);
+  startsBefore = f.previewStarts.length;
+  status = await f.waitReady(await f.controller.ensurePreview(f.sessionId, { automatic: true, requestedBy: "preview-visit" }));
+  assert.deepEqual(f.previewStarts.slice(startsBefore), ["app"]);
+  assert.equal(metadata.output_target_preview_asleep, "", "the wake ends the sleep");
+  assert.deepEqual(await readSleepingPreviews(sleepingRecordRoot), [], "and its entry in the sleeping Previews record");
+  assert.equal(status.activeTerminal.metadata.outputTargetId, "app");
+  assert.deepEqual(status.activeTerminal.metadata.outputParameters, parameters);
+
   assert.equal((await testRun()).previewRestorePending, true);
   await f.controller.closeAllForSession(f.sessionId);
   assert.equal((await f.controller.launchStatus(f.sessionId)).previewTestRun, undefined);
+  assert.equal(metadata.output_target_preview_restore, undefined, "a closed session leaves no restore to hand back");
 });
 
 test("a server restart while the person's Preview waits for its restore hands their target back with its parameters", async t => {

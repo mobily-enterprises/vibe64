@@ -161,6 +161,9 @@ function createServiceMainConversationHost({
           storage: runtime.store.conversationStorage,
           async prepareContext(current, admitted) {
             const authority = current.browserAuthority;
+            // A turn Vibe64 sent for a person it refused (mainTurnAuthority.js) is answered with that refusal.
+            const refused = !authority && current.turnAuthorityRefusal;
+            if (refused) throw new AppError(refused.status, refused.message, { code: refused.code });
             if (!authority || authority.sessionId !== id || admitted.conversationId !== id ||
                 admitted.origin !== "user" || !admitted.nativeThreadId || !admitted.nativeTurnId) {
               throw new AppError(403, "Goal control requires the current admitted Main request.", { code: "vibe64_main_goal_control_request_required" });

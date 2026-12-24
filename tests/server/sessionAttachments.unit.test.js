@@ -178,6 +178,9 @@ test("draft uploads support preview and deletion while historical request attach
     await opened.fileHandle.close();
     const pin = path.join(path.dirname(uploaded.path), ".suggestion-pin-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
     await writeFile(pin, "2026-09-01T00:00:00.000Z\n");
+    // A pinned upload is present for renewal as for reading and sending: the pin is no second file in its folder.
+    assert.deepEqual(await attachments.renewAttachments({ sessionId: "one" }, { attachmentIds: [uploaded.attachmentId] }),
+      { ok: true, renewed: [uploaded.attachmentId], missing: [] });
     await prepareCodexAttachmentStorage({ env, now: Date.now() + 3600000 });
     assert.equal(await readFile(uploaded.path, "utf8"), "attachment bytes");
     await assert.rejects(attachments.deleteAttachment({ sessionId: "one" }, { attachmentId: uploaded.attachmentId }), /historical message request/u);
@@ -245,6 +248,30 @@ test("temporary conversation sends resolve shared uploads without retaining them
   });
 });
 
+
+// The session can write its attachments folder: a folder there the editor did not write (a name that is no
+// attachment id, a record it cannot read) is not this conversation's, and never stops its close.
+test("closing a conversation removes its attachments and passes over entries of the folder the editor did not write", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { attachments, store } = await fixture(root);
+    const ours = await upload(attachments, "ours.png");
+    const theirs = await upload(attachments, "theirs.png");
+    await attachments.prepareMessage({ sessionId: "one" }, { message: "Ours", attachmentIds: [ours.attachmentId] }, { conversationId: "A" });
+    await attachments.prepareMessage({ sessionId: "one" }, { message: "Theirs", attachmentIds: [theirs.attachmentId] }, { conversationId: "B" });
+    const kept = path.join(store.paths("one").artifactsRoot, "attachments");
+    const unreadable = "8f0c3a52-6c1e-4f3b-9a51-2d7e9b6c4a10";
+    await mkdir(path.join(kept, "not-an-id"));
+    await mkdir(path.join(kept, unreadable));
+    await writeFile(path.join(kept, unreadable, "attachment.json"), "{");
+
+    await attachments.deleteConversationAttachments({ sessionId: "one" }, { conversationId: "A" });
+
+    await assert.rejects(stat(path.join(kept, ours.attachmentId)), { code: "ENOENT" });
+    assert.ok((await stat(path.join(kept, theirs.attachmentId, "file"))).isFile(), "another conversation's stays");
+    assert.ok((await stat(path.join(kept, "not-an-id"))).isDirectory());
+    assert.equal(await readFile(path.join(kept, unreadable, "attachment.json"), "utf8"), "{");
+  });
+});
 
 test("saved attachment reads reject symlink replacement and other project identities", async () => {
   await withTemporaryRoot(async (root) => {

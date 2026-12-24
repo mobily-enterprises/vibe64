@@ -32,6 +32,9 @@ import {
   createAgentPreviewCommandService,
   prepareAgentPreviewCommand
 } from "../../packages/vibe64-terminals/src/server/agentPreviewCommand.js";
+import { stopRegisteredBrowserWorker } from "../../packages/vibe64-terminals/src/server/agentPreviewBrowserWorker.js";
+import { requestUnixJsonCommand } from "../../packages/vibe64-terminals/src/server/unixJsonCommand.js";
+import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { endChildInput } from "./childInputTestHelpers.js";
 import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
@@ -576,7 +579,7 @@ test("agent preview identities read and save only the session's bound project th
     position: 2,
     reason: "The name \"you\" is reserved by Vibe64 (default, guest and you are). Choose another, such as admin or user.",
     type: "login",
-    value: "merc"
+    value: "kim"
   };
   let context = "";
   let identityTypes = ["email"];
@@ -1146,8 +1149,8 @@ test("agent preview status exposes the managed endpoint, current page, and serve
         return status;
       }
     },
-    readSessionUiState(receivedSessionId) {
-      assert.equal(receivedSessionId, sessionId);
+    readSessionUiState(receivedSession) {
+      assert.deepEqual(receivedSession, { projectSlug: "orders", sessionId });
       return {
         preview: {
           route: observedRoute,
@@ -1157,6 +1160,8 @@ test("agent preview status exposes the managed endpoint, current page, and serve
       };
     }
   });
+  // The session's assistant commands were prepared for its project, whose Preview state the status reads.
+  command.registerBrowserWorker(sessionId, { project: { slug: "orders" }, socketPath: "/nonexistent/vibe64-preview-status.sock" });
 
   const statusResult = await command.run({
     args: ["status", "--json"],
@@ -1547,7 +1552,7 @@ test("managed preview browser selects configured identities and retains signed-o
         worker: {
           name: "worker",
           type: "login",
-          value: "merc"
+          value: "kim"
         }
       }[input.identityName];
       assert.ok(configured);
@@ -1611,17 +1616,17 @@ test("managed preview browser selects configured identities and retains signed-o
       env: commandEnv
     })).stdout);
     assert.deepEqual(asExistingUser.identity, {
-      displayName: "merc",
+      displayName: "kim",
       email: "",
-      login: "merc",
+      login: "kim",
       mode: "identity",
       name: "worker",
       selector: {
         type: "login",
-        value: "merc"
+        value: "kim"
       },
       userId: "fake-user-id",
-      username: "merc"
+      username: "kim"
     });
 
     await assert.rejects(
@@ -2431,6 +2436,76 @@ test("managed preview browser can retry recovery after cleanup fails", async () 
   }
 });
 
+test("closing a session whose browser does not drain fails, says why, and keeps the worker for the next close", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-browser-undrained-"));
+  const sessionId = "undrained-browser-session";
+  let scopeEmpty = false;
+  let cleanups = 0;
+  const commandService = createReadyPreviewCommandService({
+    previewUrl: "https://preview.example.test/undrained",
+    async stopOwnedExecutions() {
+      cleanups += 1;
+      return { supported: true, scopeEmpty };
+    }
+  });
+  try {
+    // A worker of an earlier editor left its metadata: only its session owner's cleanup can prove it gone.
+    const metadataPath = path.join(root, "browser.json");
+    await writeFile(metadataPath, "stale state");
+    commandService.registerBrowserWorker(sessionId, {
+      metadataPath,
+      project: { slug: "shop" },
+      socketPath: path.join(root, "browser.sock"),
+      token: "generation-1"
+    });
+    const refused = await commandService.closeAllForSession(sessionId);
+    assert.equal(refused.ok, false);
+    assert.equal(refused.code, "vibe64_execution_cleanup_required");
+    assert.equal(refused.closed, 0, "a worker that did not stop is not counted as closed");
+    scopeEmpty = true;
+    assert.deepEqual(await commandService.closeAllForSession(sessionId), { closed: 1, ok: true });
+    assert.equal(cleanups, 2, "the next close stops the worker the first could not");
+    assert.deepEqual(await commandService.closeAllForSession(sessionId), { closed: 0, ok: true });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("stopping a browser worker keeps every retired generation it could not stop yet, for the next stop", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-browser-retired-"));
+  const generation = (name) => ({
+    executionId: `${name}-execution`,
+    metadataPath: path.join(root, `${name}.json`),
+    sessionId: "retired-browser-session",
+    socketPath: path.join(root, `${name}.sock`),
+    token: name
+  });
+  const stopped = [];
+  let failing = "second-execution";
+  const stopExecution = async (executionId) => {
+    stopped.push(executionId);
+    return executionId === failing ? { error: `${executionId} still runs.`, scopeEmpty: false } : { scopeEmpty: true };
+  };
+  const stopOwnedExecutions = async () => assert.fail("every generation has its own execution");
+  try {
+    const descriptor = {
+      ...generation("current"),
+      retiredDescriptors: [generation("first"), generation("second"), generation("third")]
+    };
+    const refused = await stopRegisteredBrowserWorker(descriptor, { stopExecution, stopOwnedExecutions });
+    assert.equal(refused.code, "vibe64_execution_cleanup_required");
+    assert.deepEqual(stopped, ["first-execution", "second-execution"]);
+    failing = "";
+    stopped.length = 0;
+    assert.equal((await stopRegisteredBrowserWorker(descriptor, { stopExecution, stopOwnedExecutions })).ok, true);
+    assert.deepEqual(stopped, ["second-execution", "third-execution", "current-execution"],
+      "the generations after the one that failed are still stopped");
+    assert.deepEqual(descriptor.retiredDescriptors, []);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test("managed preview browser preserves stale files when owner cleanup is unproven", async () => {
   for (const proof of [{ supported: false, scopeEmpty: true }, { supported: true, scopeEmpty: false }]) {
     const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-browser-unproven-"));
@@ -2744,6 +2819,61 @@ test("managed preview browser idles out after its last command ends, never durin
   }
 });
 
+// A wrapper and the editor's browser start each read a worker's status with a 2 s limit, and start a new worker when it
+// gives none: a status queued behind a long command (an eval that waits, a sign-in waiting for its Preview) read as a
+// worker that had gone, and the next browser command restarted it, killing the first command's work.
+test("a browser worker running a long command still answers status at once", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-browser-busy-"));
+  const runtimeRoot = path.join(root, "runtime-packs");
+  const sessionId = "browser-busy-status-session";
+  const commandService = createReadyPreviewCommandService({
+    previewUrl: "https://preview.example.test/busy?vibe64_preview_token=busy-token"
+  });
+  // The long command waits for this server's answer, which the test gives once status has answered.
+  let arrived;
+  const arrival = new Promise((resolve) => { arrived = resolve; });
+  let release;
+  const released = new Promise((resolve) => { release = resolve; });
+  const gate = http.createServer((request, response) => {
+    arrived();
+    void released.then(() => response.end("released"));
+  });
+  await new Promise((resolve) => gate.listen(0, "127.0.0.1", resolve));
+  let first = Promise.resolve();
+  try {
+    await createFakePlaywrightRuntime(runtimeRoot);
+    const prepared = await prepareAgentPreviewCommand({
+      commandService,
+      env: packEnv(runtimeRoot),
+      sessionId,
+      wrapperHostDir: root
+    });
+    const commandEnv = { ...process.env, ...prepared.env };
+    const gateUrl = `http://127.0.0.1:${gate.address().port}/hold`;
+    first = execWithInput(prepared.hostWrapperPath, ["browser", "eval"], {
+      env: commandEnv,
+      input: `const answer = await fetch(${JSON.stringify(gateUrl)}); return { text: await answer.text() };`
+    });
+    await arrival;
+    const metadata = JSON.parse(await readFile(prepared.hostBrowserMetadataPath, "utf8"));
+    const status = JSON.parse((await execFileAsync(prepared.hostWrapperPath, ["browser", "status"], {
+      env: commandEnv
+    })).stdout);
+    assert.equal(status.running, true, "a worker running a command answers status");
+    assert.equal(status.pid, metadata.pid);
+    release();
+    assert.equal(JSON.parse((await first).stdout).result.text, "released", "the long command finished in the same worker");
+    assert.equal(JSON.parse(await readFile(prepared.hostBrowserMetadataPath, "utf8")).pid, metadata.pid);
+  } finally {
+    release();
+    await first.catch(() => null);
+    gate.closeAllConnections();
+    await new Promise((resolve) => gate.close(resolve));
+    await commandService.closeAllForSession(sessionId);
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test("agent preview command preparation does not rewrite an unchanged wrapper file", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-command-"));
   try {
@@ -2823,5 +2953,164 @@ test("agent preview preparation repairs one missing cached socket and fences its
       force: true,
       recursive: true
     });
+  }
+});
+
+// 23 Dec 2026: the Preview command's servers recorded no project and its close stopped every browser worker of the id, so
+// closing one project's session closed the Preview control of another project's session of the same id.
+test("two projects' sessions of one id each keep their own Preview control and browser worker when the other closes", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-projects-"));
+  const inProject = (slug, operation) => runWithProjectRequestContext({ slug }, operation);
+  const commandService = createReadyPreviewCommandService({ previewUrl: "https://preview.example.test/" });
+  const sessionId = "same-second-session";
+  const prepare = (slug) => inProject(slug, () => prepareAgentPreviewCommand({
+    commandService, env: process.env, project: { slug }, sessionId, wrapperHostDir: path.join(root, slug)
+  }));
+  const health = (prepared) => requestUnixJsonCommand({ path: "/agent-preview-command/health", socketPath: prepared.hostSocketPath,
+    body: { generationId: prepared.controlGenerationId, sessionId, token: prepared.env[VIBE64_AGENT_PREVIEW_COMMAND_TOKEN_ENV] } });
+  try {
+    const shop = await prepare("shop");
+    const blog = await prepare("blog");
+    assert.equal((await health(shop)).statusCode, 200);
+
+    // Shop's close stops shop's one browser worker and closes shop's control only.
+    assert.deepEqual(await inProject("shop", () => commandService.closeAllForSession(sessionId)), { closed: 1, ok: true });
+    const blogHealth = await health(blog).catch((error) => ({ error: error.code }));
+    assert.equal(blogHealth.statusCode, 200, `blog's Preview control answered ${JSON.stringify(blogHealth)}`);
+    await assert.rejects(health(shop), { code: "ENOENT" });
+    // Blog's worker is still registered, so blog's own close stops it.
+    assert.deepEqual(await inProject("blog", () => commandService.closeAllForSession(sessionId)), { closed: 1, ok: true });
+  } finally {
+    await inProject("shop", () => commandService.closeAllForSession(sessionId));
+    await inProject("blog", () => commandService.closeAllForSession(sessionId));
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+// The catch-up review (23 Dec 2026): the Preview commands took the project of whichever browser worker registered first
+// for a session id, so blog's status read shop's Preview state and blog's identities saved into shop. A command that
+// reaches a session's control runs in the project that control was prepared in.
+test("two projects' sessions of one id each read their own Preview state and save their own identities through their control", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-project-commands-"));
+  const inProject = (slug, operation) => runWithProjectRequestContext({ slug }, operation);
+  const uiReads = [];
+  const saves = [];
+  let inContext = "";
+  const commandService = createAgentPreviewCommandService({ logger: silentLogger, publishSessionChanged: async () => null,
+    project: {
+      async runInProjectContext(slug, operation) {
+        inContext = slug;
+        try {
+          return await operation();
+        } finally {
+          inContext = "";
+        }
+      },
+      projectInspectionEnvironment: async () => ({}),
+      async savePreviewApplicationIdentities(input) {
+        saves.push([inContext, input.sessionId]);
+        return { ok: true, identities: input.identities };
+      }
+    },
+    readSessionUiState({ projectSlug }) {
+      uiReads.push(projectSlug);
+      return null;
+    },
+    launchTarget: {
+      async launchStatus() {
+        return { activeTerminal: { id: "launch-terminal", running: true, status: "running" }, lastOutputTarget: { id: "dev" },
+          outputTargets: [{ id: "dev", identityTypes: ["email"] }], previewTarget: { available: true, href: "https://preview.example.test/" } };
+      }
+    }
+  });
+  const sessionId = "same-second-session";
+  const prepare = (slug) => inProject(slug, () => prepareAgentPreviewCommand({
+    commandService, env: process.env, project: { slug }, sessionId, wrapperHostDir: path.join(root, slug)
+  }));
+  try {
+    await prepare("shop");
+    const blog = await prepare("blog");
+    const env = { ...process.env, ...blog.env };
+    await execFileAsync(blog.hostWrapperPath, ["status", "--json"], { env });
+    assert.deepEqual(uiReads, ["blog"], "blog's status reads blog's Preview state");
+    const identities = [{ name: "admin", type: "email", value: "admin@example.com" }];
+    await execWithInput(blog.hostWrapperPath, ["identities", "save"], { env, input: JSON.stringify(identities) });
+    assert.deepEqual(saves, [["blog", sessionId]], "blog's identities save into blog");
+  } finally {
+    await inProject("shop", () => commandService.closeAllForSession(sessionId));
+    await inProject("blog", () => commandService.closeAllForSession(sessionId));
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+// Same review: the browser test runs were keyed by session id alone, and Preview's stop stopped every worker of the id.
+test("another project's session of the same id never stops this one's browsers or interrupts its browser test", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-project-runs-"));
+  const inProject = (slug, operation) => runWithProjectRequestContext({ slug }, operation);
+  const suites = Promise.withResolvers();
+  const commandService = createAgentPreviewCommandService({ logger: silentLogger, publishSessionChanged: async () => null,
+    project: { runInProjectContext: (_slug, operation) => operation(), projectInspectionEnvironment: async () => ({}) },
+    readBrowserSuites: async () => {
+      await suites.promise;
+      return { suites: [] };
+    },
+    launchTarget: { previewTestRunAdmission: () => null, launchStatus: async () => ({}) }
+  });
+  const sessionId = "same-second-session";
+  const worker = (slug) => ({ project: { slug }, socketPath: path.join(root, `${slug}-browser.sock`),
+    metadataPath: path.join(root, `${slug}-browser.json`), managedNodePath: "/runtime/node",
+    workerScriptPath: `/runtime/${slug}-worker`, worktreePath: root, runtimeRoot: "/runtime" });
+  commandService.registerBrowserWorker(sessionId, worker("shop"));
+  commandService.registerBrowserWorker(sessionId, worker("blog"));
+  try {
+    // Blog's browser test runs, reading its Stack's suites.
+    const blogRun = commandService.playwrightRun(sessionId, { browserSocketPath: worker("blog").socketPath,
+      managedNodePath: "/runtime/node", workerScriptPath: "/runtime/blog-worker", parentExecutionId: "execution-1",
+      runner: "suite", args: ["e2e"] }, { projectSlug: "blog" });
+    assert.equal(commandService.playwrightStatus(sessionId, "blog").run?.state, "starting");
+    assert.equal(commandService.playwrightStatus(sessionId, "shop").run, null, "shop has no browser test of its own");
+    assert.deepEqual(await inProject("shop", () => commandService.stopBrowsersForSession(sessionId)), { ok: true, closed: 1 },
+      "shop's Preview stop stops shop's browser only");
+    const closing = inProject("shop", () => commandService.closeAllForSession(sessionId));
+    assert.equal(commandService.playwrightStatus(sessionId, "blog").run?.state, "starting", "blog's browser test runs on");
+    assert.deepEqual(await closing, { closed: 1, ok: true });
+    // An interrupt turns a run "stopping" at once (its signal's abort): still "starting" once shop's close has ended, so
+    // nothing in that close interrupted blog's run, early or late.
+    assert.equal(commandService.playwrightStatus(sessionId, "blog").run?.state, "starting",
+      "shop's close interrupted none of blog's browser test");
+    suites.resolve();
+    assert.equal((await blogRun).code, "vibe64_browser_suite_undeclared");
+    assert.deepEqual(await inProject("blog", () => commandService.closeAllForSession(sessionId)), { closed: 1, ok: true });
+  } finally {
+    suites.resolve();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+// Same review: a control first prepared outside any project's request was replaced, with new credentials, the next time
+// its own project prepared it, so an agent holding the first credentials was refused.
+test("a Preview control prepared in no project keeps its credentials when its project prepares it next, and becomes that project's", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-project-adopt-"));
+  const inProject = (slug, operation) => runWithProjectRequestContext({ slug }, operation);
+  const commandService = createReadyPreviewCommandService({ previewUrl: "https://preview.example.test/" });
+  const sessionId = "adopted-session";
+  const health = (prepared) => requestUnixJsonCommand({ path: "/agent-preview-command/health", socketPath: prepared.hostSocketPath,
+    body: { generationId: prepared.controlGenerationId, sessionId, token: prepared.env[VIBE64_AGENT_PREVIEW_COMMAND_TOKEN_ENV] } });
+  try {
+    const first = await prepareAgentPreviewCommand({ commandService, env: process.env, sessionId, wrapperHostDir: root });
+    const again = await inProject("shop", () => prepareAgentPreviewCommand({
+      commandService, env: process.env, project: { slug: "shop" }, sessionId, wrapperHostDir: root
+    }));
+    assert.equal(again.controlGenerationId, first.controlGenerationId, "the healthy control is kept");
+    assert.equal(again.env[VIBE64_AGENT_PREVIEW_COMMAND_TOKEN_ENV], first.env[VIBE64_AGENT_PREVIEW_COMMAND_TOKEN_ENV]);
+    assert.equal((await health(first)).statusCode, 200, "the first credentials still work");
+    // It is shop's now: another project's close of the same id keeps it, shop's closes it.
+    await inProject("blog", () => commandService.closeAllForSession(sessionId));
+    assert.equal((await health(first)).statusCode, 200, "blog's close kept shop's control");
+    await inProject("shop", () => commandService.closeAllForSession(sessionId));
+    await assert.rejects(health(first), { code: "ENOENT" });
+  } finally {
+    await inProject("shop", () => commandService.closeAllForSession(sessionId));
+    await rm(root, { force: true, recursive: true });
   }
 });

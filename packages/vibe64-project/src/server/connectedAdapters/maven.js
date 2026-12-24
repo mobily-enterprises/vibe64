@@ -6,13 +6,15 @@
 // once its pom.xml or src/ files change, the proof says the connection is no longer in effect and
 // the next preparation installs it again, and while the session runs the shared watcher does that
 // after each save. On Save, a version the checkout declares that its remote repositories publish
-// moves into the tracked pom.xml, so Staging and Production use it.
+// moves into the tracked pom.xml files that name it (the root's and its modules'), so Staging and
+// Production use it.
 import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { readdirBeneath, readFileBeneath, realPathBeneath, statBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { notInEffect, notUsed } from "./adapterResults.js";
+import { commandFailure, commandFailureReason, commandLines } from "./commandOutput.js";
 import {
   readDerivedFile,
   refuseTracked,
@@ -23,7 +25,7 @@ import {
   writeDerivedFiles,
   writeTreeFile
 } from "./derivedFiles.js";
-import { connectedArtifacts, dependencyVersion } from "./mavenPom.js";
+import { connectedArtifacts, dependencyVersion, inheritedProperties, projectPoms, propertyEdit } from "./mavenPom.js";
 
 const CONFIG = ".mvn/maven.config";
 const RECORD = ".development/maven-connected.json";
@@ -42,9 +44,7 @@ const BUILT_JAR = /^(?!.*-(?:sources|javadoc|tests)\.jar$).+\.jar$/u;
 
 /** The line of a failed command that says why, for a one-line message. */
 function shortReason(result) {
-  const lines = `${result?.stdout || ""}\n${result?.stderr || ""}\n${result?.error || ""}`.split("\n")
-    .map(line => line.trim())
-    .filter(Boolean);
+  const lines = commandLines(result, ["stdout", "stderr"]);
   const error = lines.find(line => line.startsWith("[ERROR]"));
   return (error || lines.at(-1) || "no output").replace(/^\[ERROR\]\s*/u, "").replace(/[.\s]+$/u, "");
 }
@@ -207,7 +207,7 @@ async function requireMaven({ connection, sessionSourceRoot, runCommand }) {
   const version = /Apache Maven (\d+)\.(\d+)\.(\d+)/u.exec(`${result?.stdout || ""}\n${result?.stderr || ""}`);
   if (result?.ok !== true || !version) {
     throw vibe64Error(
-      `Connected ${connection.name}: Maven is not available. ${shortReason(result)}.`,
+      commandFailure(`Connected ${connection.name}: Maven is not available.`, result, shortReason),
       "vibe64_connected_maven_unavailable"
     );
   }
@@ -231,7 +231,7 @@ async function userRepository({ connection, sessionSourceRoot, runCommand }) {
   const home = /^\s*user\.home = (.+)$/mu.exec(`${result?.stderr || ""}\n${result?.stdout || ""}`);
   if (result?.ok !== true || !home) {
     throw vibe64Error(
-      `Connected ${connection.name}: Java could not say which home Maven uses. ${shortReason(result)}.`,
+      commandFailure(`Connected ${connection.name}: Java could not say which home Maven uses.`, result, shortReason),
       "vibe64_connected_maven_home"
     );
   }
@@ -307,7 +307,7 @@ async function applyMaven({ connection, connections, sessionSourceRoot, runComma
     });
     if (result?.ok !== true) {
       throw vibe64Error(
-        `Connected ${entry.name}: mvn install failed in ${entry.sourceRoot}. ${shortReason(result)}.`,
+        commandFailure(`Connected ${entry.name}: mvn install failed in ${entry.sourceRoot}.`, result, shortReason),
         "vibe64_connected_maven_install_failed"
       );
     }
@@ -385,25 +385,35 @@ async function proveMaven({ connection, sessionSourceRoot, runCommand }) {
   if (tracked?.ok !== true || trackedPath) {
     return notInEffect(trackedPath
       ? `${trackedPath} is tracked in Git, so a Save would commit the connection.`
-      : "Git could not say what the session source tracks.");
+      : commandFailure("Git could not say what the session source tracks.", tracked));
   }
-  // Maven itself, through the ordinary command path (.mvn/maven.config applies), names the classpath.
-  const output = path.join(sessionSourceRoot, CLASSPATH);
-  await removeTreeEntry(sessionSourceRoot, CLASSPATH);
+  // Maven itself, through the ordinary command path (.mvn/maven.config applies), names the classpath. The goal runs in
+  // every module of the reactor, and a relative output file is each module's own (below its folder), so one module's
+  // classpath never replaces another's.
+  const stale = await classpathFiles(sessionSourceRoot, runCommand);
+  if (stale.failure) return notInEffect(stale.failure);
+  for (const file of stale.files) await removeTreeEntry(sessionSourceRoot, file);
   const result = await runCommand({
     command: "mvn",
-    args: ["-B", "-q", DEPENDENCY_PLUGIN, `-Dmdep.outputFile=${output}`, "-Dmdep.includeScope=runtime"],
+    args: ["-B", "-q", DEPENDENCY_PLUGIN, `-Dmdep.outputFile=${CLASSPATH}`, "-Dmdep.includeScope=runtime"],
     cwd: sessionSourceRoot,
     timeout: MAVEN_TIMEOUT_MS
   });
-  const classpath = await readDerivedFile(sessionSourceRoot, CLASSPATH).catch(() => null);
-  await removeTreeEntry(sessionSourceRoot, CLASSPATH);
-  if (result?.ok !== true || classpath === null) {
-    return notInEffect(`Maven could not resolve the session source's runtime classpath. ${shortReason(result)}.`);
+  // Every file Maven wrote that is known goes, even when Git could not list the rest: none is left for a Save to commit.
+  const written = await classpathFiles(sessionSourceRoot, runCommand);
+  const classpaths = [];
+  for (const file of written.files) {
+    const text = await readDerivedFile(sessionSourceRoot, file).catch(() => null);
+    await removeTreeEntry(sessionSourceRoot, file);
+    if (text !== null) classpaths.push(text);
+  }
+  if (written.failure) return notInEffect(written.failure);
+  if (result?.ok !== true || !classpaths.length) {
+    return notInEffect(commandFailure("Maven could not resolve the session source's runtime classpath.", result, shortReason));
   }
   const repository = await realPathBeneath(sessionSourceRoot, REPOSITORY, TREE_FILES).catch(() => "");
   const digests = new Set(entry.jars.map(jar => jar.sha256));
-  for (const item of classpath.trim().split(path.delimiter).filter(Boolean)) {
+  for (const item of classpaths.flatMap(classpath => classpath.trim().split(path.delimiter)).filter(Boolean)) {
     const file = await realpath(item).catch(() => "");
     if (repository && file.startsWith(`${repository}${path.sep}`) &&
         digests.has(await fileDigest(repository, path.relative(repository, file)).catch(() => ""))) {
@@ -434,20 +444,95 @@ async function restoreMaven({ connections, sessionSourceRoot, writeGitExcludes }
 }
 
 /**
- * Each artifact of the checkout the session's pom.xml depends on: the version the checkout's pom
- * declares, and the one the tracked pom.xml names, which Staging and Production resolve. Reads files.
+ * The proof's classpath files in the session source: each module's its poms list, and every other one Maven wrote where
+ * Git would see it (a module an active profile names, one deeper than the poms read here, one named by its pom file),
+ * which no exclude covers and a Save would commit. When Git can't list them, `files` holds the poms' own and `failure`
+ * says how Git ended.
+ * @returns {Promise<{ files: string[], failure: string }>}
+ */
+async function classpathFiles(sessionSourceRoot, runCommand) {
+  const listed = (await sessionPoms(sessionSourceRoot)).map(pom => path.join(pom.dir, CLASSPATH));
+  const untracked = await runCommand({
+    command: "git",
+    args: ["ls-files", "-z", "--others", "--exclude-standard", "--", `:(glob)**/${CLASSPATH}`],
+    cwd: sessionSourceRoot,
+    timeout: 60_000
+  });
+  if (untracked?.ok !== true) {
+    return { files: listed, failure: commandFailure("Git could not say what the session source holds.", untracked) };
+  }
+  const found = String(untracked.stdout || "").split("\0").filter(Boolean).map(file => path.normalize(file));
+  return { files: [...new Set([...listed, ...found])], failure: "" };
+}
+
+/** The session source's pom.xml and its modules', read inside it; one that cannot be read there is none. */
+async function sessionPoms(sessionSourceRoot) {
+  return projectPoms(file => readDerivedFile(sessionSourceRoot, file).catch(() => null));
+}
+
+/**
+ * The poms of the session source that name `packageName`, each with the version it writes (a property its parent sets
+ * resolved there) and the edit that moves it: a module that takes its version from its parent's dependencyManagement
+ * writes none.
+ */
+async function versionedPoms(sessionSourceRoot, packageName) {
+  const poms = await sessionPoms(sessionSourceRoot);
+  const inherited = inheritedProperties(poms);
+  return poms
+    .map(pom => ({ file: pom.file, ...dependencyVersion(pom.text, packageName, inherited.get(pom.file)) }))
+    .filter(named => named.found);
+}
+
+/**
+ * The poms' texts once `packageName` moves from `from` to `to`, in order: each pom's own version by its one exact edit,
+ * and a property a module takes from its parent (`${library.version}`) in the pom that sets it, once, however many
+ * poms read it. `tangled` names the first pom no single exact edit moves; nothing to move is tangled too.
+ * @returns {Promise<{ texts: Map<string, string>, tangled: string }>}
+ */
+async function movedPoms(sessionSourceRoot, packageName, from, to) {
+  const poms = await sessionPoms(sessionSourceRoot);
+  const inherited = inheritedProperties(poms);
+  const texts = new Map(poms.map(pom => [pom.file, pom.text]));
+  const changed = new Set();
+  const moved = new Set();
+  for (const pom of poms) {
+    const named = dependencyVersion(pom.text, packageName, inherited.get(pom.file));
+    if (!named.written) continue;
+    const file = named.inheritedFrom || pom.file;
+    if (moved.has(`${file}\0${named.property}`)) continue;
+    moved.add(`${file}\0${named.property}`);
+    // A pom an earlier edit changed (a parent whose own version and the property its modules read both move) is edited
+    // as it now reads.
+    const text = texts.get(file);
+    const next = named.inheritedFrom ? propertyEdit(text, named.property, from, to)
+      : named.version !== from ? null
+        : changed.has(file) ? dependencyVersion(text, packageName, inherited.get(file)).edit(to) : named.edit(to);
+    if (next === null) return { texts: new Map(), tangled: pom.file };
+    texts.set(file, next);
+    changed.add(file);
+  }
+  if (!changed.size) return { texts: new Map(), tangled: "pom.xml" };
+  return { texts: new Map([...changed].map(file => [file, texts.get(file)])), tangled: "" };
+}
+
+/**
+ * Each artifact of the checkout a pom of the session source (its root or a module) depends on: the version the
+ * checkout's pom declares, and the one the tracked poms name, which Staging and Production resolve (null when they name
+ * different ones, or one only Maven can compute). Reads files.
  */
 async function lockedMaven({ connection, sessionSourceRoot }) {
-  const consumer = await readDerivedFile(sessionSourceRoot, "pom.xml").catch(() => null);
-  if (consumer === null) return [];
   const entries = [];
-  for (const artifact of await connectedArtifacts(connection.sourceRoot)) {
-    const named = dependencyVersion(consumer, artifact.package);
-    if (!named.found) continue;
+  // The checkout is the session's to change: its poms are read only inside it, never through a link out of it.
+  const checkout = file => readFileBeneath(connection.sourceRoot, file, { ...TREE_FILES, encoding: "utf8" }).catch(() => null);
+  for (const artifact of await connectedArtifacts(checkout)) {
+    const named = await versionedPoms(sessionSourceRoot, artifact.package);
+    if (!named.length) continue;
+    const written = named.filter(pom => pom.written);
+    const versions = [...new Set(written.map(pom => pom.version))];
     entries.push({
       package: artifact.package,
       connected: artifact.version,
-      locked: named.version
+      locked: versions.length === 1 ? versions[0] : null
     });
   }
   return entries;
@@ -481,11 +566,11 @@ async function publishedMaven({ sessionSourceRoot, runCommand, artifact }) {
   if (!unreachable && /Could not find artifact|was not found in/u.test(output)) return { published: false };
   return {
     published: null,
-    reason: shortReason(result)
+    reason: commandFailureReason(result, shortReason)
   };
 }
 
-/** On Save: moves the tracked pom.xml to each version the checkout declares once it is published. */
+/** On Save: moves the tracked poms that name it (the root's, a module's) to each version the checkout declares once it is published. */
 async function bumpMaven({ connection, sessionSourceRoot, runCommand, writeGitExcludes }) {
   const bumped = [];
   const lines = [];
@@ -508,12 +593,13 @@ async function bumpMaven({ connection, sessionSourceRoot, runCommand, writeGitEx
     } else if (!check.published) {
       say(`${wanted} is not published; Staging and Production keep ${entry.locked}.`);
     } else {
-      const moved = dependencyVersion(await readDerivedFile(sessionSourceRoot, "pom.xml") ?? "", entry.package).edit(entry.connected);
-      if (moved === null) {
-        say(`${wanted} is published, but pom.xml names ${entry.package} in more than one place; move it to ${entry.connected} by hand.`);
+      const { texts, tangled } = await movedPoms(sessionSourceRoot, entry.package, entry.locked, entry.connected);
+      if (tangled) {
+        say(`${wanted} is published, but ${tangled} names ${entry.package} in more than one place; ` +
+          `move it to ${entry.connected} by hand.`);
         continue;
       }
-      await writeTreeFile(sessionSourceRoot, "pom.xml", moved);
+      for (const [file, moved] of texts) await writeTreeFile(sessionSourceRoot, file, moved);
       bumped.push({
         package: entry.package,
         from: entry.locked,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { link, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import fsPromises, { link, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -18,6 +19,7 @@ import {
   recordSessionGitCommandActor,
   sessionGitCommandActorFromMetadata
 } from "../../packages/vibe64-terminals/src/server/sessionGitCommandActor.js";
+import { IO_COUNTED, bytesRead, rssGrowthDuring } from "./processIo.js";
 
 // Every session's AI runs as the editor's own account, so it can write whatever the editor keeps in the session's own
 // folder. The records the editor trusts to pick a person, a credential or a permission are kept in the editor's
@@ -173,6 +175,46 @@ test("a temporary chat's or AI task's record is kept with the session's trusted 
   assert.equal(await exists(f.own("session-a", "conversations", "chat-1")), false);
 });
 
+// A session's creation writes its trusted records straight to the private state, outside the folder it stages and
+// publishes by rename: a creation that stops before publishing, or a creation or removal killed part way, must leave no
+// records a later session of the same id (a retry within the same second gets it) would start with.
+test("a session creation that fails leaves no trusted records, and a new session never takes ones left without a session", async (t) => {
+  const f = await fixture(t);
+  const creating = path.join(f.projectRuntimeRoot, "sessions", "active", ".creating");
+  const originalOpen = fsPromises.open;
+  // The staged session's own files (its manifest and status) cannot be written; its metadata can.
+  const failing = t.mock.method(fsPromises, "open", async (file, ...rest) => {
+    if (path.dirname(path.dirname(String(file))) === creating) {
+      throw Object.assign(new Error("Simulated storage failure"), { code: "ENOSPC" });
+    }
+    return originalOpen(file, ...rest);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(f.store.createSession({
+      runtimeKind: "genesis",
+      sessionId: "session-a",
+      metadata: { assistant_selection: "{\"engineId\":\"codex\"}", created_by: "alice", label: "Shop" }
+    }), { code: "ENOSPC" });
+  } finally {
+    failing.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(await exists(f.trusted("session-a")), false);
+  assert.equal(await exists(f.own("session-a")), false);
+  await f.store.createSession({ runtimeKind: "genesis", sessionId: "session-a" });
+  const metadata = await f.store.readMetadata("session-a");
+  assert.equal(metadata.created_by, undefined);
+  assert.equal(metadata.assistant_selection, undefined);
+
+  // Records left with no session of their id (a creation or removal killed between its steps) are nobody's.
+  await mkdir(f.trusted("session-b"), { recursive: true });
+  await writeFile(f.trusted("session-b", "created_by"), "mallory\n");
+  await f.store.createSession({ runtimeKind: "genesis", sessionId: "session-b", metadata: { label: "Shop" } });
+  assert.equal((await f.store.readMetadata("session-b")).created_by, undefined);
+  assert.equal(await exists(f.trusted("session-b", "created_by")), false);
+});
+
 test("an upgrade ordered before the records' move finds them in the session's own folder, as its time kept them", async (t) => {
   const f = await fixture(t);
   await f.store.createSession({ runtimeKind: "genesis", sessionId: "session-a" });
@@ -275,15 +317,18 @@ test("the upgrade refuses a place already taken in the private state, naming it,
   assert.equal(await readFile(f.trusted("session-a", "assistant_selection"), "utf8"), "bob\n");
 });
 
-/** The bytes this process has read so far (rchar). */
-function bytesRead() {
-  return Number(/^rchar: (\d+)$/mu.exec(readFileSync("/proc/self/io", "utf8"))[1]);
-}
+// What a large workspace may add to the move's peak memory (privateStoresBounds.unit.test.js's bound) and to its time:
+// the large run lists 26 names in each of 200 metadata folders where the small one lists 2, and moves the same 200
+// records, so it takes about what the small one does; a move that read or held what it leaves alone would add seconds
+// and hundreds of MiB.
+const MEMORY_GROWTH = 96 * MiB;
+const TIME_GROWTH_MS = 2_000;
 
 // docs/state-upgrades.md, the size rule: the move lists each session's metadata and conversations folders and lstats
 // each record it finds, and reads no file's contents, so a workspace with GBs of session files and thousands of
-// metadata values that stay costs it what a small one does, per record moved.
-test("the upgrade reads, holds and takes the same on a workspace with GBs of session files and thousands of values as on a small one", async (t) => {
+// metadata values that stay costs it what a small one does, per record moved: the bytes it reads, its peak memory
+// (how far each run raises the process's resident memory, its peak reset first) and its time.
+test("the upgrade reads, holds and takes the same on a workspace with GBs of session files and thousands of values as on a small one", IO_COUNTED, async (t) => {
   const runs = {};
   for (const [name, large] of [["small", false], ["large", true]]) {
     const f = await fixture(t);
@@ -303,12 +348,15 @@ test("the upgrade reads, holds and takes the same on a workspace with GBs of ses
     }
     const started = performance.now();
     const read = bytesRead();
-    const check = await moveTrustedRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS, apply: false });
-    const apply = await moveTrustedRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS });
-    runs[name] = { read: bytesRead() - read, ms: performance.now() - started, moved: apply.moved, checked: check.moved };
+    const { result: [check, apply], rssGrowth } = await rssGrowthDuring(async () => [
+      await moveTrustedRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS, apply: false }),
+      await moveTrustedRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS })
+    ]);
+    runs[name] = { read: bytesRead() - read, ms: performance.now() - started, rssGrowth, moved: apply.moved, checked: check.moved };
   }
   assert.equal(runs.small.moved, 200);
   assert.equal(runs.large.moved, 200);
   assert.ok(runs.large.read - runs.small.read < 2 * MiB, JSON.stringify(runs));
-  assert.ok(runs.large.ms < 30_000, JSON.stringify(runs));
+  assert.ok(runs.large.rssGrowth - runs.small.rssGrowth < MEMORY_GROWTH, `memory grows: ${JSON.stringify(runs)}`);
+  assert.ok(runs.large.ms - runs.small.ms < TIME_GROWTH_MS, `time grows: ${JSON.stringify(runs)}`);
 });

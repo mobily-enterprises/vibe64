@@ -99,7 +99,9 @@ Use a topic repository whose name begins with `learn-`. Keep the lesson
 descriptors, step texts, SVG descriptors, checks and runnable exercise in that
 repository. An exercise needs no `.gitignore` for Vibe64's agent guidance
 folders (`.agents`, `.claude`, `.codex`, `.opencode`): practice projects keep
-them out of the learner's changes by themselves. New lessons use lesson format v2 (`schemaVersion: 2`): optional
+them out of the learner's changes by themselves. New lessons use lesson format v3 (`schemaVersion: 3`): a
+`stage` (`project` for a lesson taught in its practice project, which needs its
+exercise, or `studio` for one taught on the screens outside any project), optional
 notes and 1–32 ordered steps. Each step has a Markdown body a learner can read
 without AI, an optional diagram to play, and either an optional guide that
 points at a real Vibe64 place (a studio place when the lesson has no exercise) or a short `beats` block at the end of its text
@@ -115,8 +117,9 @@ required; the learner may still press **Mark as done**). Check verdicts come
 from the declared check and are final; a review may pass a required step.
 Prefer an `auto` check where a deterministic check can decide, and write the
 rubric as what the finished work shows. Colleague never passes a step and
-never runs a review. Older v1 lessons (teaching document plus
-assessments) still validate for history but cannot be started.
+never runs a review. Validation refuses the retired formats 1 (teaching document
+plus assessments) and 2 (steps without a stage); lessons already installed in
+them still read for history but cannot be started.
 The installed `docs/templates/learn-topic/` directory supplies a copyable whole
 topic. The author copies it to a new directory, follows its README to choose
 permanent identifiers and replace placeholder content, then validates it. Its

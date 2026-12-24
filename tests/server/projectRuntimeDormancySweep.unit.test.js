@@ -310,7 +310,7 @@ test("opening a project while a read of the closed project closes it waits for t
     ["runtime-opened"], "the read stopped nothing, so it announced no Close");
 });
 
-// G16, 7 Dec 2026: the owner's tab kept bouncing to the project list (projectClosed=whs2). Every read of a project that
+// G16, 7 Dec 2026: the owner's tab kept bouncing to the project list (projectClosed=shop). Every read of a project that
 // idle cleanup had closed (the page's Preview status, the assistant's reads) closed it again and announced
 // runtime-closed again, and each announcement sends every tab on the project to the list. A read that finds a closed
 // project with nothing running announces nothing.

@@ -5,6 +5,7 @@ import TrainingVisualPlayer from "@local/vibe64-training/client/visual-player";
 import { resolveStudioRequestUrl } from "@/lib/studioUrls.js";
 import { STEP_STATUS_LABELS, VIBE64_LEARNING_ROUTES, checkNote, reviewRunNote } from "@/lib/vibe64Learning.js";
 import Vibe64LearningMarkdown from "./Vibe64LearningMarkdown.vue";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 // One lesson step exactly as the reader shows it: label, title, Markdown body,
 // its diagram with Play, its check and Show me / Teach me; the step bar and the step list move between steps.
@@ -100,7 +101,7 @@ async function play() {
     await player.value.restore(undefined);
     for (const entry of entries) {
       usedIds += 1;
-      await player.value.command({ commandId: globalThis.crypto.randomUUID(), name: entry.name, parameters: { ...(entry.parameters || {}) } });
+      await player.value.command({ commandId: pageRandomUUID(), name: entry.name, parameters: { ...(entry.parameters || {}) } });
     }
   } catch (cause) {
     visualError.value = String(cause?.message || "The diagram could not play.");

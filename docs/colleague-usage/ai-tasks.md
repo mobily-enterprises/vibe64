@@ -80,7 +80,9 @@ The window opens on **Chat** when the AI asked you something or you have to deci
 how the fix ends, and on **Progress** otherwise. It never switches view by itself
 after that, so what you are reading stays put.
 
-You can write to the AI while it works. Your message joins the running fix.
+You can write to the AI while it works. Your message joins the running fix. While
+Vibe64 checks the result, while the fix is being cancelled, or once it has ended, a
+message is refused, and the window says which of these is why.
 
 ## Chat
 

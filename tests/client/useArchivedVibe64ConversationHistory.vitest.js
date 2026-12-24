@@ -1,4 +1,5 @@
 import { effectScope, nextTick, ref } from "vue";
+import { QueryClient, QueryObserver } from "@tanstack/vue-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const httpRequest = vi.hoisted(() => vi.fn());
@@ -89,6 +90,38 @@ describe("useArchivedVibe64ConversationHistory", () => {
     finish(page([{ turnId: "000001", user: { role: "user", text: "Earlier in session one" } }]));
     expect(await loading).toBe(false);
     expect(history.turns.value.map(turn => turn.user.text)).toEqual(["Later"]);
+    scope.stop();
+  });
+
+  it("never shows another archived session's history while the chosen one loads", async () => {
+    const { scope, session } = mount();
+    const queryClient = new QueryClient();
+    const answers = new Map();
+    const answerFor = (queryKey) => {
+      const id = JSON.stringify(queryKey);
+      if (!answers.has(id)) answers.set(id, Promise.withResolvers());
+      return answers.get(id);
+    };
+    // The history's read as TanStack Query runs it, with the composable's key and placeholder.
+    const options = () => ({
+      queryKey: endpoint.options.queryKey.value,
+      queryFn: ({ queryKey }) => answerFor(queryKey).promise,
+      placeholderData: endpoint.options.queryOptions.placeholderData,
+      retry: false
+    });
+    const observer = new QueryObserver(queryClient, options());
+    const stop = observer.subscribe(() => {});
+    const firstHistory = page([{ turnId: "000001", user: { role: "user", text: "Asked in session one" } }]);
+    answerFor(endpoint.options.queryKey.value).resolve(firstHistory);
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual(firstHistory));
+
+    session.value = { sessionId: "session-2" };
+    observer.setOptions(options());
+
+    expect(observer.getCurrentResult().data).toBeUndefined();
+    expect(observer.getCurrentResult().isPlaceholderData).toBe(false);
+    stop();
+    queryClient.clear();
     scope.stop();
   });
 

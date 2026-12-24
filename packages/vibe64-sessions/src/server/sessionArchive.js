@@ -82,6 +82,7 @@ function reservedRenewalSuccessor(renewalSessions, sessionId) {
  * held while it goes on (`heldRequests.js`), and `close`, at shutdown,
  * resolves once every held archive has ended.
  * @param {object} dependencies
+ * @param {number} [dependencies.answerMs] the page's held answer window (`createHeldRequests`), by default two seconds
  * @param {SessionArchivePreparation} dependencies.archivePreparation
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
  * @param {ProjectService} dependencies.project
@@ -90,6 +91,7 @@ function reservedRenewalSuccessor(renewalSessions, sessionId) {
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  */
 function createSessionArchive({
+  answerMs,
   archivePreparation,
   logger,
   project,
@@ -459,6 +461,7 @@ function createSessionArchive({
   }
 
   const heldArchives = createHeldRequests({
+    answerMs,
     component: "vibe64.session_archive",
     heldAs: "archiving",
     logger,

@@ -34,6 +34,13 @@ function memoryPair(fields, typicalKey, highKey, resourcePath, line) {
   return { typicalBytes, highBytes };
 }
 
+/**
+ * @param {string[]} lines the section's exact lines
+ * @param {{ path?: string, targets?: object[] | null, hasWorkspaceSetup?: boolean | null }} [options] targets: the
+ *   Stack's Outputs targets, which each Output estimate must name; hasWorkspaceSetup: whether the Stack declares
+ *   Workspace setup steps. Null when that section can't be read (Genesis blocks it, or its own grammar refuses it: its
+ *   own problem): the estimates are then read for their grammar alone, an Output's phases by its fields.
+ */
 function parseVibe64ResourceEstimatesLines(lines, options = {}) {
   const {
     path: resourcePath = "genesis/stack.md#Resource estimates",
@@ -50,13 +57,15 @@ function parseVibe64ResourceEstimatesLines(lines, options = {}) {
   }
   const result = { version: 1, outputs: [], workspaceSetup: null };
   if (isExplicitlyEmptyStackSection(lines)) return result;
-  const targetById = new Map(targets.map((target) => [target.id, target]));
+  const targetById = targets ? new Map(targets.map((target) => [target.id, target])) : null;
   const seen = new Set();
   let current = null;
 
   function finish() {
     if (!current) return;
-    const { targetId, mode, fields, line } = current;
+    const { targetId, fields, line } = current;
+    // An Output whose target can't be read is interactive when its fields say so.
+    const mode = current.mode || ([...fields.keys()].some((key) => /^(?:startup|running)/u.test(key)) ? "interactive" : "finite");
     if (mode === "interactive") {
       if (fields.has("typical") || fields.has("high")) {
         invalid(resourcePath, "Interactive outputs require separate Startup and Running estimates.", line);
@@ -88,14 +97,14 @@ function parseVibe64ResourceEstimatesLines(lines, options = {}) {
       const key = targetId ? `output:${targetId}` : "workspace-setup";
       if (seen.has(key)) invalid(resourcePath, "Resource estimates contains a duplicate operation.", line);
       seen.add(key);
-      const target = targetById.get(targetId);
-      if (targetId && !["interactive", "finite"].includes(target?.mode)) {
+      const target = targetById?.get(targetId);
+      if (targetId && targetById && !["interactive", "finite"].includes(target?.mode)) {
         invalid(resourcePath, `Resource estimate references an undeclared output: ${targetId}.`, line);
       }
-      if (!targetId && !hasWorkspaceSetup) {
+      if (!targetId && hasWorkspaceSetup === false) {
         invalid(resourcePath, "Resource estimate references undeclared Workspace setup steps.", line);
       }
-      current = { targetId, mode: target?.mode || "setup", fields: new Map(), line };
+      current = { targetId, mode: targetId ? target?.mode || "" : "setup", fields: new Map(), line };
       continue;
     }
     const field = source.match(/^- ([A-Za-z ]+): `([1-9][0-9]*)`$/u);
@@ -119,6 +128,16 @@ function parseVibe64ResourceEstimatesLines(lines, options = {}) {
   return result;
 }
 
+/** What another section's reader gives, or null when that section's own grammar refuses it (its own problem). */
+function readOrNull(read) {
+  try {
+    return read();
+  } catch (error) {
+    if (error?.name !== "Vibe64StackOperationError") throw error;
+    return null;
+  }
+}
+
 function vibe64ResourceEstimatesInspection({
   section = {},
   outputsSection = {},
@@ -131,12 +150,15 @@ function vibe64ResourceEstimatesInspection({
   let parsed = { version: 1, outputs: [], workspaceSetup: null };
   if (section.status === "ready" && diagnostics.length === 0) {
     try {
+      // A section that does not read, whether Genesis blocks it or its own grammar refuses it, is its own problem, not
+      // one that declares nothing: the estimates are then read for their grammar alone.
+      const outputsStatus = outputsSection.status;
+      const setupStatus = workspaceSetupSection.status;
       parsed = parseVibe64ResourceEstimatesLines(section.lines, {
-        targets: outputsSection.status === "ready"
-          ? parseVibe64OutputsLines(outputsSection.lines).targets
-          : [],
-        hasWorkspaceSetup: workspaceSetupSection.status === "ready"
-          && parseVibe64WorkspaceSetupLines(workspaceSetupSection.lines).length > 0
+        targets: outputsStatus === "blocked" ? null
+          : outputsStatus === "ready" ? readOrNull(() => parseVibe64OutputsLines(outputsSection.lines).targets) : [],
+        hasWorkspaceSetup: setupStatus === "blocked" ? null
+          : setupStatus === "ready" && readOrNull(() => parseVibe64WorkspaceSetupLines(workspaceSetupSection.lines).length > 0)
       });
     } catch (error) {
       if (error?.name !== "Vibe64StackOperationError") throw error;

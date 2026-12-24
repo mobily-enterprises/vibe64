@@ -66,6 +66,19 @@ await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
 proxy.unref();
 writeFileSync(path.join(shims, "port"), String(proxy.address().port));
 
+/** What every native `codex app-server` a test starts turns off, since it calls out: remote control and plugins. */
+export const codexOfflineFeatureArguments = Object.freeze([
+  "-c", "features.remote_control=false", "-c", "features.plugins=false", "-c", "features.remote_plugin=false"
+]);
+
+/**
+ * The arguments of a native `codex app-server` listening on `socket`, with the offline features above, so no native
+ * test can start one with less. `options` (such as a `-c model_catalog_json=` pair) come first.
+ */
+export function codexAppServerArguments(socket, options = []) {
+  return ["app-server", ...options, "--listen", `unix://${socket}`, ...codexOfflineFeatureArguments];
+}
+
 export default function test(name, options, fn) {
   if (typeof options === "function") [options, fn] = [{}, options];
   return nodeTest(name, options, async (t) => {

@@ -280,8 +280,11 @@ class Vibe64SessionRuntime {
   }
 
   async listSessionSummaries({ includeUnavailable = false, ...options } = {}) {
-    const sessions = await this.store.listSessionSummaries(options);
-    const issues = await Promise.all(sessions.map(session => sessionAvailabilityIssue(session, this.learningScope)));
+    // The store names the archived sessions it cannot list as usable (sessionListing.js's unavailableArchiveEntries).
+    const sessions = await this.store.listSessionSummaries(includeUnavailable ? { ...options, includeUnavailable } : options);
+    const issues = await Promise.all(sessions.map(session => (
+      session.unavailable || sessionAvailabilityIssue(session, this.learningScope)
+    )));
     return sessions.flatMap((session, index) => {
       const unavailable = issues[index];
       if (unavailable) {

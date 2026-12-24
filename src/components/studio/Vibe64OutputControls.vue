@@ -104,7 +104,6 @@
 
     <Vibe64OutputOptionsDialog :surface="surface" />
 
-    <Vibe64PreviewRouteDialog :surface="surface" />
 
     <v-snackbar
       v-model="previewResourceNoticeVisible"
@@ -138,6 +137,15 @@
     </v-snackbar>
 
     <v-snackbar
+      v-model="previewCopyNoticeVisible"
+      :color="previewCopyNotice.color"
+      location="bottom center"
+      :timeout="previewCopyNotice.color === 'error' ? 7000 : 2600"
+    >
+      {{ previewCopyNotice.text }}
+    </v-snackbar>
+
+    <v-snackbar
       v-model="previewAttachmentNoticeVisible"
       :color="previewAttachmentNoticeColor"
       location="bottom center"
@@ -157,7 +165,6 @@ import { useVibe64UsageRecording } from "@local/vibe64-usage-recording/client";
 import Vibe64LongRunningTerminal from "@/components/studio/Vibe64LongRunningTerminal.vue";
 import Vibe64OutputOptionsDialog from "@/components/studio/Vibe64OutputOptionsDialog.vue";
 import Vibe64OutputToolbar from "@/components/studio/Vibe64OutputToolbar.vue";
-import Vibe64PreviewRouteDialog from "@/components/studio/Vibe64PreviewRouteDialog.vue";
 import Vibe64PreviewStatus from "@/components/studio/Vibe64PreviewStatus.vue";
 import {
   useVibe64OutputControlsSurface
@@ -260,6 +267,8 @@ const {
   previewDiagnosticsBusy: previewDiagnosticsRequestBusy,
   previewFrame,
   previewFrameLoaded,
+  previewCopyNotice,
+  previewCopyNoticeVisible,
   previewFrameRequestId,
   previewPickNoticeOpensUsage,
   previewPickNoticeText,

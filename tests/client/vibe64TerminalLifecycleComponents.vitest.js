@@ -370,7 +370,16 @@ describe("Vibe64 terminal lifecycle components", () => {
     const retryButton = findNode(container, (node) => (
       node.type === "button" && nodeText(node) === "Retry"
     ));
-    expect(findNode(container, hasClass("vibe64-temporary-action-terminal__line")).props.role).toBe("alert");
+    // The failure is announced once: by the surface's alert, not again by the summary line beside it.
+    const alerts = [];
+    const collectAlerts = (node) => {
+      if (node.props?.role === "alert") alerts.push(nodeText(node).trim());
+      for (const child of node.children || []) collectAlerts(child);
+    };
+    collectAlerts(container);
+    expect(alerts).toEqual(["Action needs attention. Dependency installation exited with code 1."]);
+    expect(nodeText(findNode(container, hasClass("vibe64-temporary-action-terminal__line"))).trim())
+      .toBe("Dependency installation exited with code 1.");
     expect(fixButton).toBeTruthy();
     expect(nodeText(fixButton)).toBe("Fix it with AI");
     expect(retryButton).toBeTruthy();

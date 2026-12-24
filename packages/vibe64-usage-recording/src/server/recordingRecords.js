@@ -138,6 +138,20 @@ function createRecordingRecords({
   }
 
   /**
+   * An ending recording's state change. One whose record cannot be saved
+   * still changes in memory, so the recording goes on to its end; a record
+   * that still says it runs once it has ended ends as an error when next read.
+   */
+  async function changeEndingState(entry, state, fields) {
+    try {
+      await changeState(entry, state, fields);
+    } catch (error) {
+      logger.warn({ error, recordingId: entry.record.id }, "Usage recording could not save its state.");
+      Object.assign(entry.record, { state, ...fields });
+    }
+  }
+
+  /**
    * A tracer that never became ready explains itself through its diagnostics.
    */
   function unreadyTracers(entry, fallback) {
@@ -170,6 +184,7 @@ function createRecordingRecords({
   }
 
   return Object.freeze({
+    changeEndingState,
     changeState,
     publish,
     refreshFromReader,

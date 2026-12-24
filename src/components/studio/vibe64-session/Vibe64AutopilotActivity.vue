@@ -213,6 +213,7 @@
 
 <script setup>
 import { computed, defineAsyncComponent, inject, ref } from "vue";
+import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
 import { Vibe64AiTaskButton, VIBE64_AI_TASKS_KEY } from "@local/vibe64-ai-tasks/client";
 import { requestVibe64AccountConnectionsDialog } from "@/lib/vibe64AccountConnectionsDialog.js";
 import GitStandInIdentityNotice from "@/components/studio/repository/GitStandInIdentityNotice.vue";
@@ -274,8 +275,17 @@ const saveWorkNoticeWhy = computed(() => saveWorkNoticeHeldReason({
   saveWorkTitle: saveWorkTitle.value
 }));
 
-function copyActivityOutput(output = "") {
-  return writeClipboardText(output);
+// What Copy did with a Save, Update or preparation output, told to the person; true once it is on the clipboard.
+const copyFeedback = useUiFeedback({ source: "vibe64.session.activity" });
+async function copyActivityOutput(output = "") {
+  try {
+    if (!await writeClipboardText(output)) return false;
+  } catch {
+    copyFeedback.error(null, "This browser would not copy the output. Select it in the details and copy it yourself.");
+    return false;
+  }
+  copyFeedback.success("Output copied.");
+  return true;
 }
 </script>
 

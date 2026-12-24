@@ -34,15 +34,18 @@ test("each size is priced from the Price List, exactly: Fargate with its address
   // mysql is MariaDB's price list, not MySQL's.
   assert.equal(offer.resources.mysql.title, "Amazon RDS for MariaDB");
   assert.equal(offer.resources.mysql.sizes.find((size) => size.name === "db.t4g.small").monthlyNano, String(MONTH * 30_400_000n + 20n * 115_000_000n));
-  // The load balancer by the hour; a bucket billed as used; Valkey refused with its reason.
-  assert.deepEqual(offer.balancer, { monthlyNano: String(MONTH * 22_500_000n) });
+  // The deployment's way in and the network every deployment has, by the hour: the load balancer, its public IPv4 address
+  // in each of its two zones, and the two interface endpoints (ECR's API and registry) in each of the two zones, $0.01
+  // an endpoint-hour each. Before, only the load balancer's own hour was counted. A bucket billed as used; Valkey refused
+  // with its reason.
+  assert.deepEqual(offer.balancer, { monthlyNano: String(MONTH * (22_500_000n + 2n * 5_000_000n + 4n * 10_000_000n)) });
   assert.deepEqual(offer.resources.bucket, { title: "Amazon S3", defaultSize: "standard", sizes: [{ name: "standard", monthlyNano: "0" }] });
   assert.match(offer.unsupported.redis, /^Vibe64 doesn't make Valkey \(ElastiCache\) at AWS yet/u);
 });
 
 test("a price the Price List lacks refuses the offer, naming it, rather than pricing at a guess; a machine type it lacks is left out", async () => {
   for (const [pattern, words] of [[/Fargate-vCPU-Hours/u, "Fargate vCPU-hour and GB-hour price"], [/PublicIPv4:InUseAddress/u, "public IPv4 address price"],
-    [/EBS:VolumeUsage\.gp3/u, "gp3 disk price"], [/LoadBalancerUsage/u, "Application Load Balancer hourly price"], [/RDS:GP3-Storage/u, "Amazon RDS for PostgreSQL Single-AZ gp3 storage price"]]) {
+    [/EBS:VolumeUsage\.gp3/u, "gp3 disk price"], [/LoadBalancerUsage/u, "Application Load Balancer hourly price"], [/VpcEndpoint-Hours/u, "VPC interface endpoint hourly price"], [/RDS:GP3-Storage/u, "Amazon RDS for PostgreSQL Single-AZ gp3 storage price"]]) {
     const { standIn, adapter } = awsWorld();
     standIn.dropPrices(pattern);
     const refused = await adapter.offer().catch((error) => error);

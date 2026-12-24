@@ -64,3 +64,24 @@ test("an OpenCode renewal seed succeeds only on proof that its process stopped",
     assert.equal((await result(unproven)).ok, false, `no proof is no stop: ${JSON.stringify(unproven)}`);
   }
 });
+
+// The generated handover is the person's starting point when it fails its checks: the error keeps it as `rawOutput`,
+// which Renew turns into the draft to correct, with the turn that wrote it, as Codex's does.
+test("an OpenCode handover that fails its checks keeps the generated text and its turn for the person to correct", async () => {
+  const preparation = createOpenCodeSessionRenewalPreparation({
+    mainMessagePreparation: { contextFor: async () => ({}) },
+    hostPreparation: { prepareProcess: async () => ({}), upstreamSessionOptions: () => ({}) },
+    lifecyclePreparation: { processRelease: {} }
+  });
+  const prepared = await preparation.prepareRenewalHandover("session-1", { operationId: "renewal-1", source });
+  const turn = prepared.turn({ selection: {} });
+  const text = handover.replace(`- Commit: ${"a".repeat(40)}`, `- Commit: ${"b".repeat(40)}`);
+  await assert.rejects(turn.completeResult({ text, threadId: "thread-1", turnId: "turn-1" }), (error) => {
+    assert.equal(error.code, "vibe64_session_renewal_handover_source_mismatch");
+    assert.equal(error.details.rawOutput, text);
+    assert.equal(error.details.operationId, "renewal-1");
+    assert.match(error.details.clientMessageId, /^vibe64:session-renewal:handover:[0-9a-f]{40}$/u);
+    assert.deepEqual([error.details.threadId, error.details.turnId], ["thread-1", "turn-1"]);
+    return true;
+  });
+});

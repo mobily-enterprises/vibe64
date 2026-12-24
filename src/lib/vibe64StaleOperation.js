@@ -1,9 +1,5 @@
 import { normalizeObject } from "@jskit-ai/kernel/shared/support/normalize";
 
-const STALE_OPERATION_CODES = new Set([
-  "vibe64_stale_command_start"
-]);
-
 function responseDetails(source = {}) {
   return normalizeObject(source.details);
 }
@@ -29,19 +25,10 @@ function responseRefreshRecommended(source = {}) {
   return source.refreshRecommended === true || responseDetails(source).refreshRecommended === true;
 }
 
+// A refusal is stale when the server says to refresh (`refreshRecommended`, which its error answers carry) or names
+// the outcome stale.
 function isVibe64StaleOperation(source = {}) {
-  const code = responseCode(source);
-  const operationOutcome = responseOperationOutcome(source);
-  if (responseRefreshRecommended(source)) {
-    return true;
-  }
-  if (operationOutcome === "stale_operation") {
-    return true;
-  }
-  if (operationOutcome === "state_rejected" && STALE_OPERATION_CODES.has(code)) {
-    return true;
-  }
-  return responseStatus(source) === 409 && STALE_OPERATION_CODES.has(code);
+  return responseRefreshRecommended(source) || responseOperationOutcome(source) === "stale_operation";
 }
 
 function vibe64StaleOperationResult(source = {}) {

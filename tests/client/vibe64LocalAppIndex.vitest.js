@@ -62,8 +62,10 @@ async function mountCourses({ slot = null, accounts = { aiOnboardingAvailable: V
     return () => Vue.h("button", { "data-test": "start-lesson", onClick: () => emit("start", { courseId: "course", release: "0.1.7", lessonCode: "V64-START-00", expectedRevision: 3 }) },
       props.startError || "");
   } };
-  // The shared controller's open step: a start no longer current opens nothing.
-  const controller = { opened: async outcome => { if (outcome?.current !== false) calls.opened.push(outcome); return outcome; } };
+  // The shared controller's open step, recording each outcome Courses hands it (the outcome or its promise, which it
+  // awaits as the real step does). That step's own rule (a start no longer current opens nothing) is tested on the
+  // real controller in vibe64LearningEnvironment.vitest.js.
+  const controller = { opened: async outcome => { const value = await outcome; calls.opened.push(value); return value; } };
   controller.startLesson = (selection, start) => start(selection).then(controller.opened);
   const component = compiledUi(path.resolve("src/components/learning/Vibe64LearningCourses.vue"), {
     vue: Vue, "vue-router": { useRoute: () => route }, "@local/vibe64-training/client/lesson-picker": { default: picker },
@@ -84,11 +86,12 @@ it("starts a lesson through the supplied courses owner and opens its actual retu
     nodes(view.root).find(node => node.props?.["data-test"] === "start-lesson").props.onClick();
     await Vue.nextTick(); await Vue.nextTick();
     expect(view.calls.start).toEqual({ courseId: "course", release: "0.1.7", lessonCode: "V64-START-00", expectedRevision: 3 });
-    expect(view.calls.opened).toEqual([{ attemptId: "attempt", current: true }]);
+    await vi.waitFor(() => expect(view.calls.opened).toEqual([{ attemptId: "attempt", current: true }]));
     view.owner.startLesson = async () => ({ attemptId: "stale", current: false });
     nodes(view.root).find(node => node.props?.["data-test"] === "start-lesson").props.onClick();
     await Vue.nextTick(); await Vue.nextTick();
-    expect(view.calls.opened, "a start that is no longer current opens no reader").toHaveLength(1);
+    await vi.waitFor(() => expect(view.calls.opened, "a start that is no longer current goes to the shared open step, which decides")
+      .toEqual([{ attemptId: "attempt", current: true }, { attemptId: "stale", current: false }]));
     view.owner.active.value = false; await Vue.nextTick();
     expect(view.calls.pickerProps.canStart).toBe(false);
   } finally { view.app.unmount(); }
@@ -162,7 +165,7 @@ it("gives a host's Courses content the courses owner, its request state and the 
     nodes(view.root).find(node => node.props?.["data-test"] === "host-resume").props.onClick();
     await Vue.nextTick(); await Vue.nextTick();
     expect(view.calls.resume).toBe("saved-lesson");
-    expect(view.calls.opened).toEqual([{ attemptId: "saved-lesson", current: true }]);
+    await vi.waitFor(() => expect(view.calls.opened).toEqual([{ attemptId: "saved-lesson", current: true }]));
   } finally { view.app.unmount(); }
 });
 
@@ -213,9 +216,7 @@ it("shared original shell refs are per mount and only local composition supplies
     expect(localSource).toContain("const { focus, navigate } = useVibe64ColleagueNavigation();");
     const navigationSource = readFileSync(path.resolve("src/composables/useVibe64ColleagueNavigation.js"), "utf8");
     expect(navigationSource).toContain("  browserNavigation.value = navigate;");
-    // Show me's view replaces the shown one, uncovered: the lesson's ?lesson=1 goes with the rest of the query.
-    expect(navigationSource).toContain("const result = await router.push({ path, query });");
-    expect(navigationSource).not.toContain("...route.query, session: command");
+    // Show me's view replaces the shown one from a clean query, the lesson's ?lesson=1 dropped: pageAddress.vitest.js.
     // A template auto-unwraps the injected ref, so Colleague receives the local navigator itself.
     expect(localSource).toContain(':navigate="navigate"');
     expect(localSource).not.toContain("createConversationRuntime");

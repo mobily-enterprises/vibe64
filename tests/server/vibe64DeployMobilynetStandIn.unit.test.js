@@ -690,6 +690,26 @@ test("a link made ahead joins the changes of settings queued behind its refresh,
   assert.deepEqual([served.version, served.settings.mode, namesFrom(served, "CACHE."), namesFrom(served, "DB.").length > 0], [release.version, "web-3", [], true]);
 });
 
+test("a queued change aborted while a move is under way leaves the link made ahead of that move, which rolls out with its fields", async () => {
+  const { standIn, client, production, serviceId } = await runningShop();
+  const { hostedService: cache } = await production.createHostedService({ app: "valkey-9" }, { idempotencyKey: "hosted-cache" });
+  settle(standIn);
+  const withCache = { ...SHOP, needs: [...SHOP.needs, needOf("redis", "CACHE")] };
+  const next = await client.createServiceRelease(serviceId, upload(withCache, "2"));
+  const queued = await client.putServiceSettings(serviceId, { settings: { mode: "web-2" }, secrets: { sessionKey: "session-1" } }, { idempotencyKey: "settings-1" });
+  standIn.advance();
+  assert.equal((await client.readServiceRefresh(serviceId, next.refresh.id)).state, "building");
+  // CACHE, which only the release ahead names: made ahead of the move, then the change queued behind it aborted.
+  const { link } = await client.linkHostedService(cache.id, { consumer: { service: serviceId } }, { idempotencyKey: "link-cache" });
+  assert.equal((await client.abortServiceRefresh(serviceId, queued.refresh.id)).state, "aborted");
+  const linkState = () => standIn.hosted.service(cache.id).links.find((one) => one.id === link.id).state;
+  assert.ok(["issuing", "active"].includes(linkState()), "the link made ahead stands while its move runs");
+  settle(standIn);
+  const served = standIn.services.service(serviceId);
+  assert.deepEqual([served.version, served.settings.mode, linkState(), namesFrom(served, "CACHE.").length > 0], [next.release.version, "web", "active", true],
+    "the move rolled out with the link's fields, the aborted change not");
+});
+
 test("a count change places or drains instances at once, and a new size is a refresh", async () => {
   const { standIn, client, serviceId } = await runningShop();
   const raised = await client.changeService(serviceId, { instances: 3 });
@@ -707,6 +727,17 @@ test("a count change places or drains instances at once, and a new size is a ref
   const full = await refused(client.changeService(serviceId, { instances: 4 }));
   assert.deepEqual([full.status, full.code], [409, "no_capacity"]);
   assert.equal((await client.readService(serviceId)).instances.wanted, 1, "the count stays as it was");
+});
+
+test("a PATCH refused changes nothing: a new size for a service whose first release is still under way is refused before its count, drain or tags change", async () => {
+  const { standIn, client, production, release } = await runningShop();
+  const worker = await production.createService(webSpec(release.version, { name: "worker", exposure: "internal", routes: [] }), { idempotencyKey: "service-worker" });
+  const announced = standIn.events().length;
+  const changing = await refused(client.changeService(worker.service.id, { instances: 3, size: "a-1", drainSeconds: 60, tags: { "vibe64-item": "service.worker" } }));
+  assert.deepEqual([changing.status, changing.code, changing.details], [409, "invalid_state", { state: "creating" }]);
+  const kept = await client.readService(worker.service.id);
+  assert.deepEqual([kept.instances.wanted, kept.size, kept.drainSeconds, kept.tags], [2, "a-2", 30, {}], "the service as it was");
+  assert.deepEqual(standIn.events().slice(announced), [], "no change announced");
 });
 
 test("a release whose build fails, or whose new instances never get healthy, leaves the old version serving; a later one rolls back", async () => {
@@ -829,6 +860,58 @@ test("deletes: a linked hosted service stays until its links go with it, and a d
   assert.deepEqual(await production.listServices(), []);
 });
 
+test("a link its consumer can't take or let go, as a setting its release requires is given by nothing now, is refused with nothing changed", async () => {
+  // An app secret alone gives the release's required API_TOKEN, and its removal checks no service that takes it.
+  const parts = world();
+  const tokened = { ...SHOP, settings: { ...SHOP.settings, API_TOKEN: { type: "string", required: true, secret: true } } };
+  await parts.production.putAppSecret("shop", "API_TOKEN", "token-1", { idempotencyKey: "token-1" });
+  const { standIn, client, production, serviceId } = await runningShop(parts, tokened);
+  assert.equal((await client.readService(serviceId)).state, "running");
+  const { hostedService: db } = await production.createHostedService({ app: "postgresql-18" }, { idempotencyKey: "hosted-db" });
+  settle(standIn);
+  const missing = (error) => [error.status, error.code, error.details?.settings];
+  const dbKeys = () => namesFrom(standIn.services.service(serviceId), "DB.");
+  const heldLinks = () => standIn.hosted.service(db.id).links.filter((one) => ["issuing", "active", "failed"].includes(one.state)).map((one) => [one.id, one.state]);
+
+  await production.deleteAppSecret("shop", "API_TOKEN");
+  const unmade = await refused(client.linkHostedService(db.id, { consumer: { service: serviceId } }, { idempotencyKey: "link-lacking" }));
+  assert.deepEqual(missing(unmade), [422, "settings_missing", ["API_TOKEN"]]);
+  assert.deepEqual(heldLinks(), [], "no link kept");
+
+  await production.putAppSecret("shop", "API_TOKEN", "token-2", { idempotencyKey: "token-2" });
+  const { link } = await client.linkHostedService(db.id, { consumer: { service: serviceId } }, { idempotencyKey: "link-db" });
+  settle(standIn);
+  assert.deepEqual(dbKeys(), DB_KEYS);
+
+  // Its removal, and its hosted service's delete with its links, refused while nothing gives API_TOKEN: the link stands.
+  await production.deleteAppSecret("shop", "API_TOKEN");
+  assert.deepEqual(missing(await refused(client.unlinkHostedService(db.id, link.id))), [422, "settings_missing", ["API_TOKEN"]]);
+  assert.deepEqual(missing(await refused(client.deleteHostedService(db.id, { revokeLinks: true }))), [422, "settings_missing", ["API_TOKEN"]]);
+  settle(standIn);
+  assert.deepEqual([heldLinks(), dbKeys()], [[[link.id, "active"]], DB_KEYS], "the link stands with its fields");
+
+  await production.putAppSecret("shop", "API_TOKEN", "token-3", { idempotencyKey: "token-3" });
+  await client.unlinkHostedService(db.id, link.id);
+  settle(standIn);
+  assert.deepEqual([heldLinks(), dbKeys()], [[], []], "removed once the setting is given, its fields taken out");
+});
+
+test("a link made ahead of a service's first release and removed while that release is under way leaves it without the link's fields", async () => {
+  const { standIn, client, production, release } = await runningShop();
+  const { hostedService: db } = await production.createHostedService({ app: "postgresql-18" }, { idempotencyKey: "hosted-db" });
+  settle(standIn);
+  const worker = await production.createService(webSpec(release.version, { name: "worker", exposure: "internal", routes: [] }), { idempotencyKey: "service-worker" });
+  standIn.advance();
+  assert.equal((await client.readService(worker.service.id)).refresh.state, "building");
+  const { link } = await client.linkHostedService(db.id, { consumer: { service: worker.service.id } }, { idempotencyKey: "link-worker" });
+  await client.unlinkHostedService(db.id, link.id);
+  settle(standIn);
+  assert.equal((await client.readService(worker.service.id)).version, release.version);
+  const live = standIn.services.instances(worker.service.id).filter((one) => one.rotation !== "gone");
+  assert.deepEqual([live.length, live.map((one) => namesFrom(one, "DB.")), namesFrom(standIn.services.service(worker.service.id), "DB.")], [2, [[], []], []],
+    "no instance, nor the service, holds the removed link's fields");
+});
+
 let routesCalls = 0;
 /** A call of the stand-in's routes API with its key and a key of its own, answered as `{ status, body }`. */
 async function routesCall(standIn, method, suffix = "", body = undefined) {
@@ -879,8 +962,13 @@ test("a route outlives its App Service: kept sending to nothing, taken with its 
     [201, HOST, site.id, `${made.body.id.replace("_", "-")}.routes.mobilynet.standin`, true]);
   const again = await routesCall(standIn, "POST", "", { host: HOST, serviceId: serviceId });
   assert.deepEqual([again.status, again.body.error.code, again.body.error.details], [409, "name_taken", { host: HOST, routeId: made.body.id }]);
-  const toMachine = await routesCall(standIn, "POST", "", { host: `www.${HOST}`, vpsId: "vps_any", port: 3000 });
-  assert.deepEqual([toMachine.status, Object.keys(toMachine.body.error.details.fieldErrors)], [422, ["vpsId"]], "the stand-in has no machines");
+  // The stand-in holds machines (a signed release's apps live on them), but sends no route to one or to a group.
+  const noMachineRoutes = "The stand-in sends no route to a machine or a group of them: a route sends to an App Service of the project, or to nothing.";
+  const vpsId = standIn.machines.add(standIn.projectId, { name: "web1" });
+  const toMachine = await routesCall(standIn, "POST", "", { host: `www.${HOST}`, vpsId, port: 3000 });
+  assert.deepEqual([toMachine.status, toMachine.body.error.details.fieldErrors], [422, { vpsId: noMachineRoutes }], "a machine the stand-in holds takes no route");
+  const toGroup = await routesCall(standIn, "PATCH", `/${made.body.id}`, { group: "web" });
+  assert.deepEqual([toGroup.status, toGroup.body.error.details.fieldErrors], [422, { group: noMachineRoutes }], "nor does a group of machines");
   const elsewhere = await routesCall(standIn, "PATCH", `/${made.body.id}`, { serviceId: "svc_unknown" });
   assert.deepEqual([elsewhere.status, Object.keys(elsewhere.body.error.details.fieldErrors)], [422, ["serviceId"]]);
 });
@@ -1437,7 +1525,9 @@ test("a build that waits says why in mobilynet's words and ends at once when end
 
   // Aborted while it builds: aborting until mobilynet's next step, then aborted, the service on the version it ran.
   assert.equal((await client.abortServiceRefresh(serviceId, asked.refresh.id)).state, "aborting");
-  assert.deepEqual(refusal(await refused(client.abortServiceRefresh(serviceId, asked.refresh.id))), { status: 409, code: "refresh_not_running", fields: [] });
+  const notRunning = await refused(client.abortServiceRefresh(serviceId, asked.refresh.id));
+  assert.deepEqual(refusal(notRunning), { status: 409, code: "refresh_not_running", fields: [] });
+  assert.match(notRunning.message, /^This refresh is aborting: only a refresh queued, building or rolling can be aborted\./u, "its words name every refresh an abort takes");
   const { build: ended } = await client.endBuild(building.buildId);
   assert.deepEqual([ended.state, ended.error.code, ended.waiting], ["failed", "cancelled", null]);
   assert.deepEqual(refusal(await refused(client.endBuild(building.buildId))), { status: 409, code: "invalid_state", fields: [] });

@@ -585,6 +585,35 @@ test("version diffs preserve exact deleted, renamed and gitlink entries", async 
   }
 });
 
+test("each history page starts from the version after the last one shown, never walking the pages before it", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-history-pages-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  await git(root, ["init", "--initial-branch=main"]);
+  const commits = [];
+  for (let version = 1; version <= 5; version += 1) {
+    await git(root, ["commit", "--allow-empty", "-m", `version ${version}`]);
+    commits.unshift(await git(root, ["rev-parse", "HEAD"]));
+  }
+  const logs = [];
+  const runCommand = (request) => {
+    if (request.args.includes("log")) logs.push(request.args);
+    return commandRunner(request);
+  };
+  const shown = [];
+  let cursor = "";
+  do {
+    const page = await inspectRepositoryHistory({ cursor, limit: 2, project: localProject(root), runCommand });
+    assert.equal(page.historySnapshotCommit, commits[0], "every page stays pinned to the first page's version");
+    shown.push(...page.versions.map((version) => version.commit));
+    cursor = page.nextCursor;
+  } while (cursor);
+  assert.deepEqual(shown, commits, "the pages together are the history, each version once");
+  assert.deepEqual(logs.map((args) => args.filter((arg) => arg.startsWith("--skip"))), [[], [], []],
+    "a page's Git log never skips the versions before it");
+  assert.deepEqual(logs.map((args) => args.at(-1)), [commits[0], commits[2], commits[4]],
+    "each page's log starts from its own first version");
+});
+
 test("malformed history cursors are rejected before any Git command", async (t) => {
   const snapshot = "a".repeat(40);
   for (const [label, value] of [
@@ -592,7 +621,9 @@ test("malformed history cursors are rejected before any Git command", async (t) 
     ["unpinned revision", JSON.stringify({ snapshot: "HEAD", offset: 0 })],
     ["negative offset", JSON.stringify({ snapshot, offset: -1 })],
     ["fractional offset", JSON.stringify({ snapshot, offset: 1.5 })],
-    ["excessive offset", JSON.stringify({ snapshot, offset: 1_000_001 })]
+    ["excessive offset", JSON.stringify({ snapshot, offset: 1_000_001 })],
+    ["unpinned next version", JSON.stringify({ snapshot, next: "HEAD" })],
+    ["option as next version", JSON.stringify({ snapshot, next: "--all" })]
   ]) {
     await t.test(label, async () => {
       const requests = [];

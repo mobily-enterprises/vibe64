@@ -220,7 +220,7 @@ function createAssistantRoutingDecisions({
    * cannot). A new request's delivery holds to the connection its routing decided on. A follow-up (Vibe64's resume,
    * the plan's next step, the person's Continue) carries the request on in its own conversation, which follows the
    * account connected now as Main chat and a goal do: the same AI on an account changed or reconnected since becomes
-   * the request's connection (28 Nov: a Claude account switched mid-plan refused every resume of whs2's passes plan).
+   * the request's connection (28 Nov: a Claude account switched mid-plan refused every resume of a project's passes plan).
    */
   async function validateDecision(context, state, followup = false) {
     if (!state.decision || state.admissionRequired) throw failure("This request needs fresh admission. Retry it before continuing.", "vibe64_assistant_routing_admission_required");

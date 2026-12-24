@@ -89,7 +89,7 @@ function fakeToolchain(calls, overrides = {}) {
 }
 
 /** A committed app bundling acme_library 1.0.0 (locked) and a session copy of acme_library. */
-async function bundlerFixture(t, { gemspec = "acme_library.gemspec", version = "1.0.0", gemfile = "gem \"acme_library\", \"~> 1.0\"\n" } = {}) {
+async function bundlerFixture(t, { gemspec = "acme_library.gemspec", version = "1.0.0", gemfile = "gem \"acme_library\", \"~> 1.0\"\n", lock = true } = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "vibe64-bundler-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const app = path.join(root, "app");
@@ -100,7 +100,7 @@ async function bundlerFixture(t, { gemspec = "acme_library.gemspec", version = "
   await mkdir(path.join(library, "lib", "acme_library"), { recursive: true });
   await writeFile(path.join(library, "lib", "acme_library", "version.rb"), `module AcmeLibrary\n  VERSION = "${version}"\nend\n`);
   await writeFile(path.join(app, "Gemfile"), `source "https://rubygems.org"\n\n${gemfile}`);
-  await writeFile(path.join(app, "Gemfile.lock"), trackedLock);
+  if (lock) await writeFile(path.join(app, "Gemfile.lock"), trackedLock);
   await writeFile(path.join(app, ".gitignore"), "/.bundle/\n");
   await git(app, "init", "-q");
   await git(app, "add", "-A");
@@ -157,8 +157,9 @@ define_singleton_method(:gem) do |name, *args|
   super(name, *args, options.merge(path: path))
 end
 eval_gemfile File.expand_path('Gemfile', __dir__)
-# A connected gem the Gemfile does not declare itself (a dependency of one it does) still comes from its copy.
-(connected.keys - declared).each { |name| gem name, path: connected[name] }
+# A connected gem the Gemfile does not declare itself (a dependency of one it does) still comes from its copy; only
+# where it loads from changes, so it is never required on its own (Bundler.require) where the tracked Gemfile does not.
+(connected.keys - declared).each { |name| gem name, path: connected[name], require: false }
 `);
   assert.deepEqual(calls.filter(call => call.command !== "git").map(call => [call.command, ...call.args.filter((_arg, at) => call.args[at - 1] !== "-e")]), [
     ["ruby", "-e", path.join(fixture.library, "acme_library.gemspec"), fixture.library],
@@ -227,6 +228,27 @@ test("bundler: a tracked local setting and a gemspec named for another gem are r
 
 });
 
+// 23 Dec 2026: a bundle install stopped by its time limit was refused with only what Bundler had printed by then.
+test("bundler: a bundle install stopped by its time limit says so before what it printed", async t => {
+  const fixture = await bundlerFixture(t);
+  const toolchain = fakeToolchain([]);
+  const runCommand = request => (request.command === "bundle" && request.args[0] === "install"
+    ? {
+      ok: false,
+      exitCode: 1,
+      signal: "SIGTERM",
+      timedOut: true,
+      stdout: "",
+      stderr: "Fetching gem metadata from https://rubygems.org/\n",
+      error: "Command timed out after 900000 milliseconds: bundle install --quiet"
+    }
+    : toolchain(request));
+  const refused = await step(fixture, "apply", runCommand);
+  assert.equal(refused.code, "vibe64_connected_bundler_install_failed");
+  assert.equal(refused.error,
+    "Connected Library: bundle install could not take the connected gems (timed out): Fetching gem metadata from https://rubygems.org/");
+});
+
 test("bundler: a gem the app does not use leaves preparation going and says to remove or install it, while the gem it uses still applies", async t => {
   const fixture = await bundlerFixture(t);
   const other = path.join(path.dirname(fixture.library), "other");
@@ -250,6 +272,28 @@ test("bundler: a gem the app does not use leaves preparation going and says to r
   const [library, unused] = await inspectConnectedAdapters({ repositories: fixture.repositories, sessionSourceRoot: fixture.app });
   assert.deepEqual([library.inEffect, library.unused], [true, false]);
   assert.deepEqual([unused.inEffect, unused.unused, unused.reason], [false, true, said]);
+});
+
+test("bundler: without a Gemfile.lock, a gem the Gemfile does not declare is unused and never joins the bundle, while the one it declares applies", async t => {
+  const fixture = await bundlerFixture(t, { lock: false });
+  const other = path.join(path.dirname(fixture.library), "other");
+  await mkdir(other, { recursive: true });
+  await writeFile(path.join(other, "acme_other.gemspec"), "Gem::Specification.new { |spec| spec.name = 'acme_other' }\n");
+  const otherRepository = "https://github.com/example/other";
+  fixture.repositories.push({ name: "Other", repository: otherRepository, relationship: "dependency", type: "bundler", sourceRoot: other });
+  const said = "Other is connected, but nothing here installs it: remove it or install it. " +
+    "The session's Gemfile does not declare acme_other, and there is no Gemfile.lock to show what else uses it, " +
+    "so nothing would take it from the connected copy.";
+  const calls = [];
+  const runCommand = fakeToolchain(calls);
+  const otherStep = action => runConnectedAdapterStep({ action, repository: otherRepository, repositories: fixture.repositories,
+    sessionSourceRoot: fixture.app, runCommand });
+
+  assert.deepEqual(await otherStep("apply"), { ok: true, output: `[Connected] ${said}` });
+  assert.equal((await step(fixture, "apply", runCommand)).output, "[Connected] Library: gem acme_library in effect from its connected copy.");
+  assert.doesNotMatch(await readFile(path.join(fixture.app, "Gemfile.connected"), "utf8"), /acme_other/u);
+  assert.deepEqual(await otherStep("proof"), { ok: true, output: `[Connected] ${said}` });
+  assert.deepEqual(await bundlerAdapter.locked({ ...lifecycle(fixture, null), connection: fixture.repositories[1] }), []);
 });
 
 test("bundler: once the app uses no connected gem, preparing takes the derived files and their setting back and goes on", async t => {

@@ -172,6 +172,10 @@ function createSessionArchiveRecords({ state, storePaths }) {
     });
   }
 
+  /**
+   * Every archived session's record, and apart from them each record that cannot be read (`unreadable`: its session
+   * id, paths and why), so one damaged record leaves every other archive listed and is itself reported.
+   */
   async function readSessionArchiveRecords() {
     const rootPaths = storePaths.paths();
     const directory = rootPaths.archivedSessionsRoot;
@@ -181,30 +185,44 @@ function createSessionArchiveRecords({ state, storePaths }) {
     });
     const known = archiveListCache.get(directory) || new Map();
     const listed = new Map();
+    const unreadable = [];
     const records = await Promise.all(metadataFileNames.map(async (fileName) => {
       const sessionId = fileName.slice(0, -".json".length);
       const metadataPath = sessionArchiveMetadataPath(rootPaths, sessionId);
-      let identity;
       try {
-        // The identity is taken before the read: a file replaced in between is
-        // read again next time instead of being kept under its new identity.
-        identity = fileIdentity(await lstat(metadataPath, { bigint: true }));
+        let identity;
+        try {
+          // The identity is taken before the read: a file replaced in between is
+          // read again next time instead of being kept under its new identity.
+          identity = fileIdentity(await lstat(metadataPath, { bigint: true }));
+        } catch (error) {
+          if (isMissingPathError(error)) return null;
+          throw error;
+        }
+        const cached = known.get(fileName);
+        const source = cached?.identity === identity ? cached.source : await readFile(metadataPath, "utf8").catch((error) => {
+          if (isMissingPathError(error)) return null;
+          throw error;
+        });
+        if (source === null) return null;
+        const record = sessionArchiveRecordFromSource(rootPaths, sessionId, source);
+        listed.set(fileName, { identity, source });
+        return record;
       } catch (error) {
-        if (isMissingPathError(error)) return null;
-        throw error;
+        unreadable.push({
+          archivePath: sessionArchivePath(rootPaths, sessionId),
+          error: toText(error?.message),
+          metadataPath,
+          sessionId
+        });
+        return null;
       }
-      const cached = known.get(fileName);
-      const source = cached?.identity === identity ? cached.source : await readFile(metadataPath, "utf8").catch((error) => {
-        if (isMissingPathError(error)) return null;
-        throw error;
-      });
-      if (source === null) return null;
-      const record = sessionArchiveRecordFromSource(rootPaths, sessionId, source);
-      listed.set(fileName, { identity, source });
-      return record;
     }));
     rememberArchiveList(directory, listed);
-    return records.filter(Boolean);
+    return {
+      records: records.filter(Boolean),
+      unreadable: unreadable.sort((left, right) => left.sessionId.localeCompare(right.sessionId))
+    };
   }
 
   function sessionArchiveIndexMetadata(metadata = {}) {

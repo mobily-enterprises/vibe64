@@ -46,8 +46,9 @@ hooks; everything else is the same in every editor.
     `{ admit, durations }`. `admit({ operation, request, vibe64User, context })` answers the lender, `{ username,
     displayName }`, or throws an AppError saying why not; `operation` is `"lend"`, `"stop"`, `"status"` or
     `"site-lists"`, so a host can ask more of one than of another (a recent sign-in only to lend). `durations` are the
-    lengths offered, whole minutes and optionally `"until-stopped"` (`UNTIL_STOPPED`). The feature refuses at setup a
-    policy without `admit` or without such lengths (`assertLenderPolicy`).
+    lengths offered, whole minutes up to 35791 (the longest a timer waits, about 24.8 days) and optionally
+    `"until-stopped"` (`UNTIL_STOPPED`). The feature refuses at setup a policy without `admit` or without such lengths
+    (`assertLenderPolicy`).
   - `vibe64.browser-loan.editor-origins` (`BROWSER_EXTENSION_EDITOR_ORIGINS_TOKEN`,
     `@local/vibe64-browser-loan/server/extension-download`): an array of Chrome match patterns of the host's own
     editors (`http` or `https`, a host whose first label may be `*`, any path), such as `https://*.example.studio/*`,
@@ -70,10 +71,12 @@ hooks; everything else is the same in every editor.
   `sessionId` and `startedAt`, the `elsewhere` loan when another session holds it, and the last ending's reason. The
   pairing code and its hash are never in any view.
 - **Lend.** `vibe64.browser-loan.lend`, `POST /api/vibe64/projects/:slug/browser-loan` with `{ sessionId, minutes }`,
-  `minutes` a whole number or `"until-stopped"`. The editor's socket address is worked out first (`400
-  vibe64_browser_host_unknown` when the request's host is not a plain host and port); then the policy admits the
-  lender, the session id must be valid (`400 vibe64_browser_session_invalid`), and `minutes` one of the policy's
-  `durations` (`400 vibe64_browser_minutes_invalid`, its sentence naming them). One loan holds at a time: `409
+  `minutes` a whole number or `"until-stopped"`. The action's input check comes first: a session id that is not one by
+  public's session rule, or `minutes` of another kind, is refused before anything else (`ACTION_VALIDATION_FAILED`);
+  the loan's own `400 vibe64_browser_session_invalid` guards only a direct caller. Then the editor's socket address is
+  worked out (`400 vibe64_browser_host_unknown` when the request's host is not a plain host and port), the policy
+  admits the lender, and `minutes` must be one of the policy's `durations` (`400 vibe64_browser_minutes_invalid`, its
+  sentence naming them). One loan holds at a time: `409
   vibe64_browser_already_lent` for this session, `409 vibe64_browser_lent_elsewhere` for another. It answers, this
   once, `{ loan, pairingCode, socketUrl, extensionIds }`: a random one-time code, the editor's own
   `<scheme>://<host>/api/vibe64/browser-loan/socket` (`ws` only when the request came over plain HTTP to a loopback
@@ -123,8 +126,9 @@ hooks; everything else is the same in every editor.
   default, at most 120 s). The browser saying `asking` restarts that command's limit at 120 s, once only. A command
   that times out (`504 vibe64_browser_timed_out`) or whose caller goes away (`499 vibe64_browser_cancelled`) leaves
   the queue or is `cancel`led in the browser, which drops it, declines a prompt only it waited on, and never sends its
-  result. Socket frames are at most 1 MiB (the socket server closes on a larger one, ending the loan); a larger result
-  comes as ordered `result-part` frames of at most 768 KiB, joined to at most 16 MiB (more fails only that command,
+  result. Socket frames are at most 1 MiB (the editor's socket server, `server/lib/editorSockets.js`, closes on a
+  larger one, ending the loan); a larger result comes as ordered `result-part` frames of at most 768 KiB, joined to
+  at most 16 MiB (more fails only that command,
   `409 vibe64_browser_failed`, and `cancel`s it in the browser; the loan stays; too many, empty or out-of-order parts
   fail only that command too). A browser refusal comes back as `vibe64_browser_<reason>` with its sentence.
 - **Helper command.** `vibe64-helper browser [--timeout <seconds>] <command>`, one of vibe64-helper's own groups
@@ -165,8 +169,11 @@ hooks; everything else is the same in every editor.
   read into (a cross-origin payment field) counts as sensitive, and so does a probe that fails. The probes run in an
   isolated world the page's scripts cannot redefine. A download from the group asks too: one whose address a group
   tab shows, a `blob:` of a group tab's site, one whose referrer is a group tab's page or site, or one with no
-  referrer while a group tab shows a web page; a declined one is cancelled, and other downloads are left alone. If
-  the tab changed sites while the person was asked, the command is refused.
+  referrer while a group tab shows a web page; a declined one is cancelled, and other downloads are left alone. The
+  confirmations read every page the tab shows or is still loading, so a navigation in flight (right after `open` or
+  `navigate`) is judged by where it goes, and typing into a tab that is loading another page asks, its field not yet
+  known. If the tab changed sites while the person was asked, or a command that acts on the page or types would land
+  on a page the tab neither showed nor was loading when it was checked, the command is refused.
 - **What the AI cannot reach.** CDP is an allowlist (the extension's `CDP_ALLOWED`): `Input.*`, `DOM.*` except
   `DOM.setFileInputFiles`, `DOMSnapshot.*`, `Accessibility.*`, `CSS.get*`, `Runtime.evaluate`, `callFunctionOn`,
   `getProperties` and `releaseObject`, `Page.captureScreenshot`, `getLayoutMetrics`, `reload`, `navigate` and
@@ -190,10 +197,13 @@ hooks; everything else is the same in every editor.
   lent browser at once.
 - **Screens.** The project page places the Lend my browser switch in its top bar (only for a person who `canLend`;
   the dialog's lengths are the status's `durations`, "Until I stop it" among them where offered) and the banner above
-  the session ("Using <name>'s browser until 14:30", or "until you stop it", with whether the extension is connected,
-  the newest command and, for the lender, **Stop**). A refusal `vibe64_browser_confirmation_required` with
+  the session ("Using <name>'s browser until 14:30", or, for a loan without an end, "until you stop it" to someone who
+  `canLend` and "until <name> stops it" to anyone else, with whether the extension is connected, the newest command
+  and, for the lender, **Stop**). A refusal `vibe64_browser_confirmation_required` with
   `details.signInUrl` shows **Confirm it's you**. **Your browser**, a tab of the account settings, shows the
-  extension's download or store button, where the loan is now with **Stop**, the **Ask me before the AI opens a new
+  extension's download or store button, where the loan is with **Stop** (read when it opens, after its own Stop, when
+  the realtime connection comes back, and on the loan's event, which reaches it only while the lent session is open in
+  that page, since the event goes to that session's viewers), the **Ask me before the AI opens a new
   site** switch and the two lists, only after a successful read (a failed first read shows the error with Try again
   and no Save; a read again never overwrites edits not yet saved, and one that fails leaves the form as it is; of the
   loan reads, only the newest answer is shown). Someone the policy does not admit is told this account can't lend its

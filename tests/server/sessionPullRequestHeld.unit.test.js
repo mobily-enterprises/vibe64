@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { createSessionsService } from "./vibe64SessionsTestHelpers.js";
 import { ACTION_START_SESSION_PULL_REQUEST, createSessionActions } from "../../packages/vibe64-sessions/src/server/sessionActions.js";
+import { createSessionPullRequests } from "../../packages/vibe64-sessions/src/server/sessionPullRequests.js";
 
-// The held answer comes after two seconds; a request still waiting a second after that waited for the work.
-const ANSWER_MS = 3_000;
+// The held answer window is shortened to HELD_MS, so the test never sleeps the editor's real two seconds; a request
+// still waiting ANSWER_MS after it arrived waited for the work, never for the window.
+const HELD_MS = 20;
+const ANSWER_MS = 1_000;
 
 async function within(promise, ms, message) {
   let timer;
@@ -18,8 +22,12 @@ async function within(promise, ms, message) {
   }
 }
 
-/** The sessions service over one session whose pull request is created once the test lets it finish. */
-function creatingWorld() {
+/**
+ * One session whose pull request is created once the test lets it finish, served by the sessions service, or by
+ * the pull requests alone with a shortened held answer window (`answerMs`).
+ * @param {{ answerMs?: number }} [options]
+ */
+function creatingWorld({ answerMs } = {}) {
   const session = { agentRuns: [], sessionId: "session-1", status: "active", metadata: {} };
   const runtime = {
     async getSessionWithoutSource() { return session; },
@@ -28,22 +36,23 @@ function creatingWorld() {
   };
   const finish = Promise.withResolvers();
   const state = { creations: 0, inputs: [] };
-  const service = createSessionsService({
-    project: {
-      async readCurrentProject() { return { slug: "test-project" }; },
-      async createRuntime() { return runtime; },
-      createRuntimeWithoutSource() { return runtime; }
-    },
-    terminals: {
-      async createSessionPullRequest(_sessionId, input) {
-        state.creations += 1;
-        state.inputs.push(input);
-        await input.onRepositoryWriteAcquired?.();
-        await finish.promise;
-        return { ok: true, pullRequest: { number: 12, title: input.title } };
-      }
+  const project = {
+    async readCurrentProject() { return { slug: "test-project" }; },
+    async createRuntime() { return runtime; },
+    createRuntimeWithoutSource() { return runtime; }
+  };
+  const terminals = {
+    async createSessionPullRequest(_sessionId, input) {
+      state.creations += 1;
+      state.inputs.push(input);
+      await input.onRepositoryWriteAcquired?.();
+      await finish.promise;
+      return { ok: true, pullRequest: { number: 12, title: input.title } };
     }
-  });
+  };
+  const service = answerMs === undefined
+    ? createSessionsService({ project, terminals })
+    : createSessionPullRequests({ answerMs, logger: silentLogger, project, publishSessionChanged: async () => null, terminals });
   return { finish: () => finish.resolve(), service, state };
 }
 
@@ -54,9 +63,9 @@ const CREATE = Object.freeze({
   vibe64User: { username: "owner", role: "owner" }
 });
 
-test("a pull request the dialog names answers within two seconds while it is created, and its repeat joins it, then reads its outcome",
+test("a pull request the dialog names answers within its held window while it is created, and its repeat joins it, then reads its outcome",
   async () => {
-    const world = creatingWorld();
+    const world = creatingWorld({ answerMs: HELD_MS });
     const first = await within(world.service.startSessionPullRequest("session-1", CREATE), ANSWER_MS,
       "Create pull request waited for its Save and GitHub");
     assert.deepEqual(first, { ok: true, creating: true, requestId: CREATE.requestId, waitingFor: "creating" });

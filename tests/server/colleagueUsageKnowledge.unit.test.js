@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -70,7 +71,7 @@ test("missing releases and malformed or oversized guides give actionable failure
   await writeFile(path.join(directory, "large.md"), "# Large\n\n" + "x".repeat(maxGuideBytes));
   await assert.rejects(usage.guide({ topicId: "large" }), /too large/u);
   await writeFile(path.join(directory, "large.md"), "# Large\n\n" + "x".repeat(maxGuideCharacters));
-  await assert.rejects(usage.guide({ topicId: "large" }), /The large usage guide needs to be split into smaller/u);
+  await assert.rejects(usage.guide({ topicId: "large" }), /The large usage guide is longer than the 48,000 characters Colleague reads whole\. Its application release needs a higher limit\./u);
   await writeFile(path.join(directory, "untitled.md"), "No heading\n");
   await assert.rejects(usage.guide({ topicId: "untitled" }), /no title/u);
 });
@@ -87,23 +88,30 @@ test("a guide of up to 48,000 characters is read whole, whatever its bytes, and 
   assert.equal(guide.text, text);
   assert.equal(Array.from(guide.text).length, 48000);
   await writeFile(path.join(directory, "whole.md"), `${text}→`);
-  await assert.rejects(usage.guide({ topicId: "whole" }), /The whole usage guide needs to be split into smaller/u);
+  await assert.rejects(usage.guide({ topicId: "whole" }),
+    { message: "The whole usage guide is longer than the 48,000 characters Colleague reads whole. Its application release needs a higher limit." },
+    "the refusal asks for the limit to be raised, never for the guide to be split or trimmed");
 });
+
+// Root reads a file of mode 0 like any other, so as root the unreadable guide is left out and the rest still runs.
+const RUNS_AS_ROOT = process.getuid?.() === 0;
 
 test("an oversized, untitled or unreadable guide is listed as unavailable without hiding the other topics", async t => {
   const { directory, usage } = await fixture(t);
   await writeFile(path.join(directory, "alpha.md"), "# Alpha\n\nOpen Alpha.\n");
   await writeFile(path.join(directory, "huge.md"), "# Huge\n\n" + "x".repeat(maxGuideCharacters));
-  await writeFile(path.join(directory, "locked.md"), "# Locked\n\nlocked sentinel\n", { mode: 0 });
+  if (!RUNS_AS_ROOT) await writeFile(path.join(directory, "locked.md"), "# Locked\n\nlocked sentinel\n", { mode: 0 });
   await writeFile(path.join(directory, "untitled.md"), "No heading\n");
   await writeFile(path.join(directory, "zulu.md"), "# Zulu\n\nOpen Zulu.\n");
   const warnings = [];
   t.mock.method(console, "warn", warning => warnings.push(warning));
-  const huge = { topicId: "huge", error: "The huge usage guide needs to be split into smaller topics in the application release." };
-  assert.deepEqual(await usage.topics(), { ok: true, total: 5, hasMore: false, topics: [
+  const huge = { topicId: "huge",
+    error: "The huge usage guide is longer than the 48,000 characters Colleague reads whole. Its application release needs a higher limit." };
+  const locked = RUNS_AS_ROOT ? [] : [{ topicId: "locked", error: "This usage guide could not be read in this application release." }];
+  assert.deepEqual(await usage.topics(), { ok: true, total: 4 + locked.length, hasMore: false, topics: [
     { topicId: "alpha", title: "Alpha", summary: "Open Alpha." },
     huge,
-    { topicId: "locked", error: "This usage guide could not be read in this application release." },
+    ...locked,
     { topicId: "untitled", error: "This usage guide has no title. Its release documentation needs correction." },
     { topicId: "zulu", title: "Zulu", summary: "Open Zulu." }
   ] });
@@ -112,10 +120,10 @@ test("an oversized, untitled or unreadable guide is listed as unavailable withou
   assert.deepEqual(warnings, [
     `Colleague usage guide ${path.join(directory, "huge.md")} (${maxGuideCharacters + 8} bytes, ${maxGuideCharacters + 8} characters)`
       + ` is unavailable: ${huge.error}`,
-    `Colleague usage guide ${path.join(directory, "locked.md")} (size unknown) is unavailable: EACCES: permission denied, open '${path.join(directory, "locked.md")}'`,
+    ...(RUNS_AS_ROOT ? [] : [`Colleague usage guide ${path.join(directory, "locked.md")} (size unknown) is unavailable: EACCES: permission denied, open '${path.join(directory, "locked.md")}'`]),
     `Colleague usage guide ${path.join(directory, "untitled.md")} (11 bytes, 11 characters) is unavailable: This usage guide has no title. Its release documentation needs correction.`
   ], "each refused guide is logged once, however often the list is read");
-  await assert.rejects(usage.guide({ topicId: "huge" }), /The huge usage guide needs to be split into smaller/u);
+  await assert.rejects(usage.guide({ topicId: "huge" }), /The huge usage guide is longer than the 48,000 characters Colleague reads whole\. Its application release needs a higher limit\./u);
 });
 
 test("usage actions share native authentication, require no project and validate all inputs", async t => {
@@ -175,4 +183,17 @@ test("all shipped public usage topics are discoverable and fit a complete bounde
   }
   const authoring = await usage.topics({ query: "author lesson publish" });
   assert.ok(authoring.topics.some(topic => topic.topicId === "lesson-authoring"));
+});
+
+// Onboarding lists the pinned Genesis template catalogue as it is, so the starter guide Colleague answers from names
+// each JSKIT starter it offers, by the name onboarding shows without its technology's prefix.
+test("the starter guide names every JSKIT starter the pinned Genesis catalogue offers", async () => {
+  const catalogue = JSON.parse(await readFile(createRequire(import.meta.url).resolve("genesis-stack/genesis.templates.json"), "utf8"));
+  const guide = await readFile(new URL("../../docs/colleague-usage/starter-apps.md", import.meta.url), "utf8");
+  const starters = catalogue.templates.filter(template => template.technology === "jskit");
+  assert.ok(starters.length > 0, "the pinned catalogue offers JSKIT starters");
+  for (const { name } of starters) {
+    const shown = name.replace(/^JSKIT · /u, "");
+    assert.ok(guide.includes(`**${shown}**`), `docs/colleague-usage/starter-apps.md names the JSKIT starter **${shown}**`);
+  }
 });

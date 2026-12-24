@@ -1,5 +1,5 @@
 import { nextTick, onBeforeUnmount, onMounted, watch } from "vue";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState, Transaction } from "@codemirror/state";
 import {
   crosshairCursor,
   drawSelection,
@@ -166,32 +166,41 @@ function useVibe64SourceCodeMirror({
     return sourcePathClickWithoutModifier() || sourcePathModifierPressed(event);
   }
 
+  // The selected file's text in a new state, with an Undo history of its own.
+  function createEditorState() {
+    const selectedPath = editor.selectedPath.value;
+    return EditorState.create({
+      doc: editor.text.value,
+      extensions: [
+        editorPerformanceSetup,
+        sourcePathClickExtension,
+        languageCompartment.of(languageExtension(selectedPath)),
+        lineWrappingCompartment.of(sourceEditorLineWrappingExtension(selectedPath)),
+        EditorView.updateListener.of((update) => {
+          if (!update.docChanged || resettingEditor) {
+            return;
+          }
+          editor.updateText();
+        }),
+        SOURCE_EDITOR_THEME
+      ]
+    });
+  }
+
   function createEditor() {
     if (!element.value || viewRef.value) {
       return;
     }
     viewRef.value = new EditorView({
       parent: element.value,
-      state: EditorState.create({
-        doc: editor.text.value,
-        extensions: [
-          editorPerformanceSetup,
-          sourcePathClickExtension,
-          languageCompartment.of(languageExtension(editor.selectedPath.value)),
-          lineWrappingCompartment.of(sourceEditorLineWrappingExtension(editor.selectedPath.value)),
-          EditorView.updateListener.of((update) => {
-            if (!update.docChanged || resettingEditor) {
-              return;
-            }
-            editor.updateText();
-          }),
-          SOURCE_EDITOR_THEME
-        ]
-      })
+      state: createEditorState()
     });
     renderedEditorPath = editor.selectedPath.value;
   }
 
+  // A load is never the person's edit, and every change in the view is autosaved to the selected file: Undo must not
+  // reach the loaded text. Another file starts a new state, so the earlier file's edits (and the switch itself) are
+  // not in its history; a reload of the same file is kept out of the history, which keeps the person's own edits.
   function replaceEditorDocument() {
     const editorView = viewRef.value;
     if (!editorView) {
@@ -199,14 +208,20 @@ function useVibe64SourceCodeMirror({
     }
     const selectedPath = editor.selectedPath.value;
     const sameFile = renderedEditorPath === selectedPath;
-    const currentText = editorView.state.doc.toString();
-    const changes = editorView.state.changes(sameFile
-      ? sourceEditorDocumentChanges(currentText, editor.text.value)
-      : [{
-          from: 0,
-          insert: editor.text.value,
-          to: currentText.length
-        }]);
+    if (!sameFile) {
+      resettingEditor = true;
+      try {
+        editorView.setState(createEditorState());
+      } finally {
+        resettingEditor = false;
+      }
+      renderedEditorPath = selectedPath;
+      applyCursorRequest();
+      return;
+    }
+    const changes = editorView.state.changes(
+      sourceEditorDocumentChanges(editorView.state.doc.toString(), editor.text.value)
+    );
     const effects = [
       languageCompartment.reconfigure(languageExtension(selectedPath)),
       lineWrappingCompartment.reconfigure(sourceEditorLineWrappingExtension(selectedPath))
@@ -216,7 +231,7 @@ function useVibe64SourceCodeMirror({
       cursorRequest?.path === selectedPath &&
       Number(cursorRequest.line || 0) > 0
     );
-    if (sameFile && !explicitCursorRequest) {
+    if (!explicitCursorRequest) {
       const scrollSnapshot = editorView.scrollSnapshot().map(changes);
       if (scrollSnapshot) {
         effects.unshift(scrollSnapshot);
@@ -226,13 +241,13 @@ function useVibe64SourceCodeMirror({
     resettingEditor = true;
     try {
       editorView.dispatch({
+        annotations: Transaction.addToHistory.of(false),
         changes,
         effects
       });
     } finally {
       resettingEditor = false;
     }
-    renderedEditorPath = selectedPath;
     applyCursorRequest();
   }
 
@@ -313,6 +328,14 @@ function useVibe64SourceCodeMirror({
     await nextTick();
     viewRef.value?.requestMeasure();
   });
+
+  // The editor forgets its file (another session, a file it can only download): the path that opens next, even the
+  // same one, is another file's text.
+  watch(editor.selectedPath, (selectedPath) => {
+    if (!selectedPath) {
+      renderedEditorPath = "";
+    }
+  }, { flush: "sync" });
 
   watch(editor.loadedVersion, () => {
     replaceEditorDocument();

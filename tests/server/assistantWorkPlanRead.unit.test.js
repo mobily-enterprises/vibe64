@@ -132,6 +132,9 @@ test("plan history reads an archived plan in full once and again only when its f
     // A changed archived plan is read and checked again: it is left out of History and its changed document is
     // named, and the plan itself keeps working.
     const changed = await service.readSessionWorkPlan(sessionId);
+    // The watched open sees the changed document read, so the zero count above proves a skipped read, not one
+    // the watch could not see.
+    assert.ok(opened.includes(document), "A changed archived plan is read again through the watched open.");
     assert.equal(changed.ok, true, changed.error);
     assert.deepEqual(changed.history, [], "A changed archived plan is read and checked again.");
     assert.deepEqual(changed.planFileProblems, [{ path: document, problem: "it is missing or no longer matches its saved plan" }]);

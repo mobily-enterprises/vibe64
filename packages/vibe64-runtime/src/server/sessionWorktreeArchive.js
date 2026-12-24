@@ -69,6 +69,38 @@ async function prepareRenewalConnectedCopies({ session, store }) {
 }
 
 /**
+ * Renewal's proof, as it stages the connected copies and again before it removes them, that each copy still found
+ * below `root` is the clean one, at the commit, that its saved recovery holds: work written since would be deleted
+ * with no recovery.
+ * @param {object} session
+ * @param {string} root the copies' folder, active or staged
+ */
+async function assertConnectedCopiesMatchRecovery(session, root) {
+  if (!await pathExists(root)) return;
+  let recovered = {};
+  try {
+    recovered = JSON.parse(metadataValue(session, "connected_copies_recovery") || "{}");
+  } catch { /* No readable recovery holds any copy: each found below is refused. */ }
+  for (const copy of sessionConnectedCopies(session)) {
+    const copyPath = path.join(root, copy.name);
+    if (!await pathExists(copyPath)) continue;
+    if (await inspectWorktreeDirty(copyPath)) {
+      throw vibe64Error(
+        `Renewal requires the exact clean connected repositories used for its recovery proof. Connected repository ${copy.name} has unsaved work.`,
+        "vibe64_session_renewal_source_proof_dirty"
+      );
+    }
+    const head = await readWorktreeGitFact(copyPath, ["rev-parse", "--verify", "HEAD"]);
+    if (!head || head !== toText(recovered[copy.name]?.head)) {
+      throw vibe64Error(
+        `Renewal requires the connected repositories its recovery holds. Connected repository ${copy.name} changed since its recovery was saved.`,
+        "vibe64_session_renewal_recovery_commit_mismatch"
+      );
+    }
+  }
+}
+
+/**
  * Each repository whose turn checkpoints could not go to Project Backups, and why: the source as
  * "source", a connected copy by its name.
  * @param {{ checkpointBackupError?: string }} source
@@ -236,6 +268,8 @@ async function prepareRenewalSessionSource({
     });
     return {
       changed: false,
+      // The source's backup ran, and was logged, when its recovery was saved; the copies' ran again just now.
+      checkpointBackupFailures: checkpointBackupFailures({}, connected),
       prepared: true,
       renewalId: assertSessionRenewalId(renewalId),
       sessionId: toText(session.sessionId),
@@ -316,6 +350,7 @@ async function stagePreparedRenewalSessionSource({
     sourcePath,
     worktreePath: currentPath
   });
+  await assertConnectedCopiesMatchRecovery(session, connectedCopiesRoot(sourcePath));
   if (sourceExists) {
     if (await inspectWorktreeDirty(sourcePath)) {
       throw vibe64Error(
@@ -432,12 +467,14 @@ async function commitRenewalSessionSourceStage({
       sourcePath,
       worktreePath: stagePath
     });
+    // Proven with the source, before anything goes: a retry after this point may find the copies half removed.
+    await assertConnectedCopiesMatchRecovery(session, connectedCopiesStagePath(session, renewalId));
     await rename(stagePath, deletionPath);
   }
   if (stageExists || deletionExists) {
     await removeTree(deletionPath, { maxRetries: 20, retryDelay: 100 });
   }
-  // The copies' recovery evidence is in the published archive; the successor copies them again.
+  // The copies' recovery evidence, proven above, is in the published archive; the successor copies them again.
   await removeTree(connectedCopiesStagePath(session, renewalId), { maxRetries: 20, retryDelay: 100 });
   // The predecessor's throwaway files end with it; the successor has its own. What is left there never stops renewal.
   const temporaryLeftover = await removeSessionThrowawayFiles(sourcePath);

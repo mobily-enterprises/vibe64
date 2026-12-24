@@ -11,7 +11,25 @@ import {
   VIBE64_SESSION_STATUS
 } from "./sessionRecordRules.js";
 import { readDirectoryEntries, sortedDirectoryNames } from "./sessionStoreLayout.js";
+import { pathExists } from "@local/vibe64-core/server/core";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+
+/**
+ * An archived session's summary as a list shows one it cannot open: its identity and where its files are.
+ * @param {{ archivePath?: string, sessionId: string, sessionRoot?: string, unavailable: object }} entry
+ */
+function unavailableArchiveEntry({ archivePath = "", sessionId, sessionRoot = "", unavailable }) {
+  return {
+    archivePath,
+    archived: true,
+    metadata: {},
+    sessionId,
+    sessionName: "",
+    sessionRoot,
+    status: VIBE64_SESSION_STATUS.ARCHIVED,
+    unavailable
+  };
+}
 
 /** @typedef {import("./types.js").SessionStoreState} SessionStoreState */
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
@@ -94,10 +112,13 @@ function createSessionListing({
 
   async function sessionRecordsForList(options = {}) {
     const listOptions = normalizeSessionListOptions(options);
+    const archivedListed = sessionListMayIncludeArchived(listOptions);
     let unarchivedRecords = await readUnarchivedSessionRecords();
-    if (sessionListMayIncludeArchived(listOptions)) {
+    let unpublished = [];
+    if (archivedListed) {
       // Terminal status plus an unpublished closing tree is resumed atomically.
-      await recoverSessionArchives();
+      // One that still cannot be published is listed as unavailable below.
+      unpublished = (await recoverSessionArchives()).failures;
       unarchivedRecords = unarchivedRecords.filter((record) => (
         record.status !== VIBE64_SESSION_STATUS.ARCHIVED
       ));
@@ -110,19 +131,68 @@ function createSessionListing({
     )));
     unarchivedRecords = unarchivedRecords.filter((_record, index) => !creating[index]);
     const unarchivedSessionIds = new Set(unarchivedRecords.map((record) => record.sessionId));
-    const archivedRecords = sessionListMayIncludeArchived(listOptions)
-      ? (await archiveRecords.readSessionArchiveRecords())
-          .filter((record) => !unarchivedSessionIds.has(record.sessionId))
-          .filter((record) => sessionStatusMatchesListOptions(record.status, listOptions))
-          .filter((record) => state.admittedLearningScope || !genuineLearningBinding(
-            archiveRecords.sessionArchiveSummary(record).metadata?.[LEARNING_SESSION_METADATA],
-            record.sessionId
-          ))
+    const archive = archivedListed
+      ? await archiveRecords.readSessionArchiveRecords()
+      : { records: [], unreadable: [] };
+    const archivedRecords = archive.records
+      .filter((record) => !unarchivedSessionIds.has(record.sessionId))
+      .filter((record) => sessionStatusMatchesListOptions(record.status, listOptions))
+      .filter((record) => state.admittedLearningScope || !genuineLearningBinding(
+        archiveRecords.sessionArchiveSummary(record).metadata?.[LEARNING_SESSION_METADATA],
+        record.sessionId
+      ));
+    const unavailableRecords = archivedListed && sessionStatusMatchesListOptions(VIBE64_SESSION_STATUS.ARCHIVED, listOptions)
+      ? await unavailableArchiveEntries({
+        listed: new Set([...unarchivedSessionIds, ...archive.records.map((record) => record.sessionId)]),
+        unpublished,
+        unreadable: archive.unreadable
+      })
       : [];
     return {
       archivedRecords,
-      unarchivedRecords
+      unarchivedRecords,
+      unavailableRecords
     };
+  }
+
+  /**
+   * The archived sessions an archived list cannot show as usable, each with why (`unavailable`, as the runtime's
+   * availability check gives it): one whose archive could not be published, which every archived list tries again,
+   * and one whose archive record cannot be read. Its files are left as they are.
+   * @param {{ listed: Set<string>, unpublished: object[], unreadable: object[] }} found
+   */
+  async function unavailableArchiveEntries({ listed, unpublished, unreadable }) {
+    const entries = await Promise.all(unpublished
+      .filter((failure) => !listed.has(failure.sessionId))
+      .map(async (failure) => {
+        const closingRoot = storePaths.closingSessionPaths(failure.sessionId).sessionRoot;
+        return unavailableArchiveEntry({
+          sessionId: failure.sessionId,
+          sessionRoot: await pathExists(closingRoot) ? closingRoot : storePaths.paths(failure.sessionId).sessionRoot,
+          unavailable: {
+            code: failure.code,
+            detail: failure.error,
+            message: "This session was archived, but Vibe64 could not pack it into History. Its files are kept where " +
+              "they are, and History tries again each time it opens. If this stays, ask your Vibe64 administrator to " +
+              "check them with the recovery details."
+          }
+        });
+      }));
+    for (const record of unreadable) {
+      if (listed.has(record.sessionId)) continue;
+      entries.push(unavailableArchiveEntry({
+        archivePath: record.archivePath,
+        sessionId: record.sessionId,
+        unavailable: {
+          code: "vibe64_session_archive_record_unreadable",
+          detail: record.error,
+          message: "This archived session's History record cannot be read, so it cannot be opened. Its archive is " +
+            "kept unchanged; ask your Vibe64 administrator to restore the record from a verified backup with the " +
+            "recovery details."
+        }
+      }));
+    }
+    return entries;
   }
 
   async function listSessions(options = {}) {
@@ -137,10 +207,15 @@ function createSessionListing({
     return Promise.all(sessionIds.map((entrySessionId) => sessionRecords.readSession(entrySessionId)));
   }
 
-  async function listSessionSummaries(options = {}) {
+  /**
+   * @param {object} [options] the list's statuses; `includeUnavailable` adds the archived sessions it cannot show as
+   *   usable (unavailableArchiveEntries), each with its `unavailable` reason.
+   */
+  async function listSessionSummaries({ includeUnavailable = false, ...options } = {}) {
     const {
       archivedRecords,
-      unarchivedRecords
+      unarchivedRecords,
+      unavailableRecords
     } = await sessionRecordsForList(options);
     const unarchivedSummaries = await Promise.all(unarchivedRecords.map((record) => (
       sessionRecords.readSessionSummary(record.sessionId)
@@ -151,7 +226,8 @@ function createSessionListing({
         const summary = archiveRecords.sessionArchiveSummary(record);
         learningSessionBinding(summary.metadata, state.admittedLearningScope, summary.sessionId);
         return summary;
-      })
+      }),
+      ...(includeUnavailable ? unavailableRecords : [])
     ].sort((left, right) => toText(left.sessionId).localeCompare(toText(right.sessionId)));
   }
 

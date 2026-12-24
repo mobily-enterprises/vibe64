@@ -68,7 +68,10 @@ per command per turn through the quiet-wait watchdog's note path
 (`createAgentCommandRepeats`'s `wake`, `quietWaitWatchdog.js`'s `note`, wired
 in `serviceCommandServices.js`'s `createRoutedTurnWakes`): the command's
 excerpt and its count, asking what it waits for and until when, whether that
-was ever started, or to stop and change approach. A run that also crosses the line sends only the line's note.
+was ever started, or to stop and change approach. A run that also crosses the
+line, with the line's note naming this same command (the most costly repeat),
+sends only that note; one that crosses it by other commands' time, so the note
+names another command, still wakes its loop.
 
 When a Main turn that crossed the line ends, its chat gets one system row
 (`vibe64-command-repeats:<turnId>`) with the turn's final numbers and up to

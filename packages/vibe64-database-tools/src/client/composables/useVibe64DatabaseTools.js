@@ -16,6 +16,7 @@ import { VIBE64_DATABASE_LAYOUT_CHANGED_EVENT } from "../../shared/events.js";
 import { LOCAL_ASSISTANT_VIEWER, VIBE64_ASSISTANT_VIEWER_KEY } from "/src/lib/vibe64AssistantHost.js";
 import { followHeldRequest } from "/src/lib/vibe64HeldRequest.js";
 import { VIBE64_ACCOUNTS_CHANGED_EVENT, VIBE64_CONNECTIONS_CHANGED_EVENT } from "@local/vibe64-accounts/shared/accountEvents";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 const DATABASE_API_SUFFIX = "/vibe64/database";
 const ASSISTANT_FAILED = "The database copilot could not answer.";
@@ -175,7 +176,7 @@ function useVibe64DatabaseTools({
     isRunning: computed(() => asking.value),
     async run({ path, payload }) {
       asking.value = true;
-      const question = { ...payload, requestId: globalThis.crypto.randomUUID() };
+      const question = { ...payload, requestId: pageRandomUUID() };
       try {
         return await followHeldRequest(repeat => getHttpWebClient().request(path, {
           method: "POST",

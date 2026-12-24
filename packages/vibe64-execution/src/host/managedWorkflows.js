@@ -24,6 +24,7 @@ import {
   safeUsername,
   workspaceFromDaemonUsername
 } from "./hostAccounts.js";
+import { personWorkspaceName } from "./personRegistry.js";
 
 function configureManagedExecutionWorkSlice(owner = {}, {
   memoryMaxBytes = 0,
@@ -59,7 +60,7 @@ function configureManagedExecutionWorkSlice(owner = {}, {
 }
 
 // systemd places a slice named a-b-c.slice at a.slice/a-b.slice/a-b-c.slice.
-// A work slice's workspace part holds only [a-z0-9-], which systemd keeps as is.
+// A work slice's workspace part holds only [a-z0-9] (personWorkspaceName), which systemd keeps as is.
 function managedExecutionSliceCgroup(sliceName = "") {
   const parts = String(sliceName).replace(/\.slice$/u, "").split("-");
   return path.join("/sys/fs/cgroup", ...parts.map((_part, index) => `${parts.slice(0, index + 1).join("-")}.slice`));
@@ -95,10 +96,7 @@ function managedWorkflowIdentity(input = {}, owner = {}) {
   if (!username.startsWith(DAEMON_USERNAME_PREFIX)) {
     throw new Error("Managed workflow accounting requires a workspace daemon owner.");
   }
-  const workspace = workspaceFromDaemonUsername(username);
-  if (!/^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(workspace)) {
-    throw new Error("Invalid managed workflow workspace identity.");
-  }
+  const workspace = personWorkspaceName(workspaceFromDaemonUsername(username));
   const projectUnit = `vibe64-${workspace}-work-p${input.projectKey}.slice`;
   const sessionUnit = `${projectUnit.slice(0, -6)}-s${input.sessionKey}.slice`;
   return {

@@ -93,6 +93,24 @@ test("a Python release writes the PEP 440 spelling into pyproject.toml's static 
   );
 });
 
+// PyPI orders versions by PEP 440, where a dev release comes before alphas, and a post release after its release.
+test("a Python release must be newer than pyproject.toml's version in PEP 440's order, whatever its spelling", async (t) => {
+  const prepare = async (current, version) => {
+    const root = await project(t, { "python/pyproject.toml": `[project]\nname = "notes-client"\nversion = "${current}"\n` });
+    return prepareReleaseChange({ projectRoot: root, entry: pythonEntry, version, notes: "- x", date: "2026-10-23" });
+  };
+  const notNewer = { code: "VIBE64_PUBLISH_PREPARE_VERSION_NOT_NEWER" };
+  await assert.rejects(prepare("1.5.0rc1", "1.4.0"), notNewer);
+  await assert.rejects(prepare("1.5.0rc1", "1.5.0-rc.1"), notNewer);
+  await assert.rejects(prepare("1.5.0.post1", "1.5.0"), notNewer);
+  await assert.rejects(prepare("1.5.0b1", "1.5.0-dev.1"), notNewer);
+  await assert.rejects(prepare("1.5.0", "1.5.0-rc.1"), { code: "VIBE64_PUBLISH_PREPARE_VERSION_NOT_NEWER", message: /newer than the current 1\.5\.0\./u });
+  assert.equal((await prepare("1.5.0", "1.5.0-post.1")).sourceVersion, "1.5.0.post1");
+  assert.equal((await prepare("1.5.0rc1", "1.5.0")).sourceVersion, "1.5.0");
+  assert.equal((await prepare("1.5.0.dev2", "1.5.0-alpha.1")).sourceVersion, "1.5.0a1");
+  assert.equal((await prepare("1.5", "1.5.1")).sourceVersion, "1.5.1");
+});
+
 test("external versions are read, never written", async (t) => {
   const root = await project(t, { "packages/sdk/package.json": PACKAGE_JSON });
   const entry = { ...npmEntry, versionFrom: "external" };

@@ -4,7 +4,7 @@ import { renderToString } from "vue/server-renderer";
 import { createVuetify } from "vuetify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ resources: [], commands: [], next: {}, listPath: "", dialogs: [] }));
+const mocks = vi.hoisted(() => ({ resources: [], commands: [], next: {}, listPath: "", dialogs: [], push: null, answers: {} }));
 vi.mock("@/lib/vibe64ProjectScope.js", async (importOriginal) => ({
   ...await importOriginal(), projectListPath: () => mocks.listPath
 }));
@@ -14,7 +14,7 @@ vi.mock("@tanstack/vue-query", async (importOriginal) => {
 });
 vi.mock("vue-router", () => ({
   useRoute: () => ({ params: { slug: "hello-node" } }),
-  useRouter: () => ({ push: vi.fn() })
+  useRouter: () => ({ push: (...args) => mocks.push?.(...args) })
 }));
 vi.mock("@jskit-ai/http-web/client/composables/useEndpointResource", () => ({
   useEndpointResource(options) {
@@ -29,7 +29,8 @@ vi.mock("@jskit-ai/http-web/client/composables/useEndpointResource", () => ({
 vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
   useCommand: (options) => {
     mocks.commands.push(options);
-    return Vue.reactive({ options, messageType: "", message: "", async run() { return { ok: true }; } });
+    // Each command answers as its test sets it (by placement source), else { ok: true }.
+    return Vue.reactive({ options, messageType: "", message: "", async run() { return mocks.answers[options.placementSource] || { ok: true }; } });
   }
 }));
 vi.mock("../../src/lib/vibe64AccountConnectionsDialog.js", () => ({
@@ -52,6 +53,8 @@ afterEach(() => {
   mocks.listPath = "";
   mocks.dialogs.length = 0;
   mocks.next = {};
+  mocks.push = null;
+  mocks.answers = {};
 });
 
 // The gate's script without its template, for its handlers.
@@ -128,6 +131,19 @@ describe("a team member's project before team AI is set up", () => {
   });
 });
 
+describe("a project the current Learn or Develop mode refuses", () => {
+  it("shows the refusal and its switch in place of the project it last showed", async () => {
+    const refused = Object.assign(new Error("This project belongs to Develop. Switch to Develop to open it."), {
+      status: 409, code: "vibe64_learning_mode_project" });
+    // The selection read keeps its last answer when the read is refused, as TanStack Query does.
+    const html = await renderGate({ data: { hasSelection: true, currentProject: { slug: "hello-node" } }, error: refused },
+      { scopeSelectionToCurrentProject: true });
+    expect(html).toContain('data-test="learning-mode-project-note"');
+    expect(text(html)).toContain("This project belongs to Develop. Switch to Develop to open it.");
+    expect(text(html)).not.toContain("Project workspace");
+  });
+});
+
 describe("the owner's project list", () => {
   const projects = [{ slug: "hello-node", path: "/p/hello-node", approvalsWaiting: 2 }, { slug: "shop", path: "/p/shop", approvalsWaiting: 0 }];
 
@@ -161,9 +177,95 @@ describe("the owner's project list", () => {
     unmount();
   });
 
+  it("opens a selected or created project at its own page where the gate navigates, and stays put where it does not", async () => {
+    const pushed = [];
+    mocks.push = (path) => { pushed.push(path); };
+    mocks.answers["vibe64.projects.create"] = { ok: true, currentProject: { slug: "bakery" } };
+    const navigating = mountGate({ data: { hasSelection: false, projects } }, { navigateOnSelect: true });
+    await navigating.state.handleSelectProject("shop");
+    expect(pushed).toEqual(["/app/project/shop"]);
+    navigating.state.newProjectName = "Bakery";
+    await navigating.state.handleCreateProject();
+    expect(pushed).toEqual(["/app/project/shop", "/app/project/bakery"]);
+    // A create the server answers without a project goes nowhere.
+    mocks.answers["vibe64.projects.create"] = { ok: true };
+    navigating.state.newProjectName = "Nameless";
+    await navigating.state.handleCreateProject();
+    expect(pushed).toHaveLength(2);
+    navigating.unmount();
+
+    const staying = mountGate({ data: { hasSelection: false, projects } });
+    await staying.state.handleSelectProject("shop");
+    staying.state.newProjectName = "Bakery";
+    mocks.answers["vibe64.projects.create"] = { ok: true, currentProject: { slug: "bakery" } };
+    await staying.state.handleCreateProject();
+    expect(pushed).toHaveLength(2);
+    staying.unmount();
+  });
+
   it("shows how many messages wait for approval on each project", async () => {
     const html = await renderGate({ data: { hasSelection: false, projects } });
     expect(text(html)).toContain("2 waiting");
     expect(html.match(/data-test="project-approvals-waiting"/gu)).toHaveLength(1);
+  });
+});
+
+describe("the list a switch of mode or viewer shows", () => {
+  // The gate's composable in a component, with a Learning host whose mode and viewer change.
+  function mountSelection(learning) {
+    const emitted = [];
+    let gate = null;
+    const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
+    const app = renderer.createApp({
+      setup() {
+        gate = useProjectSelectionGate((name, value) => emitted.push([name, value]));
+        return () => null;
+      }
+    });
+    app.provide(VIBE64_LEARNING_KEY, learning);
+    app.mount({});
+    return { emitted, gate, unmount: () => app.unmount() };
+  }
+  const develop = { hasSelection: true, currentProject: { slug: "hello-node" }, projects: [{ slug: "hello-node" }, { slug: "shop" }] };
+  const learn = { hasSelection: false, projects: [{ slug: "practice-1" }] };
+
+  it("never shows Develop's list in Learn while Learn's own list loads", async () => {
+    const learning = Vue.reactive(idleLearning({ state: { actorKey: "viewer-develop-first", modeBusy: "", modeRead: true } }));
+    const { emitted, gate, unmount } = mountSelection(learning);
+    mocks.resources[0].data.value = develop;
+    await Vue.nextTick();
+    expect(gate.projects.value.map(project => project.slug)).toEqual(["hello-node", "shop"]);
+    const before = emitted.length;
+    learning.learnMode = true;
+    mocks.resources[0].data.value = null;
+    await Vue.nextTick();
+    expect(gate.projects.value).toEqual([]);
+    expect(gate.selectionReady.value).toBe(false);
+    expect(emitted.slice(before).map(([name]) => name)).not.toContain("ready");
+    mocks.resources[0].data.value = learn;
+    await Vue.nextTick();
+    expect(gate.projects.value.map(project => project.slug)).toEqual(["practice-1"]);
+    unmount();
+  });
+
+  it("never shows Learn's list in Develop, nor one viewer's list to the next", async () => {
+    const learning = Vue.reactive(idleLearning({ learnMode: true,
+      state: { actorKey: "viewer-learn-first", modeBusy: "", modeRead: true } }));
+    const { gate, unmount } = mountSelection(learning);
+    mocks.resources[0].data.value = learn;
+    await Vue.nextTick();
+    learning.learnMode = false;
+    mocks.resources[0].data.value = null;
+    await Vue.nextTick();
+    expect(gate.projects.value).toEqual([]);
+    expect(gate.selectionReady.value).toBe(false);
+    // Back in Learn, the same viewer sees Learn's list at once; another viewer does not.
+    learning.learnMode = true;
+    await Vue.nextTick();
+    expect(gate.projects.value.map(project => project.slug)).toEqual(["practice-1"]);
+    learning.state.actorKey = "viewer-next";
+    await Vue.nextTick();
+    expect(gate.projects.value).toEqual([]);
+    unmount();
   });
 });

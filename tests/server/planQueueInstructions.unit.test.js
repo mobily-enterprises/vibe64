@@ -1,4 +1,4 @@
-// The AI is told how plans queue (22 Dec 2026, whs2: a plan sent by session message-project and Project Dropzone files
+// The AI is told how plans queue (22 Dec 2026, a project: a plan sent by session message-project and Project Dropzone files
 // was never built, and "Part 2 starts next" was only something the AI said). A plan asked for while another is
 // building goes in the queue instead of replacing it, a plan for another session goes by plan queue with session,
 // never by message or Dropzone file, and the AI says about a queued plan only the line Vibe64 wrote.

@@ -63,7 +63,7 @@ test("session source path rejects a standalone authority folder presented as ses
 });
 
 test("session source path rejects a catalogue namespace presented as direct source", () => {
-  const hostedNamespace = "/srv/vibe64/merc/projects/app";
+  const hostedNamespace = "/srv/vibe64/kim/projects/app";
   const session = {
     metadata: {
       repository_mode: "github",
@@ -71,14 +71,14 @@ test("session source path rejects a catalogue namespace presented as direct sour
     },
     projectContextRoot: hostedNamespace,
     sessionId: "session-1",
-    sessionRoot: "/home/merc/.local/state/vibe64/projects/app/sessions/active/session-1"
+    sessionRoot: "/home/kim/.local/state/vibe64/projects/app/sessions/active/session-1"
   };
 
   assert.equal(explicitSessionSourcePath(session), "");
 });
 
 test("session source path rejects a standalone root when the session state is inside it", () => {
-  const projectContextRoot = "/srv/vibe64/merc/projects/app";
+  const projectContextRoot = "/srv/vibe64/kim/projects/app";
   const session = {
     completedSteps: ["session_created", "source_created"],
     metadata: {
@@ -129,6 +129,31 @@ test("session source path accepts marked managed session source metadata outside
   assert.equal(explicitSessionSourcePath(session), sourcePath);
   assert.equal(sessionSourcePath(session), sourcePath);
   assert.equal(sessionHasSource(session), true);
+});
+
+test("marked managed source metadata cannot point a session at another session's source or a non-clone", () => {
+  const ownSource = "/srv/vibe64/user/projects/app-test/sessions/active/session-1/source";
+  const marked = (metadata) => ({
+    completedSteps: ["session_created", "source_created"],
+    sessionId: "session-1",
+    metadata: {
+      source_path: ownSource,
+      source_kind: "session_clone",
+      source_path_authority: SESSION_SOURCE_PATH_AUTHORITY_MANAGED,
+      ...metadata
+    },
+    projectContextRoot: "/home/user/code/app",
+    sessionRoot: "/home/user/.local/state/vibe64/projects/app-test/sessions/active/session-1"
+  });
+  const otherSessions = marked({ source_path: "/srv/vibe64/user/projects/app-test/sessions/active/session-2/source" });
+  assert.equal(explicitPathIsManagedSessionSource(otherSessions, otherSessions.metadata.source_path), false);
+  assert.equal(sessionSourcePath(otherSessions), "");
+  assert.equal(sessionHasSource(otherSessions), false);
+
+  const notAClone = marked({ source_kind: "local_source" });
+  assert.equal(explicitPathIsManagedSessionSource(notAClone, ownSource), false);
+  assert.equal(sessionSourcePath(notAClone), "");
+  assert.equal(sessionHasSource(notAClone), false);
 });
 
 test("session source path rejects unmarked managed-looking source metadata outside private state", () => {

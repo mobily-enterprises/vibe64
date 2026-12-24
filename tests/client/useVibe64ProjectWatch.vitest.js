@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { effectScope, nextTick, ref } from "vue";
 
 const harness = vi.hoisted(() => ({ socket: null }));
@@ -8,6 +8,12 @@ vi.mock("@jskit-ai/realtime/client/composables/useRealtimeEvent", () => ({
 }));
 
 const { useVibe64ProjectWatch } = await import("../../src/composables/useVibe64ProjectWatch.js");
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function fakeSocket() {
   const listeners = new Map();
@@ -57,6 +63,24 @@ describe("useVibe64ProjectWatch", () => {
     projectSlug.value = "";
     await nextTick();
     expect(socket.emitted.map(([name, input]) => [name, input.projectSlug || ""])).toEqual([["watch", "alpha"], ["release", ""]]);
+    scope.stop();
+  });
+
+  // Browsers offer crypto.randomUUID only on https or localhost pages: an editor opened over plain HTTP on another
+  // machine has only crypto.getRandomValues.
+  it("watches from a page without crypto.randomUUID, each watch with its own id", async () => {
+    const pageCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: (bytes) => pageCrypto.getRandomValues(bytes) });
+    const socket = harness.socket = fakeSocket();
+    const scope = effectScope();
+    scope.run(() => {
+      useVibe64ProjectWatch({ projectSlug: ref("alpha") });
+      useVibe64ProjectWatch({ projectSlug: ref("beta") });
+    });
+    const [[, first], [, second]] = socket.emitted;
+    expect(first).toEqual({ watchId: expect.stringMatching(UUID), projectSlug: "alpha" });
+    expect(second).toEqual({ watchId: expect.stringMatching(UUID), projectSlug: "beta" });
+    expect(first.watchId).not.toBe(second.watchId);
     scope.stop();
   });
 });

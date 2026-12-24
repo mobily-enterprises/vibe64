@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { __testables, readPlanState, readWorkPlan, readWorkPlanPage, manageWorkPlan, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { PAGE_LIMIT } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanFiles.js";
 
 import { codexAuthMarkerPath } from "@local/vibe64-core/server/codexAuthState";
 
@@ -86,7 +87,8 @@ test("working plan pages preserve full Unicode text and reject mixing revisions"
   const parts = [];
   while (true) {
     assert.equal(page.revision, revision);
-    assert.ok(Array.from(page.text).length <= 32 * 1024);
+    // A default page is at most the page limit, a plan read's 20 KiB.
+    assert.ok(Array.from(page.text).length <= PAGE_LIMIT, `a page of ${Array.from(page.text).length} characters`);
     parts.push(page.text);
     if (!page.hasMore) break;
     page = await readWorkPlanPage(f.context, { offset: page.nextOffset, expectedRevision: revision });
@@ -886,6 +888,23 @@ test("a main AI without tool calls refuses Senior and Junior before delivery", a
     await assert.rejects(f.service.send("session-1", request, f.context), {
       code: "vibe64_assistant_capability_unavailable"
     });
+    assert.equal(f.metadata.assistant_selection, originalSelection);
+    assert.equal(f.sends.length, 0);
+    assert.equal(f.helperCalls(), 0);
+  }
+});
+
+// The owner, 22 Dec 2026: Senior, Junior and Custom each do whatever the request asks, so each needs a model that calls
+// tools, even when Junior's does.
+test("a Senior or Custom model without tool calls is refused before delivery while Junior's can call tools", async (t) => {
+  const f = await fixture(t);
+  f.catalog.modelProviders[0].models[0].capabilities = { toolcall: false };
+  const originalSelection = f.metadata.assistant_selection;
+  for (const preferences of [{ mode: "senior" }, { mode: "custom", override: f.assignments.senior }]) {
+    f.metadata.assistant_routing = JSON.stringify(preferences);
+    await assert.rejects(f.service.send("session-1", request, f.context), {
+      code: "vibe64_assistant_capability_unavailable"
+    }, preferences.mode);
     assert.equal(f.metadata.assistant_selection, originalSelection);
     assert.equal(f.sends.length, 0);
     assert.equal(f.helperCalls(), 0);
@@ -1999,8 +2018,12 @@ test("routing cancellation bounds a stalled cleanup and preserves custody for re
 });
 
 // Within a moment: a Cancel never waits for the agent-write lock.
-const promptly = (promise, ms = 1000) => Promise.race([promise,
-  new Promise((_resolve, reject) => setTimeout(() => reject(new Error("Cancel waited instead of answering.")), ms))]);
+const promptly = (promise, ms = 1000) => {
+  let deadline;
+  return Promise.race([promise, new Promise((_resolve, reject) => {
+    deadline = setTimeout(() => reject(new Error("Cancel waited instead of answering.")), ms);
+  })]).finally(() => clearTimeout(deadline));
+};
 // The lock is FIFO: once a later holder starts, everything queued before it has run.
 async function afterQueuedLockWork(f) {
   const next = f.holdLock();
@@ -2259,11 +2282,7 @@ test("a retry whose attachment is gone ends failed with the refusal, never holdi
   assert.equal(f.state().delivery, "uncertain");
   f.failAdmission(false);
   f.agent.inspectMessageAdmission = async () => ({ admission: "not-admitted" });
-  const env = { [VIBE64_CODEX_ATTACHMENTS_ROOT_ENV]: path.join(f.root, "attachments") };
-  // A project's request context names the project the attachment belongs to, as the server's requests do.
-  const missing = await runWithProjectRequestContext({ slug: "fixture" }, () => withUploadedAgentAttachment(f.root, "session-1",
-    "11111111-1111-4111-8111-111111111111", async () => assert.fail("the attachment is gone"), { env })).catch((error) => error);
-  assert.equal(missing.code, "vibe64_agent_attachment_missing");
+  const missing = await missingAttachment(f);
   await assert.rejects(f.service.send("session-1", request, { ...f.context,
     onPromptSending: async () => { throw missing; } }), { code: "vibe64_agent_attachment_missing", delivery: "not-sent" });
   const saved = f.state();
@@ -2273,6 +2292,156 @@ test("a retry whose attachment is gone ends failed with the refusal, never holdi
   assert.equal(Object.hasOwn(saved, "attemptedMessageId"), false);
   assert.equal(assistantRoutingRequestIsUnresolved(saved, f.assignments.senior), false);
   assert.equal(f.sends.length, 1, "only the first, uncertain attempt was dispatched");
+});
+
+/** The refusal of a message whose attachment is gone, found while its input is prepared: it never reached the AI. */
+async function missingAttachment(f) {
+  const env = { [VIBE64_CODEX_ATTACHMENTS_ROOT_ENV]: path.join(f.root, "attachments") };
+  // A project's request context names the project the attachment belongs to, as the server's requests do.
+  const missing = await runWithProjectRequestContext({ slug: "fixture" }, () => withUploadedAgentAttachment(f.root, "session-1",
+    "11111111-1111-4111-8111-111111111111", async () => assert.fail("the attachment is gone"), { env })).catch((error) => error);
+  assert.equal(missing.code, "vibe64_agent_attachment_missing");
+  return missing;
+}
+
+/** The request's turn reports continue and ends; the next step Vibe64 sends by itself is lost on its way to the AI. */
+async function nextStepLost(f) {
+  await reportOutcome(f, "continue");
+  const state = f.state();
+  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: state.messageId, text: request.message },
+    assistant: { text: "Done so far." }, messages: [{ role: "assistant", text: "Done so far." }] }];
+  f.failAdmission();
+  await f.service.afterTurn("session-1", completion(state.turnId), f.context);
+  f.failAdmission(false);
+  assert.deepEqual([f.state().delivery, Boolean(f.state().followup)], ["uncertain", true]);
+}
+
+// The same refusal on the person's Continue (Check delivery of a step whose message may have left), found once the
+// attempt was recorded: the step ends unsent, as admission ends it (16 Dec 2026): failed with Retry for the person's own
+// message, pending for a step Vibe64 prepared, never uncertain, so it holds neither its chat nor Zap.
+for (const step of ["the person's message", "a step Vibe64 prepared"]) {
+  test(`a Continue whose delivery proves it never reached the AI ends ${step} unsent, never holding its chat`, async t => {
+    const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
+    const prepared = step === "a step Vibe64 prepared";
+    if (prepared) {
+      await f.service.send("session-1", request, f.context);
+      await nextStepLost(f);
+    } else {
+      f.failAdmission();
+      await assert.rejects(f.service.send("session-1", request, f.context), /Lost admission response/u);
+      f.failAdmission(false);
+      assert.equal(f.state().delivery, "uncertain");
+    }
+    const sent = f.sends.length;
+    f.agent.inspectMessageAdmission = async () => ({ admission: "not-admitted" });
+    // Both forms of the proof: a refusal that says it was not sent (a missing attachment), and the engine's answer that
+    // says so in its details.
+    const refusal = prepared
+      ? Object.assign(new Error("The AI refused the input before reading it."), { details: { delivery: { status: "not-sent" } } })
+      : await missingAttachment(f);
+    // The dispatch records its attempt, then finds it can't send the input it prepares.
+    const continuing = f.restart({ dispatch: async (_id, input) => {
+      await input.onPromptSending({ threadId: "native-thread" });
+      throw refusal;
+    } });
+    await assert.rejects(continuing.send("session-1", { messageId: request.messageId, reviewAction: "retry" }, f.context),
+      { message: refusal.message });
+    const saved = f.state();
+    assert.deepEqual([saved.delivery, saved.status, saved.error], [prepared ? "pending" : "failed", "complete", refusal.message]);
+    assert.equal(Object.hasOwn(saved, "attemptedMessageId"), false);
+    assert.equal(assistantRoutingRequestIsUnresolved(saved, f.assignments.senior), false);
+    assert.equal(f.sends.length, sent, "nothing reached the AI");
+  });
+}
+
+// The person's request, refused before its message left (its model couldn't be prepared): it is failed, and the same
+// message sent again is its retry, which each guard below refuses before anything reaches the AI.
+async function refusedBeforeSending(f, input = request) {
+  const unprepared = f.restart({ prepareSelection: async () => { throw new Error("The model could not be prepared."); } });
+  await assert.rejects(unprepared.send("session-1", input, f.context), /could not be prepared/u);
+  assert.deepEqual([f.state().delivery, f.sends.length], ["failed", 0]);
+}
+
+test("the retry of a request the person stopped is refused, and nothing is sent", async t => {
+  const f = await fixture(t, { mode: "senior" });
+  await refusedBeforeSending(f);
+  await f.service.cancel("session-1", f.context);
+  assert.equal(f.state().stopped, true);
+  await assert.rejects(f.service.send("session-1", request, f.context), {
+    code: "vibe64_assistant_routing_request_stopped", message: "This request was cancelled. Send your draft as a new request."
+  });
+  assert.equal(f.sends.length, 0);
+});
+
+test("a chat without Auto never resends an Auto request, and nothing is sent", async t => {
+  const f = await fixture(t, { mode: "auto" });
+  await refusedBeforeSending(f);
+  assert.equal(f.state().mode, "auto");
+  // The chat's own mode is Senior now: only the saved request is Auto's.
+  f.metadata.assistant_routing = JSON.stringify({ ...JSON.parse(f.metadata.assistant_routing), mode: "senior" });
+  await assert.rejects(f.restart({ allowAuto: false }).send("session-1", request, f.context),
+    { code: "vibe64_assistant_routing_auto_resend_unavailable" });
+  assert.equal(f.sends.length, 0);
+});
+
+test("a request that still holds its Router helper is never delivered", async t => {
+  const f = await fixture(t, { mode: "senior" });
+  await refusedBeforeSending(f);
+  f.metadata.assistant_routing_request = JSON.stringify({ ...f.state(), helper: { conversationId: "helper-1", scope: { id: "helper-scope" } } });
+  await assert.rejects(f.service.send("session-1", request, f.context),
+    { code: "vibe64_assistant_routing_delivery_cleanup_required" });
+  assert.equal(f.sends.length, 0);
+});
+
+test("Implement plan's request is never delivered over a plan that changed after it was admitted", async t => {
+  const f = await fixture(t, { mode: "auto" });
+  const plan = await readWorkPlan(f.context);
+  const implement = { messageId: "implement-1", message: "Implement the plan.", submissionKind: "send", planRevision: plan.revision };
+  await refusedBeforeSending(f, implement);
+  await manageWorkPlan(f.context, { operation: "write", text: plan.text + "\n- [ ] Another agreed condition\n",
+    expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "senior");
+  await assert.rejects(f.service.send("session-1", implement, f.context),
+    { code: "vibe64_assistant_routing_execution_plan_changed" });
+  assert.equal(f.sends.length, 0);
+});
+
+test("a chat without Auto sends no automatic next step, also on the person's Continue", async t => {
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
+  await f.service.send("session-1", request, f.context);
+  await nextStepLost(f);
+  f.agent.inspectMessageAdmission = async () => ({ admission: "not-admitted" });
+  await assert.rejects(f.restart({ allowAuto: false }).send("session-1", { messageId: request.messageId, reviewAction: "retry" }, f.context),
+    { code: "vibe64_assistant_routing_followup_main_chat_only" });
+  assert.equal(f.sends.length, 2, "only the first turn and the lost step were dispatched");
+});
+
+test("a new message waits while the reported turn's next step is prepared, and nothing is sent", async t => {
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
+  await f.service.send("session-1", request, f.context);
+  await reportOutcome(f, "continue");
+  await assert.rejects(f.service.send("session-1", { ...request, messageId: "request-2", message: "And the tests." }, f.context),
+    { code: "vibe64_assistant_routing_review_preparing" });
+  assert.equal(f.sends.length, 1);
+  assert.equal(f.state().messageId, request.messageId);
+});
+
+test("a plan action from an older page is refused, unsent, saying what carries the plan on", async t => {
+  const f = await fixture(t, { mode: "senior" });
+  await assert.rejects(f.service.send("session-1", { ...request, passAction: "retry" }, f.context), {
+    code: "vibe64_assistant_routing_pass_action_invalid", delivery: "not-sent",
+    message: "That plan action is gone: send a message to carry the plan on, or choose Resume."
+  });
+  assert.equal(f.sends.length, 0);
+  assert.equal(f.state(), null);
+});
+
+test("an Auto chat starts or resumes no goal until Senior or Junior is chosen", async t => {
+  const f = await fixture(t, { mode: "auto" });
+  for (const input of [{ action: "set", objective: "Finish validation" }, { action: "resume" }]) {
+    await assert.rejects(f.service.prepareGoal("session-1", input, f.context),
+      { code: "vibe64_assistant_goal_role_required" }, input.action);
+  }
+  assert.equal(f.metadata.assistant_routing_goal, undefined);
 });
 
 // The owner, 23 Dec 2026 (provisional): a lesson's plan is implemented whichever level the chat has, not only in Auto.

@@ -61,6 +61,25 @@ function renewalFailedBeforeAcknowledgement(state) {
     (stage === SESSION_RENEWAL_STAGE.DRAFT_GENERATING || SESSION_RENEWAL_PRE_ACKNOWLEDGEMENT_STAGES.has(stage));
 }
 
+// Cancel takes no agent-write lock, so it can be accepted while Confirm or
+// Retry is still checking eligibility; their writes then refuse with these.
+const CONFIRM_WITHDRAWN = Object.freeze({
+  code: "vibe64_session_renewal_confirm_withdrawn",
+  message: "This handover is no longer awaiting confirmation."
+});
+const RETRY_WITHDRAWN = Object.freeze({
+  code: "vibe64_session_renewal_retry_withdrawn",
+  message: "This session renewal is no longer waiting to be retried."
+});
+
+/** Retry writes only while the renewal it read is still failed at the same stage. */
+function assertRenewalStillFailed(latest, stage, operationKey) {
+  assertSessionRenewalOperation(latest, operationKey);
+  if (latest.status !== SESSION_RENEWAL_STATUS.FAILED || latest.stage !== stage) {
+    throw renewalError(RETRY_WITHDRAWN.message, RETRY_WITHDRAWN.code);
+  }
+}
+
 /**
  * @param {object} dependencies
  * @param {typeof clearTimeout} [dependencies.clearTimeoutFn]
@@ -254,7 +273,7 @@ function createSessionRenewalController({
             vibe64User: input.vibe64User
           });
           if (!renewalBasisMatches(basis, current.basis)) {
-            const review = await predecessorSession.returnToRenewalReview(runtime, current, basis);
+            const review = await predecessorSession.returnToRenewalReview(runtime, current, basis, CONFIRM_WITHDRAWN);
             await predecessorSession.thawPredecessorTerminalAdmission(review);
             return review;
           }
@@ -265,10 +284,7 @@ function createSessionRenewalController({
               latest.status !== SESSION_RENEWAL_STATUS.REVIEW ||
               latest.stage !== SESSION_RENEWAL_STAGE.DRAFT_READY
             ) {
-              throw renewalError(
-                "This handover is no longer awaiting confirmation.",
-                "vibe64_session_renewal_confirm_withdrawn"
-              );
+              throw renewalError(CONFIRM_WITHDRAWN.message, CONFIRM_WITHDRAWN.code);
             }
             return statePatch(latest, {
               approved: createSessionRenewalDraft(draft.text, {
@@ -426,13 +442,16 @@ function createSessionRenewalController({
         );
       }
       if (current.stage === SESSION_RENEWAL_STAGE.FAILURE_RESTORING) {
-        current = await mutateSessionRenewalState(runtime, sessionId, (latest) => statePatch(latest, {
-          ...(input.vibe64User
-            ? { continuedBy: actorFromUser(input.vibe64User) }
-            : {}),
-          error: null,
-          status: SESSION_RENEWAL_STATUS.RUNNING
-        }));
+        current = await mutateSessionRenewalState(runtime, sessionId, (latest) => {
+          assertRenewalStillFailed(latest, SESSION_RENEWAL_STAGE.FAILURE_RESTORING, input.operationKey);
+          return statePatch(latest, {
+            ...(input.vibe64User
+              ? { continuedBy: actorFromUser(input.vibe64User) }
+              : {}),
+            error: null,
+            status: SESSION_RENEWAL_STATUS.RUNNING
+          });
+        });
         current = await restoration.completeFailureRestoration(runtime, current);
         if (
           current.status === SESSION_RENEWAL_STATUS.RUNNING ||
@@ -443,17 +462,20 @@ function createSessionRenewalController({
       }
       if (current.stage === SESSION_RENEWAL_STAGE.DRAFT_GENERATING) {
         const attempt = Math.max(1, Number(current.generation?.attempt) || 1) + 1;
-        return mutateSessionRenewalState(runtime, sessionId, (latest) => statePatch(latest, {
-          ...(input.vibe64User
-            ? { continuedBy: actorFromUser(input.vibe64User) }
-            : {}),
-          error: null,
-          generation: {
-            attempt,
-            operationId: operationId(latest.renewalId, `draft-${attempt}`)
-          },
-          status: SESSION_RENEWAL_STATUS.RUNNING
-        }));
+        return mutateSessionRenewalState(runtime, sessionId, (latest) => {
+          assertRenewalStillFailed(latest, SESSION_RENEWAL_STAGE.DRAFT_GENERATING, input.operationKey);
+          return statePatch(latest, {
+            ...(input.vibe64User
+              ? { continuedBy: actorFromUser(input.vibe64User) }
+              : {}),
+            error: null,
+            generation: {
+              attempt,
+              operationId: operationId(latest.renewalId, `draft-${attempt}`)
+            },
+            status: SESSION_RENEWAL_STATUS.RUNNING
+          });
+        });
       }
       if (!SESSION_RENEWAL_PRE_ACKNOWLEDGEMENT_STAGES.has(current.stage)) {
         const sourceStatus = await runtime.store.readStatusForRenewal(sessionId);
@@ -464,13 +486,17 @@ function createSessionRenewalController({
             { retryable: true, statusCode: 500 }
           );
         }
-        return mutateSessionRenewalState(runtime, sessionId, (latest) => statePatch(latest, {
-          ...(input.vibe64User
-            ? { continuedBy: actorFromUser(input.vibe64User) }
-            : {}),
-          error: null,
-          status: SESSION_RENEWAL_STATUS.RUNNING
-        }));
+        const acknowledgedStage = current.stage;
+        return mutateSessionRenewalState(runtime, sessionId, (latest) => {
+          assertRenewalStillFailed(latest, acknowledgedStage, input.operationKey);
+          return statePatch(latest, {
+            ...(input.vibe64User
+              ? { continuedBy: actorFromUser(input.vibe64User) }
+              : {}),
+            error: null,
+            status: SESSION_RENEWAL_STATUS.RUNNING
+          });
+        });
       }
 
       await predecessorSession.assertPredecessorIdle(runtime, sessionId);
@@ -492,7 +518,7 @@ function createSessionRenewalController({
         });
         if (!renewalBasisMatches(basis, current.basis)) {
           await successorSession.cleanupRenewalSuccessor(runtime, current);
-          current = await predecessorSession.returnToRenewalReview(runtime, current, basis);
+          current = await predecessorSession.returnToRenewalReview(runtime, current, basis, RETRY_WITHDRAWN);
           await predecessorSession.thawPredecessorTerminalAdmission(current);
           return current;
         }
@@ -504,26 +530,30 @@ function createSessionRenewalController({
             "vibe64_session_renewal_successor_discard_transition_failed"
         );
         const retryAttempt = Math.max(1, Number(current.successor?.attempt) || 1);
-        current = await mutateSessionRenewalState(runtime, sessionId, (latest) => statePatch(latest, {
-          ...(input.vibe64User
-            ? { continuedBy: actorFromUser(input.vibe64User) }
-            : {}),
-          error: null,
-          stage: current.stage === SESSION_RENEWAL_STAGE.SUCCESSOR_ACTIVATING
-            ? SESSION_RENEWAL_STAGE.OLD_ARCHIVING
-            : current.stage,
-          ...(retryingDiscardedSuccessor || retryingDiscardTransition
-            ? {
-                successor: {
-                  ...latest.successor,
-                  replacementCeiling: retryAttempt + (
-                    retryingDiscardedSuccessor ? 2 : 1
-                  )
+        const failedStage = current.stage;
+        current = await mutateSessionRenewalState(runtime, sessionId, (latest) => {
+          assertRenewalStillFailed(latest, failedStage, input.operationKey);
+          return statePatch(latest, {
+            ...(input.vibe64User
+              ? { continuedBy: actorFromUser(input.vibe64User) }
+              : {}),
+            error: null,
+            stage: failedStage === SESSION_RENEWAL_STAGE.SUCCESSOR_ACTIVATING
+              ? SESSION_RENEWAL_STAGE.OLD_ARCHIVING
+              : failedStage,
+            ...(retryingDiscardedSuccessor || retryingDiscardTransition
+              ? {
+                  successor: {
+                    ...latest.successor,
+                    replacementCeiling: retryAttempt + (
+                      retryingDiscardedSuccessor ? 2 : 1
+                    )
+                  }
                 }
-              }
-            : {}),
-          status: SESSION_RENEWAL_STATUS.RUNNING
-        }));
+              : {}),
+            status: SESSION_RENEWAL_STATUS.RUNNING
+          });
+        });
         await runtime.quiesceSessionForRenewal({
           renewalId: current.renewalId,
           sourceSessionId: sessionId

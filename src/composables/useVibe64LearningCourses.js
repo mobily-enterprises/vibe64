@@ -5,7 +5,8 @@ import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 import { ROUTE_VISIBILITY_PUBLIC } from "@jskit-ai/kernel/shared/support/visibility";
 import { LOCAL_ASSISTANT_VIEWER, VIBE64_ASSISTANT_VIEWER_KEY } from "@/lib/vibe64AssistantHost.js";
 import { followHeldRequest } from "@/lib/vibe64HeldRequest.js";
-import { VIBE64_LEARNING_ROUTES, VIBE64_LESSON_IN_PROGRESS_CODE } from "@/lib/vibe64Learning.js";
+import { VIBE64_LEARNING_ROUTES } from "@/lib/vibe64Learning.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 const LESSON_NOT_CONFIRMED = "The lesson request was not confirmed. Retry the same request before starting another lesson.";
 const LESSON_LOST_CONTACT = "Vibe64 could not be reached to confirm this lesson. Retry the same request; it never " +
@@ -173,7 +174,7 @@ export function useVibe64LearningCourses({ active }) {
         Object.keys(request.input).length === Object.keys(input).length;
       if (!same) throw new Error("A previous start was not confirmed. Retry that same lesson request first.");
     } else {
-      request = Object.freeze({ actor: scope.actor, input, requestId: globalThis.crypto.randomUUID() });
+      request = Object.freeze({ actor: scope.actor, input, requestId: pageRandomUUID() });
       pendingStart.value = request;
     }
     busy.value = true;
@@ -184,8 +185,13 @@ export function useVibe64LearningCourses({ active }) {
       if (pendingStart.value === request) pendingStart.value = null;
       return { ...outcome, requestId: request.requestId };
     } catch (cause) {
-      // A definite refusal (another lesson in progress) leaves nothing to retry.
-      if (cause?.code === VIBE64_LESSON_IN_PROGRESS_CODE && pendingStart.value === request) pendingStart.value = null;
+      // A refusal the server words (another lesson in progress, saved lessons that changed meanwhile) is definite: it
+      // leaves nothing to retry, and the saved lessons are reread so the next start carries their current revision.
+      // A lost or unconfirmed answer has no code and keeps the exact retry.
+      if (cause?.code && pendingStart.value === request) {
+        pendingStart.value = null;
+        if (current(scope)) await learningResource.reload();
+      }
       throw cause;
     } finally { busy.value = false; starting.value = false; }
   }

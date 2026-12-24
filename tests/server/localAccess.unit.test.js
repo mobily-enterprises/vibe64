@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import http from "node:http";
+import { connect as netConnect } from "node:net";
 import test from "node:test";
 import { WebSocket } from "ws";
 
 import {
   VIBE64_RUNTIME_NAMESPACE_ENV
 } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
+import { MCP_PUBLIC_PATHS } from "@local/vibe64-colleague/server/mcp";
 import { startServer } from "../../server.js";
 import { ownEditorRoots } from "../fixtures/ownEditorRoots.js";
 import {
@@ -50,6 +53,15 @@ test("a TCP server lets in only requests that carry this start's access key", as
     assert.equal(wrongKey.status, 403);
     assert.equal((await fetch(`${origin}/api/health`)).status, 200, "health stays open for start-up checks");
 
+    // A request target that is no address (`//` names a host but no address; a port past 65535) is refused, before the
+    // key is looked at, and the editor keeps serving: any local process could otherwise end it with one request line.
+    for (const target of ["//", "http://a:99999/", `//?${LOCAL_ACCESS_QUERY_PARAMETER}=${token}`]) {
+      const answer = await rawExchange(app.vibe64Listen.port, `GET ${target} HTTP/1.1`);
+      assert.match(answer, /^HTTP\/1\.1 400 /u, target);
+      assert.match(answer, /"code":"vibe64_request_address_invalid"/u, target);
+    }
+    assert.equal((await fetch(`${origin}/api/health`)).status, 200, "the editor still serves after them");
+
     // The browser opens the printed address once and keeps the cookie.
     const opened = await fetch(app.vibe64Url, { redirect: "manual" });
     assert.equal(opened.status, 302);
@@ -64,6 +76,55 @@ test("a TCP server lets in only requests that carry this start's access key", as
     const socketUrl = `ws://127.0.0.1:${app.vibe64Listen.port}/socket.io/?EIO=4&transport=websocket`;
     assert.equal(await upgradeStatus(socketUrl), 403);
     assert.equal(await upgradeStatus(socketUrl, { cookie: `${cookieName}=${token}` }), "open");
+  } finally {
+    await app.close();
+    if (previousToken == null) delete process.env[LOCAL_ACCESS_TOKEN_ENV];
+    else process.env[LOCAL_ACCESS_TOKEN_ENV] = previousToken;
+  }
+});
+
+/** The answer to one request sent byte for byte as written, its request line first, as any local process can send it. */
+async function rawExchange(port, requestLine) {
+  const socket = netConnect({ host: "127.0.0.1", port });
+  await once(socket, "connect");
+  socket.end(`${requestLine}\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`);
+  let answer = "";
+  socket.setEncoding("utf8");
+  for await (const chunk of socket) answer += chunk;
+  return answer;
+}
+
+/** The status of a request whose path reaches the server exactly as given, never normalised as fetch does. */
+async function rawRequestStatus(port, requestPath, method = "GET") {
+  const request = http.request({ host: "127.0.0.1", port, path: requestPath, method });
+  request.end();
+  const [response] = await once(request, "response");
+  response.resume();
+  return response.statusCode;
+}
+
+// An outside agent (Claude Code's `claude mcp add`) brings no cookie and no header: Colleague's MCP door and its OAuth
+// paths carry their own authority (a bearer token, a registration, a code and its verifier), as a host's gate knows.
+test("the local access gate lets an outside agent reach Colleague's MCP door and its sign-in without the key", async (t) => {
+  const previousToken = process.env[LOCAL_ACCESS_TOKEN_ENV];
+  delete process.env[LOCAL_ACCESS_TOKEN_ENV];
+  const app = await startServer({ ...await ownEditorRoots(t), host: "127.0.0.1", port: 0, strictPort: false });
+  try {
+    const { origin } = new URL(app.vibe64Url);
+    const { port } = app.vibe64Listen;
+    for (const path of MCP_PUBLIC_PATHS) {
+      const response = await fetch(`${origin}${path}`, { redirect: "manual" });
+      assert.doesNotMatch(await response.text(), /vibe64_local_access_required/u, path);
+    }
+    const mcp = await fetch(`${origin}/mcp`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) });
+    assert.equal(mcp.status, 401, "the door itself asks for a token");
+    assert.match(mcp.headers.get("www-authenticate"), /resource_metadata=/u);
+    // Everything else still needs the key, however its path is written.
+    assert.equal(await rawRequestStatus(port, "/api/vibe64/colleague/agents"), 403);
+    assert.equal(await rawRequestStatus(port, "/api/vibe64/x/../../../mcp", "POST"), 403);
+    assert.equal(await rawRequestStatus(port, "/mcp/../api/vibe64/colleague/agents"), 403);
+    assert.equal(await rawRequestStatus(port, "/x/../api/health"), 403);
   } finally {
     await app.close();
     if (previousToken == null) delete process.env[LOCAL_ACCESS_TOKEN_ENV];

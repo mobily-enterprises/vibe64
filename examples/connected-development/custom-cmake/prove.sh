@@ -86,4 +86,4 @@ status="$(git -C "$app" status --porcelain)"
 git -C "$app" diff --quiet HEAD -- CMakeLists.txt || fail "CMakeLists.txt changed"
 echo "git status --porcelain: clean"
 
-printf '\nPROOF PASSED: custom-cmake connected development\n'
+printf '\nPASS custom-cmake connected development\n'

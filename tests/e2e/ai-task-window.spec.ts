@@ -6,6 +6,7 @@ import {
   aiTaskWorld, conflictAnswer, endTurn, expectPhase, openFix, saveTaskWorld, taskIdOf, taskWindow
 } from "./support/ai-task-world";
 import { poll } from "./support/poll";
+import { expectSteady } from "./support/settled-ui";
 
 const VIEWPORTS = [
   { width: 320, height: 568, touch: true },
@@ -777,8 +778,26 @@ test.describe("what the rest of the page does", () => {
 
   test("a chat of an AI task never appears as a temporary chat", async ({ page }) => {
     await aiTaskWorld(page, shared.server);
-    await openFix(page, shared.server);
+    await shared.server.temporary!.seed([{ conversationId: "person-chat", title: "Check the schema",
+      draft: "Which index is missing?", agentSettings: {} }]);
+    // The ids of every list of temporary chats the page reads, from its load on.
+    const lists: string[][] = [];
+    page.on("response", async (response) => {
+      if (response.request().method() !== "GET" || !new URL(response.url()).pathname.endsWith("/temporary-conversations")) return;
+      // A list whose page navigated away before its body arrived was never shown.
+      const body = await response.json().catch(() => null);
+      if (body) lists.push((body.conversations as Array<{ conversationId: string }>).map(chat => chat.conversationId));
+    });
+    const taskId = await openFix(page, shared.server);
     await expectPhase(page, "working");
-    await expect(page.getByRole("region", { name: "Temporary AI workspace" })).toHaveCount(0);
+    // The task's start announces a new conversation, and the page that started it, without a reload (the reload is
+    // the test above's), reads its temporary chats again.
+    await expect.poll(() => lists.length).toBeGreaterThanOrEqual(2);
+    await page.locator("[data-vibe64-ai-task-hide]").filter({ visible: true }).click();
+    await expect(taskWindow(page)).toBeHidden();
+    const workspace = await openTemporaryChats(page);
+    await expect(workspace.locator('[data-temporary-ai-task-id="person-chat"]')).toContainText("Check the schema");
+    await expectSteady(() => workspace.locator("[data-temporary-ai-task-id]").count(), 1, 500);
+    expect(lists.flat()).not.toContain(taskId);
   });
 });

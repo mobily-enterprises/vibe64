@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { actorKey, readErdLayout, readWorkspace, saveErdLayout, saveSnippet } from "../../packages/vibe64-database-tools/src/server/sessionState.js";
+import { actorKey, readErdLayout, readWorkspace, recordQueryHistory, saveErdLayout, saveSnippet } from "../../packages/vibe64-database-tools/src/server/sessionState.js";
 import { createService } from "../../packages/vibe64-database-tools/src/server/service.js";
 import { createDatabaseLayoutChangedPublisher } from "../../packages/vibe64-database-tools/src/server/events.js";
 import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
@@ -10,6 +10,7 @@ import { inspectErdLayout } from "../../packages/vibe64-database-tools/src/serve
 function stateStore() {
   const records = new Map();
   return {
+    records,
     async readArtifact(session, path) { return records.get(`${session}:${path}`) || ""; },
     async writeJsonArtifact(session, path, value) { records.set(`${session}:${path}`, JSON.stringify(value)); }
   };
@@ -57,6 +58,58 @@ test("reading the ERD layout only reads the shared artifact and never writes", a
   assert.equal(writes, 0, "a per-user file is not promoted on read");
   await saveSnippet(store, "session", alice, { name: "Private SQL", sql: "SELECT 1" });
   assert.equal((await readWorkspace(store, "session", bob)).snippets.length, 0);
+});
+
+// Every query rewrites a person's workspace file and every state read returns it whole, so its size has a bound
+// whatever SQL is pasted: the newest history entries that fit, and saved queries refused past their own bound.
+test("a person's database workspace stays within its bound however large the SQL they run or save", async () => {
+  // History keeps its newest statements while their SQL fits 1 MiB; a saved query holds at most 512 KiB, the most a
+  // statement may be to run, and all of a person's saved queries at most 4 MiB.
+  const MiB = 1024 * 1024;
+  const store = stateStore();
+  const alice = { username: "alice" };
+  const workspaceBytes = () => Buffer.byteLength(store.records.get(`session:database/workspace-${actorKey(alice)}.json`) || "");
+  const large = (label) => `SELECT '${label}${"x".repeat(400 * 1024)}'`;
+  for (const label of ["q0", "q1", "q2", "q3", "q4"]) {
+    await recordQueryHistory(store, "session", alice, { sql: large(label) });
+  }
+  await recordQueryHistory(store, "session", alice, { sql: "SELECT 1" });
+  const { history } = await readWorkspace(store, "session", alice);
+  assert.deepEqual(history.map((entry) => entry.sql), ["SELECT 1", large("q4"), large("q3")], "the newest entries keep their whole SQL");
+  // One statement larger than the whole bound is still kept, alone, as the newest entry.
+  await recordQueryHistory(store, "session", alice, { sql: `SELECT '${"y".repeat(MiB)}'` });
+  assert.equal((await readWorkspace(store, "session", alice)).history.length, 1);
+
+  await assert.rejects(saveSnippet(store, "session", alice, { name: "Too large", sql: `SELECT '${"z".repeat(512 * 1024)}'` }),
+    { code: "vibe64_database_snippet_too_large" });
+  const snippet = `SELECT '${"s".repeat(500 * 1024)}'`;
+  for (let index = 0; index < 8; index += 1) {
+    await saveSnippet(store, "session", alice, { name: `s${index}`, sql: snippet });
+  }
+  await assert.rejects(saveSnippet(store, "session", alice, { name: "One more", sql: snippet }),
+    { code: "vibe64_database_snippets_too_large" });
+  // Replacing a saved query counts its new SQL instead of its old: at the bound, one replaced by another of the same
+  // size fits (its old and new SQL counted together would be 4,608,081 bytes, past the 4 MiB), then by a smaller one.
+  const [newest] = (await readWorkspace(store, "session", alice)).snippets;
+  await saveSnippet(store, "session", alice, { id: newest.id, name: "Same size", sql: snippet });
+  assert.deepEqual((await readWorkspace(store, "session", alice)).snippets.map((one) => one.name),
+    ["Same size", "s6", "s5", "s4", "s3", "s2", "s1", "s0"]);
+  await saveSnippet(store, "session", alice, { id: newest.id, name: "Smaller", sql: "SELECT 2" });
+  assert.equal((await readWorkspace(store, "session", alice)).snippets.length, 8);
+  assert.ok(workspaceBytes() <= 2 * MiB + 4 * MiB, `workspace is ${workspaceBytes()} bytes`);
+});
+
+// The Database guide says History keeps the 50 most recent statements: short ones stop at 50, not at the byte bound.
+test("history keeps the 50 most recent statements however short they are", async () => {
+  const store = stateStore();
+  const alice = { username: "alice" };
+  for (let index = 0; index < 60; index += 1) {
+    await recordQueryHistory(store, "session", alice, { sql: `SELECT ${index}` });
+  }
+  const { history } = await readWorkspace(store, "session", alice);
+  assert.equal(history.length, 50);
+  assert.equal(history[0].sql, "SELECT 59");
+  assert.equal(history.at(-1).sql, "SELECT 10");
 });
 
 test("shared saves serialize and assign revisions in persisted order", async () => {

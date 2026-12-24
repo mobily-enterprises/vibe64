@@ -122,9 +122,14 @@ test("two immutable revisions coexist and matching retries need no live source r
 test("unsupported pins, dirty sources and every wrong trusted source field fail before installation writes", async t => {
   const f = await fixture(t);
   const before = await treeState(f.systemRoot);
-  for (const change of [{ schemaVersion: 2 }, { topicId: "../elsewhere" }, { release: "latest" }, { repository: "unapproved/repository" }, { commit: "A".repeat(40) }, { topicHash: "invalid" }, { enabled: true },
-    { topicId: "other-topic" }, { release: "0.2.0" }, { repository: "examples/learn-other" }, { commit: "f".repeat(40) }, { topicHash: "f".repeat(64) }]) {
-    await assert.rejects(() => f.installer.installTopic({ sourceRoot: f.sourceRoot, pin: { ...f.pin, ...change } }));
+  const schema = /Schema validation failed/u;
+  const malformed = /Installed pin does not match the requested topic, commit or canonical source identity/u;
+  const conflicting = /conflicts with the approved owner pin/u;
+  for (const [change, expected] of [[{ schemaVersion: 2 }, schema], [{ topicId: "../elsewhere" }, malformed], [{ release: "latest" }, malformed],
+    [{ repository: "unapproved/repository" }, malformed], [{ commit: "A".repeat(40) }, malformed], [{ topicHash: "invalid" }, malformed], [{ enabled: true }, schema],
+    [{ topicId: "other-topic" }, conflicting], [{ release: "0.2.0" }, conflicting], [{ repository: "examples/learn-other" }, conflicting],
+    [{ commit: "f".repeat(40) }, conflicting], [{ topicHash: "f".repeat(64) }, conflicting]]) {
+    await assert.rejects(() => f.installer.installTopic({ sourceRoot: f.sourceRoot, pin: { ...f.pin, ...change } }), expected, JSON.stringify(change));
     assert.deepEqual(await treeState(f.systemRoot), before);
   }
   await f.write("training/lessons/INTRO-01/lesson.md", `${f.document}\nUncommitted edit.\n`);

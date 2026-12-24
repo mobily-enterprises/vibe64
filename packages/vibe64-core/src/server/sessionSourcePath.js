@@ -115,7 +115,7 @@ function sessionPathFromUnit(givenPath = "", sourcePath = "") {
 
 // A session's copies of its project at other commits that Vibe64 makes for a check (a plan item's red run on the
 // commit the plan starts from), in its session folder beside its source: outside the project, so nothing that walks
-// the project's tree (its lint, its tests) ever reads one (E61, 8 Dec 2026: whs2's final check linted a copy left in
+// the project's tree (its lint, its tests) ever reads one (E61, 8 Dec 2026: a project's final check linted a copy left in
 // .worktrees/ inside the source, 377 errors not its own).
 const SESSION_CHECK_COPIES_FOLDER = "check-copies";
 

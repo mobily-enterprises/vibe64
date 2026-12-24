@@ -53,10 +53,12 @@ function createProjectOnboarding({
       const resourcesToCheck = resolved.resourcesPrepared
         ? resolved.resources.filter(({ resource }) => resourceRequiredInDevelopment(resource))
         : [];
+      // Only the Env a session's processes get counts, as the environment's status counts it: never the editor's own
+      // process environment.
       for (const { resource } of resourcesToCheck) {
-        const alternative = requiredAlternative(resource, resolved.effectiveEnvironment);
+        const alternative = requiredAlternative(resource, resolved.projectEnvironment);
         for (const [semantic, name] of Object.entries(alternative?.bindings || {})) {
-          if (!bindingValuePresent(resolved.effectiveEnvironment, semantic, name, alternative.allowEmpty || []) &&
+          if (!bindingValuePresent(resolved.projectEnvironment, semantic, name, alternative.allowEmpty || []) &&
               !bindingMayStayUnset(resource.kind, semantic)) {
             missingKeys.add(name);
           }

@@ -230,6 +230,26 @@ function writeSessionRenewalSeedTurnMetadata(runtime, sessionId, values) {
   );
 }
 
+/**
+ * The generated handover, parsed against the saved source it must name. One that fails keeps its text as the error's
+ * `rawOutput`, which Renew turns into the draft the person corrects, and the identity of the turn that wrote it; every
+ * engine's handover completes through this one check, so none falls back to the blank template.
+ * @param {string} text the handover turn's text
+ * @param {object} source the saved source it must name
+ * @param {{ clientMessageId?: string, operationId?: string, threadId?: string, turnId?: string }} identity
+ */
+function parseGeneratedSessionRenewalHandover(text, source, identity) {
+  try {
+    return parseSessionRenewalHandoverOutput(text, { source });
+  } catch (error) {
+    error.details = {
+      ...(isRecord(error.details) ? error.details : {}),
+      rawOutput: normalizeText(text)
+    };
+    throw sessionRenewalErrorWithIdentity(error, identity);
+  }
+}
+
 async function completeSessionRenewalHandover({
   runtime,
   sessionId,
@@ -240,21 +260,12 @@ async function completeSessionRenewalHandover({
 }, execution) {
   if (Object.hasOwn(execution, "response")) return execution.response;
   const { result, reconciled, threadId, turnId } = execution;
-  let parsed = null;
-  try {
-    parsed = parseSessionRenewalHandoverOutput(result.text, { source });
-  } catch (error) {
-    error.details = {
-      ...(isRecord(error.details) ? error.details : {}),
-      rawOutput: normalizeText(result.text)
-    };
-    throw sessionRenewalErrorWithIdentity(error, {
-      clientMessageId,
-      operationId,
-      threadId,
-      turnId: result.turnId || turnId
-    });
-  }
+  const parsed = parseGeneratedSessionRenewalHandover(result.text, source, {
+    clientMessageId,
+    operationId,
+    threadId,
+    turnId: result.turnId || turnId
+  });
   await writeSessionRenewalMetadata(runtime, sessionId, {
     agent_renewal_handover_hash: parsed.handoverHash,
     agent_renewal_handover_turn_id: result.turnId || turnId
@@ -341,7 +352,7 @@ async function completeSessionRenewalSeed({
 
 async function completeClaudeSessionRenewalHandover({ input, prepared, context, metadata, contextFor }, nativeResult) {
   const result = { ...nativeResult, operationId: prepared.operationId, source: input.source };
-  const parsed = parseSessionRenewalHandoverOutput(result.text, { source: input.source });
+  const parsed = parseGeneratedSessionRenewalHandover(result.text, input.source, result);
   await metadata(await contextFor(context), {
     agent_renewal_handover_hash: parsed.handoverHash,
     agent_renewal_handover_operation_id: result.operationId,
@@ -628,6 +639,7 @@ export {
   createCodexSessionRenewalPreparation,
   completeClaudeSessionRenewalHandover,
   completeClaudeSessionRenewalSeed,
+  parseGeneratedSessionRenewalHandover,
   sessionRenewalSeedAcknowledgementMetadata,
   __testables
 };

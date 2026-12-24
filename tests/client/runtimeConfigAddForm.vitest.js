@@ -60,6 +60,8 @@ it("emits add with the trimmed key, the value and Secret, and nothing without a 
 
 it("is disabled without a key or while another save runs, and pending with its own label while it saves", async () => {
   expect(addButton(await render())).toMatch(/disabled/u);
+  // A key of only spaces is no key: Add would send nothing, so it is not offered.
+  expect(addButton(await render({ modelValue: { key: "   ", value: "abc", secret: true } }))).toMatch(/disabled/u);
   const entry = { key: "API_TOKEN", value: "abc", secret: true };
   const ready = addButton(await render({ modelValue: entry }));
   expect(ready).not.toMatch(/disabled/u);

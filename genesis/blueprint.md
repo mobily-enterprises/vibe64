@@ -402,9 +402,9 @@ machine can run at once, the line asks for up to that many at once, the rest
 as earlier ones finish; until it has, no limit is shown and the line asks for
 all at once. The line also tells the agent never to wait on a notification
 from something it has not started, and to say for what and until when it waits.
-When a turn's reply is written and it waits only on background work that has
-all gone quiet for ten minutes, with nothing else happening in the chat,
-Vibe64 wakes the agent once with a note of its own asking whether each piece
+When a Claude turn of Main chat has written its reply and waits only on
+background work that has all gone quiet for ten minutes, with nothing else
+happening in the chat, Vibe64 wakes the agent once with a note of its own asking whether each piece
 still works, and the working line says how long it has been quiet ("quiet for
 12 min"). A helper agent that keeps working reports progress, so it is
 normally not woken; a helper busy in one long step sends no progress meanwhile,
@@ -417,9 +417,11 @@ stopped or slowed. Under that, Run full test suite after plan, on for
 new chats and for chats from before it existed, runs the project's full test
 suite once after a plan's Review and Deslop completes it. A project whose suite
 takes too long can turn it off for a chat, after a confirmation in the same
-shape as automatic save's (Cancel keeps it on): a completed plan is then Done,
-archived and saved as automatic save says, without the suite, the chat says so,
-and the AI is never told a final check follows; each item's own tests still run
+shape as automatic save's (Cancel keeps it on): a completed plan then runs
+only the project's quick check where the host has one, and is Done once it
+passes (at once where the host has none), archived and saved as automatic save
+says, without the suite, the chat says so, and the AI is never told the suite
+follows; each item's own tests still run
 while it is built. No pass ever runs by itself: a finished plan's one
 automatic step is its Review and Deslop (see Plans and Passes below).
 Direct Senior, Junior and Custom conversations answer questions or implement
@@ -493,8 +495,15 @@ do (the owner, 22 Dec 2026): Senior and Junior make, change, reopen and archive
 a plan alike, in any chat mode and in a turn that only answers a question, any
 turn acts on what it is asked at once, and nothing hands a request or a plan
 change on to another turn. Making a plan never authorises building it. A Custom
-chat makes and changes plans too, but its one model never builds one. A turn
-that may only tick the plan (Deslop or the UI pass started on its own, Fix it
+chat makes and changes plans too, but Vibe64 starts no building turn there:
+Implement plan, and a Resume or a message that would carry a plan's
+building on, are refused, naming Auto, Senior or Junior, while a Resume
+to the plan's Review and Deslop or final check goes on, and a failed final check
+is only run again, never fixed. A Genesis pass run there still makes and builds
+its own plan on the Custom model, as a turn the person asks in chat to build one
+does (`vibe64-helper plan start` refuses no chat mode); once such a plan waits,
+it goes on in an Auto, Senior or Junior chat. A turn
+that may only tick the plan (Deslop or the UI pass typed on its own, Fix it
 with AI, a turn with no running request) says so when it tries a change, and
 how the person gets it.
 Routing progress appears with the message, without a duplicate banner above the
@@ -533,7 +542,8 @@ report starts a fresh Review and Deslop. When it can't start by itself (a lesson
 a goal holding the chat, or a refused delivery) the plan waits for the person
 there, and their next message starts it: Deslop never rewrites a learner's code
 without the learner's go-ahead. Once it is Done, the plan is Checking (unless the chat's Run
-full test suite after plan is off: then the plan is Done at once): the project's
+full test suite after plan is off: then only the project's quick check runs where the host has one, and the plan is
+Done once it passes, at once where the host has none): the project's
 whole Verification runs once, every part of it, and reports every failing part
 at once (E80, 8 Dec 2026); once the parts have failed 20 tests
 between them, something systemic is likely, so no further part starts, every
@@ -730,8 +740,10 @@ A pin beside Save keeps one project session as the server-selected source while
 people browse other tabs. It protects that session from archive/renewal and its
 project from explicit or idle close, until explicitly unpinned. Pins survive
 reloads and daemon restarts, do not publish source, and preserve source checks.
-Saved-plan approval shows Implement plan, View plan and Stop; plan revisions are
-ordinary composer messages. Submitted workflow actions immediately show their
+Saved-plan approval shows Implement plan and View plan (View plan behind More on
+a phone or in a card too narrow for its row), and no Stop, which is only for what runs or a waiting Master pass; plan
+revisions are ordinary
+composer messages. Submitted workflow actions immediately show their
 pending label and withhold other actions until submission settles.
 
 ## Connected repositories
@@ -1142,6 +1154,9 @@ People can explore a project's database through a readable relationship diagram,
 including persistent SQLite databases as well as MySQL and PostgreSQL. SQLite
 uses the project's declared filename, enforces read-only inspection, and supports
 deliberate row edits through the same explicit unlock and confirmation controls.
+Manual SQL that only reads runs read-only at once; a statement that can write runs
+only after the person confirms that statement on the named database, and the
+server refuses it otherwise.
 Project members can browse and work with the database regardless of AI access.
 Database Copilot uses the asking person's Explain & check model, from the team
 setup unless they are the owner, and checks that destination for them. A team
@@ -1477,12 +1492,13 @@ Code's own sign-in or sign-out finishes. Work in progress continues on the newly
 connected account, and after a sign-out its next request ends at once with a
 clear not-connected message instead of hanging. A chat turn the account stops
 anyway, signed out while it runs or switched to an account its person can't use
-yet, waits and says so; once an account they can use is set, it continues by
-itself, once, whatever it was doing. A goal the account stopped (its turn signed
-out, a restart finding its account unusable, or a Codex account change it can't
-run on) waits and continues the same way. A chat that was idle at the change, a
-turn the person stopped, or a goal they paused, stopped or cancelled, is not
-continued.
+yet, stops and says so, and goes on only with the person's next message: setting
+an account does not continue it. Only a Main chat goal the account stopped (its
+turn signed out, a restart finding its account unusable, or a Codex account
+change it can't run on) waits and says so; once an account they can use is set,
+it continues by itself, once, whatever it was doing. A chat that was idle at the
+change, a turn the person stopped, or a goal they paused, stopped or cancelled,
+is not continued.
 AI choices load while the session is open and remain visible during refresh,
 so opening the model menu does not restart its loading screen each time.
 Codex helper tasks accept the installed stable Codex version when it meets the
@@ -1613,7 +1629,11 @@ user"): a lost connection, an overloaded AI service, a usage limit, a sign-out
 or an account the person can't use, a crash, the AI engine stopping or the AI's
 error stops it with that reason and one plain message (a plan's waits for the
 person), and only the person's next message goes on; setting an account or a limit resetting
-starts nothing. The one automatic step is a restart's: an update or orderly
+starts nothing, except for a goal: a Main chat goal its account stopped continues once an
+account it can use is set, and a goal waiting at its AI account's usage limit continues by
+itself, once, about a minute after the limit resets, unless the person pauses, stops or cancels
+it meanwhile (out of credit, or with no reset time known, it waits for the person;
+`serviceGoalLimitReset.js`). The one automatic step is a restart's: an update or orderly
 restart keeps the state, so the turn that was running resumes once, and a plan
 whose final check was running runs it again; a resume that can't be sent stops,
 saying why. A step any other turn or message came before ends instead, saying
@@ -1882,25 +1902,27 @@ goes on with their next message, with Pause beside it), a plan's Implement
 plan, a goal's Continue, Check delivery for a message that may have reached the
 AI, and Continue for a turn whose progress Vibe64 lost track of. A request never
 waits there (10 Dec 2026): one that ended says why, holding its status and error
-in Details with Report a problem, and the person's next message goes on. It
+in Details, offers Report a problem, and the person's next message goes on. It
 offers Stop only for what runs, and Pause beside it while a plan works or
-checks. A held action says when it becomes available
+checks; while a Master pass waits for the person, Stop takes Pause's place. A held action says when it becomes available
 (its tooltip: "available when this answer ends"). The Passes list and the Goal
 menu point to it instead of offering their own Continue or Resume, and prompt
 hints wait while it offers an action. The card is one row: its icon, a headline cut with an
 ellipsis whose tooltip shows the whole of it, More and its actions. More opens
 the rest (what comes next, why an action waits, Details) and closes again when
-the step changes; Stop and No stay on the row, while on a phone the other
-secondary actions (View plan, Don't start it) move behind More.
+the step changes; Stop and Pause stay on the row, while on a phone or in a
+column too narrow for the row the other actions (View plan, Report a problem)
+move behind More.
 The visible plan contains readable checklists and evidence. Each
 item is not done yet, built (half-ticked once it is implemented and its own checks
-pass) or proven (ticked once the plan's Review and Deslop proves it), and the plan shows
-how many are built and how many proven. Each item shows its status in words
+pass) or proven (ticked once its plan check passes or, where no automated check
+can cover it, once its Checked line says how it was proven by hand), and the plan
+shows how many are built and how many proven. Each item shows its status in words
 beside an icon, under a short legend of the statuses shown: Not started,
 Waiting (for an item it depends on), Working on, Needs you (with the reason),
 Built, Built, tests pass (only from a test run Vibe64 records, never from an
-agent's Checked line) and Proven by review; its State and Checked lines show as
-that status rather than as text. Each item names the test files that prove it
+agent's Checked line), Proven and Proven by hand (with how it was proven); its
+State and Checked lines show as that status rather than as text. Each item names the test files that prove it
 on an indented Tests line Senior writes at planning ("Tests: `file`, `file`", or
 "Tests: refactor" for an item that changes no behaviour), so the person approves
 them with the plan. Only Vibe64 runs them: `vibe64-helper plan check --item N`
@@ -1918,7 +1940,9 @@ pass. A test that passes before the change proves nothing and the item says so;
 a refactor item needs no red run; a runner Vibe64 doesn't know, or a host with no
 check runner, leaves the item Built with the reason and the fix; a check that
 passed on the same tree is never run again, its record returned. An agent's
-write that adds a Checked line is refused. A host that records its checks' output can show a
+write that adds or changes a Checked line is refused, unless the line is a proof
+by hand in its required form ("Checked: by hand — <why no automated check can
+cover it, and how it was proven>"). A host that records its checks' output can show a
 session's running checks above Main chat's message box, with a read-only terminal that streams
 their output; without such a host nothing is shown there. The host's own check asks Vibe64,
 through the check policy Vibe64 provides it, keyed by session id, before running: it refuses the whole Verification while a plan is in
@@ -2008,7 +2032,8 @@ order, in one request. Either is a request of its own on Senior (a Custom chat's
 on its Custom model, Fix it with AI's on its own); it does not change the
 selected chat mode. A Genesis pass makes and builds its own plan, as its deep
 run says, and commits its own work in small commits, never pushing or deploying;
-Deslop and the UI pass on their own make no plan and commit nothing. The list
+Deslop and the UI pass typed on their own make no plan, run from the list they
+make and build theirs, and neither commits. The list
 offers no Deep run.
 
 A Master pass runs Genesis's passes one after another in one request, each as
@@ -2066,8 +2091,11 @@ sees only the session's recorded transcripts, never reads in other sessions or
 transcripts an engine no longer keeps, and names an engine it cannot measure.
 
 Now and then a gentle, dismissible suggestion heads the list, offering a pass
-that was never completed or is overdue: the interval Vibe64 picks from Genesis's
-advice for it has passed, and the app has changed enough since. Its row offers
+that is overdue: the interval Vibe64 picks from Genesis's advice for it has
+passed, and the app has changed enough since (20 files for a pass Genesis
+advises after change, 30 for a periodic one). A pass that never completed is
+offered once the app has that many files in all, so a small new app is not
+asked for passes it does not need yet. Its row offers
 Run (since its last completed run when it has one, otherwise the full codebase),
 Later, which hides it for a week, and Dismiss, until the pass completes again; a
 suggestion never starts a pass by itself. The project's full test suite is
@@ -2621,9 +2649,13 @@ is a full-screen sheet.
 A lesson is a short sequence of steps that a person can read without AI: text,
 diagrams that play their animation on request, and optional lesson notes. A step
 can show the real place in the application it talks about, ringing the control
-with a caption. Each step is checked in one of four ways: an automatic check of
+with a caption. Each step is checked in one of six ways: an automatic check of
 the learner's own work in their practice project, a multiple-choice question
-compared on the server, the learner's own Done, or no check for reading. A lesson
+compared on the server, a review check (on Check my work, the learner's own AI
+judges their practice work against the author's rubric, and a Passed result is
+final), a fact the installation reads for the learner on Check now (such as
+their AI being set up for Colleague), the learner's own Done, or no check for
+reading. A lesson
 is complete when every required step has passed in the attempt in progress; a
 restart or redo starts again with fresh results.
 The learner's own result that completes it opens a Lesson finished screen; Finish
@@ -2632,8 +2664,9 @@ offers the next lesson or the courses.
 Colleague is the teacher. Teach me minimises Learning and opens Colleague,
 whose header button opens the current step in a dialog, and Colleague explains the step in its own
 words, by text or voice, opens and highlights real screens and replays diagrams.
-Colleague never judges: only automatic checks, the answer comparison and the
-learner's own Done change a step's status, and Colleague never reveals the correct
+Colleague never judges: only automatic checks, the answer comparison, review
+checks, fact checks and the learner's own Done change a step's status, and Colleague never
+runs a review or reveals the correct
 choice. Colleague keeps short private notes about how each person learns, which
 that person can read, edit and clear in Learning and nobody else can read; notes
 never affect results.

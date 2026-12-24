@@ -249,7 +249,13 @@ function createAgeStore({
       const previous = state.entries.get(id);
       if (!previous) throw publishError("vibe64_publishing_key_missing", `Your publishing keys hold no ${id}.`);
       state.entries.delete(id);
-      await seal(state);
+      try {
+        await seal(state);
+      } catch (error) {
+        // The file still holds the key, so memory does too.
+        state.entries.set(id, previous);
+        throw error;
+      }
       previous.fill(0);
       const index = await readIndex();
       await writeIndex({ ...index, entries: index.entries.filter((entry) => entry.id !== id) });

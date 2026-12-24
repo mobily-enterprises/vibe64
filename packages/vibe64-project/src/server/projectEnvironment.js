@@ -287,7 +287,8 @@ function createProjectEnvironment({
           source: "vibe64-host:managed-resource",
           sources: resolved.platformEnvironmentSources
         }),
-        ...stackResourceRecords(resolved.resources, resolved.effectiveEnvironment, resolved.defaultEnvironment)
+        // What a resource still needs is judged on the project's own Env, never the editor's process environment.
+        ...stackResourceRecords(resolved.resources, resolved.projectEnvironment, resolved.defaultEnvironment)
       ],
       source: resolved.source,
       warning: resolved.warning
@@ -334,6 +335,7 @@ function createProjectEnvironment({
   }
 
   async function revealEnvSecretState(input = {}) {
+    assertEnvOwner(input, "Only the Vibe64 owner can reveal a development secret.");
     const key = normalizeRuntimeConfigKey(input.key);
     const { config } = await envConfig(input);
     const record = config.view?.records?.find((candidate) => candidate?.key === key);
@@ -444,12 +446,15 @@ function createProjectEnvironment({
       projectRuntimeRoot: selection.selectedProjectRuntimeRoot(),
       values
     });
-    const resolved = await resolvedProjectEnvironment(input, await userEnvRecords());
-    await materializeProjectEnvironmentFiles({
-      environment: resolved.projectEnvironment,
-      files: resolved.environmentFiles,
-      sourceRoot: resolved.source.sourceRoot
-    });
+    // The generated environment files are the Development Env a session's processes read; Staging Env is only stored.
+    if (envScope(input) === RUNTIME_CONFIG_SCOPES.DEV) {
+      const resolved = await resolvedProjectEnvironment(input, await userEnvRecords());
+      await materializeProjectEnvironmentFiles({
+        environment: resolved.projectEnvironment,
+        files: resolved.environmentFiles,
+        sourceRoot: resolved.source.sourceRoot
+      });
+    }
     return readEnvState(input);
   }
 

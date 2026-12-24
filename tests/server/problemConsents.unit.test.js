@@ -28,6 +28,8 @@ import { testRouteApp } from "./vibe64RouteTestHelpers.js";
 const SESSION = "2026-12-01_10-00-00";
 const SLUG = "shop";
 const ADA = Object.freeze({ uid: 7, username: "ada", role: "member" });
+// Signed in, but the project's authorizer refuses them.
+const OUTSIDER = Object.freeze({ uid: 8, username: "outsider", role: "member" });
 // The fake host words its question and answer as a hosting service does, naming itself as the reader.
 const QUESTION = "Your AI raised ticket PR-1 to Vibe64. Let Vibe64 read shop for 14 days to diagnose it?";
 const ALLOWED = "Vibe64 may read shop, without changing anything, until 15 December 2026. Withdraw it in Management → Tickets.";
@@ -76,7 +78,13 @@ async function fixture(t, { host = consentHost() } = {}) {
   const actions = createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: true }) });
   const definitions = createProblemReportActions({ problemReports: {}, problemConsents: consents });
   actions.register({ contributorId: "problem-reports", domain: "vibe64-problem-reports", actions: definitions });
-  registerVibe64ActionContext(actions, { projectContext, resolveUser: async ({ request }) => request?.vibe64User || null, authorizeProject: async () => {} });
+  registerVibe64ActionContext(actions, {
+    projectContext,
+    resolveUser: async ({ request }) => request?.vibe64User || null,
+    authorizeProject: async ({ user }) => {
+      if (user?.username === OUTSIDER.username) throw Object.assign(new Error("No access to this project."), { statusCode: 403, code: "vibe64_project_forbidden" });
+    }
+  });
   const app = testRouteApp();
   registerProblemReportRoutes(app.http, { localhostCheckBypassed: true, projectContext });
   const server = Fastify();
@@ -195,4 +203,59 @@ test("only a host that takes answers asks; a question within its bounds; the sam
   assert.equal(cards.at(-1).id, `q-${PROBLEM_CONSENT_LIMITS.consents + 1}`);
   assert.deepEqual(readProblemConsents("{not json"), []);
   assert.deepEqual(readProblemConsents(JSON.stringify({ schema: "vibe64.problem-consents.v0", consents: cards })), []);
+});
+
+test("two Allows of one card at once tell the host once; the second finds it answered", async (t) => {
+  const f = await fixture(t);
+  await f.consents.ask(SESSION, { id: "access-14d", question: QUESTION, reference: "PR-1" });
+  const results = await Promise.allSettled([1, 2].map(() => f.consents.allow(SESSION, { consentId: "access-14d", actor: ADA })));
+  assert.deepEqual(results.map(({ status, value, reason }) => status === "fulfilled" ? [status, value.message] : [status, reason.status, reason.code]),
+    [["fulfilled", ALLOWED], ["rejected", 404, "vibe64_problem_consent_missing"]]);
+  assert.equal(f.host.answers.length, 1, "the host is told once");
+  assert.deepEqual(await f.cards(), []);
+});
+
+test("a question asked while another is put away keeps both changes", async (t) => {
+  const f = await fixture(t);
+  await f.consents.ask(SESSION, { id: "logs-7d", question: "Read this project's logs for 7 days?", reference: "PR-2" });
+  f.advance(1000);
+  await Promise.all([
+    f.consents.ask(SESSION, { id: "access-14d", question: QUESTION, reference: "PR-1" }),
+    f.consents.dismiss(SESSION, { consentId: "logs-7d", actor: ADA })
+  ]);
+  assert.deepEqual((await f.cards()).map(({ id }) => id), ["access-14d"]);
+});
+
+test("a card left from a host that takes no answers now is refused with a reason, and stays to put away", async (t) => {
+  const f = await fixture(t);
+  await f.consents.ask(SESSION, { id: "access-14d", question: QUESTION, reference: "PR-1" });
+  delete f.host.answerConsent;
+  const refused = await f.answer("access-14d", "allow");
+  assert.deepEqual([refused.statusCode, refused.json().code], [409, "vibe64_problem_consent_unanswerable"], refused.body);
+  assert.equal((await f.cards()).length, 1);
+  assert.equal((await f.answer("access-14d", "dismiss")).statusCode, 200);
+  assert.deepEqual(await f.cards(), []);
+});
+
+test("a session the project lacks is refused before the host is told", async (t) => {
+  const f = await fixture(t);
+  await f.consents.ask(SESSION, { id: "access-14d", question: QUESTION, reference: "PR-1" });
+  for (const how of ["allow", "dismiss"]) {
+    await assert.rejects(f.consents[how]("2026-12-02_10-00-00", { consentId: "access-14d", actor: ADA }),
+      { code: "vibe64_session_not_found" }, how);
+  }
+  assert.equal(f.host.answers.length, 0);
+  assert.equal((await f.cards()).length, 1);
+});
+
+test("a person without the project can neither allow nor put away its session's card", async (t) => {
+  const f = await fixture(t);
+  await f.consents.ask(SESSION, { id: "access-14d", question: QUESTION, reference: "PR-1" });
+  f.signIn(OUTSIDER);
+  const answers = [];
+  for (const how of ["allow", "dismiss"]) answers.push(await f.answer("access-14d", how));
+  assert.deepEqual(answers.map((reply) => [reply.statusCode, reply.json().code]),
+    [[403, "vibe64_project_forbidden"], [403, "vibe64_project_forbidden"]]);
+  assert.equal(f.host.answers.length, 0, "the host is not told");
+  assert.equal((await f.cards()).length, 1, "the card stays");
 });

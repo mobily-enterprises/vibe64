@@ -62,7 +62,8 @@ function sessionNavLabel(session = {}) {
  *   session toolbar, which also creates sessions; every context a Dashboard page receives carries it.
  * @property {boolean} [active] False while the Dashboard pane is hidden.
  * @property {Record<string, any>} [activeSessionNav]
- * @property {(text: string) => Promise<unknown>} [copyText]
+ * @property {(text: string) => Promise<boolean>} [copyText] True once the text is on the clipboard; throws where the
+ *   browser refuses to copy.
  * @property {boolean} [embeddedShell]
  * @property {string} [sessionId]
  * @property {Record<string, any> | null} [session]

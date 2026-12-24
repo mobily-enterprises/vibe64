@@ -444,7 +444,8 @@ test("a held message whose attachment is gone reports it not sent, saying to att
     }, "the held delivery did not settle");
     assert.equal(receipt.status, "not-sent");
     assert.equal(receipt.code, "vibe64_agent_attachment_missing");
-    assert.match(receipt.error, /Remove the missing screenshot.*attach .* again.*Retry/su);
+    // Any file can be the one gone, not only a screenshot.
+    assert.equal(receipt.error, "This attachment is no longer available. Remove it and attach it again, then Retry.");
   } finally {
     release.resolve();
     await held.close();

@@ -130,6 +130,21 @@ test("recorded requests are named by their route template from every route in th
     { method: "GET", path: "/api/sessions/1/extra" }
   ] });
   assert.deepEqual(answer.templates, ["/api/sessions", "/api/sessions", "/api/a1199/:id", "", ""]);
+  // A router serves a path by its most specific route: at the first segment
+  // where two matching routes differ, a literal beats `:name`, which beats
+  // `*`, however the titles sort.
+  const route = (title) => ({ id: `entry:route:http:demo:${title.replace(" ", ":")}`, kind: "route", title, file: "server/routes.js", functionIds: [] });
+  const overlapping = snapshot({ ...machine, architecture: { ...machine.architecture, entryPoints: [
+    ...["GET /api/users/:id", "GET /api/users/me", "GET /api/*/me", "GET /api/:kind/latest", "GET /api/users/*"].map(route),
+    ...machine.architecture.entryPoints
+  ] } });
+  assert.deepEqual(matchRoutes(overlapping, { requests: [
+    { method: "GET", path: "/api/users/me" },
+    { method: "GET", path: "/api/users/7" },
+    { method: "GET", path: "/api/teams/me" },
+    { method: "GET", path: "/api/users/latest" },
+    { method: "GET", path: "/api/teams/latest" }
+  ] }).templates, ["/api/users/me", "/api/users/:id", "/api/*/me", "/api/users/:id", "/api/:kind/latest"]);
   assert.deepEqual(matchRoutes(index, { requests: [] }).templates, []);
   assert.throws(() => matchRoutes(index, { requests: Array.from({ length: 201 }, () => ({ method: "GET", path: "/" })) }),
     { code: "vibe64_invalid_usage_route_size" });
@@ -261,6 +276,10 @@ test("maxNodes keeps function and file lists out of whole-web responses", () => 
   assert.equal(files.files, undefined);
   const filesZoomed = readImportsWeb(index, entry(CLI), { maxNodes: 1, subsystemId: "directory:packages/sessions" });
   assert.deepEqual([filesZoomed.files.length, filesZoomed.truncated, filesZoomed.edges.length], [1, true, 0]);
+  // Each answer names the zoom it was read for, so a view can tell an answer
+  // to the whole web from one to the subsystem it now shows.
+  assert.deepEqual([overview.subsystemId, zoomed.subsystemId, files.subsystemId, filesZoomed.subsystemId],
+    [null, "directory:packages/sessions", null, "directory:packages/sessions"]);
 });
 
 // A synthetic chain of long-named functions, each with unresolved calls.
@@ -535,6 +554,32 @@ test("the call web is read only as the exact bytes the Machine City names", asyn
     await writeFile(path.join(root, ".genesis/call-web.json"), Buffer.concat([bytes, Buffer.from(" ")]));
     await assert.rejects(readGenesisCallWeb(root, architecture, { validate: (value) => value }), { code: "vibe64_genesis_call_web_changed" });
     await assert.rejects(readGenesisCallWeb(root, { ...architecture, callWeb: { ...architecture.callWeb, path: "../call-web.json" } }), { code: "vibe64_invalid_genesis_call_web_path" });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the call web is checked with Genesis's validator, and one it refuses is an invalid call web", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-call-web-"));
+  try {
+    const architecture = machine.architecture;
+    const file = path.join(root, ".genesis/call-web.json");
+    const identity = (buffer) => `sha256:${createHash("sha256").update(buffer).digest("hex")}`;
+    await mkdir(path.join(root, ".genesis"));
+    // A call site moved past the end of its caller: Genesis refuses it, and the server names it an invalid call web.
+    const moved = structuredClone(callWeb);
+    const caller = moved.functions[moved.calls[0].from];
+    moved.calls[0].site = {
+      start: { line: caller.end.line + 1, column: 1 },
+      end: { line: caller.end.line + 1, column: 2 }
+    };
+    const invalid = Buffer.from(JSON.stringify(moved));
+    await writeFile(file, invalid);
+    await assert.rejects(readGenesisCallWeb(root, { ...architecture, callWeb: { ...architecture.callWeb, identity: identity(invalid) } }),
+      { code: "vibe64_invalid_genesis_call_web", message: "The call web is invalid: A call site must lie inside its caller." });
+    // The fixture, as a real scan writes it, passes the same default check.
+    await writeFile(file, await readFile(fixture("call-web.json")));
+    assert.deepEqual(await readGenesisCallWeb(root, architecture), callWeb);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

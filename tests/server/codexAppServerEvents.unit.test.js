@@ -354,3 +354,65 @@ test("a Codex Main turn snapshot carries its background commands, and a changed 
   const goal = { reason: "codex-goal" };
   assert.equal(await codex.applicationEvent("s1", goal), goal);
 });
+
+// Before this server's first Main turn snapshot of a session (a server start, or after a Main turn ended with nothing
+// listed), Main's thread is not known yet: each list waits, and the snapshot takes only its own thread's.
+test("a Codex background list that waits for Main's first turn snapshot is Main's only when it is Main's thread's", async () => {
+  let revision = 7;
+  const codex = createCodexBackgroundItems({ createStore: async () => ({
+    async mutateSession(sessionId, operation) { return { ...await operation(), sessionId, revision: ++revision }; }
+  }) });
+  const turnState = (active = true) => ({ reason: "codex-app-server-turn-state", session: { sessionId: "s1", revision: 7 }, payload: {
+    agentRun: { active }, agentSession: { providerId: "codex", transportId: "codex_app_server", thread: { id: "thread-1" },
+      turn: { active, id: "turn-1", state: active ? "active" : "completed" } } } });
+  const listed = (threadId, ...tasks) => ({ type: "diagnostic", stage: "background_tasks", nativeEvent: "item/started", threadId,
+    backgroundTasks: tasks.length, tasks });
+  const watch = { id: "watch", kind: "command", description: "npm run watch", startedAt: "2026-12-11T10:00:00.000Z", status: "running" };
+  const helper = { id: "helper-tests", kind: "command", description: "npm test", startedAt: "2026-12-11T10:01:00.000Z", status: "running" };
+  const shown = event => event.payload.agentSession.turn.backgroundItems?.map(({ id }) => id);
+
+  // Main's own list, before its first snapshot, waits for it.
+  assert.equal(await codex.applicationEvent("s1", listed("thread-1", watch)), null);
+  assert.deepEqual(shown(await codex.applicationEvent("s1", turnState())), ["watch"]);
+
+  // A helper's list, before Main's first snapshot, is never Main's: neither on its snapshot nor in a session read.
+  const fresh = createCodexBackgroundItems({ createStore: async () => ({ async mutateSession() { return { revision: 1 }; } }) });
+  assert.equal(await fresh.applicationEvent("s1", listed("helper-thread", helper)), null);
+  const first = turnState();
+  assert.equal(await fresh.applicationEvent("s1", first), first, "a helper's commands are not Main's");
+  assert.equal(fresh.readTurn("s1", first.payload.agentSession.turn), first.payload.agentSession.turn);
+
+  // Main's turn ended with nothing listed, then a helper listed its commands: Main's next turn shows none of them.
+  assert.equal(await fresh.applicationEvent("s1", listed("thread-1")), null);
+  const ended = turnState(false);
+  assert.equal(await fresh.applicationEvent("s1", ended), ended);
+  assert.equal(await fresh.applicationEvent("s1", listed("helper-thread", helper)), null);
+  const next = turnState();
+  assert.equal(await fresh.applicationEvent("s1", next), next, "a helper's commands after Main's turn ended are not Main's");
+  // Main's own list still reaches it.
+  assert.deepEqual(shown(await fresh.applicationEvent("s1", listed("thread-1", watch))), ["watch"]);
+});
+
+// 23 Dec 2026: lists that waited for a turn snapshot stayed for the server's lifetime when the session never got one (it
+// closed after a Main turn ended with nothing listed); they now keep only the newest sessions' lists.
+test("Codex background lists waiting for a turn snapshot are kept for the newest sessions only, not every session seen", async () => {
+  const listed = (threadId, ...tasks) => ({ type: "diagnostic", stage: "background_tasks", nativeEvent: "item/started", threadId,
+    backgroundTasks: tasks.length, tasks });
+  const turnState = (sessionId) => ({ reason: "codex-app-server-turn-state", session: { sessionId, revision: 7 }, payload: {
+    agentRun: { active: true }, agentSession: { providerId: "codex", transportId: "codex_app_server", thread: { id: "thread-1" },
+      turn: { active: true, id: "turn-1", state: "active" } } } });
+  const watch = { id: "watch", kind: "command", description: "npm run watch", startedAt: "2026-12-11T10:00:00.000Z", status: "running" };
+  const shown = (event) => event.payload.agentSession.turn.backgroundItems?.map(({ id }) => id) || [];
+  // Sessions that each list Main's commands before any turn snapshot, then (all but the last) never get one.
+  async function waitingSessions(count) {
+    const codex = createCodexBackgroundItems({ createStore: async () => ({ async mutateSession() { return { revision: 1 }; } }) });
+    for (let index = 0; index < count; index += 1) {
+      assert.equal(await codex.applicationEvent(`s${index}`, listed("thread-1", watch)), null);
+    }
+    return { first: shown(await codex.applicationEvent("s0", turnState("s0"))),
+      last: shown(await codex.applicationEvent(`s${count - 1}`, turnState(`s${count - 1}`))) };
+  }
+  assert.deepEqual(await waitingSessions(1), { first: ["watch"], last: ["watch"] });
+  assert.deepEqual(await waitingSessions(64), { first: ["watch"], last: ["watch"] }, "the newest 64 sessions' lists wait");
+  assert.deepEqual(await waitingSessions(65), { first: [], last: ["watch"] }, "an older session's list is dropped");
+});

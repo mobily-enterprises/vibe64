@@ -136,7 +136,7 @@ async function sessionLoan(answers, sessionId = "s1") {
 
 const SIGN_IN_URL = "https://sign-in.example/account/open/acme";
 const SOCKET_URL = "ws://127.0.0.1:4000/api/vibe64/browser-loan/socket";
-const LOAN = Object.freeze({ active: true, lentByName: "Merc", endsAt: "2026-12-03T14:30:00Z", connected: false, lastCommand: null });
+const LOAN = Object.freeze({ active: true, lentByName: "Kim", endsAt: "2026-12-03T14:30:00Z", connected: false, lastCommand: null });
 const IDLE_LENDER = Object.freeze({ active: false, canLend: true, durations: [15, 30, 60], elsewhere: null, lastEnd: null });
 const LOCAL_LENDER = Object.freeze({ ...IDLE_LENDER, durations: [15, 30, 60, "until-stopped"] });
 const PAIRING = Object.freeze({ loan: LOAN, pairingCode: "one-time-code", socketUrl: SOCKET_URL, extensionIds: ["dpimmodjlbmplcjnlbmkkkhakchfnmna"] });
@@ -216,7 +216,7 @@ it("Until I stop it is offered where the server's durations include it, and lend
   await settle();
   await Vue.nextTick();
   expect(harness.requests.find((request) => request.key === LEND_PATH).body).toEqual({ sessionId: "s1", minutes: "until-stopped" });
-  expect(banner.text()).toMatch(/Using Merc's browser until you stop it/u);
+  expect(banner.text()).toMatch(/Using Kim's browser until you stop it/u);
 });
 
 it("the Lend dialog's end sentence fits the length chosen: no time to be up for a loan until it is stopped", async () => {
@@ -277,7 +277,7 @@ it("the banner says whose browser until when, waiting or connected, and the newe
   const memberView = mount(Banner, { browserLoan: member });
 
   for (const view of [lenderView, memberView]) {
-    expect(view.text()).toMatch(/Using Merc's browser until 14:30/u);
+    expect(view.text()).toMatch(/Using Kim's browser until 14:30/u);
     expect(view.text()).toMatch(/Waiting for the extension/u);
     expect(view.text()).toMatch(/No command yet\./u);
   }
@@ -291,9 +291,13 @@ it("the banner says whose browser until when, waiting or connected, and the newe
   expect(memberView.text()).not.toMatch(/Waiting for the extension/u);
   expect(memberView.text()).toMatch(/Newest command: cdp Page\.navigate at 14:31\./u);
 
+  // A loan without an end: only someone who can stop it is told it lasts until they do.
   member.status.value = { ...LOAN, endsAt: null };
   await Vue.nextTick();
-  expect(memberView.text()).toMatch(/Using Merc's browser until you stop it/u);
+  expect(memberView.text()).toMatch(/Using Kim's browser until Kim stops it/u);
+  expect(memberView.text()).not.toMatch(/until you stop it/u);
+  const lender = browserLoan({ status: { ...LOAN, endsAt: null, canLend: true } });
+  expect(mount(Banner, { browserLoan: lender }).text()).toMatch(/Using Kim's browser until you stop it/u);
 
   member.status.value = { active: false };
   await Vue.nextTick();
@@ -514,7 +518,7 @@ it("a banner whose read failed offers Try again, and reads again every 30 second
   await settle();
   await Vue.nextTick();
   expect(reads()).toBe(4);
-  expect(view.text()).toMatch(/Using Merc's browser until/u);
+  expect(view.text()).toMatch(/Using Kim's browser until/u);
   vi.advanceTimersByTime(90_000);
   await settle();
   expect(reads(), "no more reads once one succeeds").toBe(4);

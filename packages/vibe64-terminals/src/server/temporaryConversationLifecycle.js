@@ -23,6 +23,7 @@ import {
 
 /** @typedef {import("./types.js").ReadSessionContext} ReadSessionContext */
 /** @typedef {import("./types.js").ConversationRuntime} ConversationRuntime */
+/** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
 /** @typedef {import("./types.js").AssistantRouting} AssistantRouting */
 /** @typedef {import("./types.js").TemporaryConversationRecords} TemporaryConversationRecords */
@@ -38,6 +39,7 @@ import {
  * @param {TemporaryConversationRecords} dependencies.chatRecords
  * @param {TemporaryConversationTurns} dependencies.chatTurns
  * @param {ConversationRuntime} dependencies.conversationRuntime
+ * @param {SessionAgentManager} dependencies.sessionAgent
  * @param {ReadSessionContext} dependencies.readSessionContext
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  * @param {number} dependencies.temporaryCompletionAttempts
@@ -50,6 +52,7 @@ function createTemporaryConversationLifecycle({
   chatRecords,
   chatTurns,
   conversationRuntime,
+  sessionAgent,
   readSessionContext,
   publishSessionChanged,
   temporaryCompletionAttempts,
@@ -85,11 +88,17 @@ function createTemporaryConversationLifecycle({
       const requestedPreferences = fixRequired ? { mode: "fix" } : input.assistantRouting || inheritedPreferences;
       if (requestedPreferences.mode === "auto") throw temporaryAutoModeRefusal();
       if (!owner && ["senior", "junior"].includes(requestedPreferences.mode)) throw teamTemporaryModesRefusal();
-      const preferences = assistantRoutingPreferences({ ...requestedPreferences, ...ASSISTANT_NO_FINISHING });
+      // A Custom model asked for here is resolved and checked as changing to it is (updateTemporaryConversation).
+      const customOverride = requestedPreferences === input.assistantRouting && requestedPreferences.mode === "custom"
+        ? { override: await sessionAgent.resolveSelection(requestedPreferences.override, ctx) } : {};
+      if (customOverride.override) await sessionAgent.requireAssistantAccessForSelection(customOverride.override, ctx);
+      const preferences = assistantRoutingPreferences({ ...requestedPreferences, ...customOverride, ...ASSISTANT_NO_FINISHING });
       const initialPresentation = presentation(input.presentation);
       const recentContext = input.includeRecentChatContext === true
         ? await ctx.runtime.store.mutateSession(sessionId, () => recentChatContext(ctx.runtime.store, sessionId)) : null;
-      const numbers = numberedConversations(await ctx.runtime.store.listSessionConversations(sessionId)).map(item => item.number);
+      // Numbered among the temporary chats alone, as their tabs list them: an AI task's conversation is none of them.
+      const chats = (await ctx.runtime.store.listSessionConversations(sessionId)).filter(record => !record.task);
+      const numbers = numberedConversations(chats).map(item => item.number);
       const record = await ctx.runtime.store.writeSessionConversation(sessionId, conversationId, {
         ...initialPresentation,
         ...(task ? { task } : {}),
@@ -102,7 +111,8 @@ function createTemporaryConversationLifecycle({
           }
         } : {}),
         ...(recentContext ? { recentChatContext: recentContext } : {}),
-        agentSettings: input.agentSettings || {},
+        // Its mode decides its model; a model of the person's own is Custom, checked above.
+        agentSettings: {},
         assistantSelection: parentSelection,
         providerConversationId: "",
         nativeBindings: {},

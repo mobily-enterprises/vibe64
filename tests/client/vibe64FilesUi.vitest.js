@@ -36,6 +36,7 @@ vi.mock("../../src/lib/vibe64FileUpload.js", () => ({
 import Vibe64FileArea from "../../src/components/studio/files/Vibe64FileArea.vue";
 import Vibe64FileConflictDialog from "../../src/components/studio/files/Vibe64FileConflictDialog.vue";
 import Vibe64FileTransferDialog from "../../src/components/studio/files/Vibe64FileTransferDialog.vue";
+import Vibe64FileUploadQueue from "../../src/components/studio/files/Vibe64FileUploadQueue.vue";
 import Vibe64ProjectFiles from "../../src/components/studio/files/Vibe64ProjectFiles.vue";
 import Vibe64SessionFiles from "../../src/components/studio/vibe64-session/Vibe64SessionFiles.vue";
 import { VIBE64_ACTIVE_SESSION_NAV_KEY } from "../../src/lib/vibe64ActiveSessionNav.js";
@@ -159,14 +160,25 @@ describe("Files area", () => {
     expect(mocks.requests.some((request) => request.method === "POST")).toBe(false);
   });
 
-  it("keeps Session read only: no writes, and items can only be copied out", async () => {
-    mocks.responses = () => tree([{ type: "file", name: "log.txt", path: "log.txt", size: 3 }]);
+  // Its write controls are not shown, and a file dropped on it sends nothing; the server refuses every write to it too
+  // (tests/server/vibe64SessionFiles.unit.test.js).
+  it("keeps Session read only: no drop target, a dropped file sends nothing, and items can only be copied out", async () => {
+    mocks.responses = (url) => url.endsWith("/conflicts") ? { ok: true, existing: [] } : tree([{ type: "file", name: "log.txt", path: "log.txt", size: 3 }]);
     const { setupState: state } = mount(Vibe64FileArea, {
       area: "session", base: "/api/vibe64/sessions/s1/files/session", destinations: [{ key: "repo", area: "repo", label: "Repo", base: "/x" }]
     });
     await settle();
     expect(state.readOnly).toBe(true);
     expect(state.canWrite).toBe(false);
+    const dataTransfer = { types: ["Files"], files: [{ name: "a.txt", size: 1 }], items: [], dropEffect: "" };
+    state.dragEnter({ dataTransfer });
+    expect(state.dragDepth, "no drop target shows").toBe(0);
+    state.dragOver({ dataTransfer });
+    expect(dataTransfer.dropEffect).toBe("none");
+    await state.dropFiles({ dataTransfer });
+    await settle();
+    expect(mocks.requests.filter((request) => request.method !== "GET"), "nothing is sent").toEqual([]);
+    expect(mocks.uploads).toEqual([]);
     const template = readFileSync(new URL("../../src/components/studio/files/Vibe64FileArea.vue", import.meta.url), "utf8");
     expect(template).toContain(":read-only=\"readOnly\"");
     expect(template).toContain("readOnly ? 'Copy to…' : 'Move or copy…'");
@@ -258,6 +270,117 @@ describe("Files area", () => {
     expect(mocks.feedback).toHaveLength(1);
     expect(mocks.requests.length).toBe(loads + 1);
     expect(instance.vnode.props.onTransferred).toHaveBeenCalledOnce();
+  });
+
+  it("saves the open file against the version it read, and rereads a refresh held back by the edit once saved", async () => {
+    let stored = { path: "docs/a.txt", text: "a", hash: "h1" };
+    mocks.responses = (url, options) => {
+      if (url.includes("/tree?")) return tree([{ type: "file", name: "a.txt", path: "docs/a.txt", size: 1 }]);
+      if (options.method === "PUT") stored = { path: options.body.path, text: options.body.text, hash: "h2" };
+      return { ok: true, file: { ...stored } };
+    };
+    const instance = mount(Vibe64FileArea, { area: "project-drop-zone", base: BASE });
+    const state = instance.setupState;
+    await settle();
+    await state.openEntry({ type: "file", path: "docs/a.txt", name: "a.txt" });
+    state.draft = "changed";
+    await settle();
+    const before = mocks.requests.length;
+    instance.props.refreshKey = 1;
+    await settle();
+    expect(mocks.requests).toHaveLength(before);
+    expect(state.draft).toBe("changed");
+
+    await state.save();
+    await settle();
+    expect(mocks.requests[before]).toEqual({ url: `${BASE}/file`, method: "PUT", body: { path: "docs/a.txt", baseHash: "h1", text: "changed" } });
+    expect(state.file).toMatchObject({ path: "docs/a.txt", text: "changed", hash: "h2" });
+    expect(state.dirty).toBe(false);
+    expect(mocks.requests.slice(before + 1).map((request) => request.url)).toEqual([`${BASE}/file?path=docs%2Fa.txt`]);
+  });
+
+  // Each change goes to the area's server, one at a time, and the folder is listed again after it.
+  async function folderWithFile() {
+    mocks.responses = (url) => url.includes("/tree?") ? tree([{ type: "file", name: "a.txt", path: "docs/a.txt", size: 1 }])
+      : url.includes("/file?") ? { ok: true, file: { path: "docs/a.txt", text: "a", hash: "h1" } } : { ok: true };
+    const { setupState: state } = mount(Vibe64FileArea, { area: "project-drop-zone", base: BASE });
+    await settle();
+    await state.loadDirectory("docs");
+    return state;
+  }
+  const writes = () => mocks.requests.filter((request) => request.method !== "GET");
+
+  it("renames an item within its own folder and lists the folder again", async () => {
+    const state = await folderWithFile();
+    state.openDialog("rename", state.entries[0]);
+    state.dialogName = " b.txt ";
+    await state.confirmDialog();
+    expect(writes()).toEqual([{ url: `${BASE}/rename`, method: "POST", body: { path: "docs/a.txt", destination: "docs/b.txt" } }]);
+    expect(state.dialogOpen).toBe(false);
+    expect(mocks.requests.at(-1).url).toBe(`${BASE}/tree?path=docs&offset=0`);
+  });
+
+  it("deletes the open file and shows its folder", async () => {
+    const state = await folderWithFile();
+    await state.openEntry(state.entries[0]);
+    state.openDialog("delete", state.entries[0]);
+    await state.confirmDialog();
+    expect(writes()).toEqual([{ url: `${BASE}/file`, method: "DELETE", body: { path: "docs/a.txt" } }]);
+    expect(state.file).toBeNull();
+    expect(mocks.requests.at(-1).url).toBe(`${BASE}/tree?path=docs&offset=0`);
+  });
+
+  it("makes a new folder in the open one", async () => {
+    const state = await folderWithFile();
+    state.openDialog("mkdir");
+    state.dialogName = "reports";
+    await state.confirmDialog();
+    expect(writes()).toEqual([{ url: `${BASE}/directory`, method: "POST", body: { path: "docs/reports" } }]);
+    expect(mocks.requests.at(-1).url).toBe(`${BASE}/tree?path=docs&offset=0`);
+  });
+
+  it("lists the folder again when the host asks, waiting while the area is hidden", async () => {
+    let children = [{ type: "file", name: "a.txt", path: "a.txt", size: 1 }];
+    mocks.responses = () => tree(children);
+    const instance = mount(Vibe64FileArea, { area: "project-drop-zone", base: BASE });
+    const state = instance.setupState;
+    await settle();
+    children = [...children, { type: "file", name: "b.txt", path: "b.txt", size: 1 }];
+    instance.props.refreshKey = 1;
+    await settle();
+    expect(state.entries.map((entry) => entry.name)).toEqual(["a.txt", "b.txt"]);
+
+    instance.props.active = false;
+    await settle();
+    const before = mocks.requests.length;
+    children = [...children, { type: "file", name: "c.txt", path: "c.txt", size: 1 }];
+    instance.props.refreshKey = 2;
+    await settle();
+    expect(mocks.requests).toHaveLength(before);
+    instance.props.active = true;
+    await settle();
+    expect(mocks.requests).toHaveLength(before + 1);
+    expect(state.entries.map((entry) => entry.name)).toEqual(["a.txt", "b.txt", "c.txt"]);
+  });
+
+  it("shows what the agent changed in the folder once a file open during its turn is closed", async () => {
+    let children = [{ type: "file", name: "a.txt", path: "a.txt", size: 1 }];
+    mocks.responses = (url) => url.includes("/tree?") ? tree(children) : { ok: true, file: { path: "a.txt", text: "a", hash: "h1" } };
+    const instance = mount(Vibe64FileArea, { area: "project-drop-zone", base: BASE, agentActive: true });
+    const state = instance.setupState;
+    await settle();
+    await state.openEntry(state.entries[0]);
+    children = [...children, { type: "file", name: "b.txt", path: "b.txt", size: 1 }];
+    instance.props.agentActive = false;
+    await settle();
+    // The open file is read again at once; its folder's listing waits until the file closes.
+    expect(mocks.requests.at(-1).url).toBe(`${BASE}/file?path=a.txt`);
+    expect(state.file.path).toBe("a.txt");
+
+    await state.closeFile();
+    await settle();
+    expect(state.file).toBeNull();
+    expect(state.entries.map((entry) => entry.name)).toEqual(["a.txt", "b.txt"]);
   });
 
   it("downloads beside other work, showing progress only on that item", async () => {
@@ -443,6 +566,48 @@ describe("Files hosts", () => {
     nav.value = { visible: false };
     await nextTick();
     expect(state.destinations.map((destination) => destination.area)).toEqual(["project-drop-zone", "backups"]);
+  });
+});
+
+describe("the upload list", () => {
+  const item = (clientId, phase, fields = {}) => ({ clientId, fileName: `${clientId}.bin`, phase, totalBytes: 1024, bytesSent: 0,
+    progress: 0, error: "", ...fields });
+
+  it("sums up a batch in flight from the files still counted, and speaks only its start", () => {
+    const items = [
+      item("a", "ready"),
+      item("b", "uploading", { bytesSent: 512, progress: 50 }),
+      item("c", "failed", { error: "The disk is full." }),
+      item("d", "cancelled"),
+      item("e", "queued")
+    ];
+    const queue = mount(Vibe64FileUploadQueue, { active: true, items }).setupState;
+    // Failed and cancelled files leave the total: 1.5 KiB of 3 KiB is 50%.
+    expect(queue.summary).toMatchObject({ title: "Uploading 2 files", percent: 50,
+      detail: "1.5 KiB of 3.0 KiB · 50% · 1 uploaded · 1 failed · 1 cancelled" });
+    expect(queue.announcement).toBe("Uploading 2 files");
+    expect(items.map((upload) => queue.statusText(upload))).toEqual([
+      "Uploaded · 1.0 KiB", "512 B of 1.0 KiB · 50%", "The disk is full.", "Cancelled", "Waiting · 1.0 KiB"
+    ]);
+  });
+
+  it("says how a finished batch ended, and speaks its outcome once it ends", () => {
+    const ended = (items) => mount(Vibe64FileUploadQueue, { active: false, items }).setupState;
+    const failed = ended([item("a", "ready"), item("b", "failed")]);
+    expect(failed.summary).toMatchObject({ title: "1 upload failed", detail: "1 uploaded · 1 failed" });
+    expect(failed.announcement).toBe("1 upload failed. 1 uploaded · 1 failed");
+    expect(failed.statusText(item("b", "failed"))).toBe("Upload failed");
+    expect(ended([item("a", "cancelled"), item("b", "cancelled")]).summary).toMatchObject({ title: "Uploads cancelled", detail: "2 cancelled" });
+    expect(ended([item("a", "ready"), item("b", "ready"), item("c", "cancelled")]).summary)
+      .toMatchObject({ title: "2 files uploaded", detail: "2 uploaded · 1 cancelled" });
+  });
+
+  it("explains a slow upload with the host's note, and an upload of unknown size without a percentage", () => {
+    const queue = mount(Vibe64FileUploadQueue, { active: true, items: [item("a", "uploading")],
+      note: (upload) => (upload.clientId === "a" ? "Still sending: the connection is slow." : "") }).setupState;
+    expect(queue.statusText(item("a", "uploading"))).toBe("Still sending: the connection is slow.");
+    expect(queue.statusText(item("b", "uploading", { progress: null }))).toBe("Uploading");
+    expect(queue.statusText(item("c", "delivering"))).toBe("Finishing");
   });
 });
 

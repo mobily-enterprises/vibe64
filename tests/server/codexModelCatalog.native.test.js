@@ -6,7 +6,8 @@ import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import test from "../fixtures/codexNativeNetwork.js";
+import test, { codexAppServerArguments } from "../fixtures/codexNativeNetwork.js";
+import { stopProcessGroup } from "../fixtures/processGroupMembers.js";
 import { CodexAppServerJsonRpcClient } from "@jskit-ai/assistant-core/testing/native-codex";
 import { createCodexAppServerAgentProvider } from "../fixtures/codexAppServerAgentProvider.js";
 import { createCodexProviderConnectionStore, codexProviderPaths } from "@local/vibe64-core/server/codexProviderConnections";
@@ -18,6 +19,20 @@ test("the managed native Codex runtime loads patch tools and context for real mo
   skip: cli.status !== 0 ? "Codex CLI is not installed" : false, timeout: 60_000
 }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-catalog-"));
+  const children = [];
+  const clients = [];
+  let api = null;
+  // Registered before the first step that can fail, so a setup failure still closes what the test started and removes
+  // its folder.
+  t.after(async () => {
+    for (const client of clients) client.close();
+    for (const child of children) await stopProcessGroup(child);
+    if (api?.listening) {
+      api.closeAllConnections();
+      await new Promise((resolve) => api.close(resolve));
+    }
+    await rm(root, { recursive: true, force: true });
+  });
   const requests = [];
   const nativeCatalog = spawnSync("codex", ["debug", "models", "--bundled"], { encoding: "utf8", timeout: 5000 });
   assert.equal(nativeCatalog.status, 0);
@@ -25,7 +40,7 @@ test("the managed native Codex runtime loads patch tools and context for real mo
   let catalogGeneration = 1;
   let catalogReads = 0;
   let fixtureError;
-  const api = createServer(async (request, response) => {
+  api = createServer(async (request, response) => {
     try {
       if (request.url.startsWith("/models")) {
         assert.equal(request.headers.authorization, "Bearer fixture-catalog");
@@ -79,25 +94,12 @@ test("the managed native Codex runtime loads patch tools and context for real mo
   const connections = createCodexProviderConnectionStore({ systemRoot,
     fetchImpl: async () => Response.json({ id: "checked", output: [], status: "completed" }) });
   for (const id of ["deepseek", "zai-coding-plan", "zai"]) await connections.change(id, { apiKey: `fixture-${id}` });
-  const children = [];
-  const clients = [];
-  t.after(async () => {
-    for (const client of clients) client.close();
-    for (const child of children) if (child.exitCode === null && child.signalCode === null) {
-      process.kill(-child.pid, "SIGTERM");
-      await new Promise((resolve) => child.once("exit", resolve));
-    }
-    api.closeAllConnections();
-    await new Promise((resolve) => api.close(resolve));
-    await rm(root, { recursive: true, force: true });
-  });
   async function start(home, label, bundled = false) {
     await mkdir(home, { recursive: true });
     const runtimeDir = path.join(root, label);
     await mkdir(runtimeDir, { mode: 0o700 });
     const socket = path.join(runtimeDir, "socket");
-    const child = spawn(process.execPath, [leader, runtimeDir, "codex", "app-server", "--listen", `unix://${socket}`,
-      "-c", "features.plugins=false", "-c", "features.remote_control=false", "-c", "features.remote_plugin=false"], {
+    const child = spawn(process.execPath, [leader, runtimeDir, "codex", ...codexAppServerArguments(socket)], {
       env: { PATH: process.env.PATH, HOME: path.dirname(home), CODEX_HOME: home, LANG: "C.UTF-8",
         NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, RUST_LOG: "warn",
         VIBE64_CODEX_APP_SERVER_RUNTIME_TOKEN: randomUUID(), VIBE64_CODEX_MODEL_CATALOG_SOURCE: bundled ? "bundled" : "native" },
@@ -182,8 +184,7 @@ test("the managed native Codex runtime loads patch tools and context for real mo
   }
   assert.equal(runtime.child.exitCode, null, "model changes retain the same native process");
   runtime.client.close();
-  process.kill(-runtime.child.pid, "SIGTERM");
-  await new Promise((resolve) => runtime.child.once("exit", resolve));
+  await stopProcessGroup(runtime.child);
   catalogGeneration = 2;
   const restarted = await start(home, "restart");
   assert.ok((await restarted.provider.listModels()).data.some((model) => model.model === "gpt-live-catalog-2"));

@@ -21,7 +21,7 @@ const OPENCODE_CATALOG_CACHE_MS = 10 * 60 * 1000;
 // OpenCode Zen's current model list is read beside the catalogue, and only Zen's models need it. When it cannot be
 // read (JSKIT's read has already tried again), the catalogue is kept without it: the other providers stay on offer,
 // Zen's models show unavailable with this reason, and the list is read again on the first use a minute later.
-// Platform release 19's canary (1 Dec 2026) could not connect DeepSeek while Zen's list went unread.
+// A host's release check (1 Dec 2026) could not connect DeepSeek while Zen's list went unread.
 const OPENCODE_ZEN_UNREAD_RETRY_MS = 60 * 1000;
 const OPENCODE_ZEN_UNREAD_MESSAGE = "OpenCode Zen's current model list could not be read just now, so its models " +
   "cannot be chosen. Try again in a minute.";

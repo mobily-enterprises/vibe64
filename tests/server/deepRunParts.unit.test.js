@@ -135,3 +135,20 @@ test("a deep run's plan for a 5,500-file, 300-part inventory fits the plan limit
   assert.deepEqual([assigned.missing, assigned.invented, assigned.doubled, assigned.empty], [[], [], [], []]);
   assert.equal([...assigned.files.values()].reduce((sum, files) => sum + files.length, 0), 5500, "each file in one part");
 });
+
+// Node's path.matchesGlob never matches a name starting with a dot, so `public/**` left every `.github/` and `.eslintrc*`
+// file of a whole app's inventory missing, and the plan was refused a dot file at a time.
+test("a glob part covers dot names too: dot folders, dotfiles and the glob's own dot segments", () => {
+  const inventory = ["public/a.js", "public/.github/ci.yml", "public/a/.eslintrc.js", "public/.gitignore", "public/a/b.js"];
+  const whole = [part(1, ["public/**"])];
+  const assigned = assignPartFiles(whole, inventory);
+  assert.deepEqual(assigned.missing, [], "every inventory file below public/ is the glob's");
+  assert.deepEqual(filesOf(assigned, whole), [[...inventory].sort()]);
+  // `*` and `**` match a leading dot in any segment; a glob naming the dot itself still matches as before.
+  const split = [part(1, ["public/**/*.js"]), part(2, ["public/.github/*.yml"]), part(3, ["public/"])];
+  assert.deepEqual(filesOf(assignPartFiles(split, inventory), split), [
+    ["public/a.js", "public/a/.eslintrc.js", "public/a/b.js"],
+    ["public/.github/ci.yml"],
+    ["public/.gitignore"]
+  ]);
+});

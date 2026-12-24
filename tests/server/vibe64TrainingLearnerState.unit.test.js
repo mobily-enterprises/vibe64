@@ -410,22 +410,30 @@ test("documented restore accepts lost users without fake progress and refuses al
   }
 });
 
-test("documented maintenance refuses actual user lock contention before backup or restore writes", async t => {
+// Every per-learner lock the store takes (learnerState.js's userPaths): the reservation, its preparation, step results,
+// the reader position, teacher notes, code-ledger saves and reviews.
+const LEARNER_LOCKS = ["state.lock", "preparation.lock", "step-progress.lock", "reader.lock", "teacher-notes.lock", "code-ledger.lock", "review.lock"];
+
+test("documented maintenance refuses actual user lock contention on every learner lock before backup or restore writes", async t => {
   const f = await fixture(t);
   await f.reserve();
+  // As the store leaves them once each has been used: empty files that stay.
+  for (const name of LEARNER_LOCKS) await fs.appendFile(path.join(f.paths.root, name), "");
   const procedure = await recoveryProcedure(f);
   const checkpoint = await procedure.copy();
   const before = await treeState(f.systemRoot);
   const backupsBefore = await treeState(procedure.backupRoot);
-  const release = await tryAcquireExclusiveFileLock(f.paths.lock);
-  assert.equal(typeof release, "function");
-  try {
-    await assert.rejects(() => procedure.copy());
-    await assert.rejects(() => procedure.restore(checkpoint));
-    assert.deepEqual(await treeState(f.systemRoot), before);
-    assert.deepEqual(await treeState(procedure.backupRoot), backupsBefore);
-  } finally {
-    await release();
+  for (const name of LEARNER_LOCKS) {
+    const release = await tryAcquireExclusiveFileLock(path.join(f.paths.root, name));
+    assert.equal(typeof release, "function");
+    try {
+      await assert.rejects(() => procedure.copy(), Error, `a held ${name} stops the backup`);
+      await assert.rejects(() => procedure.restore(checkpoint), Error, `a held ${name} stops the restore`);
+      assert.deepEqual(await treeState(f.systemRoot), before);
+      assert.deepEqual(await treeState(procedure.backupRoot), backupsBefore);
+    } finally {
+      await release();
+    }
   }
 });
 
@@ -447,6 +455,12 @@ test("documented staged validation refuses invalid identity, newer records and m
     assert.deepEqual(await treeState(contentRoot), contentBefore);
   }
   await fs.writeFile(savedProgress, originalProgress);
+  // The learner's Learn mode is a record of the store too, validated before publication like the others.
+  const savedMode = path.join(path.dirname(savedProgress), "learning-mode.json");
+  await fs.writeFile(savedMode, "{corrupt");
+  await assert.rejects(() => procedure.restore(checkpoint), /Learning mode is invalid/u);
+  assert.deepEqual(await treeState(path.dirname(f.paths.root)), liveBefore);
+  await fs.rm(savedMode);
   const snapshot = path.join(contentRoot, f.pin.topic.topicId, f.pin.topic.commit);
   await fs.rename(snapshot, `${snapshot}.unavailable`);
   try {

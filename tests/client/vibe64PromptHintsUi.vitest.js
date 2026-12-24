@@ -7,11 +7,14 @@ import {
   createRenderer,
   defineComponent,
   h,
+  markRaw,
   nextTick,
   reactive,
+  ref,
   ssrContextKey
 } from "vue";
 import { describe, expect, it, vi } from "vitest";
+import { SHELL_WEB_ERROR_RUNTIME_KEY } from "@jskit-ai/shell-web/client/error";
 import { readAutopilotViewSource } from "./helpers/autopilotViewSource.js";
 
 vi.mock("vuetify/lib/components/VBtn/index.mjs", () => ({
@@ -21,6 +24,34 @@ vi.mock("vuetify/lib/components/VBtn/index.mjs", () => ({
 vi.mock("vuetify/lib/components/VIcon/index.mjs", () => ({
   VIcon: defineComponent({ render: () => null })
 }));
+
+// The main chat's own setup, for what a chosen hint and the working line do: the hints' owner records what the chat
+// gives it, and the person typing elsewhere is a label the test sets. The composer's other parts are stubbed.
+const chatMocks = vi.hoisted(() => ({ hints: null, typingLabel: null, visible: null }));
+vi.mock("../../src/composables/useVibe64PromptHints.js", async (importOriginal) => {
+  const { ref: vueRef } = await import("vue");
+  return {
+    ...await importOriginal(),
+    useVibe64PromptHints(options) {
+      chatMocks.hints = options;
+      chatMocks.visible = vueRef(false);
+      return { blurComposer() {}, dismissPromptHints() {}, focusComposer() {}, loading: vueRef(false), preview: vueRef(""),
+        previewPromptHint() {}, selectPromptHint() {}, suggestions: vueRef([]), visible: chatMocks.visible };
+    }
+  };
+});
+vi.mock("../../src/composables/useVibe64SessionTypingPresence.js", async () => {
+  const { ref: vueRef } = await import("vue");
+  chatMocks.typingLabel = vueRef("");
+  return { useVibe64SessionTypingPresence: () => ({ blur() {}, noteInputActivity() {}, submit() {}, typingLabel: chatMocks.typingLabel }) };
+});
+vi.mock("../../src/composables/useVibe64Passes.js", async (importOriginal) => ({ ...await importOriginal(),
+  useVibe64Passes: () => ({ recommendation: { value: null } }) }));
+for (const child of ["Vibe64AgentPlanUsage", "Vibe64WorkPlan", "Vibe64ChatModeControls", "Vibe64SessionAssistantMenu",
+  "Vibe64StarredMenu", "Vibe64PassesMenu", "Vibe64PassSuggestion", "Vibe64AutopilotPromptTextarea",
+  "Vibe64ConversationLog", "Vibe64ComposerDelivery", "Vibe64MainChatApprovals", "Vibe64TemporaryAiWorkspace"]) {
+  vi.doMock(`../../src/components/studio/vibe64-session/${child}.vue`, () => ({ default: { render: () => null } }));
+}
 
 import { AssistantComposerSupport } from "@jskit-ai/assistant-core/client/conversation";
 
@@ -140,6 +171,51 @@ function mountPromptHints(input = {}) {
   return { app, container, events, state };
 }
 
+// The main chat's setup with an idle, empty chat around it: nothing sent, no turn, the composer's draft and input the
+// test's own.
+async function mountChat() {
+  const hintsAllowed = ref(false);
+  const { default: Chat } = await import("../../src/components/studio/vibe64-session/Vibe64AutopilotChat.vue");
+  const props = reactive({
+    active: true,
+    conversationLog: null,
+    // Kept raw, as the view hands it on: its canSubmit stays a ref.
+    conversationRuntime: markRaw({ canSubmit: ref(true) }),
+    promptHintPolicy: { dynamic: false, staticStarters: true },
+    sendAgentMessage: vi.fn(),
+    session: { sessionId: "session-1", metadata: {} },
+    sessionsApiPath: "/api/vibe64/sessions"
+  });
+  const parts = {
+    assistantAccessScopeKey: ref("owner"),
+    // Whether the AI may make hints, read reactively as the view's own answer is.
+    assistantCanUsePurpose: vi.fn((purpose) => purpose === "prompt_hint" && hintsAllowed.value),
+    assistantPurposes: ref({}),
+    assistantRestrictionMessage: ref(""),
+    chatTurns: ref([]),
+    composerDraft: ref(""),
+    composerInput: ref(null),
+    numberedQuestions: ref([]),
+    previewAttachmentState: ref({ captureBusy: false, diagnosticsBusy: false }),
+    props,
+    sessionId: ref("session-1"),
+    sessionSourceRoot: ref("/projects/shop/sessions/active/session-1/source"),
+    submitComposerMessage: vi.fn(),
+    testApproval: ref(null),
+    thinkingAnimated: ref(false),
+    thinkingLabel: ref("Thinking…"),
+    thinkingVisible: ref(false)
+  };
+  const view = new Proxy(parts, { get: (values, key) => key in values ? values[key] : (values[key] = ref(undefined)) });
+  const chat = ref();
+  const app = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} })
+    .createApp({ render: () => h({ ...Chat, render: () => null }, { view, ref: chat }) });
+  app.provide(ssrContextKey, { modules: new Set() });
+  app.provide(SHELL_WEB_ERROR_RUNTIME_KEY, { report: vi.fn(() => ({})), dismiss: vi.fn() });
+  app.mount({});
+  return { app, hintsAllowed, parts, props, state: () => chat.value.$.setupState };
+}
+
 
 describe("Vibe64 prompt hints UI", () => {
   it("shows a stable pending label without creating a transcript message", () => {
@@ -158,21 +234,92 @@ describe("Vibe64 prompt hints UI", () => {
     expect(autopilot).not.toContain("studio-autopilot__thinking-mark");
   });
 
-  it("keeps static starters available without granting dynamic hints", () => {
-    const autopilot = readAutopilotViewSource();
-    const canRequestStart = autopilot.indexOf("const promptHintsCanRequest");
-    const canRequestEnd = autopilot.indexOf(
-      "const promptHintsConversationKey",
-      canRequestStart
-    );
-    const canRequest = autopilot.slice(canRequestStart, canRequestEnd);
+  it("keeps static starters available without granting dynamic hints", async () => {
+    const chat = await mountChat();
+    try {
+      const { canRequest } = chatMocks.hints;
+      // A blank conversation asks for its starters even where the AI may not make hints.
+      expect(canRequest.value).toBe(true);
+      expect(chat.parts.assistantCanUsePurpose).not.toHaveBeenCalledWith("prompt_hint");
+      // Once it has a turn, only an AI allowed to make hints is asked.
+      chat.parts.chatTurns.value = [{ id: "turn-1" }];
+      expect(canRequest.value).toBe(false);
+      expect(chat.parts.assistantCanUsePurpose).toHaveBeenLastCalledWith("prompt_hint");
+      chat.hintsAllowed.value = true;
+      expect(canRequest.value).toBe(true);
+      // The project's one policy and the session's address reach the hints as the page gives them.
+      expect(chatMocks.hints.policy.value).toEqual({ dynamic: false, staticStarters: true });
+      expect(chatMocks.hints.sessionsApiPath.value).toBe("/api/vibe64/sessions");
+    } finally {
+      chat.app.unmount();
+    }
+  });
 
-    expect(autopilot.indexOf("const promptHintsBlankConversation"))
-      .toBeLessThan(canRequestStart);
-    expect(canRequest).toMatch(
-      /promptHintsBlankConversation\.value \|\| assistantCanUsePurpose\("prompt_hint"\)/u
-    );
-    expect(canRequest).not.toContain("assistantCanRequestMessage.value");
+  it("puts the person typing, the AI's work, a restriction or a waiting approval in the support row, and pulses only for work", async () => {
+    const chat = await mountChat();
+    try {
+      const state = chat.state();
+      const { parts, props } = chat;
+      expect(state.composerAssistantLabel).toBe("");
+      expect(state.composerSupportStatusVisible).toBe(false);
+      // No AI turn: the row says who else is typing, standing still.
+      chatMocks.typingLabel.value = "Ada is typing…";
+      expect(state.composerAssistantLabel).toBe("Ada is typing…");
+      expect(state.composerActivityAnimated).toBe(false);
+      expect(state.composerSupportStatusVisible).toBe(true);
+      // The AI's work takes its place, and only it pulses.
+      parts.thinkingVisible.value = true;
+      parts.thinkingAnimated.value = true;
+      expect(state.composerAssistantLabel).toBe("Thinking…");
+      expect(state.composerActivityAnimated).toBe(true);
+      parts.assistantRestrictionMessage.value = "This AI can't answer here.";
+      expect(state.composerAssistantLabel).toBe("This AI can't answer here.");
+      expect(state.composerActivityAnimated).toBe(false);
+      parts.assistantRestrictionMessage.value = "";
+      props.conversationLog = { error: "The conversation could not load." };
+      expect(state.composerAssistantLabel).toBe("");
+      expect(state.composerActivityAnimated).toBe(false);
+      props.conversationLog = null;
+      parts.testApproval.value = { state: "waiting" };
+      expect(state.composerAssistantLabel).toBe("Waiting for memory approval");
+      expect(state.composerActivityAnimated).toBe(false);
+      // With nothing to say, the row stays for the hints alone.
+      parts.testApproval.value = null;
+      parts.thinkingVisible.value = false;
+      chatMocks.typingLabel.value = "";
+      expect(state.composerSupportStatusVisible).toBe(false);
+      chatMocks.visible.value = true;
+      expect(state.composerSupportStatusVisible).toBe(true);
+    } finally {
+      chat.app.unmount();
+    }
+  });
+
+  it("fills and refocuses the editable composer with a chosen hint rather than sending it", async () => {
+    const chat = await mountChat();
+    try {
+      const { composerDraft, composerInput, submitComposerMessage } = chat.parts;
+      const heightKeptAt = [];
+      const focus = vi.fn();
+      composerInput.value = { focus, preserveHeightForNextModelValue: vi.fn(() => heightKeptAt.push(composerDraft.value)) };
+      expect(chatMocks.hints.onSelect("   ")).toBe(false);
+      expect(composerDraft.value).toBe("");
+      expect(chatMocks.hints.onSelect("  Explain the current project  ")).toBe(true);
+      expect(composerDraft.value).toBe("Explain the current project");
+      // The box keeps its height for the new text, asked before the text changes.
+      expect(heightKeptAt).toEqual([""]);
+      await nextTick();
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+      // The same hint again leaves the draft and its height alone, and still nothing is sent.
+      expect(chatMocks.hints.onSelect("Explain the current project")).toBe(true);
+      expect(heightKeptAt).toEqual([""]);
+      await nextTick();
+      expect(focus).toHaveBeenCalledTimes(2);
+      expect(submitComposerMessage).not.toHaveBeenCalled();
+      expect(chat.props.sendAgentMessage).not.toHaveBeenCalled();
+    } finally {
+      chat.app.unmount();
+    }
   });
 
   it("reuses the support row for authenticated typing presence", () => {
@@ -180,12 +327,6 @@ describe("Vibe64 prompt hints UI", () => {
     const promptTextarea = fs.readFileSync(promptTextareaPath, "utf8");
 
     expect(autopilot).toContain("useVibe64SessionTypingPresence({");
-    expect(autopilot).toContain(
-      "if (!thinkingVisible.value) return typingLabel.value;"
-    );
-    expect(autopilot).toContain(
-      "return assistantRestrictionMessage.value || thinkingLabel.value;"
-    );
     expect(autopilot).toContain('event: VIBE64_SESSION_CHANGED_EVENT');
     expect(autopilot).toContain('payload.assistantProgress');
     expect(autopilot).toContain(
@@ -202,12 +343,8 @@ describe("Vibe64 prompt hints UI", () => {
     expect(autopilot).toMatch(
       /watch\(agentActive,[\s\S]{0,120}!active[\s\S]{0,120}openCodeProgressLabel\.value = ""[\s\S]{0,80}immediate: true/u
     );
+    // What the label says and when it pulses: 'puts the person typing, the AI's work, ... in the support row'.
     expect(autopilot).toContain(':activity="{ label: composerAssistantLabel, animated: composerActivityAnimated }"');
-    // Waiting, approval, restriction, typing and status labels stay still; only work in progress pulses.
-    expect(autopilot).toContain(
-      "const composerActivityAnimated = computed(() => testApproval.value?.state !== \"waiting\" && thinkingVisible.value &&\n" +
-      "  !props.conversationLog?.error && !assistantRestrictionMessage.value && thinkingAnimated.value);"
-    );
     expect(autopilot).toContain('@input-activity="noteTypingActivity"');
     expect(autopilot).toContain("stopTypingOnSubmit();");
     expect(autopilot).toContain("stopTypingOnBlur();");
@@ -215,7 +352,8 @@ describe("Vibe64 prompt hints UI", () => {
     expect(promptTextarea).toContain('@input-activity="emit(\'input-activity\')"');
   });
 
-  it("fills and refocuses the editable composer rather than sending", () => {
+  // What a chosen hint does is 'fills and refocuses the editable composer with a chosen hint rather than sending it'.
+  it("binds the composer's hint events, placeholder and focus handling in its template", () => {
     const autopilot = readAutopilotViewSource();
     const promptTextarea = fs.readFileSync(promptTextareaPath, "utf8");
 
@@ -226,14 +364,6 @@ describe("Vibe64 prompt hints UI", () => {
       ':placeholder-affects-height="!composerPromptHintPreview"'
     );
     expect(autopilot).toContain("promptHintPreview.value");
-    expect(autopilot).toContain("composerDraft.value = suggestion;");
-    expect(autopilot).toContain(
-      "composerInput.value?.preserveHeightForNextModelValue();"
-    );
-    expect(autopilot.indexOf("preserveHeightForNextModelValue"))
-      .toBeLessThan(autopilot.indexOf("composerDraft.value = suggestion;"));
-    expect(autopilot).toContain("composerInput.value?.focus({ preventScroll: true });");
-    expect(autopilot).not.toMatch(/function applyPromptHint[\s\S]{0,500}submitComposerMessage/gu);
     expect(promptTextarea).toContain('"attachment-state-change"');
     expect(promptTextarea).toContain('"escape"');
     expect(promptTextarea).toContain('@focus="emit(\'focus\', $event)"');
@@ -244,7 +374,6 @@ describe("Vibe64 prompt hints UI", () => {
     expect(autopilot).toContain('@blur="handleComposerBlur"');
     expect(autopilot).toContain('@focusout="handleComposerRegionFocusOut"');
     expect(autopilot).toContain('@dismiss="dismissPromptHintsAndFocus"');
-    expect(autopilot).toContain("composerAssistantLabel.value || promptHintsVisible.value");
   });
 
   it("renders a persistent live status and a keyboard-operable suggestion group", async () => {
@@ -323,8 +452,6 @@ describe("Vibe64 prompt hints UI", () => {
     expect(sessionPanelComposable).toContain("projectSettingsQueryKey(");
     expect(sessionPanel).toContain(':prompt-hint-policy="promptHintPolicy"');
     expect(runtimeHost).toContain(':prompt-hint-policy="props.promptHintPolicy"');
-    expect(readAutopilotViewSource()).toContain(
-      "sessionsApiPath: computed(() => readRefOrGetterValue(props.sessionsApiPath))"
-    );
+    // The main chat hands that policy and the session's address to its hints: 'keeps static starters available ...'.
   });
 });

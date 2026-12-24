@@ -33,6 +33,14 @@ const GIT_PLAIN_IDENTITY_ENV_NAMES = Object.freeze([
   "GIT_COMMITTER_NAME"
 ]);
 const CODEX_GIT_COMMAND_FORWARDED_ENV_NAMES = Object.freeze([...GIT_LOCATION_ENV_NAMES, ...GIT_PLAIN_IDENTITY_ENV_NAMES]);
+// The shell's variables that give Git config of its own. Real Git in the temporary folder keeps them (the wrapper's plan
+// adds its config after them), but the place check runs in the editor, which gets no GIT_CONFIG_KEY_<n> or the file one
+// names, so it can't read the remotes and URL rewrites they set. Vibe64's own GIT_CONFIG_COUNT=0 gives none.
+const GIT_SHELL_CONFIG_ENV_NAMES = Object.freeze(["GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_SYSTEM"]);
+// Where the shell's Git finds its global config: ~/.gitconfig and $XDG_CONFIG_HOME/git/config (~/.config/git/config
+// when that is unset or empty). An assistant's shell has a HOME of its own, which the AI writes, not the editor's, so
+// the place check's Git reads the shell's (shellGitConfigHome); the wrapper sends them, never as the command's env.
+const CODEX_GIT_COMMAND_SHELL_HOME_ENV_NAMES = Object.freeze(["HOME", "XDG_CONFIG_HOME"]);
 
 // Each subcommand's options that take the next argument, so its positional
 // arguments can be found; the ones that name a repository are read below.
@@ -49,6 +57,7 @@ const SUBCOMMAND_VALUE_OPTIONS = Object.freeze({
   push: new Set(["-o", "--push-option", "--receive-pack", "--exec", "--repo"])
 });
 const REMOTE_OPERATIONS = new Set(["fetch", "ls-remote", "pull", "push"]);
+const REWRITE_LIST_ARGS = Object.freeze(["config", "-z", "--get-regexp", "^url\\..*\\.(push)?insteadof$"]);
 const PROBE_TOPLEVEL_ARGS = Object.freeze(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir",
   "--is-bare-repository", "--show-toplevel"]);
 
@@ -66,6 +75,40 @@ function forwardedGitEnv(value) {
   return Object.fromEntries(CODEX_GIT_COMMAND_FORWARDED_ENV_NAMES
     .filter((name) => typeof record[name] === "string" && record[name] !== "" && !record[name].includes("\0"))
     .map((name) => [name, record[name]]));
+}
+
+function shellRecord(shellEnv) {
+  return shellEnv && typeof shellEnv === "object" && !Array.isArray(shellEnv) ? shellEnv : {};
+}
+
+/**
+ * The GIT_SHELL_CONFIG_ENV_NAMES the command's shell sets: each a non-empty string, GIT_CONFIG_COUNT anything but 0;
+ * and a HOME or XDG_CONFIG_HOME that is not absolute, which Git resolves from where it runs.
+ * @param {unknown} shellEnv what the wrapper sent from the command's shell
+ */
+function shellGitConfigNames(shellEnv) {
+  const record = shellRecord(shellEnv);
+  const set = (name) => typeof record[name] === "string" && record[name] !== "";
+  return [
+    ...GIT_SHELL_CONFIG_ENV_NAMES.filter((name) => set(name) && (name !== "GIT_CONFIG_COUNT" || Number(record[name]) !== 0)),
+    ...CODEX_GIT_COMMAND_SHELL_HOME_ENV_NAMES.filter((name) => set(name) && !path.isAbsolute(record[name]))
+  ];
+}
+
+/**
+ * The home and config folder whose global config real Git in the shell reads, as the editor finds them (a path under
+ * /tmp is the session's temporary folder on a managed host: fromSession), or null when the shell names no absolute
+ * home (such a Git reads no global config of its own, and the editor's own is only more to check).
+ * @param {unknown} shellEnv what the wrapper sent from the command's shell
+ * @param {(given: string) => string} fromSession
+ * @returns {{ configRoot: string, home: string } | null}
+ */
+function shellGitConfigHome(shellEnv, fromSession = (given) => given) {
+  const record = shellRecord(shellEnv);
+  const [home, xdg] = CODEX_GIT_COMMAND_SHELL_HOME_ENV_NAMES.map((name) => typeof record[name] === "string" ? record[name] : "");
+  if (!path.isAbsolute(home)) return null;
+  const configRoot = path.isAbsolute(xdg) ? xdg : path.join(home, ".config");
+  return { configRoot: path.resolve(fromSession(configRoot)), home: path.resolve(fromSession(home)) };
 }
 
 /**
@@ -282,7 +325,9 @@ async function gitCommandLocations({ cwd, env, fromSession, invocation, values }
   const named = (...names) => names.flatMap((name) => options.get(name) || []);
   const writes = [];
   const reads = [];
-  const repositoryEntries = gitDir || workTree ? [gitDir, workTree] : [dir];
+  // A work tree named without a git folder works on the repository Git finds
+  // from the working directory, which the command changes as much as the work tree.
+  const repositoryEntries = gitDir || workTree ? [gitDir || dir, workTree] : [dir];
   // A git folder named without a work tree works on the working directory
   // unless it is bare, which the temporary folder's probe tells.
   if (gitDir && !workTree && !invocation.bare) reads.push(dir);
@@ -317,8 +362,10 @@ async function gitCommandLocations({ cwd, env, fromSession, invocation, values }
  * ls-remote reaches, as the command names them or its repository's remotes
  * list them: push changes them, the others read them.
  */
-async function remoteLocations({ found, listRemotes, locations, operation }) {
+async function remoteLocations({ found, listRemotes, listRewrites, locations, operation, shellConfig = [] }) {
   if (!REMOTE_OPERATIONS.has(operation)) return { reached: [] };
+  // Config the shell gives real Git may name any remote or rewrite, which neither listing below sees.
+  if (shellConfig.length > 0) return { failure: shellConfigFailure(shellConfig, operation) };
   // Git also takes a remote from its repository's legacy files (remotes/<name>, branches/<name>), which `remote -v`
   // never lists: a repository keeping any has remotes this check can't see.
   const [gitDir, commonDir] = found;
@@ -338,9 +385,15 @@ async function remoteLocations({ found, listRemotes, locations, operation }) {
     if (!listed && found.length > 0) return { failure: unlistedRemotesFailure(operation) };
     known = listed || known;
   }
-  const urls = given === undefined
-    ? [...known.values()].flatMap((remote) => remote[direction])
-    : known.get(given)?.[direction] || [given];
+  const remote = given === undefined ? undefined : known.get(given);
+  let urls = given === undefined ? [...known.values()].flatMap((listed) => listed[direction]) : remote?.[direction];
+  if (!urls) {
+    // A repository given on the command line, a URL or a path, is rewritten by url.<base>.insteadOf, and a push's by
+    // pushInsteadOf, as `remote -v` already prints a remote's URLs: it may reach where any rewrite leads.
+    const rewrites = await listRewrites();
+    if (!rewrites) return { failure: unreadableRewritesFailure(operation) };
+    urls = rewrittenUrls(given, rewrites, direction);
+  }
   // Git resolves a relative path from where it runs once it has found its repository (its top level, or a bare
   // repository's own folder), not from the command's folder: each of them is checked.
   const bases = [...new Set([locations.dir, ...found])];
@@ -353,11 +406,62 @@ async function remoteLocations({ found, listRemotes, locations, operation }) {
   return { reached };
 }
 
+/**
+ * `url` and where Git's URL rewrites take it: the longest insteadOf prefix it starts with, and for a push also the
+ * longest pushInsteadOf one.
+ * @param {string} url
+ * @param {Array<{ base: string, kind: string, prefix: string }>} rewrites
+ * @param {"fetch" | "push"} direction
+ */
+function rewrittenUrls(url, rewrites, direction) {
+  const urls = [url];
+  for (const kind of direction === "push" ? ["insteadof", "pushinsteadof"] : ["insteadof"]) {
+    const longest = rewrites
+      .filter((rewrite) => rewrite.kind === kind && url.startsWith(rewrite.prefix))
+      .reduce((best, rewrite) => (!best || rewrite.prefix.length > best.prefix.length ? rewrite : best), null);
+    if (longest) urls.push(`${longest.base}${url.slice(longest.prefix.length)}`);
+  }
+  return [...new Set(urls)];
+}
+
+/** `git config -z --get-regexp` output for url.<base>.insteadOf and pushInsteadOf: "key\nvalue\0" each. */
+function parseRewrites(stdout = "") {
+  const rewrites = [];
+  for (const entry of String(stdout).split("\0")) {
+    const newline = entry.indexOf("\n");
+    if (newline < 0) continue;
+    const key = entry.slice(0, newline);
+    const dot = key.lastIndexOf(".");
+    rewrites.push({ base: key.slice("url.".length, dot), kind: key.slice(dot + 1).toLowerCase(), prefix: entry.slice(newline + 1) });
+  }
+  return rewrites;
+}
+
+function unreadableRewritesFailure(operation) {
+  return commandFailure(
+    `Vibe64 could not read this repository's URL rewrites (git config url.<base>.insteadOf failed), so it can't tell ` +
+      `where this git ${operation} would reach and refused it.`,
+    "vibe64_codex_git_command_remotes_unreadable",
+    { statusCode: 403 }
+  );
+}
+
 function legacyRemotesFailure(folder, operation) {
   return commandFailure(
     `This repository keeps legacy remote files (${folder}), which name remotes Vibe64 can't check, so it refused this ` +
       `git ${operation}. Remove them and name the remote with git remote add instead.`,
     "vibe64_codex_git_command_remote_legacy",
+    { statusCode: 403 }
+  );
+}
+
+function shellConfigFailure(names, operation) {
+  const one = names.length === 1;
+  return commandFailure(
+    `This shell sets ${names.join(", ")}, which give${one ? "s" : ""} Git config Vibe64 can't read, so it can't tell where ` +
+      `this git ${operation} would reach and refused it. Unset ${one ? "it" : "them"} for this command ` +
+      `(env ${names.map((name) => `-u ${name}`).join(" ")} git ...), or give the config with git -c.`,
+    "vibe64_codex_git_command_remotes_unreadable",
     { statusCode: 403 }
   );
 }
@@ -389,15 +493,17 @@ function parseRemotes(stdout = "") {
  * @param {string[]} request.args
  * @param {string} request.cwd the command's physical working directory
  * @param {Record<string, string>} request.env what the wrapper forwarded (forwardedGitEnv)
+ * @param {string[]} [request.shellConfig] the shell's variables that give Git config of its own (shellGitConfigNames)
  * @param {ReturnType<typeof createSessionGitPlaces>} request.places
- * @param {((request: { cwd: string, globalArgs: string[], lookupEnv: Record<string, string> }, list: () => Promise<Map<string, { fetch: string[], push: string[] }> | null>) => Promise<Map<string, { fetch: string[], push: string[] }> | null>) | null} [request.remotesCache]
+ * @param {((request: { cwd: string, fromSession: (given: string) => string, globalArgs: string[], lookupEnv: Record<string, string> }, list: () => Promise<Map<string, { fetch: string[], push: string[] }> | null>) => Promise<Map<string, { fetch: string[], push: string[] }> | null>) | null} [request.remotesCache]
  *   the service's reuse of the temporary folder's `remote -v` while what Git reads for it is unchanged
  * @param {ReturnType<typeof import("./codexGitProbeCache.js").createProbeCache> | null} [request.probeCache] the
  *   service's reuse of the temporary folder's probe while what Git's discovery reads is unchanged
  * @param {(args: string[], env: Record<string, string>) => Promise<{ ok?: boolean, stdout?: string, outputEncoding?: string }>} request.runPlainGit
- *   runs plain local Git, as the temporary folder's commands run, from the command's working directory
+ *   runs plain local Git, as the temporary folder's commands run, from the command's working directory, with the
+ *   shell's HOME and XDG_CONFIG_HOME (shellGitConfigHome), so it reads the global config real Git there reads
  */
-async function placeGitCommand({ args, cwd, env, places, probeCache = null, remotesCache = null, runPlainGit }) {
+async function placeGitCommand({ args, cwd, env, places, probeCache = null, remotesCache = null, runPlainGit, shellConfig = [] }) {
   const values = Array.isArray(args) ? args.map((arg) => String(arg)) : [];
   const invocation = parseGitInvocation(values);
   const explicit = invocation.chdirs.length > 0 || invocation.gitDir !== null || invocation.workTree !== null ||
@@ -427,7 +533,9 @@ async function placeGitCommand({ args, cwd, env, places, probeCache = null, remo
   const globalArgs = values.slice(0, invocation.operationIndex);
   const lookupEnv = plainEnv(env, locations.env, { ceiling: await places.discoveryCeilings() });
   // Git, run where the session's units run, names what it finds as the session sees it.
-  const foundPaths = (await probeRepository({ cwd, globalArgs, invocation, lookupEnv, probeCache, runPlainGit, writes }))
+  // The caches key a -C the way the probe reads it, through fromSession (codexGitProbeCache.js).
+  const cacheRequest = { cwd, fromSession: places.fromSession, globalArgs, lookupEnv };
+  const foundPaths = (await probeRepository({ cacheRequest, globalArgs, invocation, lookupEnv, probeCache, runPlainGit, writes }))
     .map(places.fromSession);
   const found = await classify(foundPaths);
   const remotes = await remoteLocations({
@@ -438,10 +546,19 @@ async function placeGitCommand({ args, cwd, env, places, probeCache = null, remo
         return result?.ok === true ? parseRemotes(commandText(result)) : null;
       };
       // Reused only while everything Git reads for it is unchanged (codexGitRemotesCache.js).
-      return remotesCache ? remotesCache({ cwd, globalArgs, lookupEnv }, list) : list();
+      return remotesCache ? remotesCache(cacheRequest, list) : list();
+    },
+    // The URL rewrites Git applies to a repository the command names, from the same config it reads (its -c included,
+    // and the shell's HOME's global config, which runPlainGit's Git reads; config the shell's variables give is refused
+    // above); none is Git's exit 1.
+    listRewrites: async () => {
+      const result = await runPlainGit([...globalArgs, ...REWRITE_LIST_ARGS], lookupEnv);
+      if (result?.ok === true) return parseRewrites(commandText(result));
+      return result?.exitCode === 1 && !commandText(result) ? [] : null;
     },
     locations,
-    operation: invocation.operation
+    operation: invocation.operation,
+    shellConfig
   });
   if (remotes.failure) return { failure: remotes.failure };
   const reached = await classify(remotes.reached);
@@ -498,7 +615,7 @@ function plainEnv(forwarded, locationEnv, { ceiling = "", readsSession = false }
  * folder, common folder and work tree), or none: init and clone make theirs,
  * and a folder that is no repository has none to follow.
  */
-async function probeRepository({ cwd, globalArgs, invocation, lookupEnv, probeCache, runPlainGit, writes }) {
+async function probeRepository({ cacheRequest, globalArgs, invocation, lookupEnv, probeCache, runPlainGit, writes }) {
   if (invocation.operation === "clone" || !invocation.operation) return [];
   const target = invocation.operation === "init" ? writes[0]?.path : "";
   if (target && !await lstat(target).then(() => true, () => false)) return [];
@@ -511,16 +628,19 @@ async function probeRepository({ cwd, globalArgs, invocation, lookupEnv, probeCa
   };
   // Reused only while what Git's discovery reads is unchanged (codexGitProbeCache.js); an init's target never.
   if (!probeCache || target) return (await probe()).found;
-  return probeCache({ cwd, globalArgs, lookupEnv }, probe);
+  return probeCache(cacheRequest, probe);
 }
 
 export {
   CODEX_GIT_COMMAND_FORWARDED_ENV_NAMES,
+  CODEX_GIT_COMMAND_SHELL_HOME_ENV_NAMES,
   createSessionGitPlaces,
   forwardedGitEnv,
   physicalPath,
   placeGitCommand,
   placeGithubCommand,
+  shellGitConfigHome,
+  shellGitConfigNames,
   SUBCOMMAND_VALUE_OPTIONS,
   subcommandArguments
 };

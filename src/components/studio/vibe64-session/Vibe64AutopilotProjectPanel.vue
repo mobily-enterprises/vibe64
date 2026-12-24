@@ -48,7 +48,8 @@
         <Vibe64DestinationButton data-vibe64-guide-pane="dashboard" place="dashboard" @click="openDashboard" />
       </header>
       <div class="studio-autopilot__right-pane-page">
-        <slot name="dashboard" :dashboard-context="dashboardContext" />
+        <!-- As in the Dashboard shell, only the shown host mounts the routed page: a hidden one left here keeps its tool. -->
+        <slot v-if="props.active" name="dashboard" :dashboard-context="dashboardContext" />
       </div>
     </section>
 
@@ -268,7 +269,7 @@ const archiveHalted = computed(() => sessionArchiveState(props.session).archiveH
 // request as a main chat draft instead.
 function requestOverviewAssistant({ input, message }) {
   if (assistantCanUsePurpose("fix")) void aiTasks.start("database-overview", null, input);
-  else prefillComposer(message, { append: true });
+  else prefillComposer(message);
 }
 // Overview reads its source again once its task is Done.
 const overviewReloadVersion = ref(0);

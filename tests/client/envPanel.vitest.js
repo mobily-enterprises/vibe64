@@ -1,6 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { parse } from "@vue/compiler-sfc";
+import { ref } from "vue";
+
+// Each command a settings composable makes, with the options it was made with.
+const commands = vi.hoisted(() => []);
+vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
+  useCommand: (options) => {
+    const command = { isRunning: false, options, run: vi.fn(async () => ({ ok: true })) };
+    commands.push(command);
+    return command;
+  }
+}));
+
+import { useVibe64DevelopmentDatabaseSettings } from "../../src/composables/useVibe64DevelopmentDatabaseSettings.js";
+import { DEVELOPMENT_DATABASE_ENDPOINT, VIBE64_DEVELOPMENT_DATABASE_API_SUFFIX } from "../../src/lib/studioGateApi.js";
 
 function componentSource(file) {
   const source = readFileSync(file, "utf8");
@@ -55,22 +69,46 @@ describe("Env panel", () => {
 
   it("keeps managed database lifetime separate from application Env", () => {
     const envSource = componentSource("src/components/studio/EnvPanel.vue");
-    const settingsSource = [
-      componentSource("src/components/studio/ProjectSettingsPanel.vue"),
-      readFileSync("src/composables/useVibe64DevelopmentDatabaseSettings.js", "utf8")
-    ].join("\n");
+    const settingsSource = componentSource("src/components/studio/ProjectSettingsPanel.vue");
 
     expect(envSource).not.toContain("Development database");
     expect(settingsSource).toContain("A separate database for each session");
     expect(settingsSource).toContain("One database shared by this project");
     expect(settingsSource).toContain("Data and schema changes will be visible to every project session and remain");
     expect(settingsSource).toContain("after a session is archived.");
-    expect(settingsSource).toContain("path: DEVELOPMENT_DATABASE_ENDPOINT");
-    expect(settingsSource).toContain("scope: context.scope");
+    // The settings page rereads its choice when a session's summary says it changed (the event's rule is
+    // vibe64SessionSummary.vitest.js's projectSettingsSummaryReads).
     expect(settingsSource).toContain("event: VIBE64_SESSION_SUMMARY_CHANGED_EVENT");
     expect(settingsSource).toContain("matches: (event) => anyRead(projectSettingsSummaryReads(event, settingsScope.value))");
     expect(settingsSource).toContain("void resource.reload()");
     expect(settingsSource).not.toContain("NO_WORKTREE_DB");
+  });
+
+  it("saves a changed development database choice to its own endpoint, then rereads the settings, even when refused", async () => {
+    const reload = vi.fn(async () => {});
+    const data = ref({ developmentDatabase: { managed: true, canChange: true, scope: "session", allowSharedDatabaseSessions: false,
+      options: { session: { available: true }, project: { available: true } } } });
+    const settings = useVibe64DevelopmentDatabaseSettings({ resource: { data, reload } });
+    const save = commands.find((command) => command.options.apiSuffix === VIBE64_DEVELOPMENT_DATABASE_API_SUFFIX);
+    expect(save.options.buildCommandOptions()).toEqual({ method: "PUT", path: DEVELOPMENT_DATABASE_ENDPOINT });
+    expect(save.options.buildRawPayload(null, { context: { scope: "project", allowSharedDatabaseSessions: true } }))
+      .toEqual({ scope: "project", allowSharedDatabaseSessions: true });
+
+    // Nothing changed: nothing is sent.
+    await settings.saveDatabase();
+    expect(save.run).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    settings.scopeDraft.value = "project";
+    settings.sharedSessionsDraft.value = true;
+    await settings.saveDatabase();
+    expect(save.run).toHaveBeenCalledWith({ scope: "project", allowSharedDatabaseSessions: true });
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    save.run.mockRejectedValueOnce(new Error("The database is in use."));
+    await settings.saveDatabase();
+    expect(save.run).toHaveBeenCalledTimes(2);
+    expect(reload).toHaveBeenCalledTimes(2);
   });
 
   it("keeps personal identity, source collaboration, and prompt suggestions in their correct scopes", () => {

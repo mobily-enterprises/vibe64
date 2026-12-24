@@ -9,6 +9,7 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import {
   initializeManagedProject
@@ -71,7 +72,10 @@ async function stop(child) {
   });
 }
 
-async function main() {
+// npm run smoke:new-project: an operator's proof, run by hand, that a project made from the official JSKIT public
+// starter installs from the registry, passes its checks and starts healthy. It needs the registry and takes minutes, so
+// no check runs it; tests/server/newProjectFoundation.unit.test.js proves it still loads.
+export async function verifyNewProjectFoundation() {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-created-project-proof-"));
   const namespaceRoot = path.join(root, "namespace");
   const projectRuntimeRoot = path.join(root, "runtime");
@@ -149,4 +153,6 @@ async function main() {
   }
 }
 
-await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await verifyNewProjectFoundation();
+}

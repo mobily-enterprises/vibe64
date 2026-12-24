@@ -99,3 +99,45 @@ test("a recent filename snapshot survives restart but explicit invalidation bypa
   restarted.invalidate(context.sourceRoot);
   assert.deepEqual((await restarted.read(context)).paths, ["2"]);
 });
+
+test("an invalidation outlasts other sources' bookkeeping, so a recent snapshot never hides a create", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-filenames-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const loads = [];
+  const index = createSourceEditorFileIndex({
+    snapshotPath: ({ sourceRoot }) => path.join(root, `${path.basename(sourceRoot)}.json`),
+    load: async ({ sourceRoot }) => {
+      loads.push(sourceRoot);
+      return { paths: [`${loads.length}`], truncated: false };
+    }
+  });
+  const context = { sourceRoot: "/session" };
+  assert.deepEqual((await index.read(context)).paths, ["1"]);
+  index.invalidate(context.sourceRoot);
+  // Other sessions' creates and reads fill the index's bookkeeping past its bound.
+  for (let other = 0; other < 9; other += 1) {
+    index.invalidate(`/other-${other}`);
+    await index.read({ sourceRoot: `/other-${other}` });
+  }
+  assert.deepEqual((await index.read(context)).paths, ["11"]);
+  assert.equal(loads.at(-1), "/session");
+});
+
+// Opening a session's file tree invalidates its names, and a session that is then archived is never read again. An
+// invalidation older than a snapshot's age limit protects nothing (any snapshot it could hide is too old to use), so
+// the bookkeeping does not grow with the sessions the editor has served.
+test("invalidations of sources never read again stop counting once their snapshot age limit has passed", async () => {
+  async function trackedAfterIdleInvalidations(count) {
+    let time = 0;
+    const index = createSourceEditorFileIndex({ now: () => time, load: async () => ({ paths: [], truncated: false }) });
+    for (let archived = 0; archived < count; archived += 1) index.invalidate(`/archived-${archived}`);
+    time = 30_000;
+    await index.read({ sourceRoot: "/open" });
+    return index.size;
+  }
+  const small = await trackedAfterIdleInvalidations(10);
+  const large = await trackedAfterIdleInvalidations(1_000);
+  assert.equal(typeof small, "number");
+  assert.equal(large, small, `tracked sources after 10 idle invalidations: ${small}; after 1000: ${large}`);
+  assert.ok(small <= 8, `tracked sources: ${small}`);
+});

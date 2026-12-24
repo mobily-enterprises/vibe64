@@ -111,16 +111,17 @@ async function readStackChecks(sourceRoot) {
   return { verification, testFiles, scripts, browserSuites };
 }
 
+// The configs Playwright looks for when its command names none, in its own order (resolveConfigFileFromDirectory).
 const PLAYWRIGHT_CONFIGS = Object.freeze([
-  "playwright.config.ts", "playwright.config.mts", "playwright.config.cts",
-  "playwright.config.js", "playwright.config.mjs", "playwright.config.cjs"
+  "playwright.config.ts", "playwright.config.js", "playwright.config.mts",
+  "playwright.config.mjs", "playwright.config.cts", "playwright.config.cjs"
 ]);
 
 /**
  * Where a Playwright suite's specs are, from its Workdir, when its command names no folder: its config's `testDir` as
  * the config writes it (`testDir: "./tests/e2e"`), the config the command names (`--config`, `-c`) or Playwright's own
  * file. Null when that config writes none as plain text. A test script names no test folder (Genesis, 10 Dec 2026), so
- * a suite's `playwright test` has none to read: until then each spec of daniela's went to the Node runner, which failed it.
+ * a suite's `playwright test` has none to read: until then each spec of a project went to the Node runner, which failed it.
  * @param {string} workdir
  * @param {string[]} tokens the runner's words (runnerOf)
  */
@@ -267,7 +268,8 @@ function countsOf(ran) {
  * a check is asked with the files no earlier one took; when its listing names only some of them, the host's refusal
  * says which (`listed`) and the check runs those alone. A file no check lists is refused by name; files a check refused
  * for a reason of its own (it listed them and ran nothing, or never said which it lists), by that refusal. One check's answer is
- * as the host gave it; several are one: their commands, the first failing exit, their counts and their run ids.
+ * as the host gave it; several are one: their commands, the first exit that isn't 0 (null for a check that answered
+ * none, which fails as one check's answer with none does), their counts and their run ids.
  */
 async function runNamed(runner, session, runs, files, cwd, red, connected = []) {
   const ask = (run, named) => {
@@ -313,11 +315,12 @@ async function runNamed(runner, session, runs, files, cwd, red, connected = []) 
     };
   }
   if (ran.length === 1) return ran[0];
+  const failing = ran.find((run) => run.exit !== 0);
   return {
     label: ran.map((run) => run.label).join(", "),
     command: ran.map((run) => run.command).join("; "),
     counts: countsOf(ran),
-    exit: ran.find((run) => run.exit !== 0)?.exit ?? 0,
+    exit: failing ? failing.exit ?? null : 0,
     runId: ran.map((run) => run.runId).join(" "),
     // Each check's own end and the failed files its output named.
     parts: ran.map(({ label, command, exit, runId, failedFiles, files }) => ({ label, command, exit, runId, failedFiles, files }))
@@ -365,9 +368,10 @@ async function npmRoots(sourceRoot) {
 
 /**
  * Gives the base worktree the session's installed dependencies, in each npm root the base holds that has none of its
- * own (the run before the change has no install step of its own), and says which of those roots' lockfiles differ from
- * the session's: its run then used dependencies the base didn't ask for. "" when nothing was reused or the lockfiles
- * agree.
+ * own (the run before the change has no install step of its own), and answers which of those roots' lockfiles differ
+ * from the session's: its run then used dependencies the base didn't ask for. None when nothing was reused or the
+ * lockfiles agree. A connected copy's worktree gets its copy's the same way.
+ * @returns {Promise<string[]>} the lockfiles that differ, relative to `sourceRoot`
  */
 async function reuseDependencies(sourceRoot, folder, base) {
   const differ = [];
@@ -383,8 +387,11 @@ async function reuseDependencies(sourceRoot, folder, base) {
       if (!there.ok || there.stdout !== here) differ.push(file);
     }
   }
-  return differ.length ? `base dependencies differ from the session's (${differ.join(", ")})` : "";
+  return differ;
 }
+
+/** Where a connected copy's file is named beside the source's: the copy's folder in the session (connected/<name>). */
+const connectedFile = (name, file) => path.posix.join("connected", name, file);
 
 const isSourceFile = (sourceRoot, file) => stat(path.join(sourceRoot, file)).then((found) => found.isFile(), () => false);
 
@@ -454,15 +461,16 @@ async function withPreChangeWorktree(sourceRoot, base, files, run, readStack, st
       const written = staged.ok && await sourceGit(folder, ["checkout-index", "--force", "--", file]);
       if (!written?.ok) throw new Error(`Git could not put ${file} in the worktree.`);
     }
-    const dependencies = await reuseDependencies(sourceRoot, folder, base);
+    const differ = await reuseDependencies(sourceRoot, folder, base);
     for (const start of starts) {
       const there = path.join(`${folder}-connected`, start.name);
       await mkdir(path.dirname(there), { recursive: true });
       const made = await sourceGit(start.path, ["worktree", "add", "--detach", there, start.commit]);
       if (!made.ok) throw new Error(`Git could not make a worktree of ${start.name} at ${start.commit}: ${made.stdout}`.trim());
       connected.push({ ...start, there });
-      await reuseDependencies(start.path, there, start.commit);
+      differ.push(...(await reuseDependencies(start.path, there, start.commit)).map((file) => connectedFile(start.name, file)));
     }
+    const dependencies = differ.length ? `base dependencies differ from the session's (${differ.join(", ")})` : "";
     const answer = await run(folder, based, connected.map(({ name, there }) => ({ name, path: there })));
     return dependencies && answer ? { ...answer, dependencies } : answer;
   } finally {
@@ -695,7 +703,7 @@ async function checkItem(context, session, number, {
   const earlier = (await readItemChecks(context)).find((check) => check.item === number && check.title === entry.title &&
     JSON.stringify(check.files) === JSON.stringify(files) && check.passed === true);
   if (earlier && Boolean(tree) && earlier.tree === tree) return { item: number, check: earlier, already: true };
-  const digests = await redInputDigests(sourceRoot, files);
+  const digests = await redInputDigests(sourceRoot, files, connectedCopiesOf(session) || []);
   let green;
   try {
     green = await runNamed(runner, session, runs, files, sourceRoot, false);
@@ -743,6 +751,17 @@ async function checkItem(context, session, number, {
     return save({ passed: false, ...ran, reason, fix: "run the item's check again" });
   }
   if (!redFailed(before)) {
+    // A run that answered no exit (one check's, or one of several) gave no result, as on the green side: it never says
+    // the tests pass before the change.
+    if (before.command !== undefined && !Number.isInteger(before.exit)) {
+      return save({
+        passed: false,
+        ...ran,
+        red: before,
+        reason: `Its run before the change (on ${short}) gave no result: ${before.command} answered no exit.`,
+        fix: "run the item's check again"
+      });
+    }
     return save({
       passed: false,
       ...ran,
@@ -756,17 +775,20 @@ async function checkItem(context, session, number, {
 
 /**
  * The content digest (sha256) on the session's tree of what its run before the change takes from it: the item's test
- * files, the Stack that routes them, and each npm root's package.json, lockfiles and installed dependencies' record;
- * null for a file the source doesn't hold.
+ * files, the Stack that routes them, and each npm root's package.json, lockfiles and installed dependencies' record,
+ * the source's and each connected copy's (connected/<name>/...); null for a file that isn't there.
  * @param {string} sourceRoot
  * @param {string[]} files the item's test files
+ * @param {{ name: string, path: string }[]} copies the session's connected copies
  */
-async function redInputDigests(sourceRoot, files) {
-  const installed = (await npmRoots(sourceRoot))
-    .flatMap((root) => ["package.json", ...LOCKFILES, "node_modules/.package-lock.json"].map((name) => path.posix.join(root, name)));
+async function redInputDigests(sourceRoot, files, copies = []) {
+  const installed = async (root) => (await npmRoots(root))
+    .flatMap((npmRoot) => ["package.json", ...LOCKFILES, "node_modules/.package-lock.json"].map((name) => path.posix.join(npmRoot, name)));
+  const read = (root, file) => readFile(path.join(root, file)).then(sha256Hex, () => null);
   const digests = {};
-  for (const file of [...files, ...CURRENT_STACK, ...installed]) {
-    digests[file] = await readFile(path.join(sourceRoot, file)).then(sha256Hex, () => null);
+  for (const file of [...files, ...CURRENT_STACK, ...await installed(sourceRoot)]) digests[file] = await read(sourceRoot, file);
+  for (const copy of copies) {
+    for (const file of await installed(copy.path)) digests[connectedFile(copy.name, file)] = await read(copy.path, file);
   }
   return digests;
 }

@@ -91,9 +91,9 @@ async function upkeepSessionRepositories({
     failed(error);
   }
   for (const repositoryPath of repositories) {
-    // Kept: a repository not made yet (a mirror before its first refresh) has nothing to keep up.
     if (signal?.aborted) break;
-    if (running.has(repositoryPath) || !await lstat(repositoryPath).catch(() => null)) continue;
+    // Claimed before anything waits, so another run reaching the same repository meanwhile leaves it to this one.
+    if (running.has(repositoryPath)) continue;
     running.add(repositoryPath);
     const roots = [repositoryPath, path.dirname(repositoryPath)];
     const runGit = (args, { cwd }) => runCommand({
@@ -120,6 +120,8 @@ async function upkeepSessionRepositories({
       timeout: GIT_UPKEEP_HANG_MS
     });
     try {
+      // A repository not made yet (a mirror before its first refresh) has nothing to keep up.
+      if (!await lstat(repositoryPath).catch(() => null)) continue;
       const result = await upkeepGitRepository({ procRoot, repositoryPath, runGit });
       results.push({ repositoryPath, ...result });
       if (result.maintenance === "held") {

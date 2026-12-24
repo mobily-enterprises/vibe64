@@ -19,6 +19,15 @@ function crashMessage(record = {}) {
 }
 
 /**
+ * Whether a record waits for an acknowledgement: the server's count, its Acknowledge and the Crashes page all follow
+ * this one rule. An unreadable record can't be acknowledged, so it is shown, not counted.
+ * @param {any} record
+ */
+function crashWaitsForAcknowledgement(record = {}) {
+  return record.kind !== "unreadable" && !record.acknowledged;
+}
+
+/**
  * What became of the AI work running when it crashed, or "" when that is not known yet.
  * @param {any} record
  */
@@ -54,4 +63,4 @@ function crashBugReport(record = {}) {
   return `${lines.join("\n")}\n`;
 }
 
-export { crashBugReport, crashMessage, crashTurnsText };
+export { crashBugReport, crashMessage, crashTurnsText, crashWaitsForAcknowledgement };

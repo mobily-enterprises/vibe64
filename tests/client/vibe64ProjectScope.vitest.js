@@ -265,6 +265,15 @@ describe("Vibe64 project client scope", () => {
     expect(projectSlugFromPathname("/app/project/beta-2/dashboard/history")).toBe("beta-2");
     expect(projectSlugFromPathname("/app")).toBe("");
     expect(projectSlugFromPathname("/app/alpha_1")).toBe("");
+    // A typed or broken address whose escape cannot be read names no project, as the router keeps it.
+    expect(projectSlugFromPathname("/app/project/%E0%A4%A")).toBe("");
+    expect(projectSlugFromPathname("/app/project/%E0%A4%A/dashboard")).toBe("");
+  });
+
+  it("scopes a page whose address has an unreadable escape as no project", () => {
+    vi.stubGlobal("window", { location: { pathname: "/app/project/%E0%A4%A" } });
+    expect(vibe64ProjectQueryScope()).toEqual(["project", "unscoped"]);
+    expect(vibe64ProjectScopedStorageKey("vibe64:selected-session-id")).toBe("vibe64:selected-session-id:project:unscoped");
   });
 
   it("adds project scope to query and storage keys", () => {
@@ -303,6 +312,30 @@ describe("Vibe64 project client scope", () => {
         const url = `/api/vibe64/colleague${suffix}`;
         expect(scopedDevelopmentApiUrl(url, project)).toBe(url);
       }
+    }
+  });
+
+  it("keeps every workspace route reachable from a project page, as the route table records it", () => {
+    // The page's one HTTP client scopes each /api/studio and /api/vibe64 path to the project the page shows, unless
+    // the path is global. A workspace route (no /api/app/:slug) the client scopes must be registered under the
+    // project too, or a request from a project page reaches no route.
+    const table = readFileSync(new URL("../server/vibe64RouteTableSnapshot.unit.test.js", import.meta.url), "utf8")
+      .split("\n").map((line) => line.trim().split(" ")).filter(([method, path]) => /^[A-Z]+$/u.test(method) && path?.startsWith("/api/"));
+    const recorded = new Set(table.map(([method, path]) => `${method} ${path}`));
+    // Opened as links the server builds (a Page's view and its files), never requested through the page's client.
+    const linksOnly = new Set(["/api/vibe64/pages/view/:token", "/api/vibe64/pages/files/:token/*"]);
+    const unreachable = table
+      .filter(([, path]) => !path.startsWith("/api/app/") && !linksOnly.has(path))
+      .filter(([method, path]) => {
+        const scoped = scopedDevelopmentApiPathname(path, "shop");
+        return scoped !== path && !recorded.has(`${method} ${scoped.replace("/api/app/shop/", "/api/app/:slug/")}`);
+      })
+      .map(([method, path]) => `${method} ${path}`);
+    expect(table.length).toBeGreaterThan(300);
+    expect(unreachable).toEqual([]);
+    // Report a problem sends from any page, a project's included, to the workspace's one send route.
+    for (const path of ["/api/studio/problem-report", "/api/studio/problem-report/send"]) {
+      expect(scopedDevelopmentApiUrl(path, "shop"), path).toBe(path);
     }
   });
 
@@ -370,12 +403,12 @@ describe("Vibe64 project client scope", () => {
     vi.stubGlobal("window", {
       location: {
         origin: "http://127.0.0.1:5173",
-        pathname: "/app/project/beepollen"
+        pathname: "/app/project/shop"
       }
     });
 
     expect(scopedDevelopmentApiUrl("/api/vibe64/sessions/session-1/output-runs"))
-      .toBe("/api/app/beepollen/vibe64/sessions/session-1/output-runs");
+      .toBe("/api/app/shop/vibe64/sessions/session-1/output-runs");
   });
 
   it("keeps JSKIT HTTP client project catalog requests global on project pages", async () => {
@@ -391,7 +424,7 @@ describe("Vibe64 project client scope", () => {
     vi.stubGlobal("window", {
       location: {
         origin: "http://127.0.0.1:5173",
-        pathname: "/app/project/beepollen"
+        pathname: "/app/project/shop"
       }
     });
     vi.stubGlobal("fetch", vi.fn(async (url) => {
@@ -722,13 +755,10 @@ describe("Vibe64 project client scope", () => {
     }
   });
 
-  it("routes created and selected projects to their project pages", () => {
+  // Selecting or creating a project opens its page: projectSelectionGate.vitest.js runs both.
+  it("shows the gate's skeleton while the selection first loads or the runtime is not ready", () => {
     const source = readFileSync(new URL("../../src/components/studio/ProjectSelectionGate.vue", import.meta.url), "utf8");
 
-    expect(projectAppPath("beepollen")).toBe("/app/project/beepollen");
-    expect(source).toContain("const selected = await createProject();");
-    expect(source).toContain("const selected = await selectProject(slug);");
-    expect(source).toContain("router.push(projectAppPath(selected))");
     expect(source).toContain('v-if="!teamAiBlocked && !displayError && (selectionInitialLoading || !runtimeReady)"');
     expect(source).toContain("<v-skeleton-loader");
   });

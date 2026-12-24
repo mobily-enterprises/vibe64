@@ -1,7 +1,8 @@
 import { vibe64AgentRunStateIsActive } from "@local/vibe64-runtime/server/sessionStore";
 import { assistantRoutingRequestFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
 import { requestInFlight } from "@local/vibe64-runtime/shared/assistantRequestState";
-import { runningMasterPass, temporaryChatRunsMasterPass } from "./masterPassRecord.js";
+import { savesAutomatically } from "./assistantRoutingRequests.js";
+import { runningMasterPass, temporaryChatMasterPass } from "./masterPassRecord.js";
 
 function agentRunIsActive(run = {}) {
   // Codex acknowledges Resume before its scheduler starts the next turn.
@@ -35,14 +36,17 @@ function sessionAssistantWorking(session = {}) {
 }
 
 /**
- * Whether a Master pass is still going on in the session, from its records as they stand: Main chat's routing request
- * (the session's metadata) or a temporary chat's (its own record).
+ * The Master pass still going on in the session, from its records as they stand: Main chat's routing request (the
+ * session's metadata) or a temporary chat's (its own record), with whether its end saves its work: the Automatically
+ * save changes switch of the chat that runs it (`autoSave`), which Save and Update's refusal names. Null when none runs.
  * @param {{ store: object }} runtime
  * @param {{ sessionId: string, metadata?: Record<string, string> }} session
+ * @returns {Promise<{ autoSave: boolean } | null>}
  */
 async function sessionMasterPassRunning(runtime, session) {
-  return runningMasterPass(assistantRoutingRequestFromMetadata(session.metadata)) ||
-    temporaryChatRunsMasterPass(runtime.store, session.sessionId);
+  if (runningMasterPass(assistantRoutingRequestFromMetadata(session.metadata))) return { autoSave: savesAutomatically(session.metadata) };
+  const chat = await temporaryChatMasterPass(runtime.store, session.sessionId);
+  return chat ? { autoSave: savesAutomatically(chat.routingMetadata) } : null;
 }
 
 function sessionRecordId(session) {

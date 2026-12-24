@@ -182,6 +182,38 @@ test("init with a target probes its folder every time, while a command in the sa
   }));
 });
 
+// On a managed host the session's units see its temporary folder at /tmp, and the probe runs there: a probe for
+// -C /tmp is keyed by that folder, never by the editor's own /tmp, which nothing the session does changes.
+test("on a managed host a probe for -C /tmp is keyed by the session's temporary folder, so a .git file put there is probed again", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const source = path.join(await realpath(root), "managed", "sessions", "active", "cache-managed", "source");
+    await mkdir(source, { recursive: true });
+    const temp = sessionTempPath(source);
+    await mkdir(temp, { mode: 0o770 });
+    await makeRepository(temp);
+    const places = createSessionGitPlaces({ readCopies: async () => [], sourceRoot: source, tmpIsSessionTemp: true });
+    const probeCache = createProbeCache();
+    // Git in the session's unit names its folder /tmp.
+    let gitDir = "/tmp/.git";
+    let probes = 0;
+    const runPlainGit = async () => {
+      probes += 1;
+      return { ok: true, stdout: `${gitDir}\n${gitDir}\nfalse\n${path.dirname(gitDir)}\n` };
+    };
+    const place = async () => {
+      const result = await placeGitCommand({ args: ["-C", "/tmp", "commit", "-m", "x"], cwd: temp, env: {}, places, probeCache, runPlainGit });
+      return result.failure?.code ?? result.place.kind;
+    };
+    assert.equal(await place(), "temp");
+    // The session's folder now leads outside the session.
+    await rm(path.join(temp, ".git"), { recursive: true });
+    await writeFile(path.join(temp, ".git"), "gitdir: /elsewhere/.git\n");
+    gitDir = "/elsewhere/.git";
+    assert.equal(await place(), "vibe64_codex_git_command_place_invalid");
+    assert.equal(probes, 2);
+  }));
+});
+
 // With GIT_DIR Git reads the repository it names, not one discovery finds: its HEAD, config and folders are keyed,
 // and one that leads elsewhere (commondir, a .git file) is never cached.
 test("a probe for a command naming GIT_DIR is keyed by that repository and is not reused once it changes", async () => {

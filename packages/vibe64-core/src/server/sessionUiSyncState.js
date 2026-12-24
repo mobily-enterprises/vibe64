@@ -24,15 +24,14 @@ function sessionUiSyncStateKey(input) {
   return projectSlug && sessionId ? `${projectSlug}\u0000${sessionId}` : "";
 }
 
-function readSessionUiSyncStateForSession(sessionId = "") {
-  const normalizedSessionId = normalizeText(sessionId);
-  if (!normalizedSessionId) {
-    return null;
-  }
-  const state = [...sessionUiSyncStates.values()].find(
-    (record) => normalizeText(record?.sessionId) === normalizedSessionId
-  );
-  return cloneSessionUiSyncRecord(state);
+/**
+ * What the session's editors last reported, or null: by its project and id, since a session's id is unique only in its
+ * project (two projects' sessions started in the same second share one).
+ * @param {{ projectSlug?: string, sessionId?: string }} session
+ */
+function readSessionUiSyncStateForSession(session = {}) {
+  const key = sessionUiSyncStateKey(session);
+  return key ? cloneSessionUiSyncRecord(sessionUiSyncStates.get(key)) : null;
 }
 
 function writeSessionUiSyncPatch(input = {}, patch = {}) {

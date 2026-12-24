@@ -239,6 +239,10 @@ describe("useVibe64AutopilotView route hydration", () => {
     await nextTick();
     expect(view.rightPaneTabMounted(tool)).toBe(false);
     expect(view.rightPaneTabMounted(nextTool)).toBe(true);
+    // Only the tool shown stays mounted, never every tool once opened.
+    for (const other of ["editor", "database", "system", "ai-terminal"].filter((name) => name !== nextTool)) {
+      expect(view.rightPaneTabMounted(other)).toBe(false);
+    }
     expect(toolActive(props, view.rightPaneTab.value)).toBe(false);
     expect(router.push).not.toHaveBeenCalled();
     expect(router.replace).not.toHaveBeenCalled();

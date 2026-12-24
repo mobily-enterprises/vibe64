@@ -79,7 +79,9 @@ function noPreviousGithub() {
 
 /**
  * Who may manage AI here: Claude and Codex sign-in, saved provider keys, model
- * access and model routing. By default only the workspace owner may.
+ * access and model routing. By default only the workspace owner may. No actor
+ * reaches here only in a standalone editor (a host's action context refuses a
+ * missing user first), whose one person is its owner on every lane.
  */
 function ownerManagesAi(input = {}) {
   return isAssistantRoutingOwner(input.vibe64User) ? null
@@ -180,10 +182,16 @@ function createAccountsRuntime({
   }
 
   /**
-   * The one answer to who may manage AI here; a host may override it.
+   * The one answer to who may manage AI here; a host may override it. Every
+   * caller reads it at once, so a policy that answers with a promise is refused
+   * loudly instead of reading as a refusal everywhere.
    */
   function checkAiManagement(input = {}) {
-    return requireAiManagement(input);
+    const refusal = requireAiManagement(input);
+    if (refusal instanceof Promise) {
+      throw new TypeError("requireAiManagement answers at once with null or a refusal, never with a promise.");
+    }
+    return refusal;
   }
 
   function unsupportedCodexAuthModeText(mode = "") {

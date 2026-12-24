@@ -6,6 +6,7 @@ import {
   stopCaptureExecution
 } from "./engines/capture.js";
 import {
+  forgetEndedDetachedExecution,
   inspectDetachedExecution,
   stopDetachedExecution
 } from "./engines/detached.js";
@@ -23,9 +24,10 @@ let installedProvider = null;
 const VIBE64_MANAGED_EXECUTION_REQUIRED_ENV = "VIBE64_MANAGED_EXECUTION_REQUIRED";
 // How long a managed detached start waits for its runner to start its command, and how often it looks. The runner
 // starts it as soon as it has started itself and reached its controller's lease, which it waits for at most 3 s
-// (connectManagedExecutionController, in the helper).
+// (connectManagedExecutionController, in the helper). A short check, bounded by that wait, that
+// tests/server/shortPollRule.unit.test.js allows with its reason.
 const MANAGED_COMMAND_START_WAIT_MS = 10_000;
-const MANAGED_COMMAND_READ_MS = 25;
+const MANAGED_COMMAND_POLL_MS = 25;
 
 function installVibe64ManagedExecutionProvider(provider = null) {
   // readable-check: allow method-probe - input validation: a host's managed execution provider is checked when it is installed
@@ -150,13 +152,13 @@ function vibe64CapacityRejectedResult(execution = {}, options = {}) {
 }
 
 /** /proc/<pid>/<name>, or "" when the process has gone or this process may not read it. */
-function procText(pid, name) {
-  return readFile(`/proc/${pid}/${name}`, "utf8").catch(() => "");
+function procText(pid, name, procRoot = "/proc") {
+  return readFile(path.join(procRoot, String(pid), name), "utf8").catch(() => "");
 }
 
 /** The pids a process has in each process space it is in, this host's first (/proc/<pid>/status's NSpid). */
-async function processSpacePids(pid) {
-  return /^NSpid:\s+(.+)$/mu.exec(await procText(pid, "status"))?.[1].trim().split(/\s+/u).map(Number) || [];
+async function processSpacePids(pid, procRoot) {
+  return /^NSpid:\s+(.+)$/mu.exec(await procText(pid, "status", procRoot))?.[1].trim().split(/\s+/u).map(Number) || [];
 }
 
 /**
@@ -170,30 +172,32 @@ async function processSpacePids(pid) {
  * start returns, so this waits for its command to lead its group: of the runner's children (an init also adopts what
  * its command's processes leave), the first it started, which has the lowest pid in their space. A pid that is no
  * process space's init, or that cannot be read, is answered as it was given; a runner that ends, or starts no command
- * in time, ran none, and is answered as null.
+ * in time, ran none, and is answered as null: the start still succeeded, and its execution id still names its unit,
+ * which stops and inspects it, but no process of its command can be watched or owned by its pid.
  * @param {unknown} pid what the provider answered
+ * @param {{ procRoot?: string, cgroupRoot?: string }} [roots] where /proc and the cgroup2 mount are (tests give others)
  */
-async function managedDetachedCommandPid(pid) {
+async function managedDetachedCommandPid(pid, { procRoot = "/proc", cgroupRoot = "/sys/fs/cgroup" } = {}) {
   const runner = Number(pid);
   if (!Number.isSafeInteger(runner) || runner <= 1) return pid;
-  const spaces = await processSpacePids(runner);
+  const spaces = await processSpacePids(runner, procRoot);
   if (spaces.length < 2 || spaces.at(-1) !== 1) return pid;
-  const group = /^0::(\/\S*)$/mu.exec(await procText(runner, "cgroup"))?.[1] || "";
+  const group = /^0::(\/\S*)$/mu.exec(await procText(runner, "cgroup", procRoot))?.[1] || "";
   const deadline = Date.now() + MANAGED_COMMAND_START_WAIT_MS;
   for (;;) {
-    const listed = String(await readFile(path.join("/sys/fs/cgroup", group, "cgroup.procs"), "utf8").catch(() => ""))
+    const listed = String(await readFile(path.join(cgroupRoot, group, "cgroup.procs"), "utf8").catch(() => ""))
       .split("\n").map(Number).filter((id) => Number.isSafeInteger(id) && id > 1 && id !== runner);
     let command = null;
     for (const candidate of new Set(listed)) {
-      const stat = linuxProcessStat(await procText(candidate, "stat"));
+      const stat = linuxProcessStat(await procText(candidate, "stat", procRoot));
       if (stat?.parentId !== runner || stat.groupId !== candidate || processEnded(stat)) continue;
-      const order = (await processSpacePids(candidate)).at(-1);
+      const order = (await processSpacePids(candidate, procRoot)).at(-1);
       if (Number.isSafeInteger(order) && (!command || order < command.order)) command = { order, pid: candidate };
     }
     if (command) return command.pid;
-    const own = linuxProcessStat(await procText(runner, "stat"));
+    const own = linuxProcessStat(await procText(runner, "stat", procRoot));
     if (!own || processEnded(own) || Date.now() >= deadline) return null;
-    await delay(MANAGED_COMMAND_READ_MS);
+    await delay(MANAGED_COMMAND_POLL_MS);
   }
 }
 
@@ -220,14 +224,19 @@ async function inspectVibe64Service(executionId) {
  * Closes a detached execution its caller saw end, with the exit status its caller read (an agent command, whose
  * result its caller reads), so the host records it now rather than at its next sweep. The installed provider must
  * offer `endExecution`: one without it fails here, naming the fix. Without a provider there is nothing to close: a
- * detached execution this server ran ends with its process.
+ * detached execution this server ran ends with its process, and the record this server keeps of it goes once its
+ * process group is empty, so a later stop of it finds none.
  * @param {string} executionId
  * @param {{ exitCode?: number }} [ending]
  * @returns {Promise<{ ok: boolean, closed: boolean }>}
  */
 async function endVibe64Execution(executionId = "", { exitCode } = {}) {
   const normalizedExecutionId = String(executionId || "").trim();
-  if (!normalizedExecutionId || !installedProvider) return { ok: true, closed: false };
+  if (!normalizedExecutionId) return { ok: true, closed: false };
+  if (!installedProvider) {
+    forgetEndedDetachedExecution(normalizedExecutionId);
+    return { ok: true, closed: false };
+  }
   // readable-check: allow method-probe - input validation: a provider installed before endExecution existed fails loudly here
   if (typeof installedProvider.endExecution !== "function") {
     throw new TypeError("The managed execution provider has no endExecution: a host's provider closes a detached " +

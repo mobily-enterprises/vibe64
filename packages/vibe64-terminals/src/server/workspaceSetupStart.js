@@ -1,6 +1,7 @@
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { captureProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
+import { sanitizeOperationText } from "@local/vibe64-core/server/logging";
 import { GENESIS_STACK_SECTION_AMBIGUOUS } from "@local/vibe64-genesis/server";
 import { samePreparedTree, workspaceSetupState } from "@local/vibe64-runtime/server/workspaceSetupState";
 
@@ -254,26 +255,42 @@ function createWorkspaceSetupStart({
         await setupExecution.connectedSourceRoots(setup, runtime, session);
       } catch (error) {
         logConnected("finished", "failed");
-        const transcript = appendWorkspaceSetupTranscript(attemptStarted ? stateBase.transcript : "", toText(error?.message));
-        if (toText(error?.code) === CONNECTED_PREPARATION_PERSON_REQUIRED) {
+        // Git's output can name a URL with its credentials: kept in neither the diagnostic nor the output, a wait or a
+        // failure alike.
+        const reason = sanitizeOperationText(toText(error?.message));
+        const status = toText(error?.code) === CONNECTED_PREPARATION_PERSON_REQUIRED ? "required" : "failed";
+        // A start no person asked for (each message, Update, Preview) that meets the very stop already recorded
+        // leaves it as it is, so the output never repeats it: compared as the state keeps it, cut to its length.
+        if (!attemptStarted && stateBase.status === status && stateBase.currentLabel === CONNECTED_PREPARATION_STEP_LABEL &&
+            stateBase.diagnostic === workspaceSetupState({ diagnostic: reason }).diagnostic) {
+          return { completion: null, state: stateBase };
+        }
+        // The output keeps the earlier history and the reason, so Expand and the next attempt's history show why,
+        // not only that this step stopped. No step ran, so what earlier runs prepared still holds: a wait keeps the
+        // prepared tree and step records, a failure only the step records (a failed state never carries the tree).
+        const transcript = appendWorkspaceSetupTranscript(stateBase.transcript, reason);
+        const preparedSteps = stateBase.preparedSteps || [];
+        if (status === "required") {
           // Nothing failed: Prepare workspace runs it again as the person who selects it.
           const state = await persist(runtime, sessionId, {
             currentLabel: CONNECTED_PREPARATION_STEP_LABEL,
-            diagnostic: toText(error.message),
+            diagnostic: reason,
             finishedAt: "",
+            preparedSteps,
+            preparedTree: stateBase.preparedTree,
             recipeHash: "",
+            resourceIdentity: stateBase.resourceIdentity,
             startedAt: "",
-            status: "required",
+            status,
             transcript
           }, renewal);
           return { completion: null, state };
         }
         const state = await failed(runtime, sessionId, {
           currentLabel: CONNECTED_PREPARATION_STEP_LABEL,
-          diagnostic: toText(error?.message),
+          diagnostic: reason,
+          preparedSteps,
           renewal,
-          // The output keeps the reason, so Expand and the next attempt's
-          // history show why, not only that this step stopped.
           transcript
         });
         return { completion: null, state };

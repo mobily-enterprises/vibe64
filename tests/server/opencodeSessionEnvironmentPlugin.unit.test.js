@@ -383,3 +383,42 @@ test("native child helpers inherit only their registered parent's account, comma
   await writeFile(registryPath, JSON.stringify({ sessions }));
   await assert.rejects(plugin["chat.message"]({ sessionID: "child", agent: "vibe64-helper-deepseek" }, { message: {} }), /selected AI account/u);
 });
+
+// 23 Dec 2026: before every inference, a helper conversation's history looked up its account once per message, each
+// lookup reading the registry again and asking OpenCode for every parent up the chain, so the work grew with the
+// conversation's length. Every message of one history now shares one lookup per conversation.
+test("a helper conversation's history finds its account once per transform, however long it is", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-opencode-history-lookups-"));
+  const registryPath = path.join(root, "sessions.json");
+  const wrapperPath = "/managed/session-wrapper";
+  const previous = process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY;
+    else process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  await writeFile(registryPath, JSON.stringify({ sessions: [{
+    upstreamSessionId: "parent", workdir: root, env: { VIBE64_WRAPPER: wrapperPath }
+  }] }));
+  process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY = registryPath;
+  const parents = { child: "parent", grandchild: "child" };
+  let parentReads = 0;
+  const plugin = await Vibe64SessionEnvironment({ client: { session: {
+    async get({ path: { id } }) {
+      parentReads += 1;
+      return { data: { id, parentID: parents[id] } };
+    }
+  } } });
+  async function lookupsFor(length) {
+    parentReads = 0;
+    const history = { messages: Array.from({ length }, () => ({
+      info: { sessionID: "grandchild" },
+      parts: [{ type: "tool", tool: "bash", state: { input: { command: wrappedCommand(wrapperPath, "pwd") } } }]
+    })) };
+    await plugin["experimental.chat.messages.transform"]({}, history);
+    assert.ok(history.messages.every((message) => message.parts[0].state.input.command === "pwd"));
+    return parentReads;
+  }
+  assert.equal(await lookupsFor(1), 2, "one read for each parent up the chain");
+  assert.equal(await lookupsFor(50), 2, "a longer history asks for nothing more");
+});

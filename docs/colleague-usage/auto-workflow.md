@@ -286,8 +286,9 @@ the request that made the plan.
 The next step is a card of one row: an icon, its headline, **More** and its
 actions. The headline ends in "…" where it runs out of room; pointing at it, or
 pressing and holding it on a touch screen, shows the whole of it. **More** opens
-the rest, and on a phone the secondary actions the row has no room for (**View
-plan**); **Stop** and **No** stay on the row (see [The next
+the rest, and on a phone or in a card too narrow for its row (a narrowed chat
+column on a computer, say) the actions the row has no room for (**View plan**,
+**Report a problem**); **Stop** and **Pause** stay on the row (see [The next
 step above the message box](plan-steps.md#the-next-step-above-the-message-box)).
 
 Without an active saved plan, a request that ended offers nothing to press: it

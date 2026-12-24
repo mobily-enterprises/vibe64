@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { link, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import upgrade from "../../packages/vibe64-core/src/server/stateUpgrades/20261203-archived-learn-transcripts.js";
+import { onAnotherMount } from "./mountStubs.js";
 
 // Each archived lesson's teacher conversation was kept in its practice archive bundle below the state root
 // (training/practice-archives/<learnerKey>/<attemptId>/conversation.json), where every session, agent and Preview reads
@@ -102,6 +103,24 @@ test("a link, a second name or a taken place refuses the whole move before anyth
   assert.equal((await stat(path.join(outside, "conversation.json"))).isFile(), true);
   await assert.rejects(stat(g.moved(FIRST)), { code: "ENOENT" });
   assert.ok(g.messages.some(line => line.startsWith(`warning: training/practice-archives/${LEARNER} is a link`)), g.messages.join("\n"));
+});
+
+// A rename cannot cross mounts (EXDEV) even of one filesystem, which st_dev does not tell apart: the check refuses a
+// transcript on another mount, as on another filesystem, before the apply moves any.
+test("a transcript on another mount of the private state's filesystem (a bind mount) is refused by the check, and nothing moves", async t => {
+  const f = await fixture(t);
+  await f.archive(FIRST);
+  await f.archive(SECOND);
+  onAnotherMount(t, await realpath(f.bundle(SECOND)));
+  for (const apply of [false, true]) {
+    await assert.rejects(f.run(apply), error => error.code === "vibe64_private_stores_refused" &&
+      error.message.includes(`training/practice-archives/${LEARNER}/${SECOND}/conversation.json: on another filesystem than ` +
+        "the editor's private state, or another mount of it"));
+  }
+  for (const attemptId of [FIRST, SECOND]) {
+    assert.equal((await stat(path.join(f.bundle(attemptId), "conversation.json"))).isFile(), true, `${attemptId}: nothing moved`);
+  }
+  await assert.rejects(stat(path.join(f.systemRoot, "editor-private/training")), { code: "ENOENT" }, "nothing is made");
 });
 
 test("state without practice archives has nothing to move", async t => {

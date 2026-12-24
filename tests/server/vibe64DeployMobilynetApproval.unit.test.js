@@ -169,6 +169,20 @@ test("a held key's request whose approval is refused, times out, finds no approv
   );
 });
 
+test("an approval read that names no approval, or ends in a state that isn't the approver's no, is never told as the approver refusing it", async () => {
+  const id = approvalId(9);
+  for (const [answer, reason, why] of [
+    [{ status: 200, body: {} }, null, "mobilynet refused its approval"],
+    [approvalRead(id, "expired"), "expired", "its approval wasn't used within 60 seconds"],
+    [approvalRead(id, "cancelled"), "cancelled", "mobilynet refused its approval (cancelled)"]
+  ]) {
+    const { client, asked } = clientWith([approvalRequired(id), answer]);
+    const error = await refused(client.changeService("svc_1", { instances: 2 }, { idempotencyKey: "scale-web" }));
+    assert.deepEqual([error.code, error.retryable, error.details?.reason ?? null, error.message, asked.length],
+      ["approval_refused", false, reason, `This key needs approval for each request, and ${why}: ${RUN_APPROVE}`, 2], String(reason));
+  }
+});
+
 test("one approval per request: mobilynet asking to approve it again once approved, an approval named none, or one that never stops waiting is not waited for again", async () => {
   const first = approvalId(6);
   const { client, asked } = clientWith([approvalRequired(first), approvalRead(first, "approved"), approvalRequired(approvalId(7)), { status: 200, body: {} }]);

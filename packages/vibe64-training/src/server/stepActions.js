@@ -60,8 +60,8 @@ const lessonOutput = {
     available: { type: "boolean", required: true },
     attempt: { ...opaque, nullable: true },
     lesson: { ...opaque, nullable: true },
-    results: { type: "array", required: false, maxLength: 64, items: opaque },
-    passedStepIds: { type: "array", required: false, maxLength: 32, items: { ...id } },
+    results: { type: "array", required: false, maxItems: 64, items: opaque },
+    passedStepIds: { type: "array", required: false, maxItems: 32, items: { ...id } },
     completion: { ...opaque, nullable: true },
     reader: { ...opaque, nullable: true },
     page: { ...opaque },
@@ -74,7 +74,7 @@ const practiceOutput = {
     ok: { type: "boolean", required: true },
     available: { type: "boolean", required: true },
     current: { ...opaque, nullable: true },
-    archived: { type: "array", required: false, maxLength: 64, items: opaque },
+    archived: { type: "array", required: false, maxItems: 64, items: opaque },
     attemptId: { ...attemptId, required: false },
     removed: { type: "boolean", required: false },
     changed: { type: "boolean", required: false },
@@ -178,8 +178,8 @@ function createTrainingStepActions({ stepOperations }) {
           selected: {
             type: "array",
             required: true,
-            minLength: 1,
-            maxLength: 8,
+            minItems: 1,
+            maxItems: 8,
             items: { type: "integer", required: true, min: 0, max: 7 }
           }
         })

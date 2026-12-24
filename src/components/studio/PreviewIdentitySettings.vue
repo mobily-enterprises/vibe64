@@ -33,9 +33,9 @@
     </header>
 
     <Vibe64AsyncModuleState
-      v-if="loading || loadError"
+      v-if="initialLoading || loadError"
       label="Managed app access"
-      :loading="loading"
+      :loading="initialLoading"
       :message="loadError || 'Loading managed app identities.'"
       min-height="12rem"
       @reload="reloadPage"
@@ -186,6 +186,7 @@ import {
   VIBE64_SURFACE_ID
 } from "@/lib/vibe64RequestConfig.js";
 import { reloadPage } from "@/lib/browser.js";
+import { projectFilesChangeShouldReload } from "@/lib/vibe64ProjectSettingsRealtime.js";
 
 // The selector types in PREVIEW_IDENTITY_SELECTOR_TYPES order, each with its label.
 const identityTypes = Object.freeze([
@@ -217,7 +218,8 @@ const resource = useEndpointResource({
     selectedSessionId.value ? { sessionId: selectedSessionId.value } : {}
   )),
   realtime: {
-    event: VIBE64_PROJECT_CHANGED_EVENT
+    event: VIBE64_PROJECT_CHANGED_EVENT,
+    matches: (event) => projectFilesChangeShouldReload(event, projectSlug.value)
   },
   refreshOnPull: true,
   requestRecoveryLabel: "Managed app access"
@@ -245,7 +247,10 @@ const saveCommand = useCommand({
   writeMethod: "PUT"
 });
 
+// Any read, the first or again (a change elsewhere, a pull, a save, Refresh); only the first replaces the editor, so a
+// read again never takes the fields from under the person typing in them.
 const loading = computed(() => resource.isLoading.value === true);
+const initialLoading = computed(() => resource.isInitialLoading.value === true);
 const loadError = computed(() => String(resource.loadError.value || ""));
 const saving = computed(() => saveCommand.isRunning === true);
 const changed = computed(() => (
@@ -384,9 +389,15 @@ async function refresh() {
 }
 
 async function save() {
-  const saved = await saveCommand.run({
-    identities: cloneIdentities(identities.value)
-  });
+  let saved = null;
+  try {
+    saved = await saveCommand.run({
+      identities: cloneIdentities(identities.value)
+    });
+  } catch {
+    // The command already presents the refusal through shared action feedback; the draft stays for another try.
+  }
+  // A refusal reads the list again too, so a list changed elsewhere shows as stale beside the kept draft.
   await resource.reload();
   // The server normalizes what it stores, so a successful save makes the
   // stored list the new draft instead of comparing it with what was typed.

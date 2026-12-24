@@ -46,6 +46,75 @@ test("stopping the share ends an open download at once", async (t) => {
   assert.deepEqual(share.status(), { sharing: false });
 });
 
+// Two shares started together while one was shared: the first stopped the old share and waited for it to close, the
+// second found nothing shared and listened, then the first listened and replaced it. The second's server was never
+// closed and kept serving the APK on the local network after the share stopped.
+test("two shares started together leave one, and stopping it closes every address", async (t) => {
+  const base = await mkdtemp(path.join(os.tmpdir(), "vibe64-lan-share-twice-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const file = path.join(base, "app.apk");
+  await writeFile(file, Buffer.alloc(1024, 1));
+  const share = createLanShare({ host: "127.0.0.1", addresses: () => ["127.0.0.1"], logger: quietLogger });
+  t.after(() => share.stop());
+
+  const earlier = await share.start({ key: "r-0/app", file, fileName: "app.apk" });
+  // Closing a share takes a moment (a phone mid-download): each close finishes some turns of the event loop later.
+  const close = http.Server.prototype.close;
+  http.Server.prototype.close = function closeLater(callback) {
+    return close.call(this, (...args) => {
+      let turns = 20;
+      const later = () => {
+        turns -= 1;
+        if (turns > 0) setImmediate(later);
+        else callback?.(...args);
+      };
+      later();
+    });
+  };
+  let started;
+  try {
+    started = await Promise.all([
+      share.start({ key: "r-1/app", file, fileName: "app.apk" }),
+      share.start({ key: "r-2/app", file, fileName: "app.apk" })
+    ]);
+  } finally {
+    http.Server.prototype.close = close;
+  }
+  const urls = [earlier, ...started].map(({ url }) => url);
+  const shared = share.status().url;
+  assert.ok(started.some(({ url }) => url === shared), "one of the new shares is the one shared");
+  for (const url of urls) {
+    assert.equal((await phoneGet(url)).statusCode, url === shared ? 200 : 0, `${url} ${url === shared ? "is" : "is not"} shared`);
+  }
+
+  await share.stop();
+  for (const url of urls) {
+    const after = await phoneGet(url);
+    assert.equal(after.error?.code, "ECONNREFUSED", `${url} still answers after the share stopped`);
+  }
+});
+
+// A dialog closed and reopened sends its stop after the newer start; a stop that named no share ended the newer one,
+// whose QR the dialog was showing. A stop that names a share ends only that share.
+test("a stop that names an earlier share leaves the newer share shared", async (t) => {
+  const base = await mkdtemp(path.join(os.tmpdir(), "vibe64-lan-share-named-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const file = path.join(base, "app.apk");
+  await writeFile(file, Buffer.alloc(1024, 1));
+  const share = createLanShare({ host: "127.0.0.1", addresses: () => ["127.0.0.1"], logger: quietLogger });
+  t.after(() => share.stop());
+
+  const earlier = await share.start({ key: "r-1/app", file, fileName: "app.apk" });
+  const newer = await share.start({ key: "r-1/app", file, fileName: "app.apk" });
+  assert.ok(earlier.id && newer.id && earlier.id !== newer.id, "each share has its own identity");
+  assert.equal((await share.stop({ id: earlier.id })).url, newer.url, "the stop answers the share still shared");
+  assert.equal(share.status().url, newer.url);
+  assert.equal((await phoneGet(newer.url)).statusCode, 200);
+
+  assert.deepEqual(await share.stop({ id: newer.id }), { sharing: false });
+  assert.equal((await phoneGet(newer.url)).error?.code, "ECONNREFUSED");
+});
+
 test("an APK removed while shared is refused to the phone, and the editor keeps running", async (t) => {
   const base = await mkdtemp(path.join(os.tmpdir(), "vibe64-lan-share-gone-"));
   const file = path.join(base, "app.apk");
@@ -54,11 +123,11 @@ test("an APK removed while shared is refused to the phone, and the editor keeps 
 
   await rm(file);
   const answer = await phoneGet(share.url);
-  await share.settle();
-  share.assertRunning();
   assert.equal(answer.statusCode, 410);
   assert.match(answer.body, /no longer on the computer that shared it/u);
+  // The process answers after the refusal, with its warning, and then stops cleanly: it never crashed on the missing file.
   const { warnings } = await share.ask("state");
+  share.assertRunning();
   assert.deepEqual(warnings.map((warning) => [warning.event, warning.code]), [["vibe64.publishing.shared_apk_unreadable", "ENOENT"]]);
   assert.deepEqual(await share.stop(), { code: 0, signal: null });
 });
@@ -125,9 +194,6 @@ async function startShareProcess(t, base, file) {
     },
     assertRunning() {
       assert.equal(exit, null, `the share's process ended:\n${report()}`);
-    },
-    async settle() {
-      await Promise.race([exited, delay(200)]);
     },
     async stop() {
       child.send("stop");

@@ -1,6 +1,8 @@
-import { computed, proxyRefs, ref, watch } from "vue";
+import { computed, proxyRefs, watch } from "vue";
 import { ROUTE_VISIBILITY_PUBLIC } from "@jskit-ai/kernel/shared/support/visibility";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
+import { usePagedCollection } from "@jskit-ai/http-web/client/composables/usePagedCollection";
+import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 import { usePaths } from "@jskit-ai/shell-web/client/navigation/usePaths";
 import { useRoute } from "vue-router";
 import {
@@ -29,10 +31,9 @@ import {
 
 const archivedVibe64SessionsEmits = ["loading-changed"];
 // History lists the newest archived chats first, this many at a time; Show
-// more lists the next ones. The archive grows with every chat ever archived.
+// more reads the next page from where the list ends, so a read costs one page
+// however long the archive grows.
 const ARCHIVED_SESSIONS_PAGE_SIZE = 30;
-// The most one list asks for (the server's sessionLimit bound).
-const ARCHIVED_SESSIONS_MAX_LIMIT = 1000;
 const archivedAtFormatter = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "short"
@@ -67,43 +68,39 @@ function useArchivedVibe64Sessions(emit) {
     surface: VIBE64_SURFACE_ID
   }));
 
-  const shownLimit = ref(ARCHIVED_SESSIONS_PAGE_SIZE);
-  watch(projectSlug, () => {
-    shownLimit.value = ARCHIVED_SESSIONS_PAGE_SIZE;
-  });
-  const sessionListResource = useEndpointResource({
+  // Each project's archive has its own key, so another project's list is never shown while this one's loads.
+  const sessionPages = usePagedCollection({
     fallbackLoadError: "Archived sessions could not be loaded.",
-    path: sessionsApiPath,
     queryKey: computed(() => [
       ...vibe64SessionsQueryKey(
         VIBE64_SURFACE_ID,
         ROUTE_VISIBILITY_PUBLIC,
         projectSlug.value
       ),
-      "archived",
-      shownLimit.value
+      "archived"
     ]),
-    // Show more reads the longer list from the start, so a chat archived
-    // meanwhile is neither skipped nor listed twice; the list stays on screen
-    // while it does.
-    queryOptions: {
-      placeholderData: (previous) => previous
-    },
-    readQuery: computed(() => ({
-      sessionLimit: String(shownLimit.value)
-    })),
-    requestRecoveryLabel: "Archived sessions"
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) => getHttpWebClient().request(sessionsApiPath.value, {
+      method: "GET",
+      query: {
+        sessionLimit: String(ARCHIVED_SESSIONS_PAGE_SIZE),
+        sessionOffset: String(pageParam || 0)
+      },
+      signal
+    }),
+    getNextPageParam: (page) => page?.nextSessionOffset ?? null,
+    selectItems: (page) => (Array.isArray(page?.sessions) ? page.sessions : []),
+    // A chat archived meanwhile moves the older ones down a place: the one the
+    // next page repeats is listed once.
+    dedupeBy: (session) => session?.sessionId
   });
+  const lastPage = computed(() => sessionPages.pages.value.at(-1) || null);
 
-  const loading = computed(() => Boolean(sessionListResource.isLoading.value));
-  const error = computed(() => String(sessionListResource.loadError.value || ""));
-  const sessions = computed(() => {
-    const payload = sessionListResource.data.value;
-    const items = Array.isArray(payload?.sessions) ? payload.sessions : [];
-    return items
-      .map(enrichVibe64SessionForDisplay)
-      .filter(isArchivedVibe64Session);
-  });
+  const loading = computed(() => Boolean(sessionPages.isLoading.value));
+  const error = computed(() => String(sessionPages.loadError.value || ""));
+  const sessions = computed(() => sessionPages.items.value
+    .map(enrichVibe64SessionForDisplay)
+    .filter(isArchivedVibe64Session));
 
   watch(loading, (isLoading) => {
     emit("loading-changed", isLoading);
@@ -111,18 +108,16 @@ function useArchivedVibe64Sessions(emit) {
     immediate: true
   });
 
-  const sessionCount = computed(() => Number(sessionListResource.data.value?.sessionCount ?? sessions.value.length));
-  const hasMore = computed(() => (
-    sessionListResource.data.value?.nextSessionOffset != null && shownLimit.value < ARCHIVED_SESSIONS_MAX_LIMIT
-  ));
+  const sessionCount = computed(() => Number(lastPage.value?.sessionCount ?? sessions.value.length));
+  const hasMore = computed(() => Boolean(sessionPages.hasMore.value));
 
   function showMore() {
     if (!hasMore.value || loading.value) return;
-    shownLimit.value = Math.min(shownLimit.value + ARCHIVED_SESSIONS_PAGE_SIZE, ARCHIVED_SESSIONS_MAX_LIMIT);
+    sessionPages.loadMore();
   }
 
   return {
-    unavailableSessions: computed(() => sessionListResource.data.value?.unavailableSessions || []),
+    unavailableSessions: computed(() => lastPage.value?.unavailableSessions || []),
     error,
     hasMore,
     loadSessions,
@@ -135,7 +130,7 @@ function useArchivedVibe64Sessions(emit) {
   };
 
   async function loadSessions() {
-    await sessionListResource.reload();
+    await sessionPages.reload();
   }
 
   function sessionRoute(session = {}) {

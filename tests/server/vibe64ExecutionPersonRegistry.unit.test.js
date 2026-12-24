@@ -24,18 +24,18 @@ const LOGIN_UIDS = { max: 60000, min: 1000 };
 const ACCOUNTS = {
   alice: { gid: 1001, home: "/home/alice", uid: 1001, username: "alice" },
   bob: { gid: 1002, home: "/home/bob", uid: 1002, username: "bob" },
-  merc: { gid: 1000, home: "/home/merc", uid: 1000, username: "merc" },
+  kim: { gid: 1000, home: "/home/kim", uid: 1000, username: "kim" },
   sshd: { gid: 65534, home: "/nonexistent", uid: 104, username: "sshd" },
   ubuntu: { gid: 1003, home: "/home/ubuntu", uid: 1003, username: "ubuntu" },
   [DAEMON]: { gid: 983, home: "", uid: 998, username: DAEMON }
 };
 const notAllowed = (username) => `User ${username} is not allowed to run sudo on host.\n`;
 const mayRunAll = (username) => `User ${username} may run the following commands on host:\n    (ALL) NOPASSWD: ALL\n`;
-// The host as sas has it: merc and ubuntu hold sudo, the others are people.
+// The host as one workspace has it: kim and ubuntu hold sudo, the others are people.
 const HOST_FACTS = {
   alice: { groups: ["alice", "vibe64"], loginUids: LOGIN_UIDS, sudoListing: notAllowed("alice") },
   bob: { groups: ["bob"], loginUids: LOGIN_UIDS, sudoListing: notAllowed("bob") },
-  merc: { groups: ["merc", "sudo", "vibe64"], loginUids: LOGIN_UIDS, sudoListing: mayRunAll("merc") },
+  kim: { groups: ["kim", "sudo", "vibe64"], loginUids: LOGIN_UIDS, sudoListing: mayRunAll("kim") },
   sshd: { groups: ["nogroup", "vibe64"], loginUids: LOGIN_UIDS, sudoListing: notAllowed("sshd") },
   ubuntu: { groups: ["ubuntu", "adm", "sudo", "lxd", "vibe64"], loginUids: LOGIN_UIDS, sudoListing: mayRunAll("ubuntu") }
 };
@@ -124,7 +124,7 @@ test("a login its member list names becomes a person of the workspace, made with
 
 test("a member list never makes a person of a system or administrator account, nor of a name Vibe64 keeps", async (t) => {
   const host = await workspaceHost(t);
-  for (const username of ["ubuntu", "merc", "sshd"]) {
+  for (const username of ["ubuntu", "kim", "sshd"]) {
     assert.throws(() => host.add(username), (error) => error.exitCode === 3 &&
       /never runs commands as an administrator or system account/u.test(error.message), username);
   }
@@ -134,7 +134,7 @@ test("a member list never makes a person of a system or administrator account, n
   }
   assert.deepEqual(host.created, [], "no account was made");
   assert.deepEqual(host.joined, [], "no account joined a group");
-  for (const username of ["ubuntu", "merc", "sshd"]) assert.equal(readPersonRegistration("test", username, host.registry), null);
+  for (const username of ["ubuntu", "kim", "sshd"]) assert.equal(readPersonRegistration("test", username, host.registry), null);
 });
 
 test("the helper acts as a person root registered for the daemon's own workspace", async (t) => {
@@ -148,7 +148,7 @@ test("the helper acts as a person root registered for the daemon's own workspace
   assert.throws(() => assertActablePerson({ ...host.owner, username: `${DAEMON_USERNAME_PREFIX}other` }, host.accounts.alice, host.registry),
     /not registered as a Vibe64 person of workspace other/u);
   // Only a workspace daemon acts as people at all.
-  assert.throws(() => assertActablePerson({ ...host.owner, username: "merc" }, host.accounts.alice, host.registry),
+  assert.throws(() => assertActablePerson({ ...host.owner, username: "kim" }, host.accounts.alice, host.registry),
     /Only a workspace daemon/u);
   // An account later recreated under the same name is a different account.
   assert.throws(() => assertActablePerson(host.owner, { ...host.accounts.alice, uid: 1005 }, host.registry), /not registered/u);
@@ -198,16 +198,16 @@ test("system accounts and every administrators' group are refused", () => {
 });
 
 test("only the host's exact narrow sudo commands leave an account a person", () => {
-  const person = { uid: 1001, username: "merc" };
+  const person = { uid: 1001, username: "kim" };
   const ownerCli = "/srv/tool/node /srv/tool/owner-cli.mjs --read-connections";
   const update = "/srv/tool/local update";
-  const facts = { groups: ["merc", "vibe64"], loginUids: LOGIN_UIDS, sudoCommands: [ownerCli, update] };
-  const listing = (...rules) => `User merc may run the following commands on host:\n${rules.map((rule) => `    ${rule}\n`).join("")}`;
+  const facts = { groups: ["kim", "vibe64"], loginUids: LOGIN_UIDS, sudoCommands: [ownerCli, update] };
+  const listing = (...rules) => `User kim may run the following commands on host:\n${rules.map((rule) => `    ${rule}\n`).join("")}`;
   for (const sudoListing of [
     listing(`(root) NOPASSWD: ${ownerCli}`),
     // sudo prints one line per rule and joins a rule's commands with ", ".
     listing(`(root) NOPASSWD: ${update}, ${update}`, `(root) NOPASSWD: ${ownerCli}`),
-    `Matching Defaults entries for merc on host:\n    env_reset, use_pty\n\n${listing(`(root) NOPASSWD: ${ownerCli}`)}`
+    `Matching Defaults entries for kim on host:\n    env_reset, use_pty\n\n${listing(`(root) NOPASSWD: ${ownerCli}`)}`
   ]) {
     assert.equal(personAccountProblem(person, { ...facts, sudoListing }), "", sudoListing);
   }
@@ -232,7 +232,7 @@ test("only the host's exact narrow sudo commands leave an account a person", () 
 });
 
 test("a narrow command is recognised when sudo prints its program with links resolved", () => {
-  const person = { uid: 1001, username: "merc" };
+  const person = { uid: 1001, username: "kim" };
   const ownerCli = "/srv/tool/node26/bin/node /srv/tool/owner-cli.mjs --read-connections";
   // node26 links to a wrapper whose bin/node links to the runtime itself.
   const files = new Map([
@@ -245,8 +245,8 @@ test("a narrow command is recognised when sudo prints its program with links res
     if (!files.has(program)) throw Object.assign(new Error("missing"), { code: "ENOENT" });
     return files.get(program);
   };
-  const facts = { groups: ["merc", "vibe64"], loginUids: LOGIN_UIDS, resolveProgram, sudoCommands: [ownerCli] };
-  const listing = (command) => `User merc may run the following commands on host:\n    (root) NOPASSWD: ${command}\n`;
+  const facts = { groups: ["kim", "vibe64"], loginUids: LOGIN_UIDS, resolveProgram, sudoCommands: [ownerCli] };
+  const listing = (command) => `User kim may run the following commands on host:\n    (root) NOPASSWD: ${command}\n`;
   for (const command of [
     ownerCli,
     // As sudo-rs 0.2 lists the owner CLI rule on Ubuntu 26.04.
@@ -307,7 +307,7 @@ test("the login range is read from login.defs, with useradd's defaults", () => {
 
 test("registration refuses system and administrator accounts and records only people", async (t) => {
   const host = await workspaceHost(t);
-  for (const username of ["merc", "ubuntu", "sshd"]) {
+  for (const username of ["kim", "ubuntu", "sshd"]) {
     assert.throws(() => host.register(username), (error) => error.exitCode === 3 &&
       /never runs commands as an administrator or system account/u.test(error.message));
     assert.equal(readPersonRegistration("test", username, host.registry), null);
@@ -378,10 +378,10 @@ test("a registration only root could have written is the only registration", asy
 
 test("the existing people of a workspace are registered once, without its administrators", async (t) => {
   const host = await workspaceHost(t);
-  // As sas has them: the owner and ubuntu hold sudo, two members, a system
+  // As one workspace has them: the owner and ubuntu hold sudo, two members, a system
   // account in the shared group, and a membership the daemon wrote for an
   // account no root setup ever put in the shared group.
-  await host.member("merc");
+  await host.member("kim");
   await host.member("alice", "disabled");
   await host.member("ubuntu");
   await host.member("bob");
@@ -397,12 +397,12 @@ test("the existing people of a workspace are registered once, without its admini
     ...host.registry, report: (line) => lines.push(line), resolveUser: host.resolveUser
   });
 
-  assert.deepEqual(upgrade(), { imported: ["alice"], refused: ["merc", "sshd", "ubuntu"] });
+  assert.deepEqual(upgrade(), { imported: ["alice"], refused: ["kim", "sshd", "ubuntu"] });
   assert.deepEqual(await readdir(host.registry.registryRoot), ["test"]);
   assert.deepEqual(await readdir(path.join(host.registry.registryRoot, "test")), ["alice.json"]);
   assert.deepEqual(lines, [
     "[vibe64-exec-helper] Registered alice as a Vibe64 person of test.",
-    "[vibe64-exec-helper] Not registering merc as a Vibe64 person of test: merc is in the administrators' group sudo.",
+    "[vibe64-exec-helper] Not registering kim as a Vibe64 person of test: kim is in the administrators' group sudo.",
     "[vibe64-exec-helper] Not registering sshd as a Vibe64 person of test: sshd is a system account (uid 104), not a person's login.",
     "[vibe64-exec-helper] Not registering ubuntu as a Vibe64 person of test: ubuntu is in the administrators' group adm."
   ]);
@@ -432,8 +432,8 @@ test("sudo lists each rule on one line, so a narrow command compares exactly", a
   const source = await execHelperSource();
   assert.match(source, /spawnSync\("\/usr\/bin\/sudo", \["-n", "-l", "-U", username\], \{\n {4}encoding: "utf8",\n {4}env: \{ COLUMNS: "100000", LANG: "C", LC_ALL: "C", PATH: "[^"]+" \}\n {2}\}\);/u);
   // A rule sudo still wrapped is never taken for a narrow one.
-  const wrapped = "User merc may run the following commands on host:\n    (root) NOPASSWD: /srv/tool/node\n        /srv/tool/cli.mjs --read\n";
-  assert.match(personAccountProblem(ACCOUNTS.merc, {
-    groups: ["merc"], loginUids: LOGIN_UIDS, sudoCommands: ["/srv/tool/node /srv/tool/cli.mjs --read"], sudoListing: wrapped
+  const wrapped = "User kim may run the following commands on host:\n    (root) NOPASSWD: /srv/tool/node\n        /srv/tool/cli.mjs --read\n";
+  assert.match(personAccountProblem(ACCOUNTS.kim, {
+    groups: ["kim"], loginUids: LOGIN_UIDS, sudoCommands: ["/srv/tool/node /srv/tool/cli.mjs --read"], sudoListing: wrapped
   }), /has sudo rules/u);
 });

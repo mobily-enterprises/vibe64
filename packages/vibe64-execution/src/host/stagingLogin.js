@@ -95,6 +95,7 @@ function handleStagingAccessOperation(payload = {}) {
 }
 
 // The newest journal entries that match, oldest first, as journald stamped them, and whether older ones are left out.
+// A read journalctl failed is refused with its error, never taken for a journal with no logins.
 function journalWindow(matches = [], runRootAllowFailure = runRootCommandAllowFailure) {
   const result = runRootAllowFailure("journalctl", [
     "--no-pager",
@@ -102,6 +103,10 @@ function journalWindow(matches = [], runRootAllowFailure = runRootCommandAllowFa
     `--lines=${STAGING_ACTIVITY_MAX_ENTRIES + 1}`,
     ...matches
   ]);
+  if (result.error || result.status !== 0) {
+    const detail = String(result.error?.message || result.stderr || `journalctl ended with status ${result.status}`);
+    throw new Error(`Vibe64 exec helper could not read the journal: ${detail.trim().slice(0, 300)}`);
+  }
   const lines = String(result.stdout || "").split("\n").filter(Boolean);
   const entries = lines.slice(-STAGING_ACTIVITY_MAX_ENTRIES).flatMap((line) => {
     try {
@@ -148,20 +153,32 @@ function unitValue(lines = [], prefix = "") {
   return line ? unitText(line.slice(prefix.length)) : "";
 }
 
+// The unit's Env file and start script as its ExecStart= names them, or null for a unit that starts no staging service.
+function stagingUnitStart(unit) {
+  return RUN_STAGING_UNIT_PATTERN.exec(unit.lines.find((line) => line.startsWith("ExecStart=")) || "");
+}
+
 /**
- * The staging unit root installed for the account: the running one, or the last of its own when none runs. It
- * names the release's folder, its Env file and start script, and the PATH, runtime pack folder and temporary folder
- * its service starts with.
+ * The staging unit root installed for the account: of a release with several services (each its own unit), the
+ * public service's, whose Env file is `environment`; the running one, or else the last of its own by name, whatever
+ * order the unit folder lists them in. It names the release's folder, its Env file and start script, and the PATH,
+ * runtime pack folder and temporary folder its service starts with.
  * @param {string} username
  */
 function runningStagingUnit(username, {
   isActive = (name) => spawnSync("systemctl", ["is-active", "--quiet", name]).status === 0,
   units = () => installedStagingUnits()
 } = {}) {
-  const own = units().filter(({ lines }) => lines.includes(`User=${username}`));
-  const unit = own.find(({ name }) => isActive(name)) || own.at(-1);
+  const own = units().filter(({ lines }) => lines.includes(`User=${username}`))
+    .sort((left, right) => left.name.localeCompare(right.name));
+  const publicService = own.filter((candidate) => {
+    const started = stagingUnitStart(candidate);
+    return started && path.basename(unitText(started[1])) === "environment";
+  });
+  const candidates = publicService.length > 0 ? publicService : own;
+  const unit = candidates.find(({ name }) => isActive(name)) || candidates.at(-1);
   if (!unit) return null;
-  const started = RUN_STAGING_UNIT_PATTERN.exec(unit.lines.find((line) => line.startsWith("ExecStart=")) || "");
+  const started = stagingUnitStart(unit);
   if (!started) {
     throw new Error(`Staging unit ${unit.name} does not start a Vibe64 staging service.`);
   }

@@ -89,10 +89,23 @@ function secretQuestionsText(questions, sourceRoot) {
 }
 
 /**
+ * How an answer ends, from the note's outcome (mainChatNote.js): the AI is told only when the note steered its turn or
+ * waits for its next message; a note that failed, or a steer that may not have arrived, asks the person to tell it.
+ * @param {{ delivered?: boolean, waiting?: boolean } | undefined} note
+ * @param {string} told
+ * @param {string} untold
+ */
+function aiTold(note, told, untold) {
+  if (note?.delivered) return `; ${told}.`;
+  if (note?.waiting) return `; ${told} with the next message sent to it.`;
+  return `, but the AI may not have been told: ${untold}.`;
+}
+
+/**
  * @param {object} dependencies
  * @param {{ createRuntimeWithoutSource: () => Promise<{ store: import("@local/vibe64-runtime/server/types").Vibe64SessionStore }> }} dependencies.project
  * @param {(sessionId: string, options: object) => Promise<unknown>} dependencies.publishSessionChanged
- * @param {(sessionId: string, input: { message: string, nextTurn?: boolean }, options?: object) => Promise<unknown>} dependencies.noteMainChat
+ * @param {(sessionId: string, input: { message: string, nextTurn?: boolean }, options?: object) => Promise<{ delivered: boolean, waiting?: boolean }>} dependencies.noteMainChat
  * @param {() => number} [dependencies.now]
  */
 function createSecretQuestionsService({ project, publishSessionChanged, noteMainChat, now = Date.now }) {
@@ -215,12 +228,13 @@ function createSecretQuestionsService({ project, publishSessionChanged, noteMain
     });
     timeline(sessionId, "secret-given", name, actor);
     await published(sessionId);
-    await noteMainChat(sessionId, {
+    const note = await noteMainChat(sessionId, {
       message: `The person gave the private value ${name}. It is in the file ${filePath}. Use it by path (for example `
         + `\`$(cat ${filePath})\` inside a command, or a tool's file option); never print, echo, log or commit it.`,
       nextTurn: true
     }, actor ? { vibe64User: actor } : {});
-    return { ok: true, sessionId, name, text: `${name} is given to this session's AI as a private file; the AI is told where.` };
+    const told = aiTold(note, "the AI is told where", "tell it in its chat to run vibe64-helper secret list");
+    return { ok: true, sessionId, name, text: `${name} is given to this session's AI as a private file${told}` };
   }
 
   /**
@@ -240,12 +254,12 @@ function createSecretQuestionsService({ project, publishSessionChanged, noteMain
     });
     timeline(sessionId, "secret-declined", name, actor);
     await published(sessionId);
-    await noteMainChat(sessionId, {
+    const note = await noteMainChat(sessionId, {
       message: `The person declined to give the private value ${name}. Don't ask for it again unless they say so: carry on `
         + "without it, or tell them what it blocks.",
       nextTurn: true
     }, actor ? { vibe64User: actor } : {});
-    return { ok: true, sessionId, name, text: `${name} is declined; the AI is told.` };
+    return { ok: true, sessionId, name, text: `${name} is declined${aiTold(note, "the AI is told", "tell it in its chat")}` };
   }
 
   /**

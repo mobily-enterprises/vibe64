@@ -22,11 +22,14 @@ function createServiceGoalInterruptions({
   updateAgentGoal,
   writeAgentGoal
 }) {
-  /** An earlier server still running (a brief overlap at restart) still runs this goal: recovery tries again later. */
+  /**
+   * An earlier server still running (a brief overlap at restart) still runs this goal. Whoever catches the refusal says
+   * whether another attempt follows (goal recovery's passes), so its message promises none.
+   */
   async function requirePreviousServerStopped(intent) {
     if (await serverRun.isRunning(intent.daemonId || "")) {
       throw Object.assign(
-        new Error("The server that ran this goal is still stopping; Vibe64 tries again shortly."),
+        new Error("The server that ran this goal is still stopping."),
         { code: "vibe64_goal_previous_server_running" }
       );
     }

@@ -70,7 +70,8 @@ test("the local check reads the Host its connection carries, never a proxy's for
 });
 
 test("loopback guard does not treat a DNS hostname with a 127 prefix as an IP address", () => {
-  for (const address of ["127.0.0.1", "127.23.45.67", "::1", "::ffff:127.0.0.1", "[::1]:3000"]) {
+  for (const address of ["127.0.0.1", "127.23.45.67", "::1", "::ffff:127.0.0.1", "[::1]:3000", "0:0:0:0:0:0:0:1",
+    "[0:0:0:0:0:0:0:1]:3000"]) {
     assert.equal(isLoopbackAddress(address), true, address);
   }
   for (const host of ["127.attacker.example", "127.0.0.1.attacker.example", "127.1", "127.0.0.999"]) {

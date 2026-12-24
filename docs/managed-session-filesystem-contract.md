@@ -18,7 +18,7 @@ late for a live watcher.
 The human/agent command and the workspace daemon were writing the same session
 source under different Unix identities:
 
-- human or agent commands could run as `merc`;
+- human or agent commands could run as `kim`;
 - preview and Vite ran as the workspace daemon account;
 - both identities belonged to the shared `vibe64` group;
 - directories were setgid, but did not have an inherited default ACL;
@@ -38,7 +38,7 @@ The live project trees of three projects in two workspaces were repaired by:
 4. adding inherited default ACLs for shared group access;
 5. verifying that no existing file lacked shared-group write access.
 
-A file created as `merc` with umask `0022` then inherited owner `merc`, group
+A file created as `kim` with umask `0022` then inherited owner `kim`, group
 `vibe64`, and mode `0660`; the corresponding workspace daemon could append
 immediately. The affected `typed-router.d.ts` became writable by that daemon.
 

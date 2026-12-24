@@ -30,6 +30,7 @@ import {
 } from "./dataOverview.js";
 import { inspectErdLayout, moveErdLayoutTables } from "./erdLayout.js";
 import { defaultTableQuery } from "../shared/sqlQuoting.js";
+import { statementWrites } from "../shared/sqlStatement.js";
 import {
   DATA_OVERVIEW_INSTRUCTIONS,
   DATA_OVERVIEW_MAX_BYTES,
@@ -80,8 +81,10 @@ function auditSql(sql) {
  * @param {SourceEditorService} dependencies.sourceEditor
  * @param {TerminalsService} dependencies.terminals
  * @param {typeof withSessionKnex} [dependencies.withKnex]
+ * @param {number} [dependencies.answerMs] the copilot question's held answer window, by default two seconds
  */
 function createService({
+  answerMs,
   logger,
   project,
   publishLayoutChanged,
@@ -96,6 +99,7 @@ function createService({
   });
   const sessionQueries = createSessionQueries({ withKnex });
   const assistantTasks = createDatabaseAssistantTasks({
+    answerMs,
     logger,
     project,
     sessionDatabase,
@@ -243,35 +247,19 @@ function createService({
       const automaticDefault = input.automatic === true && schema.tables.some((table) => (
         String(input.sql || "").trim() === defaultTableQuery(table, schema.engine)
       ));
-      if (!readOnly) {
+      // The statement's own verb decides, not the request: a writing statement sent as read-only is refused too.
+      if (!readOnly || statementWrites(input.sql)) {
         sessionDatabase.assertWriteQueryConfirmed(context, input);
       }
       const startedAt = Date.now();
+      let result;
       try {
-        const result = await sessionQueries.execute(context, {
+        result = await sessionQueries.execute(context, {
           queryId: input.queryId,
           readOnly,
           schema,
           sql: input.sql
         });
-        if (!automaticDefault) {
-          await recordQueryHistory(
-            context.store,
-            context.sessionId,
-            context.vibe64User,
-            historyEntry(input.sql, result, readOnly)
-          );
-          sessionDatabase.logOperation(context, {
-            affectedRows: Number(result.affectedRows || 0),
-            durationMs: result.durationMs,
-            operation: "query.run",
-            queryId: result.queryId,
-            readOnly,
-            sql: auditSql(input.sql),
-            status: "succeeded"
-          });
-        }
-        return result;
       } catch (error) {
         if (!automaticDefault) {
           await recordQueryHistory(
@@ -297,6 +285,28 @@ function createService({
         }, "warn");
         throw error;
       }
+      if (automaticDefault) return result;
+      // The statement has run, a write has committed: a history that cannot be saved is logged, never its failure.
+      sessionDatabase.logOperation(context, {
+        affectedRows: Number(result.affectedRows || 0),
+        durationMs: result.durationMs,
+        operation: "query.run",
+        queryId: result.queryId,
+        readOnly,
+        sql: auditSql(input.sql),
+        status: "succeeded"
+      });
+      try {
+        await recordQueryHistory(context.store, context.sessionId, context.vibe64User, historyEntry(input.sql, result, readOnly));
+      } catch (error) {
+        sessionDatabase.logOperation(context, {
+          code: error?.code,
+          operation: "query.history",
+          queryId: result.queryId,
+          status: "failed"
+        }, "warn");
+      }
+      return result;
     });
   }
 

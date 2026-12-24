@@ -15,11 +15,12 @@
 // imports and conditions included), so preparation records the connections it found unused in
 // .development/nuget/unused.json with a digest of the MSBuild files it evaluated, and session status
 // trusts that record only while those files are unchanged.
-import { readdir, readFile, realpath } from "node:fs/promises";
+import { readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { renameBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { notUsed } from "./adapterResults.js";
+import { commandFailure, commandFailureReason, commandSaid, lastLinesSaid } from "./commandOutput.js";
 import {
   excludedDerivedPatterns,
   inputsDigest,
@@ -121,8 +122,10 @@ function ours(text) {
 async function dotnet(runCommand, cwd, args, failure) {
   const result = await runCommand({ command: "dotnet", args, cwd, timeout: DOTNET_TIMEOUT_MS, env: DOTNET_ENV });
   if (result?.ok === true) return String(result.stdout || "");
-  const detail = String(result?.stderr || result?.stdout || result?.error || "").trim().split("\n").slice(-4).join(" ");
-  throw vibe64Error(`${failure}${detail ? ` ${detail}` : ""}`, "vibe64_connected_nuget_dotnet_failed");
+  throw vibe64Error(
+    commandFailure(failure, result, lastLinesSaid(4, { separator: " ", streams: ["stderr", "stdout"] })),
+    "vibe64_connected_nuget_dotnet_failed"
+  );
 }
 
 async function evaluate(runCommand, cwd, project, query) {
@@ -269,8 +272,7 @@ async function keepBuildOutputOutOfGit({ connection, affected, runCommand, write
     // A checkout that is not a Git repository has nothing to commit the output into.
     if (/not a git repository/iu.test(String(ignored?.stderr || ""))) return;
     throw vibe64Error(
-      `Connected ${connection.name}: Git could not say whether ${sourceRoot} ignores its build output. `
-        + String(ignored?.stderr || "").trim(),
+      commandFailure(`Connected ${connection.name}: Git could not say whether ${sourceRoot} ignores its build output.`, ignored),
       "vibe64_connected_git_unavailable"
     );
   }
@@ -379,12 +381,19 @@ function attribute(text, name) {
   return new RegExp(`\\b${name}="([^"]*)"`, "iu").exec(text)?.[1] || "";
 }
 
+// The project files, Directory.Packages.props and lock files `locked` and `bump` read are the session's to change, links
+// included, and what they say reaches the gap Vibe64 shows: each is read below its tree (the session source, the
+// connected checkout) by filesBeneath, so a link is followed only while it stays inside that tree.
+async function textBeneath(root, file) {
+  return readDerivedFile(root, path.relative(root, file));
+}
+
 /** The packages a connected checkout builds and the version each declares, from its project files alone. */
 async function declaredPackages(sourceRoot) {
   const declared = [];
   for (const csproj of await projectFiles(sourceRoot)) {
     // Properties only: a PackageReference may hold a <Version> of its own.
-    const text = [...(await readFile(csproj, "utf8")).matchAll(/<PropertyGroup\b[^>]*>([\s\S]*?)<\/PropertyGroup>/gu)]
+    const text = [...(await textBeneath(sourceRoot, csproj) ?? "").matchAll(/<PropertyGroup\b[^>]*>([\s\S]*?)<\/PropertyGroup>/gu)]
       .map(([, body]) => body).join("\n");
     if (element(text, "IsPackable").toLowerCase() === "false") continue;
     const id = element(text, "PackageId") || element(text, "AssemblyName") || path.basename(csproj, ".csproj");
@@ -399,13 +408,13 @@ async function declaredPackages(sourceRoot) {
 
 /** A project's PackageReference to id: its version from the project, or from the nearest Directory.Packages.props. */
 async function referenceOf(project, id, root) {
-  const text = await readFile(project, "utf8");
+  const text = await textBeneath(root, project) ?? "";
   for (const [, attributes, body = ""] of text.matchAll(/<PackageReference\b([^>]*?)(?:\/>|>([\s\S]*?)<\/PackageReference>)/gu)) {
     if (attribute(attributes, "Include").toLowerCase() !== id.toLowerCase()) continue;
     const version = attribute(attributes, "Version") || element(body, "Version");
     if (version) return { version, versionFile: project };
     for (let dir = path.dirname(project); within(dir, root) || dir === root; dir = path.dirname(dir)) {
-      const props = await readFile(path.join(dir, "Directory.Packages.props"), "utf8").catch(() => null);
+      const props = await textBeneath(root, path.join(dir, "Directory.Packages.props")).catch(() => null);
       const entry = props && [...props.matchAll(/<PackageVersion\b([^>]*?)\/?>/gu)]
         .find(([, candidate]) => attribute(candidate, "Include").toLowerCase() === id.toLowerCase());
       if (entry) return { version: attribute(entry[1], "Version"), versionFile: path.join(dir, "Directory.Packages.props") };
@@ -417,8 +426,8 @@ async function referenceOf(project, id, root) {
 }
 
 /** What a restore of the tracked files installs: the lock file's resolved version, else the exact version referenced. */
-async function lockedVersionOf(project, id, reference) {
-  const lock = await readFile(path.join(path.dirname(project), "packages.lock.json"), "utf8").catch(() => null);
+async function lockedVersionOf(root, project, id, reference) {
+  const lock = await textBeneath(root, path.join(path.dirname(project), "packages.lock.json")).catch(() => null);
   if (lock !== null) {
     try {
       for (const dependencies of Object.values(JSON.parse(lock).dependencies || {})) {
@@ -441,7 +450,7 @@ async function nugetUses({ connection, sessionSourceRoot }) {
   for (const declared of await declaredPackages(sourceRoot)) {
     for (const project of consumers) {
       const reference = await referenceOf(project, declared.id, root);
-      if (reference) uses.push({ ...declared, project, reference, locked: await lockedVersionOf(project, declared.id, reference) });
+      if (reference) uses.push({ ...declared, project, reference, locked: await lockedVersionOf(root, project, declared.id, reference) });
     }
   }
   return { root, uses };
@@ -543,10 +552,10 @@ async function bumpNuget(context) {
         if (text === null) await removeTreeEntry(root, file);
         else if (await readDerivedFile(root, file).catch(() => null) !== text) await writeTreeFile(root, file, text);
       }
-      const detail = String(result?.stdout || "").concat("\n", String(result?.stderr || result?.error || ""));
-      const errorLine = detail.split("\n").map(line => line.trim()).filter(line => /error/iu.test(line)).at(-1);
-      const reason = (errorLine || "dotnet add package failed").replace(/\.$/u, "");
-      say(UNPUBLISHED.test(detail)
+      const detail = record => `${String(record.stdout || "")}\n${commandSaid(record)}`;
+      const errorLine = record => detail(record).split("\n").map(line => line.trim()).filter(line => /error/iu.test(line)).at(-1) || "";
+      const reason = (commandFailureReason(result, errorLine) || "dotnet add package failed").replace(/\.$/u, "");
+      say(UNPUBLISHED.test(detail(result ?? {}))
         ? `${use.id} ${use.version} is not published, so ${name} keeps ${use.locked ?? "its version"}.`
         : `could not check whether ${use.id} ${use.version} is published: ${reason}.`);
       continue;

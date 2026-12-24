@@ -103,22 +103,25 @@ async function refreshWorld(t) {
       return { ok: true, scopeEmpty: true };
     }
   });
-  const world = { root, source, commit, requests, skew: 0, services: [] };
+  const world = { root, source, commit, requests, skew: 0, services: [], announced: [] };
   const clock = () => Date.now() + world.skew;
   const project = {
     runInProjectContext: (slug, operation) => runWithProjectRequestContext({ slug, projectRuntimeRoot }, operation),
     listProjects: async () => ({ projects: [{ slug: SLUG }] }),
     readCurrentProject: async () => ({ slug: SLUG, repositoryMode: "local_source", sourceRoot: source, repository: { defaultBranch: "main" } })
   };
+  const publishPagesChanged = async (change) => {
+    world.announced.push(change.pages);
+  };
   world.startPages = () => {
-    const pages = createPagesService({ now: () => iso(clock()), clock, project, logger: quietLogger, publishPagesChanged: async () => null, refreshTaskPollMs: 20 });
+    const pages = createPagesService({ now: () => iso(clock()), clock, project, logger: quietLogger, publishPagesChanged, refreshTaskPollMs: 20 });
     world.services.push(pages);
     world.pages = pages;
     return pages;
   };
   world.startPages();
   t.after(async () => {
-    for (const pages of world.services) pages.closeRefreshes();
+    await Promise.all(world.services.map((pages) => pages.closeRefreshes()));
     release();
     await rm(root, { force: true, recursive: true });
   });
@@ -157,6 +160,7 @@ function fakeTasks() {
   const calls = [];
   const states = new Map();
   let refusal = null;
+  let cancelRefusal = null;
   return {
     calls,
     refuse(code) {
@@ -164,6 +168,11 @@ function fakeTasks() {
     },
     set(taskId, change) {
       states.set(taskId, { ...states.get(taskId), ...change });
+    },
+    // Someone closed the task in its session: it reads as gone, and cancelling it is refused as the AI task window does.
+    closeElsewhere(taskId) {
+      states.delete(taskId);
+      cancelRefusal = Object.assign(new Error("This AI task is closed."), { code: "vibe64_ai_task_closed" });
     },
     seam: {
       async start(sessionId, input, vibe64User) {
@@ -178,6 +187,7 @@ function fakeTasks() {
       },
       async cancel(sessionId, taskId) {
         calls.push(["cancel", sessionId, taskId]);
+        if (cancelRefusal) throw cancelRefusal;
         states.set(taskId, { ...states.get(taskId), needsYou: false, ended: true });
       },
       async close(sessionId, taskId) {
@@ -349,6 +359,19 @@ test("a failing refresh keeps the last good version and says why, with its log, 
   assert.equal(pausedByBob.refresh.pausedReason, "Paused by Bob.");
 });
 
+test("a refresh script's data larger than a page's 5 MiB fails the run, and the page keeps its version", async (t) => {
+  const world = await refreshWorld(t);
+  const page = await world.publish({ total: 0 });
+  await world.setCommand(page.id, `import { writeFileSync } from "node:fs";
+writeFileSync(process.env.VIBE64_PAGE_DATA, JSON.stringify({ rows: "x".repeat(6 * 1024 * 1024) }));
+`);
+  await world.refreshNow(page.id);
+  const settled = await world.settled(page.id, 1);
+  assert.equal(settled.version, 1, "no version is made from data larger than a page's");
+  assert.equal(settled.refresh.lastRun.outcome, "failed");
+  assert.equal(settled.refresh.lastRun.message, "The refresh script's data.json is larger than the 5 MiB a page's data may hold.");
+});
+
 test("a running refresh can always be cancelled, and archiving a page stops its refreshes until it is restored", async (t) => {
   const world = await refreshWorld(t);
   const page = await world.publish({ total: 0 });
@@ -405,7 +428,7 @@ test("a schedule refreshes on time, and turns missed while Vibe64 was stopped co
   world.startPages();
   await world.pages.resumeRefreshes();
   const caughtUp = await world.settled(page.id, 2);
-  // jskit-test: fixed-wait - the window in which the turns missed while stopped must start no second catch-up: the scheduler arms its timer for the due time it keeps (pageRefreshes.js arm, from the private `due` map), which the catch-up's run, its finish and its next turn each re-arm, so no armed timer alone says the next turn is in the future, and nothing reads that due time; an accessor for it (createPageRefreshes returning the earliest due time it holds) would let the test check it against the clock instead
+  // jskit-test: fixed-wait - the window in which the turns missed while stopped must start no second catch-up: the scheduler arms its timer for the due time it keeps (pageRefreshes.js arm, from the private `due` map), which the catch-up's run, its finish and its next turn each re-arm, so no armed timer alone says the next turn is in the future, and nothing reads that due time; an accessor for it (createPageRefreshes returning the earliest due time it holds) would be an export only this test uses, which the sanity checks remove, so the window is waited out while the record's next turn (checked below) is in the future
   await delay(300);
   assert.equal((await world.runs(page.id)).length, 2);
   assert.equal(caughtUp.version, 3);
@@ -452,6 +475,42 @@ test("stopping the scheduler waits for a start's pickup still under way, which p
   await closing;
   await resuming;
   assert.deepEqual(entered, ["first"]);
+});
+
+test("stopping the scheduler stops a run under way and waits for it to record how it ended", async (t) => {
+  const world = await refreshWorld(t);
+  const page = await world.publish({ total: 0 });
+  const pidFile = path.join(world.root, "refresh.pid");
+  await world.setCommand(page.id, slowScript(pidFile));
+  await world.refreshNow(page.id);
+  const pid = Number(await until(() => readFile(pidFile, "utf8").catch(() => ""), "the script to start"));
+  await world.pages.closeRefreshes();
+  // Nothing writes to the project's state once stopping has resolved: the run has already recorded its end.
+  const [stopped] = await world.runs(page.id);
+  assert.deepEqual([stopped?.outcome, stopped?.message], ["cancelled", "The refresh was cancelled."]);
+  assert.equal((await world.read(page.id)).refresh.running, null);
+  await until(() => !alive(pid), "the stopped run's script to end", 5000);
+});
+
+test("a start whose pickup cannot list the projects says why in the log, as a project's own failed pickup does", async () => {
+  const warnings = [];
+  const logger = { ...quietLogger, warn: (fields) => warnings.push(fields) };
+  const project = {
+    listProjects: async () => {
+      throw Object.assign(new Error("The project records could not be read."), { code: "EACCES" });
+    },
+    runInProjectContext: async () => {
+      throw new Error("no project is entered");
+    }
+  };
+  const pages = createPagesService({ now: () => iso(Date.now()), clock: Date.now, project, logger, publishPagesChanged: async () => null });
+  // The server's start does not wait for the pickup (Vibe64PagesFeature boot); stopping does.
+  void pages.resumeRefreshes();
+  await pages.closeRefreshes();
+  assert.deepEqual(
+    warnings.map(({ event, code, error }) => ({ event, code, error })),
+    [{ event: "vibe64.pages.refresh.resume_failed", code: "EACCES", error: "The project records could not be read." }]
+  );
 });
 
 test("a prompt refresh is an AI task in the session it was set from, refreshed once the page has new data; a lost AI account or session pauses it", async (t) => {
@@ -529,6 +588,25 @@ test("a prompt refresh is an AI task in the session it was set from, refreshed o
   const windowCancelled = await world.settled(page.id, 7);
   assert.deepEqual([windowCancelled.refresh.lastRun.outcome, windowCancelled.refresh.failures], ["cancelled", 0]);
   assert.equal(startedTasks(), 5);
+});
+
+test("archiving a page whose AI refresh task was closed meanwhile still archives it, announces it, and ends the run as cancelled", async (t) => {
+  const world = await refreshWorld(t);
+  const tasks = fakeTasks();
+  world.pages.setRefreshTasks(tasks.seam);
+  const page = await world.publish({ open: 4 });
+  await world.inProject(() => world.pages.setPageRefresh({
+    pageId: page.id, kind: "prompt", every: "1h", prompt: "Count the open issues", by: alice, sessionId: "session-1"
+  }));
+  await world.refreshNow(page.id);
+  const taskId = await until(async () => (await world.read(page.id)).refresh.running?.taskId, "the task");
+  tasks.closeElsewhere(taskId);
+  const archived = await world.inProject(() => world.pages.archivePage({ pageId: page.id }));
+  assert.deepEqual([archived.ok, archived.page.archived], [true, true]);
+  assert.deepEqual(tasks.calls.at(-1), ["cancel", "session-1", taskId], "the cancel was asked for");
+  assert.deepEqual(world.announced.at(-1), { pageId: page.id, version: 1, action: "archived" });
+  const ended = await world.settled(page.id, 1);
+  assert.deepEqual([ended.refresh.lastRun.outcome, ended.refresh.failures, ended.version], ["cancelled", 0, 1]);
 });
 
 test("a host decides whom a refresh runs as: a person who can no longer run it pauses it with why, an AI refresh starts as the host's user, and a host that runs no scripts refuses them", async (t) => {

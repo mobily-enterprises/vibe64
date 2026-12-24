@@ -4,7 +4,12 @@ function normalizeText(value = "") {
   return String(value ?? "").trim();
 }
 
+/**
+ * A whole number of at least 0 (a user or group id, say), or null. An absent or blank value is none: Number() reads
+ * it as 0, which as an id is root's.
+ */
 function normalizeInteger(value = null) {
+  if (value === null || value === undefined || String(value).trim() === "") return null;
   const number = Number(value);
   return Number.isSafeInteger(number) && number >= 0 ? number : null;
 }

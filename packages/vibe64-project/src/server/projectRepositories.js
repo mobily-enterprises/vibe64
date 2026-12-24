@@ -137,9 +137,9 @@ function createProjectRepositories({
 
   /**
    * Whether each typed connected dependency of this session is in effect now: [] when it has none.
-   * Reads its trees; runs nothing.
+   * Reads its trees; runs nothing. `runCommand` (status) answers only the read-only Git questions of each
+   * adapter's `locked`.
    */
-  /** `runCommand` (status) answers only the read-only Git questions of each adapter's `locked`. */
   async function inspectSessionConnectedAdapters({ session, environment = env, runCommand = null } = {}) {
     const inputs = await inspectSessionConnectedInputs({ session, environment });
     if (inputs.status === "unconfigured") return [];
@@ -198,16 +198,15 @@ function createProjectRepositories({
 
   async function saveRepositoryWorkflow(input) {
     return projectResult(async () => {
-      requireGithubRepository(await selection.currentProjectState(), "Pull request workflow");
+      const project = await selection.currentProjectState();
+      requireGithubRepository(project, "Pull request workflow");
       const workflow = await runProjectSourceExclusive(
         selection.selectedProjectRuntimeRoot(),
         () => saveProjectRepositoryWorkflow(selection.selectedProjectRuntimeRoot(), input.requirePullRequest),
         { operation: "repository-workflow-settings" }
       );
-      await publishProjectChanged({
-        projectSlug: (await selection.currentProjectState()).slug,
-        repositoryWorkflow: workflow
-      }, { reason: "repository-workflow-settings" });
+      // The workflow is saved; announcing it is a notification, whose failure is logged, not a failed save.
+      await notifyGithubChanged(project, { repositoryWorkflow: workflow }, "repository-workflow-settings");
       return { ok: true, workflow };
     });
   }

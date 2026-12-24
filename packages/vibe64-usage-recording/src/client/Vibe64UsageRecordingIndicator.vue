@@ -27,7 +27,7 @@ const ANNOUNCEMENTS = Object.freeze({
 
 const feedback = useShellWebErrorRuntime();
 const { width: viewportWidth } = useDisplay();
-const { recording, active, elapsedMs, error, stop, dismiss } = useVibe64UsageRecording({
+const { recording, active, elapsedMs, clockOffsetMs, error, stop, dismiss } = useVibe64UsageRecording({
   sessionId: () => props.sessionId
 });
 
@@ -52,7 +52,8 @@ let expiry = null;
 watch(() => ["stopped", "failed", "unavailable"].includes(recording.value?.state) ? recording.value.stoppedAt || "" : "",
   (stoppedAt) => {
     clearTimeout(expiry);
-    const remaining = stoppedAt ? Date.parse(stoppedAt) + READY_FOR_MS - Date.now() : Infinity;
+    // Measured on the server's clock, as the server's own stoppedAt is.
+    const remaining = stoppedAt ? Date.parse(stoppedAt) + READY_FOR_MS - (Date.now() + clockOffsetMs.value) : Infinity;
     expired.value = remaining <= 0;
     if (remaining > 0 && Number.isFinite(remaining)) expiry = setTimeout(() => { expired.value = true; }, remaining);
   }, { immediate: true });

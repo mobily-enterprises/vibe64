@@ -20,10 +20,14 @@ async function drainGroup(groupId, options) {
   return id === undefined || drainProcessGroup(id, options).catch(() => false);
 }
 
+/** A capture whose output passed maxBuffer: what it holds is only the output's first part. */
+const CAPTURE_OUTPUT_TOO_LARGE = "vibe64_command_capture_output_too_large";
+
 function captureResultCode(result) {
   if (result.timedOut === true) return "vibe64_command_capture_timed_out";
   if (result.code === COMMAND_SPAWNER_FAILED) return result.code;
-  return result.code ? "vibe64_command_capture_failed" : "";
+  if (result.code) return "vibe64_command_capture_failed";
+  return result.outputLimitExceeded === true ? CAPTURE_OUTPUT_TOO_LARGE : "";
 }
 
 async function stopCaptureExecution(executionId) {
@@ -104,11 +108,14 @@ async function runCaptureCommand(command = "", args = [], options = {}) {
       cancellationFinished.promise.then((scopeEmpty) => scopeEmpty ? subprocess.completion : { exitCode: 1 })
     ]);
     const exitCode = typeof result.exitCode === "number" ? result.exitCode : 1;
+    // Output cut at maxBuffer fails the capture even when the command exits 0, which its exit code still says.
+    const ok = exitCode === 0 && result.outputLimitExceeded !== true;
     outcome = commandResult({
       code: captureResultCode(result),
-      error: exitCode === 0 ? "" : result.shortMessage,
+      error: ok ? "" : result.shortMessage,
       exitCode,
-      output: result.all || (exitCode === 0 ? "" : result.shortMessage),
+      ok,
+      output: result.all || (ok ? "" : result.shortMessage),
       outputEncoding,
       signal: result.signal,
       stderr: result.stderr,
@@ -165,6 +172,7 @@ async function runCaptureCommand(command = "", args = [], options = {}) {
 }
 
 export {
+  CAPTURE_OUTPUT_TOO_LARGE,
   runCaptureCommand,
   stopCaptureExecution
 };

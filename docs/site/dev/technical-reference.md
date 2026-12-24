@@ -12,17 +12,20 @@ and live session state should not leak into the repository.
 
 ## Source-owned project files
 
-A Genesis-enabled project has this portable shape:
+A Genesis-enabled project commits this portable shape:
 
 ```text
 <project>/
   .git/
+  .gitignore
   genesis/
     version
     blueprint.md
+    collaboration.md
     engineering.md
     stack.md
     stack/
+    subsystems.md
     program/
       <subsystem>/
         <public-operation>.md
@@ -30,13 +33,9 @@ A Genesis-enabled project has this portable shape:
     skills/
   .codex/
     hooks.json
-  .opencode/
-    plugins/
-      genesis-project-guidance.js
+  .claude/
+    settings.json
   .genesis/
-    machine-city.json
-    program-city.json
-    call-web.json
     verification.json
   application source...
 ```
@@ -45,6 +44,9 @@ The files have deliberately different jobs:
 
 - `genesis/version` records the deterministic Genesis project-file format.
 - `genesis/blueprint.md` contains non-technical, human product intent.
+- `genesis/collaboration.md` records how the agent works with the person:
+  tone, response length, assumed experience, explanation style and any
+  project requirements (`genesis collaboration set` chooses it).
 - `genesis/engineering.md` selects the engineering profile and records any
   project-specific engineering requirements.
 - `genesis/stack.md` selects technology components and owns the project's
@@ -52,22 +54,31 @@ The files have deliberately different jobs:
   consumer-specific operation sections.
 - `genesis/stack/` contains optional per-component additions or overrides for
   Description, Guidance, Adoption, Post-change, and Deslop prose.
+- `genesis/subsystems.md` is the subsystem map: the directories each subsystem
+  owns and the Program modules it holds, so every source file has one owner.
 - `genesis/program/` explains public operations in conceptual subsystem
   directories. It does not mirror source files.
-- `.agents/skills/` contains Genesis workflow skills and any authoritative
-  technology skill selected by Stack.
-- `.codex/hooks.json` contains the project-local Codex lifecycle
-  integration installed by Genesis.
-- `.opencode/plugins/genesis-project-guidance.js` provides the equivalent
-  project operating guide to OpenCode sessions and refreshes it after
-  compaction.
-- `.genesis/machine-city.json` and `.genesis/program-city.json` are derived
-  navigation documents rebuilt from the working tree, and
-  `.genesis/call-web.json` is the derived web of calls between the project's
-  functions. `genesis init` adds all three to `.gitignore`; they are not
-  committed, and Genesis writes the call web only where Git ignores it.
+- `.agents/skills/` contains any authoritative technology skill selected by
+  Stack.
+- `.codex/hooks.json` and `.claude/settings.json` contain the project-local
+  Codex and Claude Code lifecycle integration installed by Genesis.
 - `.genesis/verification.json` is present only after declared checks pass. It
   records exact code and Stack hashes; it is evidence, not a correctness claim.
+
+Genesis also writes files that Git ignores, through the lines it adds to
+`.gitignore`:
+
+- its own workflow skills, `.agents/skills/genesis-*/` with
+  `.agents/skills/.genesis-managed.json`, and their `.claude/skills/genesis-*`
+  links, copied from the Genesis that runs it (`genesis skills sync`
+  regenerates them);
+- `.opencode/plugins/genesis-project-guidance.js`, which provides the same
+  project operating guide to OpenCode sessions and refreshes it after
+  compaction;
+- `.genesis/machine-city.json` and `.genesis/program-city.json`, derived
+  navigation documents rebuilt from the working tree, and
+  `.genesis/call-web.json`, the derived web of calls between the project's
+  functions; Genesis writes the call web only where Git ignores it.
 
 `genesis init` creates a technology-neutral Genesis project in the current
 format. `genesis adopt` preserves an existing implementation and produces the
@@ -98,7 +109,6 @@ stored outside that source under the real OS user's state directory:
       runtime-config/
   services/
   logs/
-  setup.json
   editor-private/     # hidden from every session, agent and Preview
     users/            # membership records, read by root's exec helper too
     ai-connections/   # AI provider keys
@@ -180,15 +190,18 @@ projectSessionSourceRoot  = source bucket for Vibe64-created session copies
 Supported host overrides are:
 
 ```text
-VIBE64_SYSTEM_ROOT        explicit editor system-state root
-VIBE64_SERVICE_DATA_ROOT explicit host service-data root
-VIBE64_TARGET_ROOT        explicit target project root
-VIBE64_APP_ROOT           Vibe64 application checkout root
+VIBE64_SYSTEM_ROOT             explicit editor system-state root
+VIBE64_SELF_TARGET_SYSTEM_ROOT set (not 0, false, no or off): the server honors VIBE64_SYSTEM_ROOT
+VIBE64_SERVICE_DATA_ROOT       explicit host service-data root
+VIBE64_PROJECTS_ROOT           folder of the projects Vibe64 creates (default ~/vibe64)
+VIBE64_TARGET_ROOT             explicit target project root
+VIBE64_APP_ROOT                Vibe64 application checkout root
 ```
 
 Normal Local Editor runs use `~/.local/state/vibe64`. A composed launcher can
 provide an explicit system root through its runtime profile; a direct CLI run
-does not treat `VIBE64_SYSTEM_ROOT` as a casual state-placement preference.
+does not treat `VIBE64_SYSTEM_ROOT` as a casual state-placement preference, and
+the server takes it only with `VIBE64_SELF_TARGET_SYSTEM_ROOT`.
 
 ## Execution ownership
 
@@ -210,7 +223,7 @@ Vibe64 owns:
 - user Env storage and secret handling;
 - strict mechanical parsing of `vibe64.workspace-setup.v1`,
   `vibe64.outputs.v1`, `vibe64.preview-identity.command.v1`, and
-  `vibe64.application-deployment.v1`;
+  `vibe64.application-deployment.v2`;
 - mapping supported runtime requirements to pinned runtime packs;
 - terminal, web, and finite process creation, interruption, logs, recovery,
   and cleanup;

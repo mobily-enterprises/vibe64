@@ -119,14 +119,27 @@ test("an open temporary chat's plan Checking, Waiting or Paused holds automatic 
 });
 
 // A Master pass's passes keep commit ids a save would rewrite (the owner, 22 Dec 2026): while the session's Master pass
-// request runs, automatic saves wait, and Vibe64 saves its work once, when it ends (assistantRoutingPlanFinish.js).
+// request runs, automatic saves wait, and Vibe64 saves its work once, when it ends (assistantRoutingPlanFinish.js), only
+// when the chat that runs it has Automatically save changes on (sessionMasterPassRunning's `autoSave`, the switch its end
+// reads). With it off nothing saves it then, so the notice says to choose Save once it ends, as Save's own refusal does
+// (the catch-up review, 23 Dec 2026: the notice promised a save that never came).
 const MASTER_PASS_NOTICE = {
   state: "master-pass",
   plan: "the Master pass",
   notice: "Automatic save waits: the Master pass is running. Vibe64 saves its work once, when it ends."
 };
+const MASTER_PASS_UNSAVED_NOTICE = {
+  state: "master-pass",
+  plan: "the Master pass",
+  notice: "Automatic save waits: the Master pass is running. Its chat's Automatically save changes is off, so nothing " +
+    "saves its work when it ends: choose Save once it ends."
+};
 test("automatic saves wait while the session's Master pass request runs, and run once it has ended", async (t) => {
-  const request = (status) => ({ assistant_routing_request: JSON.stringify({ messageId: "m1", status, task: "master-pass" }) });
+  const routing = (autoSave) => ({ assistant_routing: JSON.stringify({ mode: "senior", autoSave }) });
+  const request = (status, autoSave = true) => ({
+    assistant_routing_request: JSON.stringify({ messageId: "m1", status, task: "master-pass" }),
+    ...routing(autoSave)
+  });
   for (const status of ["routing", "working", "finish"]) {
     assert.deepEqual(await automaticSaveWait(await session(t, [], request(status))), MASTER_PASS_NOTICE, status);
   }
@@ -134,7 +147,41 @@ test("automatic saves wait while the session's Master pass request runs, and run
   const review = { assistant_routing_request: JSON.stringify({ messageId: "m1", status: "working", task: "review" }) };
   assert.equal(await automaticSaveWait(await session(t, [], review)), null, "another request");
   // A temporary chat keeps its request in its own record: its Master pass holds the session's automatic saves too.
-  const inChat = (status) => [{ conversationId: "chat-1", state: "open", routingMetadata: request(status) }];
+  const inChat = (status, autoSave = true) => [{ conversationId: "chat-1", state: "open", routingMetadata: request(status, autoSave) }];
   assert.deepEqual(await automaticSaveWait(await session(t, inChat("working"))), MASTER_PASS_NOTICE, "a temporary chat's");
   assert.equal(await automaticSaveWait(await session(t, inChat("complete"))), null, "a temporary chat's, ended");
+  // The switch read is the running chat's, never the asking chat's: Main chat's off, or the temporary chat's off while
+  // Main chat's is on, promises no save.
+  assert.deepEqual(await automaticSaveWait(await session(t, [], request("working", false))), MASTER_PASS_UNSAVED_NOTICE,
+    "Main chat's, its switch off");
+  assert.deepEqual(await automaticSaveWait(await session(t, inChat("working", false), routing(true))), MASTER_PASS_UNSAVED_NOTICE,
+    "a temporary chat's, its switch off");
+  assert.deepEqual(await automaticSaveWait(await session(t, inChat("working", true), routing(false))), MASTER_PASS_NOTICE,
+    "a temporary chat's, its switch on while Main chat's is off");
+});
+
+// An ended Master pass's own save (`masterPass`, its request) looks past only its own pass plan: the plan of the chat that
+// ran it whose record names that request (startPassPlan records `masterPass`). A plan of the person's still holds it, also
+// once its `at` moved while the Master pass ran (a Pause, then Resume), and so does a pass plan of another request's
+// (the catch-up review, 23 Dec 2026: the Program described a time test the code had rejected).
+test("an ended Master pass's save skips only its own pass plan, by the record naming its request, never a plan by its time", async (t) => {
+  const masterPass = { masterPass: { messageId: "m1" } };
+  const waiting = (fields = {}) => ({ on: true, phase: "building", at: AT, waiting: planWaiting({ kind: "ended" }), ...fields });
+  const own = await session(t);
+  await writePlanState(own, waiting({ masterPass: "m1" }));
+  assert.equal(await automaticSaveWait(own, masterPass), null, "its own pass plan, left waiting by a Stop mid pass");
+  assert.equal((await automaticSaveWait(own))?.state, "waiting", "any other save still waits for it");
+  // The person's plan, paused and resumed while the Master pass ran: its `at` is after the request, and it still holds.
+  const person = await session(t);
+  await writePlanState(person, waiting({ at: "2026-12-23T12:00:00.000Z" }));
+  assert.equal((await automaticSaveWait(person, masterPass))?.state, "waiting", "the person's plan holds the end save");
+  const other = await session(t);
+  await writePlanState(other, waiting({ masterPass: "m0" }));
+  assert.equal((await automaticSaveWait(other, masterPass))?.state, "waiting", "another request's pass plan holds it");
+  // In a temporary chat, only the chat that ran it: the same record in another chat holds the save.
+  const chats = await session(t, [{ conversationId: "chat-1", number: 1, status: "ready" }, { conversationId: "chat-2", number: 2, status: "ready" }]);
+  await writePlanState(chat(chats, "chat-1"), waiting({ masterPass: "m1" }));
+  assert.equal(await automaticSaveWait(chat(chats, "chat-1"), masterPass), null, "its own chat's pass plan");
+  assert.equal((await automaticSaveWait(chat(chats, "chat-2"), masterPass))?.plan, 'the plan in the chat "Temporary 1"',
+    "a save asked from another chat looks past nothing");
 });

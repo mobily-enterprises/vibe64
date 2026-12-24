@@ -313,7 +313,10 @@ Preview browser) and records them only in memory. While any run it keeps one
 reaper process holding their process groups over a pipe from the server. When
 the server ends in any way, including a crash or a closed terminal, the pipe
 closes and the reaper stops those groups (SIGTERM, then SIGKILL after three
-seconds); it also exits once the last detached command ends. Commands remain
+seconds); it also exits once the last detached command ends. A command's record
+stays until its owner stops it, except one its caller saw end
+(`endVibe64Execution`, as every agent session command ends): its record goes
+once its group is empty, so a long session keeps none of them. Commands remain
 their own process-group leaders. A stop drains a command's group the same way
 and counts a member that has exited as ended, though its parent, or init for an
 orphan, has yet to reap it (`waitForProcessGroupEmpty` in `engines/detached.js`
@@ -784,11 +787,22 @@ lasts and the host's system uid range is small. Through
 directories it opened itself, never following a link, it makes the area: root's
 directories down to the project's (`0711`), the daemon's `handover/` the
 application's group may read (`2750`), and the application's own `app/` with
-its `home/`, its temporary folder `tmp/`, and `database/` (`0700`), which the
-daemon may search for a database by name but never list. An existing directory
-must still have the owner it was given, except `home/` and `tmp/`, which the
-application may make whatever it likes and root never opens again; nothing is
-repaired. `retire` refuses while a staging unit of the
+its `home/`, its temporary folder `tmp/`, its setup cache `cache/`
+(`VIBE64_SETUP_CACHE_DIR`, which outlives every release), and `database/`
+(`0700`), which the daemon may search for a database by name but never list
+(an ACL every `ensure` grants again, so one an interrupted `ensure` never made
+is made). Root makes each folder `0700` and gives it its owner and mode before
+it makes anything in it, so a folder still root's own, `0700` and empty is one
+an interrupted `ensure` left, which no one else could make, and it is handed
+over then (`openHandedOverDirectory` in `hostFiles.js`, which
+`ensureOwnedFolders` uses too). One that already holds something is handed over
+only below a folder only root can change (an older helper made folders inside
+the project's folder it kept as root's `0700`); below a folder another owner
+can change it could be another folder of root's moved there, and is never
+handed over.
+An existing directory must still have the owner it was given, except
+`home/`, `tmp/` and `cache/`, which the application may make whatever it likes
+and root checks no further; nothing else is repaired. `retire` refuses while a staging unit of the
 account is still installed (it could start it again), while its `database/`
 still holds anything (root never removes a database), or while anything runs
 as it.
@@ -839,7 +853,8 @@ runs (a staging login included) and only then revokes. The host's SSH
 policy, not the helper, admits staging accounts from loopback alone, with
 that key file and `vibe64-exec-helper staging-shell` as their forced
 command. That command runs as the account, finds the staging unit root
-installed for it (the running one), and starts the client's command, bash
+installed for it (of a release with several services, the public service's,
+whose Env file is `environment`; the running one, else the last by name), and starts the client's command, bash
 (`--noprofile --norc`, and no `BASH_ENV` or `ENV` from the login's
 environment) or an SFTP server in that release's folder with its Env file, the
 unit's PATH, runtime pack folder and temporary folder (with a JVM's options naming it, the Env file's own

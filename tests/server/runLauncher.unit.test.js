@@ -7,6 +7,7 @@ import {
   isWslEnvironment,
   launcherProblem,
   quoteShellArg,
+  runLauncher,
   serverShellCommand,
   targetNameFromCwd,
   terminalLaunchCandidates,
@@ -74,6 +75,7 @@ test("run launcher opens the foreground server in a linux terminal", () => {
   const candidates = terminalLaunchCandidates({
     cwd: "/workspace/example-app",
     env: {
+      DISPLAY: ":0",
       TERMINAL: "custom-terminal"
     },
     nodePath: "/usr/bin/node",
@@ -92,8 +94,9 @@ test("run launcher opens the foreground server in a linux terminal", () => {
 
 test("run launcher opens WSL through Windows terminal before linux terminal fallbacks", () => {
   const candidates = terminalLaunchCandidates({
-    cwd: "/home/merc/example-app",
+    cwd: "/home/kim/example-app",
     env: {
+      DISPLAY: ":0",
       WSL_DISTRO_NAME: "Ubuntu"
     },
     nodePath: "/usr/bin/node",
@@ -120,6 +123,45 @@ test("run launcher opens WSL through Windows terminal before linux terminal fall
   assert.match(candidates[1].args[2], /^start "Vibe64 - example-app" "wsl\.exe"/u);
   assert.match(candidates[1].args[2], /"-d" "Ubuntu" "--" "bash" "-lc"/u);
   assert.equal(candidates.some((candidate) => candidate.command === "x-terminal-emulator"), true);
+});
+
+// A terminal emulator started where there is no desktop to show it (an SSH session without X forwarding, a server)
+// starts, so its spawn succeeds, and then dies at once: the launcher would say Vibe64 is starting in a new window
+// while no server ever runs. With no display, or on a Mac reached over SSH, whose Terminal window would open on a
+// screen the person is not at, Vibe64 starts in the terminal the person is using.
+test("run launcher opens no terminal window where the person cannot see one, and starts in this terminal", async () => {
+  const launch = { cwd: "/workspace/example-app", nodePath: "/usr/bin/node", serverPath: "/pkg/bin/server.js" };
+  assert.deepEqual(terminalLaunchCandidates({ ...launch, env: {}, osReleaseText: "6.8.0-generic", platform: "linux" }), []);
+  assert.deepEqual(terminalLaunchCandidates({
+    ...launch, env: { DISPLAY: " ", TERMINAL: "custom-terminal" }, osReleaseText: "6.8.0-generic", platform: "linux"
+  }), []);
+  assert.equal(terminalLaunchCandidates({
+    ...launch, env: { WAYLAND_DISPLAY: "wayland-0" }, osReleaseText: "6.8.0-generic", platform: "linux"
+  })[0].command, "x-terminal-emulator");
+  // WSL opens its window through Windows, which needs no Linux display.
+  assert.deepEqual(terminalLaunchCandidates({
+    ...launch, env: { WSL_DISTRO_NAME: "Ubuntu" }, osReleaseText: "5.15.90.1-microsoft-standard-WSL2", platform: "linux"
+  }).map(({ command }) => command), ["wt.exe", "cmd.exe"]);
+  assert.deepEqual(terminalLaunchCandidates({ ...launch, env: { SSH_CONNECTION: "10.0.0.2 50000 10.0.0.1 22" }, platform: "darwin" }), []);
+  assert.equal(terminalLaunchCandidates({ ...launch, env: {}, platform: "darwin" })[0].command, "osascript");
+
+  const warnings = [];
+  const warn = console.warn;
+  console.warn = (message) => warnings.push(message);
+  try {
+    assert.equal(await runLauncher({
+      cwd: process.cwd(),
+      env: { PATH: process.env.PATH },
+      nodePath: process.execPath,
+      osReleaseText: "6.8.0-generic",
+      platform: "linux",
+      serverArgs: ["process.exit(7)"],
+      serverPath: "-e"
+    }), 7, "the server ran here, and its exit status is the launcher's");
+  } finally {
+    console.warn = warn;
+  }
+  assert.deepEqual(warnings, ["There is no desktop here to open a new terminal window on. Starting Vibe64 in this terminal instead."]);
 });
 
 test("run launcher encodes WSL shell scripts instead of passing raw shell through Windows", () => {

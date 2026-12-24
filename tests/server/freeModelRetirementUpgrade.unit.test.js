@@ -46,3 +46,29 @@ test("routing roles on the retired free model become unset with read-only check,
   // Once the upgrade that converts it to the current format is recorded, the check refuses it as the apply does.
   await assert.rejects(check(["20261022-free-model-retirement"]), /not in the current format/u);
 });
+
+test("a Helper routing review proposing the retired free model proposes nothing, and an orchestrator left with no roles is dropped", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "free-model-review-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const systemRoot = path.join(root, "state");
+  const reports = [];
+  const pickle = selection("opencode", "opencode", "big-pickle");
+  const sol = selection("codex", "openai", "gpt-6-sol");
+  const previous = [{ engineId: "codex", modelProviderId: "openai", modelId: "gpt-6-sol", selectionSource: "explicit" }];
+  const file = path.join(systemRoot, "ai-connections/routing.json");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify({ schemaVersion: 4, revision: 3, orchestrators: {
+    codex: { senior: sol, junior: sol, helperRoutingReview: { reason: "helper_choices_differ", previous, proposed: pickle } },
+    // Every role it has names the retired model (Senior and Junior name their own engine, so it has neither).
+    claude: { helper: pickle, router: pickle, sharedBackup: pickle }
+  } }));
+
+  await retireFreeModelRouting({ systemRoot, apply: true, backupRoot: path.join(systemRoot, "upgrades/backups/20261022-free-model-retirement/review"),
+    report: (level, message) => reports.push({ level, message }) });
+  const upgraded = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(upgraded.revision, 4);
+  assert.deepEqual(upgraded.orchestrators, {
+    codex: { senior: sol, junior: sol, helperRoutingReview: { reason: "helper_choices_differ", previous, proposed: null } }
+  }, "the review keeps its reason and previous choices; claude, left with nothing, is gone");
+  assert.ok(reports.some(({ message }) => message === "4 routing choice(s) named the retired free model and become unset."), JSON.stringify(reports));
+});

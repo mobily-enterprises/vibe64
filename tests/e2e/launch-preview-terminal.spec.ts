@@ -761,7 +761,7 @@ test("@preview-lifecycle a page caught while the target is down opens the app by
     await runPageClockUntil(page, () => requests.filter((request) => request.resourceType() === "fetch").length > 2);
     expect(documents()).toBe(loaded);
 
-    await target.bringUp();
+    target.bringUp();
 
     const appIsBack = preview.getByRole("heading", { name: "App is back" });
     await runPageClockUntil(page, () => appIsBack.isVisible());
@@ -809,7 +809,7 @@ test("@preview-identity the default identity waits for the app when the first pa
     await expect(identityButton).toHaveAttribute("aria-label", "Previewing as Identity not confirmed");
     expect(exchanges).toBe(0);
 
-    await target.bringUp();
+    target.bringUp();
 
     const appIsBack = preview.getByRole("heading", { name: "App is back" });
     await runPageClockUntil(page, () => appIsBack.isVisible());
@@ -1132,7 +1132,7 @@ test("@preview-identity switches between real app identities and Guest without r
             login: selection.selector?.type === "login" ? selection.selector.value : "",
             selector: selection.selector,
             userId: selection.name === "admin" ? "app-user-admin" : "app-user-custom",
-            username: selection.name === "admin" ? "Ada App" : "Merc App"
+            username: selection.name === "admin" ? "Ada App" : "Kim App"
           },
       ok: true
     }),
@@ -1167,7 +1167,7 @@ test("@preview-identity switches between real app identities and Guest without r
     .click();
   await expect(identityButton).toHaveAttribute(
     "aria-label",
-    "Previewing as worker — merc"
+    "Previewing as worker — kim"
   );
 
   await page.reload();
@@ -1177,11 +1177,11 @@ test("@preview-identity switches between real app identities and Guest without r
   );
   await identityButton.click();
   const identityMenu = page.locator(".vibe64-launch-controls__identity-menu");
-  await expect(identityMenu.getByText("Login name: merc", { exact: true })).toBeVisible();
+  await expect(identityMenu.getByText("Login name: kim", { exact: true })).toBeVisible();
   await identityMenu.getByText("worker", { exact: true }).click();
   await expect(identityButton).toHaveAttribute(
     "aria-label",
-    "Previewing as worker — merc"
+    "Previewing as worker — kim"
   );
 
   expect(launchSession.getPreviewIdentitySelections()).toEqual([
@@ -1203,7 +1203,7 @@ test("@preview-identity switches between real app identities and Guest without r
       name: "worker",
       selector: {
         type: "login",
-        value: "merc"
+        value: "kim"
       }
     },
     {
@@ -1221,7 +1221,7 @@ test("@preview-identity switches between real app identities and Guest without r
       name: "worker",
       selector: {
         type: "login",
-        value: "merc"
+        value: "kim"
       }
     }
   ]);
@@ -1515,10 +1515,18 @@ test("@preview-lifecycle attaches isolated proxied-app console and network diagn
     await Promise.all(Array.from({ length: 275 }, (_, index) => (
       loadImage(`/assets/routine-resource.svg?index=${index}`)
     )));
-    await loadImage("/assets/missing-resource.svg");
-    await new Promise((resolve) => {
-      setTimeout(resolve, 100);
+    // The bridge counts resources from a PerformanceObserver, whose entries arrive in a later task. An observer made
+    // after the bridge's gets each delivery after it, so once this one has the last image, the bridge has them all.
+    const lastImageObserved = new Promise<void>((resolve) => {
+      new PerformanceObserver((list, observer) => {
+        if (list.getEntries().some((entry) => entry.name.endsWith("/assets/missing-resource.svg"))) {
+          observer.disconnect();
+          resolve();
+        }
+      }).observe({ type: "resource" });
     });
+    await loadImage("/assets/missing-resource.svg");
+    await lastImageObserved;
   });
 
   await page.getByRole("button", { name: "Add to message", exact: true }).click();
@@ -1933,7 +1941,10 @@ for (const status of ["required", "failed"]) {
       await expect(notice.getByText(session.workspaceSetup.transcript, { exact: true })).toBeHidden();
     } else {
       await expect(notice).toHaveClass(/--error/);
-      await expect(notice.getByRole("alert", { name: "Project dependency preparation", exact: true })).toHaveText(session.workspaceSetup.diagnostic);
+      // The surface's own alert announces the failure once (c462e6d31); the line beside it only shows it.
+      await expect(notice.getByRole("alert")).toHaveCount(1);
+      await expect(notice.getByRole("alert")).toContainText(session.workspaceSetup.diagnostic);
+      await expect(notice.locator(".vibe64-temporary-action-terminal__line")).toHaveText(session.workspaceSetup.diagnostic);
       await expect(notice.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
       await notice.getByRole("button", { name: "Show terminal error details", exact: true }).click();
       await expect(notice.getByText("Workspace preparation needs attention", { exact: true })).toBeVisible();
@@ -1958,7 +1969,7 @@ for (const [kind, diagnostic, cut] of [
     await mockLaunchSession(page, { session });
     await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}?session=${SESSION_ID}&chat=main`);
     const notice = page.locator(".vibe64-temporary-action-terminal:visible").filter({ hasText: /Workspace preparation/ });
-    const line = notice.getByRole("alert", { name: "Project dependency preparation", exact: true });
+    const line = notice.locator(".vibe64-temporary-action-terminal__line");
     await expect(line).toBeVisible();
     await notice.screenshot({ path: testInfo.outputPath(`preparation-${kind.replace(" ", "-")}.png`) });
     expect(await line.evaluate((element) => element.scrollHeight > element.clientHeight + 1)).toBe(cut);
@@ -2847,8 +2858,9 @@ test("@preview-lifecycle keeps the loading explanation visible until the iframe 
 
 test("@preview-lifecycle becomes usable from the bridge handshake while an app module is pending", async ({ page }) => {
   await mockLaunchTerminalSocket(page);
+  // The app's module answers once the test has seen the preview usable without it.
   const launchSession = await mockLaunchSession(page, {
-    previewModuleDelayMs: 5000
+    holdPreviewModule: true
   });
 
   await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
@@ -2857,7 +2869,10 @@ test("@preview-lifecycle becomes usable from the bridge handshake while an app m
     page.frameLocator(".vibe64-launch-controls__preview-frame").getByText("Preview app")
   ).toBeVisible();
   await expect(page.locator(".vibe64-launch-controls__preview-overlay")).toHaveCount(0);
+  await expect.poll(() => launchSession.getPreviewModuleRequestCount()).toBe(1);
   expect(launchSession.getPreviewModuleCompleted()).toBe(false);
+  launchSession.openPreviewModule();
+  await expect.poll(() => launchSession.getPreviewModuleCompleted()).toBe(true);
 });
 
 test("@preview-lifecycle reports a failed app module and retries the iframe once", async ({ page }) => {
@@ -4237,11 +4252,17 @@ test("chat source links open the editor and editor autosaves file changes", asyn
   await expect(page.locator(".vibe64-source-tree__button--active", {
     hasText: "App.js"
   })).toBeVisible();
-  expect(sourceEditor.getTreeRequests()).toEqual([
+  // The root, then the folder the link revealed, which the tree loads as an open folder it reaches (64d7a9b9d).
+  await expect.poll(() => sourceEditor.getTreeRequests()).toEqual([
     {
       limit: 20,
       offset: 0,
       path: ""
+    },
+    {
+      limit: 20,
+      offset: 0,
+      path: "src"
     }
   ]);
   await expect(page.locator(".vibe64-source-tree__button", {
@@ -4708,7 +4729,7 @@ for (const desktopWidth of [960, 1600]) {
 
 test("@preview-lifecycle long-running output errors do not push the terminal host down", async ({ page }) => {
   await mockLaunchTerminalSocket(page, {
-    terminalErrorDelayMs: 120
+    heldTerminalEvent: { error: "Terminal session not found." }
   });
   await mockLaunchSession(page);
 
@@ -4717,12 +4738,16 @@ test("@preview-lifecycle long-running output errors do not push the terminal hos
   await page.getByRole("button", { name: "Show run output" }).click();
 
   const terminalHost = terminal.locator(".vibe64-terminal-surface__host");
+  const subtitle = terminal.locator(".vibe64-terminal-surface__subtitle");
   await expect(terminalHost).toBeVisible();
+  await expect(terminal).toContainText("ready");
+  // The subtitle's line is there, empty, before the run ends.
+  await expect(subtitle).toHaveAttribute("aria-hidden", "true");
   const hostTopBefore = await terminalHost.evaluate((element) => element.getBoundingClientRect().top);
 
   // The stream answers that its run is gone: the output stays, saying the run ended (26ebd9018), and nothing moves.
-  await expect(terminal.locator(".vibe64-terminal-surface__subtitle"))
-    .toHaveText("The run ended. Its output is what was kept.");
+  await releaseTerminalEvent(page);
+  await expect(subtitle).toHaveText("The run ended. Its output is what was kept.");
   const hostTopAfter = await terminalHost.evaluate((element) => element.getBoundingClientRect().top);
 
   expect(Math.abs(hostTopAfter - hostTopBefore)).toBeLessThan(1);
@@ -4730,21 +4755,24 @@ test("@preview-lifecycle long-running output errors do not push the terminal hos
 
 test("@preview-lifecycle an opened long-running output stays open after the launch exits", async ({ page }) => {
   await mockLaunchTerminalSocket(page, {
-    terminalExitCode: 1,
-    terminalExitDelayMs: 120
+    heldTerminalEvent: { exitCode: 1 }
   });
   await mockLaunchSession(page);
 
   await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
 
   const terminal = page.locator(".vibe64-launch-controls__terminal--embedded");
+  const exited = page.getByText("Exited with code 1", { exact: true });
   await expect(terminal).toHaveCount(0);
   await page.getByRole("button", { name: "Show run output" }).click();
   const terminalHost = terminal.locator(".vibe64-terminal-surface__host");
   await expect(terminalHost).toBeVisible();
+  await expect(terminal).toContainText("ready");
+  await expect(exited).toHaveCount(0);
   const hostHeightBefore = await terminalHost.evaluate((element) => element.getBoundingClientRect().height);
 
-  await expect(page.getByText("Exited with code 1", { exact: true })).toBeVisible();
+  await releaseTerminalEvent(page);
+  await expect(exited).toBeVisible();
   await expect(terminal).toBeVisible();
   const hostHeightAfter = await terminalHost.evaluate((element) => element.getBoundingClientRect().height);
 
@@ -4816,7 +4844,7 @@ async function mockLaunchSession(page: Page, {
   holdPreviewIdentityExchanges = false,
   previewModuleFailureCount = 0,
   holdPreviewResponses = false,
-  previewModuleDelayMs = 0,
+  holdPreviewModule = false,
   session = sessionPayload(),
   sessionList = null,
   sourceEditorFiles = null,
@@ -4847,7 +4875,8 @@ async function mockLaunchSession(page: Page, {
   previewModuleFailureCount?: number;
   // Each preview page answers once the test calls openPreviewResponses(); closePreviewResponses() holds the next ones.
   holdPreviewResponses?: boolean;
-  previewModuleDelayMs?: number;
+  // The app's late module answers once the test calls openPreviewModule().
+  holdPreviewModule?: boolean;
   session?: ReturnType<typeof sessionPayload>;
   sessionList?: ReturnType<typeof sessionPayload>[] | null;
   sourceEditorFiles?: Record<string, string> | null;
@@ -4884,6 +4913,7 @@ async function mockLaunchSession(page: Page, {
   const launchStartGate = answerGate(!holdLaunchStarts);
   const previewIdentityExchangeGate = answerGate(!holdPreviewIdentityExchanges);
   const previewResponseGate = answerGate(!holdPreviewResponses);
+  const previewModuleGate = answerGate(!holdPreviewModule);
   const sessionListGate = answerGate(!holdSessionList);
   let launchStarted = sequencedLaunchStatuses.length > 0
     ? Boolean((sequencedLaunchStatuses[0] as { activeTerminal?: unknown })?.activeTerminal)
@@ -5257,9 +5287,7 @@ async function mockLaunchSession(page: Page, {
           });
           return;
         }
-        await new Promise((resolve) => {
-          setTimeout(resolve, previewModuleDelayMs);
-        });
+        await previewModuleGate.pass();
         previewModuleCompleted = true;
         await route.fulfill({
           body: "window.__vibe64TestModuleLoaded = true;",
@@ -5301,7 +5329,7 @@ async function mockLaunchSession(page: Page, {
       await previewResponseGate.pass();
       await route.fulfill({
         body: previewAppHtml({
-          lateModule: previewModuleDelayMs > 0 || previewModuleFailureCount > 0,
+          lateModule: holdPreviewModule || previewModuleFailureCount > 0,
           targetOrigin: new URL(TARGET_APP_URL).origin
         }),
         contentType: "text/html"
@@ -5384,6 +5412,9 @@ async function mockLaunchSession(page: Page, {
     getPreviewModuleCompleted() {
       return previewModuleCompleted;
     },
+    openPreviewModule() {
+      previewModuleGate.open();
+    },
     getPreviewModuleRequestCount() {
       return previewModuleRequestCount;
     },
@@ -5408,7 +5439,7 @@ function previewIdentityCapability() {
       {
         name: "worker",
         type: "login",
-        value: "merc"
+        value: "kim"
       },
       {
         name: "missing",
@@ -5825,16 +5856,21 @@ function previewAppHtml({
 
 /**
  * The real proxy in front of a real target that stays down until `bringUp()`. The proxy connects to that target and
- * presents the address the mocked status names.
+ * presents the address the mocked status names. The target holds its port from the start, so no other test or process
+ * can take it in between: until `bringUp()` it closes each connection unanswered, which the proxy reads as an app
+ * that is away (ECONNRESET), as it reads a refused one.
  */
 async function proxiedTargetThatIsDown(html: (url: string) => string) {
+  let up = false;
   const target = createHttpServer((request, response) => {
     response.setHeader("content-type", "text/html");
     response.end(html(String(request.url)));
   });
-  await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+  target.on("connection", (socket) => {
+    if (!up) socket.destroy();
+  });
+  await listenOnLoopback(target);
   const { port } = target.address() as AddressInfo;
-  await new Promise((resolve) => target.close(resolve));
   const registry = createLaunchPreviewProxyRegistry({ env: process.env });
   const proxy = await registry.ensure({
     editorOrigin: BASE_URL,
@@ -5844,11 +5880,13 @@ async function proxiedTargetThatIsDown(html: (url: string) => string) {
   return {
     previewHref: proxy.href,
     proxyOrigin: new URL(proxy.href).origin,
-    bringUp: () => new Promise<void>((resolve) => target.listen(port, "127.0.0.1", resolve)),
+    bringUp() {
+      up = true;
+    },
     async close() {
       await registry.closeAll();
       target.closeAllConnections();
-      await new Promise((resolve) => target.close(resolve));
+      await closeHttpServer(target);
     }
   };
 }
@@ -5920,22 +5958,20 @@ function closeHttpServer(server: HttpServer) {
   });
 }
 
+// An error or exit the mocked stream holds until the test calls releaseTerminalEvent(page), so the test reads the
+// terminal before it arrives and again after.
+type HeldTerminalEvent = { error: string } | { exitCode: number };
+
 async function mockLaunchTerminalSocket(page: Page, {
-  terminalErrorDelayMs = 0,
-  terminalExitCode = 0,
-  terminalExitDelayMs = 0,
+  heldTerminalEvent = null,
   terminalSocketNeverSettles = false
 }: {
-  terminalErrorDelayMs?: number;
-  terminalExitCode?: number;
-  terminalExitDelayMs?: number;
+  heldTerminalEvent?: HeldTerminalEvent | null;
   terminalSocketNeverSettles?: boolean;
 } = {}) {
   await page.addInitScript(({
+    heldTerminalEvent: heldEvent,
     targetAppUrl,
-    terminalErrorDelayMs: errorDelayMs,
-    terminalExitCode: exitCode,
-    terminalExitDelayMs: exitDelayMs,
     terminalSocketNeverSettles: neverSettles
   }) => {
     const OriginalWebSocket = window.WebSocket;
@@ -5943,6 +5979,14 @@ async function mockLaunchTerminalSocket(page: Page, {
       .__vibe64LaunchTerminalMessages = [];
     (window as typeof window & { __vibe64AgentTerminalMessages?: string[] })
       .__vibe64AgentTerminalMessages = [];
+    // A stream that opens after the release sends the held event at once.
+    let heldEventReleased = false;
+    const heldEventSends: Array<() => void> = [];
+    (window as typeof window & { __vibe64ReleaseTerminalEvent?: () => void })
+      .__vibe64ReleaseTerminalEvent = () => {
+        heldEventReleased = true;
+        for (const send of heldEventSends.splice(0)) send();
+      };
 
     class MockWebSocket extends EventTarget {
       static CONNECTING = 0;
@@ -5992,26 +6036,16 @@ async function mockLaunchTerminalSocket(page: Page, {
               type: "snapshot"
             })
           }));
-          if (errorDelayMs > 0) {
-            window.setTimeout(() => {
+          if (heldEvent) {
+            const send = () => {
               this.dispatchEvent(new MessageEvent("message", {
-                data: JSON.stringify({
-                  error: "Terminal session not found.",
-                  type: "error"
-                })
+                data: JSON.stringify("error" in heldEvent
+                  ? { error: heldEvent.error, type: "error" }
+                  : { exitCode: heldEvent.exitCode, status: "exited", type: "status" })
               }));
-            }, errorDelayMs);
-          }
-          if (exitDelayMs > 0) {
-            window.setTimeout(() => {
-              this.dispatchEvent(new MessageEvent("message", {
-                data: JSON.stringify({
-                  exitCode,
-                  status: "exited",
-                  type: "status"
-                })
-              }));
-            }, exitDelayMs);
+            };
+            if (heldEventReleased) send();
+            else heldEventSends.push(send);
           }
         }, 0);
       }
@@ -6035,11 +6069,15 @@ async function mockLaunchTerminalSocket(page: Page, {
 
     window.WebSocket = MockWebSocket as unknown as typeof WebSocket;
   }, {
+    heldTerminalEvent,
     targetAppUrl: TARGET_APP_URL,
-    terminalErrorDelayMs,
-    terminalExitCode,
-    terminalExitDelayMs,
     terminalSocketNeverSettles
+  });
+}
+
+async function releaseTerminalEvent(page: Page) {
+  await page.evaluate(() => {
+    (window as typeof window & { __vibe64ReleaseTerminalEvent: () => void }).__vibe64ReleaseTerminalEvent();
   });
 }
 

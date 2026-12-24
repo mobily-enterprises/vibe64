@@ -213,6 +213,20 @@ it("clears the retry when a different lesson in progress refuses the start, then
   expect(courses.continueLesson, "Continue lesson is gone").toBeUndefined();
 });
 
+it("clears the retry after any refusal the server words, rereading the saved lessons so the next start carries their revision", async () => {
+  // Another tab moved the saved lessons on: the server refuses the stale revision before recording the request.
+  harness.command.mockRejectedValueOnce(Object.assign(new Error("Learning state changed. Read the current revision and resume or retry the same request."),
+    { code: "VIBE64_TRAINING_STATE_REVISION_CONFLICT", status: 409 }));
+  read.mockImplementation(async path => path.endsWith("/learning") ? { ...progress("learner-owner"), revision: 6 } : { ok: true, courses: [] });
+  await expect(courses.startLesson(selection)).rejects.toMatchObject({ code: "VIBE64_TRAINING_STATE_REVISION_CONFLICT" });
+  expect(courses.startRetry.value, "a worded refusal leaves nothing to retry").toBeNull();
+  expect(courses.learningResource.data.value.revision, "the saved lessons are reread").toBe(6);
+  const outcome = await courses.startLesson({ ...selection, expectedRevision: courses.learningResource.data.value.revision });
+  const [, body] = harness.command.mock.calls[1];
+  expect(body).toEqual({ ...selection, expectedRevision: 6, requestId: outcome.requestId });
+  expect(body.requestId, "a new start, not a replay").not.toBe(harness.command.mock.calls[0][1].requestId);
+});
+
 it("never overlaps another UI operation and retains the exact start retry", async () => {
   const admitted = Promise.withResolvers(); harness.command.mockReturnValueOnce(admitted.promise);
   const pending = courses.startLesson(selection); await flush();

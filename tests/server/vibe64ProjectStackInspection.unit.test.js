@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
@@ -83,7 +83,6 @@ test("a missing mirror can read verified GitHub objects without making a session
 test("unsupported formats and linked Stack inputs fail without touching the source", async () => {
   await withTemporaryRoot(async (root) => {
     const context = await fixture(root);
-    const stack = await readFile(path.join(context.source, "genesis/stack.md"), "utf8");
     await rm(path.join(context.source, "genesis/version"));
     await git(context.source, ["add", "."]);
     await git(context.source, ["commit", "-m", "Unversioned"]);
@@ -94,8 +93,13 @@ test("unsupported formats and linked Stack inputs fail without touching the sour
     await git(context.source, ["add", "."]);
     await git(context.source, ["commit", "-m", "Linked"]);
     await git(context.source, ["push", context.repository, "stable"]);
+    const pushed = await git(context.source, ["rev-parse", "HEAD"]);
     await assert.rejects(inspectCanonicalProjectStack(context), { code: "vibe64_stack_input_unsafe" });
-    assert.ok(stack.includes("nodejs"));
+    // The failed inspections changed neither the saved repository's branch nor the checkout that pushed to it.
+    assert.equal(await git(root, ["--git-dir", context.repository, "rev-parse", "refs/heads/stable"]), pushed);
+    assert.equal(await git(root, ["--git-dir", context.repository, "for-each-ref", "--format=%(refname)"]), "refs/heads/stable");
+    assert.equal(await git(context.source, ["status", "--porcelain"]), "");
+    assert.equal(await readlink(path.join(context.source, "genesis/stack.md")), "/etc/passwd");
     assert.deepEqual(await readdir(context.temporaryRoot), []);
   });
 });
@@ -116,19 +120,21 @@ test("changing the saved branch takes effect, while a session branch never choos
   });
 });
 
-test("missing or oversized saved Stack fails instead of becoming an empty selection", async () => {
+test("a missing, invalid or oversized saved Stack fails for that reason instead of becoming an empty selection", async () => {
   await withTemporaryRoot(async (root) => {
     const context = await fixture(root);
     await rm(path.join(context.source, "genesis/stack.md"));
     await git(context.source, ["add", "."]);
     await git(context.source, ["commit", "-m", "Missing Stack"]);
     await git(context.source, ["push", context.repository, "stable"]);
-    await assert.rejects(inspectCanonicalProjectStack(context));
+    // Refused because the saved Stack is missing, not for any other failure on the way.
+    await assert.rejects(inspectCanonicalProjectStack(context), { code: "ENOENT", message: /stack\.md/u });
     await writeFile(path.join(context.source, "genesis/stack.md"), "# Stack\n\n## Components\n- `unsupported-component`\n");
     await git(context.source, ["add", "."]);
     await git(context.source, ["commit", "-m", "Invalid component"]);
     await git(context.source, ["push", context.repository, "stable"]);
-    await assert.rejects(inspectCanonicalProjectStack(context));
+    // Refused because the Stack names a component Genesis does not have.
+    await assert.rejects(inspectCanonicalProjectStack(context), { code: "STACK_PIECE_UNKNOWN", message: /unsupported-component/u });
     await writeFile(path.join(context.source, "genesis/stack.md"), "x".repeat(1024 * 1024 + 1));
     await git(context.source, ["add", "."]);
     await git(context.source, ["commit", "-m", "Oversized Stack"]);

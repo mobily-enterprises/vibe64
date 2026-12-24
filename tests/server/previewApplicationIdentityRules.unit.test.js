@@ -5,7 +5,7 @@ import { inspectPreviewApplicationIdentities } from "../../packages/vibe64-core/
 
 test("each managed app identity is checked on its own: valid ones keep working and each invalid one says why", () => {
   const rows = inspectPreviewApplicationIdentities([
-    { name: "you", type: "login", value: "merc" },
+    { name: "you", type: "login", value: "kim" },
     { name: " Admin ", type: "email", value: " ADA@EXAMPLE.COM " },
     { name: "Ada Admin", type: "email", value: "ada@example.com" },
     { name: "editor", type: "login", value: "first" },
@@ -13,7 +13,7 @@ test("each managed app identity is checked on its own: valid ones keep working a
     { name: "mail", type: "email", value: "no-at-sign" },
     { name: "phone", type: "phone", value: "555" },
     { name: "blank", type: "user-id", value: "" },
-    { name: "viewer", type: "email", value: "viewer@example.com", vibe64User: "merc" },
+    { name: "viewer", type: "email", value: "viewer@example.com", vibe64User: "kim" },
     "admin",
     { name: "", type: "login", value: "x" }
   ]);
@@ -33,7 +33,7 @@ test("each managed app identity is checked on its own: valid ones keep working a
   ]);
   assert.deepEqual(rows[1], { position: 2, name: "admin", type: "email", value: "ada@example.com", problem: null },
     "a valid entry is its stored form");
-  assert.deepEqual({ ...rows[0], problem: null }, { position: 1, name: "you", type: "login", value: "merc", problem: null },
+  assert.deepEqual({ ...rows[0], problem: null }, { position: 1, name: "you", type: "login", value: "kim", problem: null },
     "an invalid entry keeps what it holds, so the person can see and fix it");
   assert.match(rows[0].problem.reason, /^The name "you" is reserved by Vibe64 \(default, guest and you are\)\. Choose another, such as admin or user\.$/u);
   assert.match(rows[2].problem.reason, /^The name "Ada Admin" can't be used: a name starts with a letter a-z/u);

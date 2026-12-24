@@ -876,6 +876,134 @@ test("only well-formed step records are kept, and only an Update's invalidation 
   });
 });
 
+// A preparation no person started (after a message, an Update or a Preview start) that stopped at the connected
+// repositories wrote its reason over the whole output and forgot what earlier runs prepared, so the next one ran every
+// install step again on an unchanged tree.
+test("a preparation stopped at its connected repositories before any step ran keeps the output and what was prepared", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const { runtime, session, sourceRoot } = await workspaceSession(targetRoot);
+    const git = await gitRepository(sourceRoot);
+    await writeFile(path.join(sourceRoot, "package.json"), "{\"name\":\"app\"}\n");
+    await git("add", ".");
+    await git("commit", "--quiet", "-m", "application");
+    const waiting = "Select Prepare workspace to copy this session's connected repositories with your GitHub account.";
+    const refused = "Connected repository library: GitHub refused the clone.";
+    let stop = null;
+    const ran = [];
+    const runner = createWorkspaceSetupRunner({
+      async connectedPreparation({ mode }) {
+        if (mode === "inspect") return { inputsHash: "sha256:connected", sourceRoots: [] };
+        if (stop) throw stop;
+        return { inputsHash: "sha256:connected", lines: [] };
+      },
+      project: {
+        ...readyProject(),
+        inspectWorkspaceSetup: () => readySetup({
+          connectedDevelopment: { inputsHash: "sha256:connected" },
+          steps: [
+            { argv: ["npm", "install"], inputs: ["package.json"], label: "Install dependencies", runtimeRequirements: ["nodejs"], workdir: "." },
+            { argv: ["npm", "run", "build"], label: "Build assets", runtimeRequirements: ["nodejs"], workdir: "." }
+          ]
+        }),
+        async projectExecutionEnvironment() { return { environment: {}, resourceConfigurationFingerprint: "c".repeat(64) }; }
+      },
+      async runCommand(request) {
+        ran.push(request.execution.label);
+        return { exitCode: 0, ok: true, output: "" };
+      }
+    });
+    const current = async () => (await runtime.getSessionWithoutSource(session.sessionId)).workspaceSetup;
+    /** One start no person asked for: the state it leaves and the steps it ran. */
+    const unrequested = async () => {
+      ran.length = 0;
+      const started = await runner.start({ runtime, session: await runtime.getSessionWithoutSource(session.sessionId) });
+      const state = started.completion ? await started.completion : started.state;
+      return { ran: [...ran], state };
+    };
+    const invalidate = async () => runner.invalidate({
+      runtime,
+      session: await runtime.getSessionWithoutSource(session.sessionId),
+      diagnostic: "Source updated.",
+      sourceChange: true
+    });
+
+    assert.deepEqual((await unrequested()).ran, ["Install dependencies", "Build assets"]);
+    const prepared = await current();
+    await invalidate();
+
+    // It waits for a person: nothing failed and nothing ran.
+    stop = Object.assign(new Error(waiting), { code: "vibe64_connected_copy_person_required" });
+    const waited = (await unrequested()).state;
+    assert.equal(waited.status, "required");
+    assert.ok(waited.transcript.startsWith(prepared.transcript), "the earlier output stays");
+    assert.ok(waited.transcript.endsWith("Source updated.\n" + waiting), "after the reason it was invalidated");
+    assert.deepEqual(waited.preparedTree, prepared.preparedTree, "the prepared tree stays");
+    assert.deepEqual(waited.preparedSteps, prepared.preparedSteps, "the step records stay");
+    assert.equal((await unrequested()).state.transcript, waited.transcript, "the same wait again adds nothing");
+    stop = null;
+    const resumed = await unrequested();
+    assert.equal(resumed.state.status, "succeeded");
+    assert.deepEqual(resumed.ran, [], "the tree it prepared is unchanged, so no step runs");
+
+    // It fails before any step ran, on the tree it prepared: every step record still holds, but a failed state never
+    // carries the prepared tree, so once the copies work again only the steps naming their inputs are skipped.
+    await invalidate();
+    stop = Object.assign(new Error(refused), { code: "vibe64_connected_copy_failed" });
+    const failedState = (await unrequested()).state;
+    assert.equal(failedState.status, "failed");
+    assert.equal(failedState.diagnostic, refused);
+    assert.ok(failedState.transcript.startsWith(resumed.state.transcript), "the earlier output stays");
+    assert.ok(failedState.transcript.endsWith(`Source updated.\n${refused}\n[Prepare connected repositories] Failed.`));
+    assert.deepEqual(failedState.preparedSteps, prepared.preparedSteps, "the step records stay");
+    assert.equal(Object.hasOwn(failedState, "preparedTree"), false, "a failed state keeps no prepared tree");
+    assert.equal((await unrequested()).state.transcript, failedState.transcript, "the same failure again adds nothing");
+    stop = null;
+    assert.deepEqual((await unrequested()).ran, ["Build assets"], "on the unchanged tree, only the step that names nothing it reads runs");
+  });
+});
+
+// The stop already recorded was compared with the raw reason, while the state keeps it sanitised and cut to 1600
+// characters: a long reason, or Git's output naming a URL with its credentials, never matched, so every start no
+// person asked for wrote the same stop into the output again.
+test("the same connected-repository stop is recorded once whatever its length or the credentials in it", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const { runtime, session, sourceRoot } = await workspaceSession(targetRoot);
+    await gitRepository(sourceRoot);
+    let stop = null;
+    const runner = createWorkspaceSetupRunner({
+      async connectedPreparation({ mode }) {
+        if (mode === "inspect") return { inputsHash: "sha256:connected", sourceRoots: [] };
+        throw stop;
+      },
+      project: {
+        ...readyProject(),
+        inspectWorkspaceSetup: () => readySetup({ connectedDevelopment: { inputsHash: "sha256:connected" }, steps: [] }),
+        async projectExecutionEnvironment() { return { environment: {}, resourceConfigurationFingerprint: "c".repeat(64) }; }
+      },
+      async runCommand() { return { exitCode: 0, ok: true, output: "" }; }
+    });
+    const unrequested = async () => {
+      const started = await runner.start({ runtime, session: await runtime.getSessionWithoutSource(session.sessionId) });
+      return started.completion ? await started.completion : started.state;
+    };
+    const long = `Connected repository library: GitHub refused the clone: ${"x".repeat(2000)}`;
+    const credentials = "Connected repository library: fatal: could not read from https://kim:ghp_secret0123456789@github.com/example/library.git";
+    for (const [code, reason] of [["vibe64_connected_copy_failed", long], ["vibe64_connected_copy_failed", credentials],
+      ["vibe64_connected_copy_person_required", long], ["vibe64_connected_copy_person_required", credentials]]) {
+      stop = Object.assign(new Error(reason), { code });
+      const first = await unrequested();
+      // Neither the diagnostic nor the output (Expand's, kept in the session's metadata) keeps the credential.
+      const stored = workspaceSetupStateFromMetadata((await runtime.store.readSession(session.sessionId)).metadata);
+      for (const [where, text] of [["diagnostic", first.diagnostic], ["output", first.transcript], ["stored output", stored.transcript],
+        ["stored diagnostic", stored.diagnostic]]) {
+        assert.equal(/ghp_secret0123456789|kim:/u.test(text), false, `${code}: the ${where} keeps no credential`);
+      }
+      const again = await unrequested();
+      assert.deepEqual([again.transcript, again.updatedAt], [first.transcript, first.updatedAt], `${code}: ${reason.slice(0, 60)}`);
+    }
+  });
+});
+
 test("workspace preparation state bounds and normalizes durable transcripts", () => {
   const oldState = workspaceSetupStateFromMetadata({
     workspace_setup: JSON.stringify({
@@ -1482,6 +1610,46 @@ test("a program that isn't installed reads as one plain sentence", async () => {
     assert.equal(finished.status, "failed");
     assert.equal(finished.diagnostic, "Vibe64 couldn't find npm on this computer, so this step couldn't run.");
   });
+});
+
+// A step that printed a warning and then hung was reported by that warning alone: the command runner's result always
+// carries what it printed, so the diagnostic never said the step had been stopped.
+test("a step stopped by its time limit or a signal says so before what it printed", async () => {
+  // As the command runner answers a step it stopped: what it printed, and its own one-line summary.
+  const stoppedResults = {
+    "timed out after 15 minutes": {
+      error: "Command timed out after 900000 milliseconds: npm install",
+      exitCode: 1,
+      ok: false,
+      output: "npm warn deprecated left-pad@1.3.0",
+      signal: "SIGTERM",
+      stderr: "npm warn deprecated left-pad@1.3.0",
+      timedOut: true
+    },
+    "ended by SIGKILL": {
+      error: "Command was killed with SIGKILL (Forced termination): npm install",
+      exitCode: 1,
+      ok: false,
+      output: "npm warn deprecated left-pad@1.3.0",
+      signal: "SIGKILL",
+      stderr: "npm warn deprecated left-pad@1.3.0",
+      timedOut: false
+    }
+  };
+  for (const [ending, result] of Object.entries(stoppedResults)) {
+    await withTemporaryRoot(async (targetRoot) => {
+      const { runtime, session } = await workspaceSession(targetRoot);
+      const runner = createWorkspaceSetupRunner({
+        project: { ...readyProject(), inspectWorkspaceSetup: () => readySetup() },
+        runCommand: async () => result
+      });
+      const finished = await (await runner.start({ runtime, session })).completion;
+      assert.equal(finished.status, "failed", ending);
+      assert.equal(finished.diagnostic, `Install JavaScript dependencies ${ending}.\nnpm warn deprecated left-pad@1.3.0`, ending);
+      assert.ok(finished.transcript.includes(`npm warn deprecated left-pad@1.3.0\n${result.error}\n`),
+        `${ending}: the output says how the step ended`);
+    });
+  }
 });
 
 // Release 25: the database a project's sessions shared had six migrations another session applied from unsaved work,

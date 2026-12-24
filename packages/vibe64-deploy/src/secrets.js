@@ -235,23 +235,28 @@ function secretServices(name, { needs, scope = null }) {
  * each the Stack requires of a service (package.js stackSettingsPerService) but Production's own and the service's
  * Reaches settings, and each setting of a supplied resource but those it allows empty, for the
  * services it goes to (secretServices), that the service is given by neither a plain Production Env entry with a value
- * nor the provider's secrets (`listed`), whose name is the provider's alone and goes where secretServices says. The
+ * that names it (or names no service, for the public one, as settingsPerService gives it) nor the provider's secrets
+ * (`listed`), whose name is the provider's alone and goes where secretServices says. The
  * generated secrets and the setup code are left out: the Deploy makes them (ensureGenerated). In the needs' order, each
  * name once, its services in the needs' order.
  * @param {object} options
  * @param {any} options.needs needsOfStack's needs
- * @param {ReadonlyArray<{ key: string, secret?: boolean, valuePresent?: boolean }>} [options.envRecords] the Production Env's entries
+ * @param {ReadonlyArray<{ key: string, secret?: boolean, valuePresent?: boolean, services?: string[] }>} [options.envRecords] the Production Env's entries
  * @param {ReadonlyArray<{ name: string }>} [options.listed] the provider's secrets
  * @param {Record<string, string[]> | null} [options.scope] the host's services of each secret (secretServices)
  * @returns {Array<{ name: string, services: string[] }>}
  */
 function missingSecrets({ needs, envRecords = [], listed = [], scope = null }) {
   const made = madeNames(needs);
-  const plain = new Set(envRecords.filter((record) => record.secret !== true && record.valuePresent !== false).map((record) => record.key));
+  // Each plain entry with a value goes to the services it names, the public one when it names none, as
+  // settingsPerService gives it.
+  const publicId = needs.services.find((service) => service.exposure === "public")?.id;
+  const plain = new Map(envRecords.filter((record) => record.secret !== true && record.valuePresent !== false)
+    .map((record) => [record.key, record.services ?? [publicId]]));
   const held = new Set(listed.map((one) => one.name));
   const declared = stackSettingsPerService(needs);
   const servicesOf = (name) => secretServices(name, { needs, scope });
-  const given = (name, id) => made.has(name) || (held.has(name) ? servicesOf(name).includes(id) : plain.has(name));
+  const given = (name, id) => made.has(name) || (held.has(name) ? servicesOf(name).includes(id) : (plain.get(name) ?? []).includes(id));
   const lacking = new Map();
   const want = (name, id) => {
     if (!given(name, id)) lacking.set(name, new Set([...(lacking.get(name) ?? []), id]));

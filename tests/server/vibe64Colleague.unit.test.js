@@ -825,7 +825,7 @@ test("a failed Colleague record write cannot admit an in-memory-only message", a
   await rm(file);
   await mkdir(file);
   try {
-    await assert.rejects(f.send("Save must succeed", "write-failure"));
+    await assert.rejects(f.send("Save must succeed", "write-failure"), { code: "EISDIR" });
     assert.equal((await f.service.read({}, f.context)).messages.some(message => message.id === "write-failure"), false);
     assert.equal(f.observations.starts.length, 1);
   } finally {
@@ -1026,11 +1026,13 @@ test("a completed answer from before assignment dispatch cannot be treated as it
   await f.send("Implement the new task.");
   const result = await f.service.wait(f.context);
   assert.equal(result.status, "ready", result.error);
+  assert.equal(result.assignments[0].status, "waiting");
   // The change's poll reads the answer from before dispatch; once it has ended, any turn it woke has run.
   await watchTimers(t).pollEnded(() => changed(f), 30000, () => f.observations.starts.length > 3);
-  await f.service.wait(f.context);
+  const polled = await f.service.wait(f.context);
   assert.equal(f.observations.starts.length, 3);
-  assert.equal(result.assignments[0].status, "waiting");
+  assert.equal(polled.assignments[0].status, "waiting", "the old answer does not complete the assignment");
+  assert.equal(polled.assignments[0].turnsUsed, result.assignments[0].turnsUsed, "the old answer counts no turn");
 });
 
 test("a long native turn can page out its user message without losing the assignment's verified run identity", async (t) => {
@@ -1144,7 +1146,7 @@ test("assignment restart waits for fresh authentication, retains targets and doe
   resumed.observations.target = structuredClone(f.observations.target);
   resumed.observations.target.status = "completed";
   resumed.observations.target.messages.push({ id: "after-restart", role: "assistant", text: "The implementation needs another check." });
-  // jskit-test: fixed-wait - the window, two of the resumed watch's 15 ms polls, in which no model request may start before fresh authentication: a restarted Colleague loads a saved thread, and arms its watch polls, only on a request (colleagueThreads.js stateFor and loadState), so before one no Colleague code runs that a test could wait on; a startup hook (createColleagueService reporting when any startup restore it began has settled) would let it
+  // jskit-test: fixed-wait - the window, two of the resumed watch's 15 ms polls, in which no model request may start before fresh authentication: a restarted Colleague loads a saved thread, and arms its watch polls, only on a request (colleagueThreads.js stateFor and loadState), so before one no Colleague code runs that a test could wait on; a startup hook (createColleagueService reporting when any startup restore it began has settled) would let it wait for that instead
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(resumed.observations.starts.length, 0);
   await resumed.service.read({}, resumed.context);
@@ -1600,7 +1602,7 @@ test("workspace conversation watch identity survives restart and waits for curre
   registerWorkspaceConversation(restored);
   restored.observations.target.status = "completed";
   restored.observations.target.messages.push({ id: "answer", role: "assistant", text: "Ready for review." });
-  // jskit-test: fixed-wait - the window, past the restored watch's 15 ms poll, in which it must read nothing before current authentication: a restarted Colleague loads a saved thread, and arms its watch polls, only on a request (colleagueThreads.js stateFor and loadState), so before one no Colleague code runs that a test could wait on; a startup hook (createColleagueService reporting when any startup restore it began has settled) would let it
+  // jskit-test: fixed-wait - the window, past the restored watch's 15 ms poll, in which it must read nothing before current authentication: a restarted Colleague loads a saved thread, and arms its watch polls, only on a request (colleagueThreads.js stateFor and loadState), so before one no Colleague code runs that a test could wait on; a startup hook (createColleagueService reporting when any startup restore it began has settled) would let it wait for that instead
   await new Promise(resolve => setTimeout(resolve, 25));
   assert.equal(restored.observations.reads, 0);
   await restored.service.read({}, restored.context);
@@ -1687,7 +1689,7 @@ test("restart restores watch cursors but waits for fresh authentication before r
   const restored = await fixture(t, [reply("The answer arrived while the server was restarting.")], { systemRoot: f.root, watching: true, watchPollMs: 15 });
   restored.observations.target.status = "completed";
   restored.observations.target.messages.push({ id: "answer", role: "assistant", text: "Ready." });
-  // jskit-test: fixed-wait - the window, past the restored watch's 15 ms poll, in which it must read nothing before fresh authentication: a restarted Colleague loads a saved thread, and arms its watch polls, only on a request (colleagueThreads.js stateFor and loadState), so before one no Colleague code runs that a test could wait on; a startup hook (createColleagueService reporting when any startup restore it began has settled) would let it
+  // jskit-test: fixed-wait - the window, past the restored watch's 15 ms poll, in which it must read nothing before fresh authentication: a restarted Colleague loads a saved thread, and arms its watch polls, only on a request (colleagueThreads.js stateFor and loadState), so before one no Colleague code runs that a test could wait on; a startup hook (createColleagueService reporting when any startup restore it began has settled) would let it wait for that instead
   await new Promise((resolve) => setTimeout(resolve, 25));
   assert.equal(restored.observations.reads, 0);
   await restored.service.read({}, restored.context);
@@ -2092,18 +2094,13 @@ test("one Colleague thread that cannot stop never keeps the other threads from s
     readings.push(f.actions.execute({ actionId: "vibe64.colleague.conversation-summary.read", input: summarizeInput, context }));
     await started.promise;
   }
-  const closed = await Promise.race([
-    f.service.close().then(() => null, (error) => error),
-    new Promise((resolve) => setTimeout(() => resolve("still closing"), 2_000))
-  ]);
+  // A close or summary that never ends fails at the test's own deadline (the server suite's testMs), never at a fixed
+  // window a busy test host can outlast.
+  const closed = await f.service.close().then(() => null, (error) => error);
   assert.ok(closed instanceof AggregateError, String(closed));
   assert.equal(closed.errors.length, 1, closed.errors.map(({ message }) => message).join("; "));
   assert.match(closed.errors[0].message, /Colleague thread .+ did not stop cleanly: .*Summary cleanup unavailable/u);
-  const settled = await Promise.race([
-    Promise.allSettled(readings).then(() => "settled"),
-    new Promise((resolve) => setTimeout(() => resolve("still running"), 1_000))
-  ]);
-  assert.equal(settled, "settled", "every thread's running summary was stopped");
+  await Promise.allSettled(readings);
   assert.deepEqual([...new Set(cleanedUp)].sort(), ["member", "other"], "both threads' Helpers were stopped and cleaned up");
   f.terminals.deleteEphemeralAgentConversation = deleteHelper;
 });
@@ -2395,14 +2392,9 @@ test("project navigation carries bounded panes and exact conversation targets, w
   await assert.rejects(execute({ projectSlug: "alpha", pane: "../../manage/users" }), { code: "ACTION_VALIDATION_FAILED" });
   const input = { projectSlug: "alpha", sessionId: "session-1", conversationId: "temporary-1", pane: "settings" };
   const pending = execute(input);
-  let state;
-  for (let index = 0; index < 20; index += 1) {
-    state = await f.service.read({ clientId: "tab-a" }, f.context);
-    if (state.navigation) break;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  for (const [key, value] of Object.entries(input)) assert.equal(state.navigation[key], value);
-  await f.service.acknowledgeNavigation({ clientId: "tab-a", commandId: state.navigation.id, ok: false,
+  const navigation = await pendingNavigation(f, "tab-a");
+  for (const [key, value] of Object.entries(input)) assert.equal(navigation[key], value);
+  await f.service.acknowledgeNavigation({ clientId: "tab-a", commandId: navigation.id, ok: false,
     error: "The selected conversation changed before it opened." }, f.context);
   assert.deepEqual(await pending, { ok: false, error: "The selected conversation changed before it opened." });
   f.observations.projectAllowed = false;
@@ -2463,14 +2455,15 @@ test("Colleague's Develop and Learn protocols: only Learn teaches, and each rela
 // Learning v2 (C4): navigation coordination moved from vibe64-training's
 // presentationCoordination.js. These port the original Main guide receipt
 // assertions (vibe64TrainingTeaching) onto Colleague's own navigate/ack path.
+// The command reaches the browser's state after the action's admission, access and mode reads; wait for the state
+// itself, bounded by the test's own deadline, never by a count of event-loop turns.
 async function pendingNavigation(f, clientId, predicate = () => true) {
-  let state;
-  for (let index = 0; index < 50; index += 1) {
-    state = await f.service.read({ clientId }, f.context);
-    if (state.navigation?.status === "pending" && predicate(state.navigation)) return state.navigation;
-    await new Promise(resolve => setImmediate(resolve));
-  }
-  return state.navigation;
+  let navigation = null;
+  await until(async () => {
+    ({ navigation } = await f.service.read({ clientId }, f.context));
+    return navigation?.status === "pending" && predicate(navigation);
+  });
+  return navigation;
 }
 
 test("Colleague guide points at a real control without navigating and reports only the highlight actually drawn", async t => {
@@ -2715,17 +2708,12 @@ test("plan viewer navigation requires exact Main chat and acknowledges the actua
   }
   for (const [requested, displayed] of [["default", "current"], ["default", "history"], ["current", "current"], ["history", "history"]]) {
     const pending = execute({ ...input, planView: requested });
-    let state;
-    for (let index = 0; index < 20; index += 1) {
-      state = await f.service.read({ clientId: "tab-a" }, f.context);
-      if (state.navigation?.status === "pending") break;
-      await new Promise(resolve => setImmediate(resolve));
-    }
-    assert.equal(state.navigation.planView, requested);
-    assert.equal(state.navigation.sessionId, "session-1");
+    const navigation = await pendingNavigation(f, "tab-a");
+    assert.equal(navigation.planView, requested);
+    assert.equal(navigation.sessionId, "session-1");
     const focus = { projectSlug: "alpha", sessionId: "session-1", planView: displayed, pane: "chat" };
     await f.actions.execute({ actionId: "vibe64.colleague.navigation.acknowledge", context: f.context,
-      input: { clientId: "tab-a", commandId: state.navigation.id, ok: true, focus } });
+      input: { clientId: "tab-a", commandId: navigation.id, ok: true, focus } });
     assert.deepEqual(await pending, { ok: true, focus });
     assert.deepEqual(await f.actions.execute({ actionId: "vibe64.colleague.context.read", input: {}, context }), { ok: true, focus });
   }
@@ -2745,13 +2733,8 @@ test("failed or disconnected plan-viewer navigation cannot report success", asyn
   await f.service.focus({ clientId: "tab-a", focus: {} }, f.context);
   for (const error of ["This session has no current plan or plan history.", "Access denied", "The selected session changed before its plan opened.", "The plan could not be loaded."]) {
     const pending = execute();
-    let state;
-    for (let index = 0; index < 20; index += 1) {
-      state = await f.service.read({ clientId: "tab-a" }, f.context);
-      if (state.navigation?.status === "pending") break;
-      await new Promise(resolve => setImmediate(resolve));
-    }
-    await f.service.acknowledgeNavigation({ clientId: "tab-a", commandId: state.navigation.id, ok: false, error }, f.context);
+    const navigation = await pendingNavigation(f, "tab-a");
+    await f.service.acknowledgeNavigation({ clientId: "tab-a", commandId: navigation.id, ok: false, error }, f.context);
     assert.deepEqual(await pending, { ok: false, error });
   }
   assert.deepEqual(f.observations.starts, []);
@@ -2776,16 +2759,11 @@ test("integration navigation needs the exact session and pane and retains the pa
     await assert.rejects(execute({ ...input, integrationId }), { code: "ACTION_VALIDATION_FAILED" });
   }
   const pending = execute(input);
-  let state;
-  for (let index = 0; index < 20; index += 1) {
-    state = await f.service.read({ clientId: "tab-a" }, f.context);
-    if (state.navigation) break;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  for (const [key, value] of Object.entries(input)) assert.equal(state.navigation[key], value);
+  const navigation = await pendingNavigation(f, "tab-a");
+  for (const [key, value] of Object.entries(input)) assert.equal(navigation[key], value);
   const focus = { ...input, integrationEnvironment: "development", integrationDirty: true };
   await f.actions.execute({ actionId: "vibe64.colleague.navigation.acknowledge", context: f.context,
-    input: { clientId: "tab-a", commandId: state.navigation.id, ok: true, focus } });
+    input: { clientId: "tab-a", commandId: navigation.id, ok: true, focus } });
   assert.deepEqual(await pending, { ok: true, focus });
   f.observations.projectAllowed = false;
   await assert.rejects(execute(input), { statusCode: 403 });
@@ -2797,16 +2775,11 @@ test("staging integration navigation works without a development session", async
   const context = { ...f.context, colleague: { clientId: "tab-a" } };
   const input = { projectSlug: "alpha", pane: "integrations", integrationEnvironment: "staging", integrationId: "mail" };
   const pending = f.actions.execute({ actionId: "vibe64.colleague.navigation.open", input, context });
-  let state;
-  for (let index = 0; index < 20; index += 1) {
-    state = await f.service.read({ clientId: "tab-a" }, f.context);
-    if (state.navigation) break;
-    await new Promise(resolve => setImmediate(resolve));
-  }
-  assert.equal(state.navigation.sessionId, "");
-  assert.equal(state.navigation.integrationEnvironment, "staging");
+  const navigation = await pendingNavigation(f, "tab-a");
+  assert.equal(navigation.sessionId, "");
+  assert.equal(navigation.integrationEnvironment, "staging");
   const focus = { ...input, integrationDirty: false };
-  await f.service.acknowledgeNavigation({ clientId: "tab-a", commandId: state.navigation.id, ok: true, focus }, f.context);
+  await f.service.acknowledgeNavigation({ clientId: "tab-a", commandId: navigation.id, ok: true, focus }, f.context);
   assert.deepEqual(await pending, { ok: true, focus });
 });
 
@@ -2825,16 +2798,11 @@ test("database view navigation requires its session and pane and retains the ack
   }
   for (const databaseView of ["overview", "erd", "data"]) {
     const pending = execute({ ...input, databaseView });
-    let state;
-    for (let index = 0; index < 20; index += 1) {
-      state = await f.service.read({ clientId: "tab-a" }, f.context);
-      if (state.navigation?.status === "pending") break;
-      await new Promise(resolve => setImmediate(resolve));
-    }
-    assert.equal(state.navigation.databaseView, databaseView);
+    const navigation = await pendingNavigation(f, "tab-a");
+    assert.equal(navigation.databaseView, databaseView);
     const focus = { ...input, databaseView, databaseScreen: "workspace" };
     await f.actions.execute({ actionId: "vibe64.colleague.navigation.acknowledge", context: f.context,
-      input: { clientId: "tab-a", commandId: state.navigation.id, ok: true, focus } });
+      input: { clientId: "tab-a", commandId: navigation.id, ok: true, focus } });
     assert.deepEqual(await pending, { ok: true, focus });
   }
   f.observations.projectAllowed = false;
@@ -2857,16 +2825,11 @@ test("exact Database table navigation validates Data scope and preserves its ack
     await assert.rejects(execute({ ...input, databaseTable }), { code: "ACTION_VALIDATION_FAILED" });
   }
   const pending = execute(input);
-  let state;
-  for (let index = 0; index < 20; index += 1) {
-    state = await f.service.read({ clientId: "tab-a" }, f.context);
-    if (state.navigation?.status === "pending") break;
-    await new Promise(resolve => setImmediate(resolve));
-  }
-  assert.equal(state.navigation.databaseTable, "public.orders");
+  const navigation = await pendingNavigation(f, "tab-a");
+  assert.equal(navigation.databaseTable, "public.orders");
   const focus = { ...input, databaseScreen: "workspace" };
   await f.actions.execute({ actionId: "vibe64.colleague.navigation.acknowledge", context: f.context,
-    input: { clientId: "tab-a", commandId: state.navigation.id, ok: true, focus } });
+    input: { clientId: "tab-a", commandId: navigation.id, ok: true, focus } });
   assert.deepEqual(await pending, { ok: true, focus });
   f.observations.projectAllowed = false;
   await assert.rejects(execute(input), { statusCode: 403 });
@@ -3246,7 +3209,7 @@ test("fresh commit failure keeps the active identity and exact old history retry
   await rm(file);
   await mkdir(file);
   try {
-    await assert.rejects(freshAction(f, input));
+    await assert.rejects(freshAction(f, input), { code: "EISDIR" });
     const unchanged = await f.service.read({}, f.context);
     assert.equal(unchanged.conversationId, old.conversationId);
     assert.deepEqual(unchanged.messages, old.messages);
@@ -3340,8 +3303,9 @@ test("original runtime retrySave failure leaves fresh pointer unchanged and can 
     stream.write({ content: "Answer before storage failed" });
     stream.write({}, "stop");
     stream.finish();
-    await assert.rejects(f.service.wait(f.context));
-    await assert.rejects(freshAction(f, input));
+    // The conversation's file is a folder now, so its save, and the fresh start's, fail on it (not on anything else).
+    await assert.rejects(f.service.wait(f.context), { code: "EISDIR" });
+    await assert.rejects(freshAction(f, input), { code: "EISDIR" });
     assert.equal((await f.service.read({}, f.context)).conversationId, old.conversationId);
     assert.deepEqual((await historyAction(f)).conversations, []);
     assert.equal(f.observations.starts.length, 1);
@@ -4047,7 +4011,7 @@ const selectModel = (f, assistantSelection) => f.actions.execute({ actionId: "vi
 // Codex's own work: its app-server launches and every request sent to it.
 const codexWork = async f => (await f.native.trace()).filter(row => row.method || row.args?.includes("--listen"));
 
-// Live on workspace matt (2026-11-03): an upgraded Codex Colleague keeps its native
+// Live on a workspace (2026-11-03): an upgraded Codex Colleague keeps its native
 // thread with empty process identities and no saved Codex run, as the native
 // conversation upgrade writes it. The owner then disconnected Codex and connected
 // Claude; nothing was running.
@@ -4156,7 +4120,8 @@ test("Colleague model selection takes an exact selection only", async t => {
   const f = await fixture(t, []);
   const select = input => f.actions.execute({ actionId: "vibe64.colleague.model.select", input, context: f.context });
   await assert.rejects(select({}), /Choose a model for Colleague\./);
-  await assert.rejects(select({ workflowEngineId: "codex", modelProviderId: "openai" }));
+  await assert.rejects(select({ workflowEngineId: "codex", modelProviderId: "openai" }), { code: "ACTION_VALIDATION_FAILED" },
+    "the retired engine-and-provider shape is refused by the action's input contract");
   assert.equal((await f.service.read({}, f.context)).assistantSelection, null, "a refused change saves nothing");
   const selected = await select({ assistantSelection: selection });
   assert.equal(selected.assistantSelection.modelId, selection.modelId);
@@ -4436,21 +4401,23 @@ for (const delayMs of [200, 1500]) {
 }
 
 
-for (const delayMs of [1000, 2000]) {
+// Colleague's post-read grace is 500 ms from the history read's return (about 600 ms here): a final at 800 ms lands
+// after the read and well inside that grace even on a busy test host, and one at 2000 ms lands well outside it.
+for (const delayMs of [800, 2000]) {
   test(`Colleague native slow first history read preserves its post-read grace for final at ${delayMs}ms`, async t => {
     const f = await fixture(t, [{ mode: "completion-before-delayed-final", readDelayMs: 600,
       delayMs, text: reply("Exact final after the slow read.") }], { native: true });
     try {
       await f.send("Keep the slow-read request.", "user-1");
       const result = await f.service.wait(f.context);
-      assert.equal(result.status, delayMs === 1000 ? "ready" : "failed", result.error);
+      assert.equal(result.status, delayMs === 800 ? "ready" : "failed", result.error);
       if (delayMs === 2000) assert.match(result.error, /assistant result text was not received/);
       assert.deepEqual(result.messages.filter(row => row.role === "user").map(row => row.text), ["Keep the slow-read request."]);
       assert.deepEqual(result.messages.filter(row => row.role === "assistant").map(row => row.text),
-        delayMs === 1000 ? ["Exact final after the slow read."] : []);
+        delayMs === 800 ? ["Exact final after the slow read."] : []);
       const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
       assert.equal(saved.conversationLog.find(turn => turn.metadata?.runtime?.completedEnvelope === true).metadata.runtime.status,
-        delayMs === 1000 ? "complete" : "failed");
+        delayMs === 800 ? "complete" : "failed");
       assert.deepEqual(f.observations.mutations, []);
       const trace = await f.native.trace();
       const turns = trace.filter(row => row.method === "turn/start");
@@ -4512,10 +4479,11 @@ for (const { mode, delayMs } of [
   });
 }
 
-for (const native of [false]) for (const length of [16_000, 16_001]) {
-  test(`Colleague ${native ? "native" : "API"} final reply preserves the original ${length}-character boundary`, async t => {
+// The native engine's boundary is the next test's.
+for (const length of [16_000, 16_001]) {
+  test(`Colleague API final reply preserves the original ${length}-character boundary`, async t => {
     const answer = "x".repeat(length);
-    const f = await fixture(t, native ? [{ text: answer, mode: "history-final" }] : [reply(answer)], { native });
+    const f = await fixture(t, [reply(answer)]);
     try {
       await f.send("Give the requested answer.");
       const result = await f.service.wait(f.context);
@@ -4530,8 +4498,7 @@ for (const native of [false]) for (const length of [16_000, 16_001]) {
       assert.equal(canonical.length, 1, "Retain exactly one authored message");
       assert.equal(canonical[0].assistant?.text, length === 16_000 ? answer : undefined,
         "An oversized answer cannot enter saved assistant history");
-      if (native) assert.equal((await f.native.trace()).filter(row => row.method === "turn/start").length, 1);
-      else assert.equal(f.observations.starts.length, 1);
+      assert.equal(f.observations.starts.length, 1);
     } finally { await f.service.stop({}, f.context); }
   });
 }
@@ -6415,6 +6382,12 @@ test("a registered state source is watched by code, reads under project access, 
   assert.deepEqual(f.observations.deploymentReads, ["alpha"]);
   assert.equal((await watchAction(f, "watch.source.create", deploymentWatch)).watch.watchId, "deploy-1", "a retry returns the same watch");
   await assert.rejects(watchAction(f, "watch.source.create", { ...deploymentWatch, input: { projectSlug: "gamma" } }), /different request/);
+  // The same ID with another condition or question is another request too (product-conversation.md).
+  for (const changed of [{ condition: "changed" }, { question: "Tell me when it changes." }]) {
+    await assert.rejects(watchAction(f, "watch.source.create", { ...deploymentWatch, ...changed }),
+      { code: "vibe64_colleague_watch_id_reused", message: "This watch ID belongs to a different request. Use a new watch ID." },
+      JSON.stringify(changed));
+  }
 
   f.observations.deployment = { live: true, release: "r1" };
   f.events.publish({ type: "entity.changed", source: "deployment-observer", entity: "deployment", entityId: "alpha" });
@@ -6430,6 +6403,48 @@ test("a registered state source is watched by code, reads under project access, 
   assert.deepEqual(await watchTimers(t).armedBy(() => f.events.publish({ type: "entity.changed", source: "deployment-observer",
     entity: "deployment", entityId: "alpha" })), [], "a change after delivery arms no poll");
   assert.equal(f.observations.starts.length, 1, "a delivered one-shot watch reads no more");
+});
+
+test("a thread keeps up to 16 conversation and state watches, paused ones included; the 17th is refused until one is cancelled", async (t) => {
+  const f = await fixture(t, [], { watching: true, watchPollMs: 60000 });
+  registerDeploymentSource(f);
+  for (let index = 1; index <= 8; index += 1) {
+    await watchAction(f, "watch.create", { ...watchInput, watchId: `conversation-${index}`, conversationId: `temporary-${index}` });
+    await watchAction(f, "watch.source.create", { ...deploymentWatch, watchId: `deploy-${index}` });
+  }
+  await watchAction(f, "watch.pause", { watchId: "conversation-1" });
+  const refused = { statusCode: 409, code: "vibe64_colleague_watch_limit", params: { limit: 16 },
+    message: "Cancel an existing watch before adding another; up to 16 can be retained." };
+  await assert.rejects(watchAction(f, "watch.source.create", { ...deploymentWatch, watchId: "deploy-17" }), refused);
+  await assert.rejects(watchAction(f, "watch.create", { ...watchInput, watchId: "conversation-17", conversationId: "temporary-17" }), refused,
+    "conversation and state watches share one budget");
+  assert.equal((await watchAction(f, "watch.source.create", { ...deploymentWatch, watchId: "deploy-1" })).watch.watchId, "deploy-1",
+    "a retry of a retained watch is not a new one");
+  await watchAction(f, "watch.cancel", { watchId: "conversation-1" });
+  const admitted = await watchAction(f, "watch.source.create", { ...deploymentWatch, watchId: "deploy-17" });
+  assert.equal(admitted.watch.status, "active", "cancelling a paused watch frees its place");
+  await assert.rejects(watchAction(f, "watch.create", { ...watchInput, watchId: "conversation-18", conversationId: "temporary-18" }), refused);
+});
+
+test("the 16-watch bound is each thread's: a lesson's teacher thread keeps its own beside a full Develop thread", async (t) => {
+  const f = await fixture(t, [], { watching: true, watchPollMs: 60000 });
+  registerDeploymentSource(f);
+  const learning = learnModeFixture(t);
+  learning.mode = { ...learning.mode, practiceSlug: "training-practice" };
+  for (let index = 1; index <= 16; index += 1) {
+    await watchAction(f, "watch.source.create", { ...deploymentWatch, watchId: `deploy-${index}` });
+  }
+  const refused = { statusCode: 409, code: "vibe64_colleague_watch_limit" };
+  await assert.rejects(watchAction(f, "watch.source.create", { ...deploymentWatch, watchId: "deploy-17" }), refused);
+
+  learning.learn();
+  const practice = await watchAction(f, "watch.source.create",
+    { ...deploymentWatch, watchId: "practice-1", input: { projectSlug: "training-practice" } });
+  assert.equal(practice.watch.status, "active", "the attempt's thread does not count the Develop thread's watches");
+
+  learning.develop();
+  await assert.rejects(watchAction(f, "watch.source.create", { ...deploymentWatch, watchId: "deploy-17" }), refused,
+    "the teacher's watch does not free a place in Develop");
 });
 
 test("a lesson's teacher watches only its attempt's practice project, and the watch ends with the attempt", async (t) => {

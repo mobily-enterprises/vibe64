@@ -42,9 +42,10 @@
       </div>
     </template>
     <template #actions-before>
+      <!-- A failure is announced once, by the surface's own alert; this line only shows it. -->
       <span
         class="vibe64-temporary-action-terminal__line"
-        :role="error ? 'alert' : 'status'"
+        :role="error ? undefined : 'status'"
         :title="subtitle"
       >
         {{ summaryText }}

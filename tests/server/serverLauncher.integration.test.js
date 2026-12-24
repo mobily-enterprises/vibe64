@@ -11,8 +11,10 @@ const PUBLIC_ROOT = path.resolve(import.meta.dirname, "../..");
 
 // What `npx vibe64`, `npm start` and `npm run server` run, started as a person starts it, with no APP_ENV or NODE_ENV
 // of its own. The pinned JSKIT refuses a server without APP_ENV and loads every module Vibe64 imports from it, so this
-// is the start a JSKIT update has to keep working.
-test("Vibe64's own start command starts it as production under the pinned JSKIT", { timeout: 150_000 }, async () => {
+// is the start a JSKIT update has to keep working. It took 4.9 s on a test machine (23 Dec 2026). Its start deadline (20 s),
+// its shutdown's (5 s) and its timeout fit inside the runner's stop of a file without its own bound (twice the 15 s
+// fileMs of test-time-bounds.json), so a slow start fails with the server's logs, never by the runner's stop.
+test("Vibe64's own start command starts it as production under the pinned JSKIT", { timeout: 28_000 }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), "v64-launcher-"));
   // A Unix socket path holds at most 107 bytes and TMPDIR can be a long path, so the runtime folder goes under /tmp.
   const runtimeDir = await mkdtemp(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "v64-xdg-"));
@@ -39,10 +41,10 @@ test("Vibe64's own start command starts it as production under the pinned JSKIT"
   child.stderr.on("data", (data) => { logs += data; });
   const exited = once(child, "exit");
   try {
-    const deadline = Date.now() + 90_000;
+    const deadline = Date.now() + 20_000;
     while (!logs.includes("Vibe64 is running at")) {
       if (child.exitCode !== null || child.signalCode !== null) assert.fail(`Vibe64 stopped before it started:\n${logs}`);
-      if (Date.now() > deadline) assert.fail(`Vibe64 did not start within 90 s:\n${logs}`);
+      if (Date.now() > deadline) assert.fail(`Vibe64 did not start within 20 s:\n${logs}`);
       await delay(100);
     }
     assert.match(logs, /APP_ENV is production: email, SMS, push notifications, webhooks, connector writes and payments act for real\./u, logs);
@@ -54,7 +56,7 @@ test("Vibe64's own start command starts it as production under the pinned JSKIT"
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
     // The server's own shutdown ends it; one that overruns is killed rather than left running.
-    const overrun = setTimeout(() => child.kill("SIGKILL"), 15_000);
+    const overrun = setTimeout(() => child.kill("SIGKILL"), 5_000);
     await exited;
     clearTimeout(overrun);
     await rm(root, { recursive: true, force: true });

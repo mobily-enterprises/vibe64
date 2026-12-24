@@ -5,12 +5,16 @@ import { labelsProblem } from "./platform.js";
 // regional instance templates and managed instance groups with their machines. Every insert, patch, delete and resize
 // answers a RUNNING operation, which `operations/{name}/wait` answers DONE. A part names others by URL or by
 // `projects/…` path; one naming a part that isn't there is refused 400 (Compute Engine's `invalid`), and a part another
-// still names can't be deleted (400 `resourceInUseByAnotherResource`).
+// still names can't be deleted (400 `resourceInUseByAnotherResource`). A network spans the stand-in's regions and lists
+// its subnetworks (`subnetworks`, their URLs); a subnetwork whose range overlaps another's of the network, or the
+// network's private services range, is refused, as Google refuses it.
 //
 // A group's machines move at each advance: made (CREATING), started (VERIFYING), then running with their health, which
 // is HEALTHY only when the machine could start its service: its image built into the registry, its account allowed to
-// pull it, to read each secret its template names (each version there and enabled) and to write logs. A group handed another template makes its new
-// machines first and removes the old once those are healthy.
+// pull it, to read each secret its template names (each version there and enabled) and to write logs, and its group's
+// health check asking the path its release answers (the template's `vibe64-release`), which every running machine, the
+// old release's included, is asked again at each advance. A group handed another template
+// makes its new machines first and removes the old once those are healthy.
 
 const NAME = /^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$/u;
 const KINDS = Object.freeze({
@@ -28,6 +32,16 @@ const pathOf = (value) => {
   return at < 0 ? null : text.slice(at);
 };
 const last = (value) => String(value ?? "").split("/").pop();
+/** The first and last addresses of an IPv4 range, as numbers. @param {string} range such as 10.64.0.0/20 */
+function spanOf(range) {
+  const [ip, bits] = String(range).split("/");
+  const start = ip.split(".").reduce((value, part) => value * 256 + Number(part), 0);
+  return [start, start + 2 ** (32 - Number(bits)) - 1];
+}
+const overlap = (one, other) => {
+  const [[a, b], [c, d]] = [spanOf(one), spanOf(other)];
+  return a <= d && c <= b;
+};
 
 function createStandInCompute(world) {
   const { project, region, answer, legacy } = world;
@@ -67,10 +81,21 @@ function createStandInCompute(world) {
       case "networks":
         if (body.autoCreateSubnetworks !== false) return "The stand-in makes custom-mode networks only: autoCreateSubnetworks false.";
         break;
-      case "subnetworks":
+      case "subnetworks": {
         if (!body.ipCidrRange) return "Invalid value for field 'resource.ipCidrRange': ''.";
         refs.push(body.network);
+        const network = pathOf(body.network);
+        for (const part of parts.values()) {
+          if (pathOf(part.network) !== network) continue;
+          if (part.kind === "compute#subnetwork" && overlap(part.ipCidrRange, body.ipCidrRange)) {
+            return `Invalid IPCidrRange: ${body.ipCidrRange} conflicts with existing subnetwork '${part.name}' in region '${last(part.region)}'.`;
+          }
+          if (part.kind === "compute#address" && part.purpose === "VPC_PEERING" && overlap(`${part.address}/${part.prefixLength}`, body.ipCidrRange)) {
+            return `Invalid IPCidrRange: ${body.ipCidrRange} conflicts with the allocated range '${part.name}' of the network.`;
+          }
+        }
         break;
+      }
       case "routers":
       case "firewalls":
         refs.push(body.network);
@@ -158,6 +183,7 @@ function createStandInCompute(world) {
     if (collection === "networks") Object.assign(part, { routingConfig: { routingMode: "REGIONAL" }, subnetworks: [] });
     if (collection === "forwardingRules" && body.serviceLabel) part.serviceName = `${body.serviceLabel}.${body.name}.il4.${region}.lb.${project}.internal`;
     if (collection === "forwardingRules" && scope !== "global") part.IPAddress = `10.64.0.${(address += 1) % 250}`;
+    if (collection === "subnetworks") resolve(body.network)?.subnetworks.push(`${PREFIX}${path}`);
     if (collection === "instanceGroupManagers") {
       const group = `projects/${project}/${scope}/instanceGroups/${body.name}`;
       parts.set(group, { kind: "compute#instanceGroup", id: world.nextId("6000000000"), name: body.name, selfLink: `${PREFIX}${group}`, namedPorts: structuredClone(body.namedPorts ?? []) });
@@ -175,14 +201,15 @@ function createStandInCompute(world) {
   /** The parts that name a path, but the part itself. */
   function usersOf(path) {
     const named = (value) => (typeof value === "string" ? pathOf(value) === path : Array.isArray(value) ? value.some(named) : value && typeof value === "object" ? Object.values(value).some(named) : false);
-    return [...parts.entries()].filter(([other, part]) => other !== path && named({ ...part, selfLink: null, instanceGroup: null }));
+    // A network's list of its subnetworks is Google's own reading of them, never a use.
+    return [...parts.entries()].filter(([other, part]) => other !== path && named({ ...part, selfLink: null, instanceGroup: null, subnetworks: null }));
   }
 
   function request({ method, path: requestPath, query, body }) {
     const match = /^compute\/v1\/projects\/([^/]+)\/(global|regions\/[^/]+|zones\/[^/]+)\/([A-Za-z]+)(?:\/([^/]+)(?:\/([A-Za-z]+))?)?$/u.exec(requestPath);
     if (!match || !world.isProject(match[1])) return null;
     const [, , scope, collection, name, action] = match;
-    if (scope !== "global" && !scope.endsWith(`/${region}`) && !scope.startsWith("zones/")) return invalid(`Unknown region ${scope}.`);
+    if (scope !== "global" && !scope.startsWith("zones/") && !world.regions.includes(scope.slice("regions/".length))) return invalid(`Unknown region ${scope}.`);
     if (collection === "operations") {
       const op = operations.get(name);
       if (!op) return notFound(`projects/${project}/${scope}/operations/${name}`);
@@ -217,6 +244,10 @@ function createStandInCompute(world) {
       if (user) return legacy(400, "resourceInUseByAnotherResource", `The ${KINDS[collection]} resource '${path}' is already being used by '${user[0]}'`);
       const op = operation("delete", path, scope);
       parts.delete(path);
+      if (collection === "subnetworks") {
+        const network = resolve(part.network);
+        if (network) network.subnetworks = network.subnetworks.filter((one) => pathOf(one) !== path);
+      }
       if (collection === "instanceGroupManagers") {
         parts.delete(`projects/${project}/${scope}/instanceGroups/${name}`);
         machines.delete(path);
@@ -262,7 +293,7 @@ function createStandInCompute(world) {
   /** What a template's metadata says, by key. */
   const metadataOf = (template) => Object.fromEntries((template?.properties?.metadata?.items ?? []).map((item) => [item.key, item.value]));
 
-  /** Why a machine of this template couldn't start its service, or []. */
+  /** Why a machine of this template couldn't start its service in its group, or []. */
   function machineProblems(template) {
     const items = metadataOf(template);
     const email = template.properties.serviceAccounts?.[0]?.email;
@@ -281,6 +312,16 @@ function createStandInCompute(world) {
     return problems;
   }
 
+  /**
+   * Why a running machine of this template fails its group's health check now, or null. Google probes every machine of
+   * the group, the old release's included, at each interval, so this is judged again at each advance.
+   */
+  function healthProblem(template, group) {
+    const asked = resolve(group.autoHealingPolicies?.[0]?.healthCheck)?.httpHealthCheck?.requestPath;
+    const answered = JSON.parse(metadataOf(template)["vibe64-release"] ?? "{}").healthPath;
+    return asked && answered && asked !== answered ? `its health check asks ${asked}, and its release answers ${answered}` : null;
+  }
+
   /** Each group's machines one step on. */
   function advance() {
     for (const [path, group] of parts) {
@@ -292,9 +333,12 @@ function createStandInCompute(world) {
           if (world.faults.stockout) {
             machine.errors = [{ code: "ZONE_RESOURCE_POOL_EXHAUSTED", message: `The zone 'projects/${project}/zones/${machine.zone}' does not have enough resources available to fulfill the request.` }];
           } else Object.assign(machine, { status: "RUNNING", action: "VERIFYING", errors: [] });
-        } else if (machine.action === "VERIFYING") {
-          const problems = machineProblems(parts.get(machine.template));
-          Object.assign(machine, { action: "NONE", healthy: problems.length === 0, problems });
+        } else if (machine.action === "VERIFYING" || machine.action === "NONE") {
+          // What stops its service is found as it starts; its health check is asked again at every step.
+          const started = machine.action === "VERIFYING" ? machineProblems(parts.get(machine.template)) : machine.started;
+          const health = healthProblem(parts.get(machine.template), group);
+          const problems = [...started, ...(health ? [health] : [])];
+          Object.assign(machine, { action: "NONE", started, healthy: problems.length === 0, problems });
         }
       }
       const fresh = list.filter((machine) => machine.template === current);
@@ -329,7 +373,7 @@ function createStandInCompute(world) {
       /** A group's machines, with why each is unhealthy. */
       machines: (name) => {
         const found = groupNamed(name);
-        return found ? machines.get(found[0]).map((machine) => ({ ...structuredClone(machine), template: last(machine.template) })) : [];
+        return found ? machines.get(found[0]).map(({ started, ...machine }) => ({ ...structuredClone(machine), template: last(machine.template) })) : [];
       },
       /** A group's current template's metadata, by key. */
       metadataOf: (name) => {

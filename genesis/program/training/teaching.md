@@ -38,8 +38,8 @@ teacher conversation.
 ### Shared lesson operations
 
 `trainingActions.js` defines the actions courses list and create,
-available list, course install, learning read, lesson start, lesson resume,
-lesson end and retained-pin lesson continuation; each executes one
+available list, course install, learning read, learning-mode read and set,
+and lesson start, resume, restart and finish; each executes one
 `trainingOperations.js` operation, which maps its errors and results
 (`trainingResults.js`). They use Core's fresh actor
 context and expose bounded saved facts without source paths, executable
@@ -66,11 +66,13 @@ cannot supply a pin or source. A capacity refusal retains history.
 
 `stepActions.js` adds the step actions, executed by `stepOperations.js`: `lesson.read`, `step.observe`,
 `step.check.run`, `step.answer`, `step.done`, `step.review.run`,
-`step.evidence.read`, `reader.save`, `practice.list` and
+`step.evidence.read`, `reader.save`, `practice.list`, `lesson.delete` and
 `practice.archived.delete`. A step result is recorded only for the learner's own action:
-a choice answer compared by the server, **Done** on a self-check step, an
-automatic check started by the learner's App press or code-step **Check now**, or
-a review started by the learner's **Check my work**. A check
+a choice answer compared by the server, **Done** on a self-check step (`self`) or
+a reading step (`check.kind:"none"`, recorded as `read`), an automatic check
+started by the learner's App press or code-step **Check now**, a fact check
+(`check.kind:"fact"`) that the learner's **Check now** asks its registered reader
+for, or a review started by the learner's **Check my work**. A check
 Colleague runs through `step.check.run` reports its finding and saves nothing.
 The inner session-inspect and App-run reads of `step.observe` and
 `step.check.run` re-admit the learner's own request on the practice project's
@@ -142,8 +144,9 @@ receipt and client identity used by Colleague navigation.
 content, project context and terminal output facilities. Its internal
 `runOrientationCheck` accepts admitted actor/attempt/session/run/observation and
 server interaction identities, never caller paths, origin, command or outcome.
-The exact ready active attempt selects the installed lesson and declared
-`orientation-response` check. The original active App terminal supplies its
+The exact ready active attempt selects the installed lesson, and the submitted
+step's own declared exercise check (`responseStepCheck`: a step without one, or
+with a code check, is refused with `VIBE64_TRAINING_RESPONSE_CHECK_UNDECLARED`). The original active App terminal supplies its
 private allocated loopback origin; public Preview URLs are not execution origins.
 Fresh attempt/session/run reads before and after capture reject changed scopes.
 

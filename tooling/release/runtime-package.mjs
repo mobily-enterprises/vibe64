@@ -7,7 +7,7 @@ import { buildNodeBundle, buildServerBundle, SERVER_BUNDLE_EXTERNALS } from "./s
 const GENESIS_BOUNDARY = "@local/vibe64-genesis/server";
 // The boundary keeps every Genesis server export out of the server bundle, so
 // each one ships as its own runtime entry; a new export cannot be left behind.
-// Read the installed package: Online's composed app has no packages/ directory.
+// Read the installed package: a host's composed app has no packages/ directory.
 const GENESIS_SERVER_ENTRIES = Object.entries(JSON.parse(readFileSync(
   new URL("../../node_modules/@local/vibe64-genesis/package.json", import.meta.url), "utf8")).exports)
   .filter(([subpath]) => subpath === "./server" || subpath.startsWith("./server/"))
@@ -36,7 +36,7 @@ const RUNTIME_ENTRIES = [
   "node_modules/@local/vibe64-project/bin/vibe64-connected",
   "node_modules/@local/vibe64-runtime/src/server/agentSessionCommandHook.js",
   "node_modules/@local/vibe64-runtime/src/server/codexAppServerProcess.js",
-  // Hosts' VPS agent loads the working-turns reader by its package export, from outside the bundle.
+  // A host's machine agent loads the working-turns reader by its package export, from outside the bundle.
   "node_modules/@local/vibe64-runtime/src/server/workingTurns.js",
   "node_modules/@local/vibe64-accounts/bin/claude-auth-browser",
   "node_modules/@local/vibe64-terminals/src/server/sessionWorkOperationCommand.js",

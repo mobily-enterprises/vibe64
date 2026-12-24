@@ -76,13 +76,16 @@ workspace.
 
 ## Public contract
 
-Official JSKIT starter choices are Basic app, App with no users, but a database and
-App with users.
+Official JSKIT starter choices are Basic app, App with no users, but a database,
+App with users and Accounts hub, as the pinned Genesis template catalogue lists
+them.
 They include server/client/browser tests and a declared `test-app` target that
 serves the production build (`jskit browser-test-server`), one app server per
 Playwright worker;
 Database adds MySQL migrations without login, while Accounts adds authentication
-and account-persistence tests. Import and Workspace setup remain separate.
+and account-persistence tests, and Accounts hub is the person's own accounts
+service (an OpenID Connect issuer) that their other apps sign people in through.
+Import and Workspace setup remain separate.
 The task guide is `docs/colleague-usage/starter-apps.md`.
 
 A practice project is an ordinary project of its learner, and its sessions are
@@ -153,7 +156,7 @@ the same rule before asking the server. The live Project context retains its ori
 callers. Offline Training state upgrades use the same implementations without
 loading live Project execution or Genesis dependencies.
 
-All thirty-six project HTTP operations dispatch named `vibe64.project.*` actions.
+Every project HTTP operation dispatches its own named `vibe64.project.*` action.
 The canonical inputs enforce required fields and exclude caller-supplied actors;
 HTTP and direct callers resolve fresh identity and project access before entering
 the existing project service. GitHub credentials, repository/PR review checks,
@@ -284,7 +287,16 @@ Server startup runs the one explicit maintenance step,
 `sweepOrphanProjectRuntimeRoots`, which removes the stale private state of each
 such project, one at a time and with a logged list of slugs, so the deleted
 project cannot keep blocking recreation after the next start. It rechecks the
-exact namespace and record before deleting suspected orphan state.
+exact namespace and record before deleting suspected orphan state, and deletes
+nothing unless the projects root proves it is the real one by still holding at
+least one recorded catalogue project: a root that is missing, or an empty folder
+(made in its place by the project list, or an unmounted mount point), says
+nothing about any one project. A project whose record says the person began
+deleting it (`deletion`) needs no such proof once the root is a folder: its
+deletion stopped part-way, removing its state is what was asked, and so a
+workspace whose only project stopped that way can take its name again. A record
+that cannot be read says no deletion began, so it keeps its state only while the
+root is unproven; in a proven root its project is removed like any other orphan.
 
 Durable project mutations publish one shared project refresh event. Consumers
 use it only to invalidate their project list, selection, settings, repository,

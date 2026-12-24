@@ -116,7 +116,8 @@ function gitExcludePattern(relativePath = "") {
 async function managedGitExcludeProjection(sourceRoot = "", relativePaths = [], options = {}) {
   const {
     section = "environment",
-    patterns: givenPatterns = []
+    patterns: givenPatterns = [],
+    keepEarlier = false
   } = options;
   const beginMarker = `# BEGIN Vibe64 managed ${section} files`;
   const endMarker = `# END Vibe64 managed ${section} files`;
@@ -158,10 +159,11 @@ async function managedGitExcludeProjection(sourceRoot = "", relativePaths = [], 
     error.code = "vibe64_environment_git_exclude_invalid";
     throw error;
   }
+  const earlier = keepEarlier && begin >= 0 ? lines.slice(begin + 1, end).filter(Boolean) : [];
   const patterns = [...new Set([...relativePaths.flatMap((relativePath) => [
     gitExcludePattern(relativePath),
     `${gitExcludePattern(relativePath)}.vibe64-backup-*`
-  ]), ...givenPatterns])].sort();
+  ]), ...givenPatterns, ...earlier])].sort();
   const block = [beginMarker, ...patterns, endMarker];
   // A block already there is rewritten in place, so blocks written in turn never move each other.
   if (begin >= 0) {
@@ -182,7 +184,8 @@ async function managedGitExcludeProjection(sourceRoot = "", relativePaths = [], 
 
 /**
  * Writes the source's own `.git/info/exclude` block for `options.section`: each relative path, anchored and taken
- * literally, and `options.patterns` as given, such as a name Git ignores in every folder.
+ * literally, and `options.patterns` as given, such as a name Git ignores in every folder. With `options.keepEarlier`
+ * the block also keeps every pattern it already had.
  */
 async function writeManagedGitExcludes(sourceRoot = "", relativePaths = [], options = {}) {
   const { excludePath, existing, expected } = await managedGitExcludeProjection(sourceRoot, relativePaths, options);
@@ -250,6 +253,10 @@ async function writeGeneratedDotenv({
   };
 }
 
+// A file the Stack stops declaring (renamed, say, from .env to .env.local) stays where it was, Env's secrets in it, and
+// its backups beside it: the environment block keeps excluding every path it ever named, so Save never commits them.
+const ENVIRONMENT_EXCLUDES = Object.freeze({ section: "environment", keepEarlier: true });
+
 function environmentFilePaths(files = []) {
   return files.map((file) => {
     if (file?.format !== "dotenv") {
@@ -271,7 +278,7 @@ async function projectEnvironmentFilesAreCurrent({
   }
   const relativePaths = environmentFilePaths(files);
   const paths = await Promise.all(relativePaths.map((relativePath) => assertProjectionPath(sourceRoot, relativePath)));
-  const { existing, expected } = await managedGitExcludeProjection(sourceRoot, relativePaths);
+  const { existing, expected } = await managedGitExcludeProjection(sourceRoot, relativePaths, ENVIRONMENT_EXCLUDES);
   if (existing !== expected) {
     return false;
   }
@@ -295,7 +302,7 @@ async function materializeProjectEnvironmentFiles({
   }
   const relativePaths = environmentFilePaths(files);
   await Promise.all(relativePaths.map((relativePath) => assertProjectionPath(sourceRoot, relativePath)));
-  await writeManagedGitExcludes(sourceRoot, relativePaths);
+  await writeManagedGitExcludes(sourceRoot, relativePaths, ENVIRONMENT_EXCLUDES);
   const results = [];
   for (const relativePath of relativePaths) {
     results.push(await writeGeneratedDotenv({

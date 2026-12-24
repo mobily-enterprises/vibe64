@@ -135,8 +135,10 @@ to choose **Save**. While a Master pass runs in the session, Save and Update
 are held for everyone, your buttons included, also while it waits for your
 reply: `session save` answers **Not saved: A Master pass is running in this
 session. …**, `session update` answers that it waits for the Master pass's end,
-and both tell the AI not to run them again, since Vibe64 saves the Master
-pass's work once, when it ends (see [A Master pass](passes.md#a-master-pass)).
+and both tell the AI not to run them again. The refusal says what happens at
+its end: when the Master pass's chat has **Automatically save changes** on,
+Vibe64 saves its work once, when it ends; when it is off, nothing saves it, and
+you choose **Save** once it ends (see [A Master pass](passes.md#a-master-pass)).
 The same applies on desktop and mobile.
 
 ## Acts only you do, by your answer in the chat

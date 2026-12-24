@@ -32,6 +32,8 @@ import { createStandInStorage } from "./standIn/storage.js";
 //   revisionFails      a Cloud Run revision never gets ready
 //   machinesUnhealthy  a group's machines start but never pass their health check
 //   stockout           a group's machines can't be made: no capacity in the zone
+// and `refuseOnce(matches)`, which answers the next request `matches({ api, method, path, query })` takes 503 in its
+// API's shape, as Google does when one of its backends fails: what a step cut short part way meets.
 //
 // Every request is kept in order (`requests()`: its API, method, path, query, JSON body or upload's SHA-256, and the
 // status and error code it got); a secret version's payload is kept as its SHA-256 (`{ payload: { sha256 } }`), so no
@@ -50,12 +52,16 @@ function loggedBody(path, body, bytes) {
 }
 const NEWER_APIS = new Set(["run", "artifactregistry", "certificatemanager", "servicenetworking", "cloudbuild"]);
 
+const LEGACY_APIS = new Set(["compute", "sqladmin", "storage"]);
+
 /**
- * @param {{ project?: string, projectNumber?: string, region?: string, gateway?: string, autoAdvance?: boolean, now?: () => Date }} [options]
+ * @param {{ project?: string, projectNumber?: string, region?: string, regions?: string[], gateway?: string, autoAdvance?: boolean, now?: () => Date }} [options]
+ *   `regions` every region Compute Engine's network parts may be made in (the project's one network spans them), the
+ *   stand-in's own `region` first; every other API answers in `region` only
  */
 function createGoogleStandIn({
-  project = "shop-standin", projectNumber = "123456789012", region = "us-central1", gateway = "https://gateway.standin/google", autoAdvance = false,
-  now = () => new Date()
+  project = "shop-standin", projectNumber = "123456789012", region = "us-central1", regions = [region], gateway = "https://gateway.standin/google",
+  autoAdvance = false, now = () => new Date()
 } = {}) {
   const gatewayUrl = new URL(gateway);
   let counter = 0;
@@ -65,12 +71,15 @@ function createGoogleStandIn({
   const operations = new Map();
   /** @type {Map<string, { etag: string, bindings: Array<{ role: string, members: string[] }> }>} IAM policies by resource */
   const policies = new Map();
+  /** @type {Array<(request: { api: string, method: string, path: string, query: URLSearchParams }) => boolean>} refuseOnce's, each used once */
+  const refusals = [];
 
   const answer = (status, body) => ({ status, body });
   const world = {
     project,
     projectNumber,
     region,
+    regions: [...new Set([region, ...regions])],
     now,
     at: () => now().toISOString(),
     nextId: (prefix = "") => `${prefix}${String(++counter).padStart(6, "0")}`,
@@ -166,6 +175,12 @@ function createGoogleStandIn({
     }
     if (autoAdvance) advance();
     const { api, method, path } = request;
+    const refused = refusals.findIndex((matches) => matches({ api, method, path, query: request.query }));
+    if (refused >= 0) {
+      refusals.splice(refused, 1);
+      const message = "The service is currently unavailable.";
+      return LEGACY_APIS.has(api) ? world.legacy(503, "backendError", message) : world.error(503, "UNAVAILABLE", message);
+    }
     if (NEWER_APIS.has(api) && method === "GET" && /^v\d+\/(.*\/)?operations\/[^/]+$/u.test(path)) return operationOf(path.replace(/^v\d+\//u, ""));
     const module = { compute, run, sqladmin: sql, storage, cloudbilling: catalog }[api] ?? platform;
     return module.request(request) ?? world.error(404, "NOT_FOUND", `The stand-in has no ${method} ${api}/${path}.`);
@@ -226,6 +241,10 @@ function createGoogleStandIn({
     },
     advance,
     faults: world.faults,
+    /** The next request `matches` takes is answered 503, once. @param {(request: { api: string, method: string, path: string, query: URLSearchParams }) => boolean} matches */
+    refuseOnce: (matches) => {
+      refusals.push(matches);
+    },
     /** An IAM policy's bindings, by resource: `projects/<id>`, `secrets/<id>`, `repositories/<id>`, `buckets/<name>`. */
     policy: (resource) => structuredClone(world.policy(resource)),
     compute: compute.controls,

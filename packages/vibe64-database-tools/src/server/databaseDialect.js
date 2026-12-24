@@ -7,6 +7,7 @@ import {
   inspectSqliteSchema
 } from "./schemaInspector.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { postgresqlEscapeStringAt } from "../shared/sqlStatement.js";
 
 /**
  * Text from a driver value: binary values (mysql2 Buffers, worker-transferred
@@ -19,13 +20,10 @@ function driverText(value = "") {
   return String(value ?? "").trim();
 }
 
-function postgresEscapeStringAt(sql = "", index = 0) {
-  if (index < 1 || !/[Ee]/u.test(sql[index - 1])) {
-    return false;
-  }
-  const beforePrefix = sql[index - 2] || "";
-  return !/[A-Za-z0-9_$]/u.test(beforePrefix);
-}
+// Whether a backslash escapes in a '...' string starting at an index, under each rule a server may read its strings by:
+// the policy counts a statement once under each (sqlPolicy.js).
+const BACKSLASH_ESCAPES_NOTHING = () => false;
+const BACKSLASH_ESCAPES = () => true;
 
 function postgresOrigin(field = {}, maps = {}) {
   const table = maps.byId.get(driverText(field.tableID));
@@ -53,6 +51,9 @@ function mysqlOrigin(field = {}, maps = {}) {
 const POSTGRESQL_DIALECT = Object.freeze({
   beginReadOnly: (knex, connection) => knex.raw("BEGIN READ ONLY").connection(connection),
   client: "pg",
+  // PostgreSQL nests block comments, as the SQL standard says, and ends a -- comment at a carriage return as at a new
+  // line (its lexer's non_newline is [^\n\r]).
+  comments: Object.freeze({ lineEnds: "\n\r", nested: true }),
   commandResult(raw) {
     return {
       affectedRows: Number(raw?.rowCount || 0),
@@ -70,7 +71,10 @@ const POSTGRESQL_DIALECT = Object.freeze({
   lookupSearch(builder, method, column, pattern) {
     builder[method]("CAST(?? AS TEXT) ILIKE ?", [column, pattern]);
   },
-  queryOptions: Object.freeze({ rowMode: "array" }),
+  // A run goes as a prepared statement (the extended protocol, which pg uses only when asked or given values), and
+  // PostgreSQL holds one command in one: it refuses a second itself ("cannot insert multiple commands into a prepared
+  // statement"), so no statement the count misreads can end the run's read-only transaction.
+  queryOptions: Object.freeze({ queryMode: "extended", rowMode: "array" }),
   resultSet(raw) {
     if (!Array.isArray(raw?.fields) || raw.fields.length < 1) {
       return null;
@@ -84,19 +88,32 @@ const POSTGRESQL_DIALECT = Object.freeze({
     };
   },
   sanitizeConnectionUrl: (connectionUrl) => connectionUrl,
-  singleQuoteBackslashEscapes: postgresEscapeStringAt,
+  // Only E'...' escapes with standard_conforming_strings on, its default; every '...' does with it off, which a
+  // database, a role or the connection URL's options may set.
+  stringRules: Object.freeze([postgresqlEscapeStringAt, BACKSLASH_ESCAPES]),
   urlProtocols: Object.freeze(["postgres", "postgresql"])
+});
+
+// BIGINT values as exact text and dates as the database wrote them, so a key or original value a cell edit binds is
+// the stored one; never more than one statement per query.
+const MYSQL_CONNECTION_OPTIONS = Object.freeze({
+  bigNumberStrings: true,
+  dateStrings: true,
+  multipleStatements: false,
+  supportBigNumbers: true
 });
 
 const MYSQL_DIALECT = Object.freeze({
   beginReadOnly: (knex, connection) => knex.raw("START TRANSACTION READ ONLY").connection(connection),
   client: "mysql2",
+  // # starts a line comment, -- starts one only before a space or a control character (`--1` is minus minus one), both
+  // end at a new line only, and the server runs the SQL inside a /*! ... */ comment (MariaDB's /*M! ... */ too).
+  comments: Object.freeze({ dashLineNeedsSpace: true, executable: true, hashLine: true }),
   commandResult(raw = {}, jsonSafeValue = (value) => value) {
     const response = Array.isArray(raw) ? raw[0] || {} : {};
     const warningCount = Number(response.warningStatus || response.warningCount || 0);
     return {
       affectedRows: Number(response.affectedRows || 0),
-      command: driverText(response.constructor?.name || "COMMAND").replace(/Packet$/u, "").toUpperCase(),
       insertId: response.insertId == null ? null : jsonSafeValue(response.insertId),
       kind: "command",
       warnings: warningCount > 0
@@ -105,12 +122,7 @@ const MYSQL_DIALECT = Object.freeze({
       ...(driverText(response.info) ? { message: driverText(response.info) } : {})
     };
   },
-  connectionOptions: () => ({
-    bigNumberStrings: true,
-    dateStrings: true,
-    multipleStatements: false,
-    supportBigNumbers: true
-  }),
+  connectionOptions: () => ({ ...MYSQL_CONNECTION_OPTIONS }),
   databaseType: (field = {}) => `type:${Number(field.type || 0)}`,
   engine: "mysql",
   fieldOrigin: mysqlOrigin,
@@ -132,12 +144,22 @@ const MYSQL_DIALECT = Object.freeze({
         }
       : null;
   },
+  // A URL takes the same options as fields: mysql2 reads each URL option as JSON, so "true" sets true. Multiple
+  // statements are left out, never only switched off, and so are client flags, which fields never set and whose
+  // MULTI_STATEMENTS would turn them on again.
   sanitizeConnectionUrl(connectionUrl = "") {
     const parsed = new URL(connectionUrl);
-    parsed.searchParams.delete("multipleStatements");
+    for (const [name, value] of Object.entries(MYSQL_CONNECTION_OPTIONS)) {
+      if (value) parsed.searchParams.set(name, "true");
+      else parsed.searchParams.delete(name);
+    }
+    parsed.searchParams.delete("flags");
     return parsed.toString();
   },
-  singleQuoteBackslashEscapes: () => true,
+  // MySQL's default. Its NO_BACKSLASH_ESCAPES would refuse an ordinary 'it\'s; fine' here, and needs no count of its
+  // own: the connection never enables multiple statements (MYSQL_CONNECTION_OPTIONS), so the server refuses a second
+  // statement whatever its sql_mode.
+  stringRules: Object.freeze([BACKSLASH_ESCAPES]),
   urlProtocols: Object.freeze(["maria", "mariadb", "mysql"])
 });
 
@@ -145,9 +167,9 @@ const DATABASE_DIALECTS = Object.freeze({
   sqlite: Object.freeze({
     beginReadOnly: (knex, connection) => knex.raw("BEGIN").connection(connection),
     client: "sqlite3",
+    comments: Object.freeze({}),
     commandResult: (raw = {}, jsonSafeValue = (value) => value) => ({
       affectedRows: Number(raw.changes || 0),
-      command: "COMMAND",
       insertId: jsonSafeValue(raw.lastInsertRowid ?? null),
       kind: "command",
       warnings: []
@@ -175,7 +197,7 @@ const DATABASE_DIALECTS = Object.freeze({
       rows: raw.rows
     } : null,
     sanitizeConnectionUrl: (value) => value,
-    singleQuoteBackslashEscapes: () => false,
+    stringRules: Object.freeze([BACKSLASH_ESCAPES_NOTHING]),
     urlProtocols: Object.freeze(["file"])
   }),
   mysql: MYSQL_DIALECT,

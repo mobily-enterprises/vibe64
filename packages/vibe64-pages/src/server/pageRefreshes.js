@@ -16,6 +16,7 @@ import { runVibe64Command } from "@local/vibe64-execution/server";
 import { isBeneathRefusal, readFileBeneath, withFolderBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { projectCommandRequest } from "@local/vibe64-packaging/server/projectCommands";
 
+import { PAGE_LIMITS } from "../shared/pageLimits.js";
 import { logTail } from "./pageRefreshRecords.js";
 import { nextRefreshAt } from "./pageRefreshSchedule.js";
 import { REFRESH_CHECKOUT_FILES, REFRESH_FOLDER, readSavedSource, withSavedCheckout } from "./pageRefreshSource.js";
@@ -57,7 +58,7 @@ function commandFailure(result) {
 }
 
 /**
- * The new data a script wrote, checked: present, JSON, and not larger than a page allows.
+ * The new data a script wrote, checked: present and JSON (its size is checked before it is read).
  * @param {Buffer | null} data
  */
 function dataProblem(data) {
@@ -87,6 +88,8 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
   const stops = new Map();
   // The prompt refreshes whose AI task is followed until it ends.
   const watched = new Map();
+  // The runs `begin` started that have not yet recorded how they ended, which close() waits for.
+  const performing = new Set();
   let tasks = null;
   let host = LOCAL_HOST;
   let timer = null;
@@ -200,12 +203,14 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
         .map((text) => String(text || "").trimEnd()).filter((text) => text.trim()).join("\n");
       if (signal.aborted) return { outcome: "cancelled", message: "The refresh was cancelled.", log };
       if (result?.ok !== true) return failure(commandFailure(result || {}), log);
-      // The script can write the checkout: its data is read as the file it wrote, never through a link it left there.
+      // The script can write the checkout: its data is read as the file it wrote, never through a link it left there,
+      // and never at all when it is larger than a page's data may be.
       let data;
       try {
-        data = await readFileBeneath(checkout, `${REFRESH_FOLDER}/data.json`, REFRESH_CHECKOUT_FILES);
+        data = await readFileBeneath(checkout, `${REFRESH_FOLDER}/data.json`, { ...REFRESH_CHECKOUT_FILES, maxBytes: PAGE_LIMITS.maxDataBytes });
       } catch (error) {
         if (isBeneathRefusal(error)) return failure(error.message, log);
+        if (error?.code === "EFBIG") return failure(`The refresh script's data.json is larger than the ${PAGE_LIMITS.maxDataBytes / (1024 * 1024)} MiB a page's data may hold.`, log);
         data = null;
       }
       const problem = dataProblem(data);
@@ -249,7 +254,7 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
       ? { ...latest, running: { ...latest.running, taskId: task.id } }
       : null);
     // Cancelled while its task was starting: the task is cancelled as soon as it exists.
-    if (signal.aborted) await cancelTask(entry).catch((error) => warn("cancel_failed", error, { pageId: page.id }));
+    if (signal.aborted) await cancelTask(entry);
     return null;
   }
 
@@ -316,7 +321,11 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
       return { ...current, ...(scheduled ? { nextAt } : {}), running: run };
     });
     track(slug, pageId, record, page);
-    if (run) void perform(slug, pageId, record, run).catch((error) => warn("run_failed", error, { pageId }));
+    if (run) {
+      const performed = perform(slug, pageId, record, run).catch((error) => warn("run_failed", error, { pageId }));
+      performing.add(performed);
+      void performed.then(() => performing.delete(performed));
+    }
     return record;
   }
 
@@ -349,11 +358,18 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
     return watching;
   }
 
-  /** Cancels a followed refresh's task once, and reads how it ended at once. */
+  /**
+   * Cancels a followed refresh's task once, and reads how it ended at once. Cancelling is always accepted: a task that
+   * refuses it (one closed in its session meanwhile) is logged, and the run still ends as cancelled once its task has.
+   */
   async function cancelTask(entry) {
     if (entry.cancelled) return;
     entry.cancelled = true;
-    await tasks?.cancel(entry.sessionId, entry.taskId);
+    try {
+      await tasks?.cancel(entry.sessionId, entry.taskId);
+    } catch (error) {
+      warn("cancel_failed", error, { pageId: entry.pageId });
+    }
     pollIn(0);
   }
 
@@ -379,7 +395,9 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
       return true;
     }
     if (!state) {
-      await finish(folder, entry.runId, failure("The refresh's AI task was closed before it finished.", log));
+      await finish(folder, entry.runId, entry.cancelled
+        ? { outcome: "cancelled", message: "The refresh was cancelled.", log }
+        : failure("The refresh's AI task was closed before it finished.", log));
       return true;
     }
     if (state.ended) {
@@ -426,12 +444,16 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
   /**
    * Picks up every project's refreshes when the server starts: each due time is kept, a time that
    * passed while Vibe64 was stopped becomes one catch-up now, a prompt refresh still running is
-   * followed again, and a script that was running when Vibe64 stopped has ended, its checkout with it.
+   * followed again, and a script that was running when Vibe64 stopped has ended, its checkout with it. A pickup
+   * that cannot list the projects says why in the log, as one project's failed pickup does: no refresh runs until
+   * the next start.
    */
   function resume() {
-    const pickup = resumeProjects();
-    resuming = pickup.catch(() => null);
-    return pickup;
+    resuming = resumeProjects().catch((error) => {
+      warn("resume_failed", error);
+      return null;
+    });
+    return resuming;
   }
 
   async function resumeProjects() {
@@ -461,16 +483,17 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
 
   /**
    * A closed scheduler starts nothing more and stops the scripts it runs; AI tasks carry on,
-   * followed again on the next start. Resolves once a pickup still under way has stopped, so a
-   * stopped server no longer writes to a project's state.
+   * followed again on the next start. Resolves once a pickup still under way has stopped and each
+   * run under way has recorded how it ended, so a stopped server no longer writes to a project's state.
    */
-  function close() {
+  async function close() {
     closed = true;
     clearTimeout(timer);
     clearTimeout(pollTimer);
     due.clear();
     for (const stop of stops.values()) stop.abort();
-    return resuming;
+    await Promise.all([resuming, ...performing]);
+    return null;
   }
 
   function running(slug, pageId) {

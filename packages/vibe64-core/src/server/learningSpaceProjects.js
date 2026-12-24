@@ -1,8 +1,8 @@
-import { lstat, readdir } from "node:fs/promises";
+import { lstat, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
-import { isPlainObject, pathExists } from "./core.js";
+import { isPlainObject, pathExists, pathInsideOrEqual } from "./core.js";
 import {
   PRACTICE_SLUG_PATTERN,
   normalizeProjectTraining,
@@ -15,7 +15,7 @@ import {
 import { runWithPracticeProjectContext } from "./practiceContext.js";
 import { readProjectRecordMetadata } from "./projectRecordMetadata.js";
 import { PROJECT_REPOSITORY_MODE_MANAGED_GIT } from "./projectRepository.js";
-import { resolveProjectRecordPath } from "./projectState.js";
+import { EXTERNAL_PROJECT_LOCAL_ROOTS_DIR, resolveProjectRecordPath } from "./projectState.js";
 import { practiceOwnershipDiffers, readProjectMetadata, resolveCatalogProjectRuntimeRoot } from "./studioProjectRecords.js";
 
 /**
@@ -42,23 +42,36 @@ function createLearningSpaceProjects({
     return learningSpaceRoot;
   }
 
+  const practicePathUnsafe = () => Object.assign(
+    new Error("Practice storage must contain only real directories; inspect it before retrying."),
+    { code: "vibe64_practice_path_unsafe" }
+  );
+
+  // The folder practice storage lives in: the learning space, or the system
+  // root's project runtimes. A link above it (a host's /home -> /data/home)
+  // is the host's; only what is inside it must be real directories.
+  function practiceStorageBase(directory) {
+    const runtimesRoot = path.resolve(systemRoot, EXTERNAL_PROJECT_LOCAL_ROOTS_DIR);
+    if (pathInsideOrEqual(runtimesRoot, directory)) return runtimesRoot;
+    const spaceRoot = path.resolve(learningSpaceStorageRoot());
+    if (pathInsideOrEqual(spaceRoot, directory)) return spaceRoot;
+    throw practicePathUnsafe();
+  }
+
   async function practiceDirectoryExists(directory) {
-    let current = path.parse(directory).root;
-    for (const part of directory.slice(current.length).split(path.sep)) {
-      current = path.join(current, part);
-      let info;
-      try {
-        info = await lstat(current);
-      } catch (error) {
-        if (error.code === "ENOENT") return false;
-        throw error;
+    const resolved = path.resolve(directory);
+    let current = practiceStorageBase(resolved);
+    const parts = path.relative(current, resolved).split(path.sep).filter(Boolean);
+    try {
+      if (!(await stat(current)).isDirectory()) throw practicePathUnsafe();
+      for (const part of parts) {
+        current = path.join(current, part);
+        const info = await lstat(current);
+        if (!info.isDirectory() || info.isSymbolicLink()) throw practicePathUnsafe();
       }
-      if (!info.isDirectory() || info.isSymbolicLink()) {
-        throw Object.assign(
-          new Error("Practice storage must contain only real directories; inspect it before retrying."),
-          { code: "vibe64_practice_path_unsafe" }
-        );
-      }
+    } catch (error) {
+      if (error.code === "ENOENT") return false;
+      throw error;
     }
     return true;
   }

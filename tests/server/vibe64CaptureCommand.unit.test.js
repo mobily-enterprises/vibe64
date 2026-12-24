@@ -150,6 +150,18 @@ test("output past maxBuffer stops being read and fails the command with its firs
     assert.match(result.stderr, /^started\nyes: standard output: [^\n]+\n$/u);
   }
   assert.equal(result.error, "Command's stdout was larger than 1000 characters: sh -c 'echo started >&2; exec yes'\nmaxBuffer exceeded");
+  assert.equal(result.code, "vibe64_command_capture_output_too_large");
+});
+
+test("output past maxBuffer fails the command even when the command exits 0", posix, async () => {
+  // All of it fits the pipe in one write, so the command never meets the stopped reader and exits 0: its output is
+  // still cut, and a caller that parses it must not take the first part for all of it.
+  const result = await capture("sh", ["-c", "printf '%2000s' ''"], { maxBuffer: 1000 });
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "vibe64_command_capture_output_too_large");
+  assert.equal(result.stdout, " ".repeat(1000));
+  assert.match(result.error, /^Command's stdout was larger than 1000 characters: sh -c .+\nmaxBuffer exceeded$/u);
 });
 
 test("an aborted capture stops its command and reports the cancellation", posix, async () => {

@@ -7,8 +7,6 @@ const SCHEMA_5_DELIVERIES = new Set(["routing", "pending", "sending", "uncertain
  * The offline upgrade of a saved routing request from schema 3 or 4 to the
  * workflow request of schema 5, which the routing state upgrade runs with the
  * services stopped. Live routing never reads the older shapes.
- */
-/**
  * Offline conversion only. Existing requests never gain authority to replay or continue.
  */
 function assistantWorkflowUpgradeChanges({ metadata = {}, conversations = [] }) {

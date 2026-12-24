@@ -269,6 +269,67 @@ test("repeated source creation preserves committed, staged and untracked session
   });
 });
 
+// Creation never doubles as recovery: a source that appears after its first look (another writer's) is neither adopted
+// nor touched.
+test("source creation never adopts a source that appeared while it ran, its own or inside another repository", async () => {
+  await withTemporaryRoot(async (root) => {
+    const projectRoot = path.join(root, "project");
+    await createProject(projectRoot);
+    for (const [sessionId, code, plant] of [
+      ["appeared", "vibe64_session_source_appeared", async (sourcePath) => {
+        await mkdir(sourcePath, { recursive: true });
+        await git(sourcePath, ["init"]);
+      }],
+      ["owned", "vibe64_session_source_path_conflict", async (sourcePath) => {
+        await mkdir(sourcePath, { recursive: true });
+        await git(path.dirname(sourcePath), ["init"]);
+      }]
+    ]) {
+      const context = sourceContext(root, sessionId);
+      const sourcePath = managedSessionSourcePath(context.runtime.projectSessionSourceRoot, sessionId);
+      await assert.rejects(createSessionSource({ ...context, runCommand: async (request) => {
+        if (request.args?.includes("--show-toplevel") && path.resolve(request.cwd || "") === sourcePath) {
+          await plant(sourcePath);
+          await writeFile(path.join(sourcePath, "work.txt"), "another writer's work\n");
+        }
+        return directCommand(request);
+      } }), { code }, sessionId);
+      assert.equal(await readFile(path.join(sourcePath, "work.txt"), "utf8"), "another writer's work\n", sessionId);
+      assert.deepEqual((await readdir(sourcePath)).sort(), sessionId === "appeared" ? [".git", "work.txt"] : ["work.txt"], sessionId);
+      assert.deepEqual(context.metadata, {}, sessionId);
+    }
+  });
+});
+
+// A checkout that still borrows another repository's objects (a cache reference it could not drop) never becomes the
+// session's source, and its preparation folder goes.
+test("source creation never keeps a checkout that borrows another repository's objects", async () => {
+  await withTemporaryRoot(async (root) => {
+    const projectRoot = path.join(root, "project");
+    await createProject(projectRoot);
+    const canonicalRoot = path.join(root, "canonical-repository", "repository.git");
+    await git(root, ["clone", "--bare", projectRoot, canonicalRoot]);
+    const borrowed = sourceContext(root, "borrowed");
+    borrowed.project = {
+      canonicalRepositoryPath: canonicalRoot,
+      repository: { defaultBranch: "main", mode: "managed_git" },
+      repositoryMode: "managed_git"
+    };
+    const sourcePath = managedSessionSourcePath(borrowed.runtime.projectSessionSourceRoot, "borrowed");
+    await assert.rejects(createSessionSource({ ...borrowed, runCommand: async (request) => {
+      const result = await directCommand(request);
+      if (request.args?.[0] === "clone" && result.ok) {
+        // The clone kept a dependency on another repository's objects, as a cache reference it could not drop leaves.
+        await writeFile(path.join(request.args.at(-1), ".git", "objects", "info", "alternates"), `${path.join(canonicalRoot, "objects")}\n`);
+      }
+      return result;
+    } }), { code: "vibe64_session_source_cache_not_dissociated" });
+    await assert.rejects(access(sourcePath), { code: "ENOENT" });
+    assert.deepEqual(await readdir(path.dirname(sourcePath)), [], "the preparation folder is gone");
+    assert.deepEqual(borrowed.metadata, {});
+  });
+});
+
 test("Vibe64 ignores a stale catalogue namespace checkout and clones the GitHub authority", async () => {
   await withTemporaryRoot(async (root) => {
     const remoteRoot = path.join(root, "remote.git");

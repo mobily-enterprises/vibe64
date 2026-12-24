@@ -15,10 +15,11 @@ import { GENESIS_STACK_PATH } from "./projectContractAttention.js";
 import { VIBE64_PROJECT_SERVICES_SECTION, vibe64ProjectServicesInspection } from "./projectServices.js";
 import { VIBE64_RESOURCE_ESTIMATES_SECTION, vibe64ResourceEstimatesInspection } from "./resourceEstimates.js";
 import { VIBE64_STAGING_DATA_SECTION, vibe64StagingDataInspection } from "./stagingData.js";
-import { VIBE64_TEST_FILES_SECTION, vibe64TestFilesInspection } from "./testFiles.js";
+import { VIBE64_TEST_FILES_SECTION, testFilesVerificationDiagnostics } from "./testFiles.js";
 import { VIBE64_WORKSPACE_SETUP_SECTION, parseVibe64WorkspaceSetupLines } from "./workspaceSetup.js";
 
-// Each section's strict reader, given its Genesis section, the Stack's environment and every checked section by name.
+// Each section's strict reader, given its Genesis section, the Stack's environment, every checked section by name and
+// the Stack's Verification commands.
 // Only the grammar is checked: what the environment lacks now (a missing resource) and what the source lacks now (a
 // Workspace setup step waiting for a path) are not Stack problems.
 const VIBE64_STACK_SECTION_READERS = Object.freeze({
@@ -40,7 +41,9 @@ const VIBE64_STACK_SECTION_READERS = Object.freeze({
     workspaceSetupSection: byName.get(VIBE64_WORKSPACE_SETUP_SECTION)
   }),
   [VIBE64_STAGING_DATA_SECTION]: ({ section, environment }) => vibe64StagingDataInspection({ environment, section }),
-  [VIBE64_TEST_FILES_SECTION]: ({ section }) => vibe64TestFilesInspection(section),
+  [VIBE64_TEST_FILES_SECTION]: ({ section, verification }) => ({
+    diagnostics: testFilesVerificationDiagnostics(section, verification)
+  }),
   [VIBE64_WORKSPACE_SETUP_SECTION]: ({ section }) => {
     if (section.status === "ready") parseVibe64WorkspaceSetupLines(section.lines);
     return {};
@@ -68,12 +71,13 @@ function stackFileLine(fileLines, name, sectionLines, line) {
 /**
  * Every problem in the checked sections, each with where it is and the grammar's own message, which names the
  * allowed entries and the spec to read.
- * @param {{ sections: object[], environment: object, stackText?: string }} input sections: Genesis's inspections of
- *   VIBE64_CHECKED_STACK_SECTIONS, in that order; stackText: genesis/stack.md as read with them
+ * @param {{ sections: object[], environment: object, stackText?: string, verification?: { label: string }[] }} input
+ *   sections: Genesis's inspections of VIBE64_CHECKED_STACK_SECTIONS, in that order; stackText: genesis/stack.md as
+ *   read with them; verification: the Stack's Verification commands, which Test files labels name
  * @returns {{ section: string, source: string | null, file: string, line: number | null, sectionLine: number | null,
  *   entry: string, code: string, message: string }[]}
  */
-function vibe64StackSectionProblems({ sections, environment, stackText = "" }) {
+function vibe64StackSectionProblems({ sections, environment, stackText = "", verification = [] }) {
   const byName = new Map(sections.map((section) => [section.name, section]));
   const fileLines = String(stackText).split("\n");
   const problems = [];
@@ -95,7 +99,8 @@ function vibe64StackSectionProblems({ sections, environment, stackText = "" }) {
       line: fromProject && sectionLine ? stackFileLine(fileLines, sectionName, section.lines || [], sectionLine) : null,
       sectionLine,
       entry: sectionLine ? String(section.lines?.[sectionLine - 1] ?? "").trim() : "",
-      code: String(code || details.causeCode || ""),
+      // A reader that refuses another section's entry keeps that section's own code as its cause.
+      code: String(details.causeCode || code || ""),
       message: String(message)
     });
   };
@@ -108,7 +113,7 @@ function vibe64StackSectionProblems({ sections, environment, stackText = "" }) {
       continue;
     }
     try {
-      const read = VIBE64_STACK_SECTION_READERS[name]({ section, environment, byName });
+      const read = VIBE64_STACK_SECTION_READERS[name]({ section, environment, byName, verification });
       for (const diagnostic of read.diagnostics || []) {
         if (GRAMMAR_CODE.test(diagnostic.code)) add(name, diagnostic);
       }

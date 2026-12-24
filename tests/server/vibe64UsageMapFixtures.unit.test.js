@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { validateCityDocument } from "@local/vibe64-genesis/server";
+import { CITY_SCHEMA_VERSION, validateCallWeb, validateCityDocument } from "@local/vibe64-genesis/server";
 import {
   __testables,
   USAGE_INTERACTION_ID_PATTERN,
@@ -38,6 +38,10 @@ const ENTRY_KINDS = ["page", "component", "route", "action", "library-export", "
 
 test("the fixture Machine City is a valid Genesis Machine City of the fixture project", () => {
   assert.equal(validateCityDocument(machine, "machine"), machine);
+  // The version the pinned Genesis writes, so usage readers see what real scans save.
+  assert.equal(machine.schemaVersion, CITY_SCHEMA_VERSION);
+  // Genesis takes a scan's page coverage from its UI observations.
+  assert.equal(architecture.capabilities.pages, architecture.ui.capabilities.pages);
   for (const file of architecture.files) {
     assert.equal(sha(bytes(`project/${file.path}`)), file.hash, file.path);
   }
@@ -70,6 +74,12 @@ test("the Machine City summarises the call web it names", () => {
     generic: callWeb.files.filter((file) => file.coverage === "generic").length,
     adapters: { jskit: callWeb.files.filter((file) => file.coverage === "adapter:jskit").length }
   });
+});
+
+// The server checks every call web with Genesis's own validator against the snapshot's files, so the fixture passes
+// it too: a Genesis that tightens its rules fails here, not only on real projects.
+test("the fixture call web passes Genesis's own validator against the Machine City's files", () => {
+  assert.equal(validateCallWeb(callWeb, { files: architecture.files }), callWeb);
 });
 
 test("call-web files and functions are indexed records of the same snapshot", () => {

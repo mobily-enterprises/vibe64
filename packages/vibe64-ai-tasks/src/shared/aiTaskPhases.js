@@ -27,8 +27,8 @@ const AI_TASK_REASONS = Object.freeze({
   YOUR_TURN: "your_turn"
 });
 
+// Who proves a task Done: Vibe64's own check, or the person who finishes it. Never the AI's word alone.
 const AI_TASK_CHECKERS = Object.freeze({
-  AGENT: "agent",
   PERSON: "person",
   VIBE64: "vibe64"
 });

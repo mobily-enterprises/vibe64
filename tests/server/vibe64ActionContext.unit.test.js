@@ -53,7 +53,10 @@ test("project owner actions admit the standalone local owner but not foreign req
       assert.equal(response.json().project, slug);
       assert.equal((await app.inject({ method: "POST", url: "/write", headers: { ...headers, origin: "https://foreign.example" } })).statusCode, 403);
       assert.equal((await app.inject({ method: "POST", url: "/write", headers, remoteAddress: "198.51.100.9" })).statusCode, 403);
-      assert.notEqual((await app.inject({ method: "POST", url: "/write?project=other-project", headers })).statusCode, 200);
+      // The local owner still reaches only the selected project: another one is not served here, not a crash.
+      const foreign = await app.inject({ method: "POST", url: "/write?project=other-project", headers });
+      assert.equal(foreign.statusCode, 404, foreign.body);
+      assert.equal(foreign.json().code, "vibe64_project_route_unavailable");
       await assert.rejects(actions.execute({ actionId: "vibe64.test.owner", input: { projectSlug: slug },
         context: { channel: "automation", surface: "app" } }), { code: "vibe64_owner_required" });
       configure(true);
@@ -198,8 +201,8 @@ test("revoked access and invalid input fail before the service executes", async 
   state.allowed = false;
   await assert.rejects(execute({ text: "hello", projectSlug: "alpha" }), { statusCode: 403 });
   state.allowed = true;
-  await assert.rejects(execute({ projectSlug: "alpha" }));
-  await assert.rejects(execute({ text: "hello", projectSlug: "../alpha" }));
+  await assert.rejects(execute({ projectSlug: "alpha" }), { code: "ACTION_VALIDATION_FAILED" });
+  await assert.rejects(execute({ text: "hello", projectSlug: "../alpha" }), { code: "vibe64_invalid_project_slug" });
   assert.equal(calls.length, 1);
 });
 
@@ -226,7 +229,8 @@ test("only an action's declared lifecycle scope can enter a deleting project", a
   const ordinary = fixture();
   ordinary.state.deleting = true;
   await assert.rejects(ordinary.execute({ text: "hello", projectSlug: "alpha" }), { code: "vibe64_project_deleting" });
-  await assert.rejects(ordinary.execute({ text: "hello", projectSlug: "alpha", allowDeleting: true }));
+  await assert.rejects(ordinary.execute({ text: "hello", projectSlug: "alpha", allowDeleting: true }), { code: "vibe64_project_deleting" },
+    "a caller's allowDeleting does not change the action's declared lifecycle scope");
   assert.equal(ordinary.calls.length, 0);
   const archive = fixture({ allowDeleting: true, ownerRequired: true });
   archive.state.deleting = true;

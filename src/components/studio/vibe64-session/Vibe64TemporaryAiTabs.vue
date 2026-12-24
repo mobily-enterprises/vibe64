@@ -25,14 +25,14 @@
           :aria-current="task.id === props.activeTaskId ? 'page' : undefined"
           class="vibe64-temporary-ai__tab-select"
           :data-temporary-ai-task-id="task.id"
-          :aria-label="task.unread ? `${task.label}: unread messages` : task.label"
-          :title="task.unread ? `${task.label}: unread messages` : task.label"
+          :aria-label="tabName(task)"
+          :title="tabName(task)"
           type="button"
           @click="emit('select-task', task.id)"
         >
           <span>{{ task.label }}</span>
           <span v-if="task.unread" class="vibe64-temporary-ai__unread" aria-hidden="true" />
-          <span v-if="task.nativeWorking" class="vibe64-temporary-ai__busy" aria-label="Assistant working" />
+          <span v-if="task.nativeWorking" class="vibe64-temporary-ai__busy" aria-hidden="true" />
         </button>
         <v-btn
           v-if="task.id === props.activeTaskId"
@@ -91,6 +91,11 @@ const props = defineProps({
   closingTask: Boolean,
   stoppingTaskId: { type: String, default: "" }
 });
+// A tab's name says what its dots show, since the button's name is all a screen reader hears of it.
+function tabName(task) {
+  const states = [task.nativeWorking && "assistant working", task.unread && "unread messages"].filter(Boolean);
+  return states.length ? `${task.label}: ${states.join(", ")}` : task.label;
+}
 </script>
 
 <style scoped>

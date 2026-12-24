@@ -58,6 +58,17 @@ test("a chat whose previous server was still stopping is tried once more", async
   assert.deepEqual(stops, []);
 });
 
+test("a chat whose previous server still runs at its second try is left to it, and its failure promises no try that never comes", async () => {
+  const { run, tries, stops } = recovery("still-running", "still-running", "ok");
+  const { ok, results } = await run();
+  assert.equal(ok, false);
+  assert.deepEqual(tries, [], "nothing is sent while that server runs the turn");
+  assert.deepEqual(stops, [], "it is left to that server");
+  const main = results.find((result) => result.chat === "main");
+  assert.equal(main?.code, "vibe64_turn_previous_server_running", JSON.stringify(results));
+  assert.doesNotMatch(main.error, /tries again/u, "no third try follows the second");
+});
+
 test("a chat its second try can't settle either is stopped, once, saying why", async () => {
   const { run, tries, stops } = recovery("fails", "fails", "ok");
   const { ok, results } = await run();

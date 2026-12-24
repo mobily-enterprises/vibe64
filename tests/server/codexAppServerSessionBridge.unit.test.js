@@ -1898,6 +1898,57 @@ test("session renewal reports an unreadable old thread distinctly and never repl
   assert.deepEqual(calls.map(([method]) => method), ["resumeThread", "readThread"]);
 });
 
+// Handover generation reads only the session's own main thread: an expected thread the session does not record, or a
+// session that records none, is refused before the provider is touched.
+test("session renewal refuses to resume a thread that is not the session's persisted main thread", async () => {
+  const calls = [];
+  const provider = {
+    ...hooklessWorktree,
+    async ensureRuntime() {
+      calls.push("ensureRuntime");
+      return appServerRuntime();
+    },
+    async readThread(threadId) {
+      calls.push("readThread");
+      return { id: threadId, raw: { id: threadId, turns: [] } };
+    },
+    async resumeThread(threadId) {
+      calls.push("resumeThread");
+      return { id: threadId };
+    },
+    async startThread() {
+      calls.push("startThread");
+      return { id: "forbidden-replacement" };
+    }
+  };
+  const recordedMain = {
+    agent_identity_conversation_id: "old-main-thread",
+    agent_identity_provider: "codex",
+    agent_identity_status: "ready",
+    agent_identity_workdir: "/repo/worktree",
+    agent_transport_id: "codex_app_server"
+  };
+  for (const { expectedThreadId, metadata } of [
+    { expectedThreadId: "other-thread", metadata: recordedMain },
+    { expectedThreadId: "other-thread", metadata: {} },
+    { expectedThreadId: "", metadata: {} }
+  ]) {
+    await assert.rejects(
+      () => resumeExactCodexAppServerThreadForSession({
+        expectedThreadId,
+        provider,
+        session: { metadata, sessionId: "session-old" },
+        workdir: "/repo/worktree"
+      }),
+      (error) => (
+        error?.code === "vibe64_session_renewal_thread_unreadable" &&
+        /no longer the exact readable main thread/u.test(error.message)
+      )
+    );
+  }
+  assert.deepEqual(calls, []);
+});
+
 test("session renewal starts a genuinely fresh successor thread and persists its operation identity", async () => {
   const runtime = fakeRuntime();
   const calls = [];
@@ -2678,6 +2729,86 @@ test("session renewal never resumes the predecessor or an unrelated successor th
     }),
     (error) => error?.code === "vibe64_session_renewal_fresh_thread_required"
   );
+});
+
+// A successor the renewal seed refuses before any provider call, each refusal with its own reason.
+async function assertRenewalSeedRefused(refusals) {
+  const calls = [];
+  const provider = {
+    ...hooklessWorktree,
+    ...renewalThreadInventory(),
+    async ensureRuntime() {
+      calls.push("ensureRuntime");
+      return appServerRuntime();
+    },
+    async readThread(threadId) {
+      calls.push("readThread");
+      return { id: threadId, raw: { cwd: "/repo/worktree", id: threadId, turns: [] } };
+    },
+    async resumeThread(threadId) {
+      calls.push("resumeThread");
+      return { id: threadId };
+    },
+    async startThread() {
+      calls.push("startThread");
+      return { id: "forbidden-replacement" };
+    }
+  };
+  for (const { expectedThreadId = "", message, metadata } of refusals) {
+    const runtime = fakeRuntime();
+    await assert.rejects(
+      () => startFreshCodexAppServerThreadForSession({
+        expectedThreadId,
+        forbiddenThreadId: "old-main-thread",
+        operationId: "renewal:one",
+        provider,
+        runtime,
+        session: { metadata, sessionId: "session-successor" },
+        workdir: "/repo/worktree"
+      }),
+      (error) => error?.code === "vibe64_session_renewal_fresh_thread_required" && message.test(error.message)
+    );
+    assert.deepEqual(runtime.writes, []);
+  }
+  assert.deepEqual(calls, []);
+}
+
+function seededSuccessorMetadata(threadId, extra = {}) {
+  return {
+    agent_identity_conversation_id: threadId,
+    agent_identity_provider: "codex",
+    agent_identity_status: "ready",
+    agent_identity_workdir: "/repo/worktree",
+    agent_renewal_seed_operation_id: "renewal:one",
+    agent_transport_id: "codex_app_server",
+    ...extra
+  };
+}
+
+test("session renewal refuses a successor whose claim names another thread than it records or renewal expects", async () => {
+  await assertRenewalSeedRefused([{
+    // The claim names one thread, the session records another.
+    message: /already owns a different assistant thread/u,
+    metadata: seededSuccessorMetadata("recorded-successor", {
+      agent_renewal_seed_thread_claim: renewalThreadClaim({ threadId: "claimed-successor" })
+    })
+  }, {
+    // The claim and the record agree, but renewal expects another successor.
+    expectedThreadId: "expected-successor",
+    message: /already owns a different assistant thread/u,
+    metadata: seededSuccessorMetadata("claimed-successor", {
+      agent_renewal_seed_thread_claim: renewalThreadClaim({ threadId: "claimed-successor" })
+    })
+  }]);
+});
+
+test("session renewal refuses a successor another renewal operation seeded", async () => {
+  await assertRenewalSeedRefused([{
+    message: /different renewal operation/u,
+    metadata: seededSuccessorMetadata("other-operation-successor", {
+      agent_renewal_seed_operation_id: "renewal:other"
+    })
+  }]);
 });
 
 // Additive bound-tool metadata cases; every original test above is retained.

@@ -84,7 +84,7 @@ test("a since run's inventory is Genesis's changed ranges, or the whole app's fi
   await assert.rejects(deepRunInventory({ sourceRoot: repo.root, scope, git }), /changed ranges/u);
 });
 
-// 22 Dec 2026 (daniela's Master pass): its Review blocked on a 291,375-line file `npm run catalogue:settle` makes, which
+// 22 Dec 2026 (a project's Master pass): its Review blocked on a 291,375-line file `npm run catalogue:settle` makes, which
 // no agent reads line by line and only the person could accept as it is. A project marks such a file generated the way
 // GitHub reads it, linguist's `linguist-generated` attribute in `.gitattributes`, and the inventory leaves it out: no
 // size or line length decides. Set, or any value but `false`, marks it; `-linguist-generated` and `=false` unmark it.

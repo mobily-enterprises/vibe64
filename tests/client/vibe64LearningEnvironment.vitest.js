@@ -5,6 +5,7 @@ import { compileScript, compileTemplate, parse } from "@vue/compiler-sfc";
 import { transformSync } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as LearningLib from "../../src/lib/vibe64Learning.js";
+import { pageRandomUUID } from "../../packages/vibe64-core/src/shared/pageRandomUUID.js";
 import * as ProjectScope from "../../src/lib/vibe64ProjectScope.js";
 import { createPageActivity } from "../../src/lib/vibe64PageActivity.js";
 import { learningHostParts, learningLayout } from "./helpers/learningHostParts.js";
@@ -510,6 +511,20 @@ describe("useVibe64Learning controller", () => {
     expect([learning.attemptId, learning.lessonAttemptId]).toEqual(["", ""]);
   });
 
+  it("opens nothing for a start or resume that is no longer current", async () => {
+    const router = { currentRoute: { value: { fullPath: "/app/learning" } }, push: vi.fn(async path => { router.currentRoute.value.fullPath = path; }) };
+    const { learning, modeCalls } = controller({ router, mode: () => ({ ...LEARN, currentAttemptId: "", practiceSlug: "" }) });
+    learning.setViewer("member");
+    await flush();
+    const modeReads = modeCalls.length;
+    const outcome = { attemptId: OTHER, current: false };
+    expect(await learning.opened(outcome), "the outcome is still the caller's to read").toBe(outcome);
+    await flush();
+    expect(router.push, "no Lesson pane opens").not.toHaveBeenCalled();
+    expect([learning.attemptId, learning.lessonAttemptId, learning.state.trialAttemptId]).toEqual(["", "", ""]);
+    expect(modeCalls, "the mode is not read for it").toHaveLength(modeReads);
+  });
+
   it("restarts, finishes and deletes the lesson in progress through its actions, and lists it with the archived lessons", async () => {
     let current = ATTEMPT;
     const list = { ok: true, current: { attemptId: ATTEMPT, lesson: { code: "V64-START-01", title: "Orientation" }, slug: "training-abc", status: "in-progress" },
@@ -631,6 +646,53 @@ describe("useVibe64Learning controller", () => {
     expect([learning.open, learning.attemptId, learning.lesson.value, learning.colleagueRequest.value]).toEqual([false, "", null, null]);
     learning.setViewer("");
     expect(learning.state.actorKey).toBe("");
+  });
+
+  // A restart is held for minutes while it prepares a practice project: the overlay rebinds the viewer in place meanwhile.
+  it("lands none of the previous person's start, resume or restart: no mode switch, lesson, confirmation or busy state", async () => {
+    const NEXT = "33333333-3333-4333-8333-333333333333";
+    const router = { currentRoute: { value: { path: "/app", fullPath: "/app" } },
+      push: vi.fn(async path => { router.currentRoute.value.fullPath = path; }) };
+    // The second person is in Develop with a lesson of their own in progress.
+    let viewerMode = LEARN;
+    const held = { first: Promise.withResolvers(), second: Promise.withResolvers() };
+    const { learning, modeCalls } = controller({ router, mode: () => viewerMode,
+      posts: url => url === VIBE64_LEARNING_ROUTES.lessonRestart(ATTEMPT) ? held.first.promise
+        : url === VIBE64_LEARNING_ROUTES.lessonRestart(OTHER) ? held.second.promise : { ok: true } });
+    learning.setViewer("first");
+    await flush();
+    const restarting = learning.restart();
+    const started = Promise.withResolvers();
+    const starting = learning.startLesson({ lessonCode: "V64-START-02" }, () => started.promise);
+    const refused = Promise.withResolvers();
+    const refusedStart = learning.startLesson({ lessonCode: "V64-START-03" }, () => refused.promise);
+    const resumed = Promise.withResolvers();
+    const resuming = learning.opened(resumed.promise);
+    await flush();
+    expect(learning.state.busy).toBe("restart");
+
+    viewerMode = { ...LEARN, on: false, currentAttemptId: OTHER, practiceSlug: "practice-two" };
+    learning.setViewer("second");
+    await flush();
+    const secondRestart = learning.restart();
+    await flush();
+    expect(learning.state.busy, "the second person's own restart").toBe("restart");
+    router.push.mockClear();
+    held.first.resolve({ ok: true, available: true, active: { attemptId: NEXT } });
+    started.resolve({ attemptId: NEXT, current: true });
+    refused.reject(Object.assign(new Error("Another lesson is in progress."), { code: LearningLib.VIBE64_LESSON_IN_PROGRESS_CODE,
+      details: { attemptId: ATTEMPT, lessonTitle: "Orientation" } }));
+    resumed.resolve({ attemptId: NEXT, current: true });
+    expect(await Promise.all([restarting, starting, refusedStart, resuming])).toEqual([null, null, null, null]);
+    await flush();
+    expect(modeCalls.filter(call => call.method === "POST"), "no mode switch for a person who pressed nothing").toEqual([]);
+    expect(router.push).not.toHaveBeenCalled();
+    expect([learning.attemptId, learning.state.trialAttemptId, learning.confirmArchive], "the second person's own lesson")
+      .toEqual([OTHER, "", null]);
+    expect(learning.state.busy, "the second person's restart still runs").toBe("restart");
+    held.second.resolve({ ok: false, error: "Not now." });
+    await secondRestart;
+    expect([learning.state.busy, learning.state.attemptsError]).toEqual(["", "Not now."]);
   });
 
   it("answers, marks done and runs checks through the step actions, keeping a retry's request ID", async () => {
@@ -884,11 +946,19 @@ describe("useVibe64Learning controller", () => {
       expect(order).toHaveLength(4);
       expect(report).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Teach me") }));
 
+      // The server's refusal comes back as { ok: false, error } and is reported the same way.
+      accepted = { ok: false, error: "The conversation is busy." };
+      report.mockClear();
+      learning.teachMe("quiz");
+      await flush();
+      expect(order).toHaveLength(6);
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Teach me") }));
+
       // Another signed-in person's Colleague never sends this person's request.
       actor = "someone-else";
       learning.teachMe("quiz");
       await flush();
-      expect(order).toHaveLength(4);
+      expect(order).toHaveLength(6);
       expect(learning.colleagueRequest.value).toMatchObject({ actorKey: "member" });
     } finally { stop(); }
     const colleagueSource = readFileSync(path.resolve("packages/vibe64-colleague/src/client/Vibe64Colleague.vue"), "utf8");
@@ -1018,6 +1088,7 @@ function stepUi(players, readVisual) {
     vue: Vue,
     "@jskit-ai/http-web/client/lib/httpClient": { getHttpWebClient: () => ({ request: url => readVisual(url) }) },
     "@local/vibe64-training/client/visual-player": { default: player },
+    "@local/vibe64-core/shared/pageRandomUUID": { pageRandomUUID },
     "@/lib/studioUrls.js": { resolveStudioRequestUrl: url => url },
     "@/lib/vibe64Learning.js": LearningLib,
     "./Vibe64LearningMarkdown.vue": { default: { props: ["text"], setup: props => () => Vue.h("section", { "data-markdown": props.text }) } }

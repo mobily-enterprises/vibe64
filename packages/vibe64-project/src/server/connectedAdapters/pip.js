@@ -11,7 +11,7 @@ import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { vibe64Error } from "@local/vibe64-core/server/core";
-import { lastLine } from "./commandOutput.js";
+import { commandFailure, commandFailureReason, lastLinesSaid } from "./commandOutput.js";
 import { readdirBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import {
   readDerivedFile,
@@ -30,6 +30,8 @@ const PIN_NOTE = "# Vibe64: the connected checkout takes the place of this pin:"
 const PIP_TIMEOUT_MS = 15 * 60_000;
 const PROBE_TIMEOUT_MS = 2 * 60_000;
 const UNPUBLISHED = /No matching distribution found|Could not find a version that satisfies/u;
+// What a failed Python or pip command said: its last line.
+const lastSaid = lastLinesSaid(1);
 // pip ends an unreachable index with the same words as an unpublished version; its retries tell them apart.
 const UNREACHABLE = /Retrying \(Retry\(|NewConnectionError|Max retries exceeded|Network is unreachable|Temporary failure in name resolution/u;
 
@@ -196,7 +198,7 @@ async function applyPip({ connection, connections, sessionSourceRoot, runCommand
     const created = await runCommand({ command: "python3", args: ["-m", "venv", VENV], cwd: sessionSourceRoot, timeout: PIP_TIMEOUT_MS });
     if (created?.ok !== true) {
       throw vibe64Error(
-        `Connected ${connection.name}: Python could not create the session's virtual environment ${VENV}. ${lastLine(created?.stderr || created?.error)}`.trim(),
+        commandFailure(`Connected ${connection.name}: Python could not create the session's virtual environment ${VENV}.`, created, lastSaid),
         "vibe64_connected_pip_venv_failed"
       );
     }
@@ -219,7 +221,7 @@ async function applyPip({ connection, connections, sessionSourceRoot, runCommand
   });
   if (installed?.ok !== true) {
     throw vibe64Error(
-      `Connected ${connection.name}: pip could not install the connected checkouts. ${lastLine(installed?.stderr || installed?.error)}`.trim(),
+      commandFailure(`Connected ${connection.name}: pip could not install the connected checkouts.`, installed, lastSaid),
       "vibe64_connected_pip_install_failed"
     );
   }
@@ -262,7 +264,7 @@ async function provePip({ connection, connections, sessionSourceRoot, runCommand
     timeout: PROBE_TIMEOUT_MS
   });
   if (probe?.ok !== true) {
-    return { inEffect: false, reason: `${VENV}'s Python does not load ${name} from ${root}: ${lastLine(probe?.stderr || probe?.error)}` };
+    return { inEffect: false, reason: `${VENV}'s Python does not load ${name} from ${root}: ${commandFailureReason(probe, lastSaid)}` };
   }
   const check = await runCommand({
     command: venvPython(sessionSourceRoot),
@@ -271,7 +273,7 @@ async function provePip({ connection, connections, sessionSourceRoot, runCommand
     timeout: PROBE_TIMEOUT_MS
   });
   if (check?.ok !== true) {
-    return { inEffect: false, reason: `pip check finds broken requirements in ${VENV}: ${lastLine(check?.stdout || check?.stderr || check?.error)}` };
+    return { inEffect: false, reason: `pip check finds broken requirements in ${VENV}: ${commandFailureReason(check, lastLinesSaid(1, { streams: ["stdout", "stderr"] }))}` };
   }
   return { inEffect: true, reason: "" };
 }
@@ -307,8 +309,8 @@ async function published({ name, version, sessionSourceRoot, runCommand }) {
     if (result?.ok === true) return { published: true, reason: "" };
     const output = `${result?.stderr || ""}\n${result?.stdout || ""}`;
     const unreachable = output.split("\n").find(line => UNREACHABLE.test(line));
-    if (unreachable) return { published: false, reason: unreachable.trim().slice(0, 300) };
-    return { published: false, reason: UNPUBLISHED.test(output) ? "" : lastLine(result?.stderr || result?.error) || "pip download failed" };
+    if (unreachable) return { published: false, reason: commandFailureReason(result, () => unreachable.trim().slice(0, 300)) };
+    return { published: false, reason: UNPUBLISHED.test(output) ? "" : commandFailureReason(result, lastSaid) || "pip download failed" };
   } finally {
     await removeTreeEntry(sessionSourceRoot, check, { recursive: true });
   }

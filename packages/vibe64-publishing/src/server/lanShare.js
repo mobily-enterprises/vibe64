@@ -9,6 +9,8 @@ import { stat } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 
+import { serialized } from "./state/jsonFile.js";
+
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
 const SHARED_APK_GONE_MESSAGE = "This APK is no longer on the computer that shared it. Release it again there.";
 
@@ -37,9 +39,21 @@ function createLanShare({
   host = "0.0.0.0",
   addresses = lanAddresses
 }) {
-  let share = null; // { server, key, file, fileName, url, expiresAt, timer }
+  let share = null; // { server, id, key, file, fileName, url, expiresAt, timer }
+  // One start or stop at a time: a start that overlapped another, while the share before them closed, listened
+  // beside it and one server was never closed.
+  const oneAtATime = serialized();
 
-  async function stop() {
+  /**
+   * Stops the share, or, given a share's `id`, only that share: a stop sent for a share the person closed never ends
+   * one started after it.
+   * @param {{ id?: string }} [options]
+   */
+  function stop({ id = "" } = {}) {
+    return oneAtATime(() => (id && share?.id !== id ? status() : stopNow()));
+  }
+
+  async function stopNow() {
     const current = share;
     share = null;
     if (!current) return { sharing: false };
@@ -55,6 +69,7 @@ function createLanShare({
   function status() {
     return share ? {
       sharing: true,
+      id: share.id,
       key: share.key,
       url: share.url,
       fileName: share.fileName,
@@ -62,7 +77,11 @@ function createLanShare({
     } : { sharing: false };
   }
 
-  async function start({ key, file, fileName, ttlMs = DEFAULT_TTL_MS }) {
+  function start(options) {
+    return oneAtATime(() => startNow(options));
+  }
+
+  async function startNow({ key, file, fileName, ttlMs = DEFAULT_TTL_MS }) {
     const details = await stat(file).catch(() => null);
     if (!details?.isFile()) {
       throw Object.assign(
@@ -70,7 +89,7 @@ function createLanShare({
         { code: "vibe64_publishing_shared_apk_missing" }
       );
     }
-    await stop();
+    await stopNow();
     const [address] = addresses();
     if (!address) {
       throw Object.assign(
@@ -102,18 +121,21 @@ function createLanShare({
       server.listen(0, host, resolve);
     });
     const expiresAt = now() + ttlMs;
-    share = {
+    const shared = {
       server,
+      id: randomBytes(9).toString("base64url"),
       key,
       file,
       fileName,
       url: `http://${address}:${server.address().port}${route}`,
       expiresAt,
-      timer: setTimeout(() => {
-        stop();
-      }, ttlMs)
+      // Only this share's own time ends it, never a share started after it.
+      timer: setTimeout(() => oneAtATime(async () => {
+        if (share === shared) await stopNow();
+      }), ttlMs)
     };
-    share.timer.unref();
+    shared.timer.unref();
+    share = shared;
     return status();
   }
 

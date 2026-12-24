@@ -6,6 +6,7 @@ import {
   TRAINING_LESSON_IN_PROGRESS_CODE,
   TRAINING_PRACTICE_AI_REQUIRED_CODE
 } from "@local/vibe64-training/shared/learner-contract";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 // The Learning controller's pure parts and the types its concern factories
 // share: the Training actions' HTTP routes, the addresses each mode allows,
@@ -404,7 +405,7 @@ function createPendingRequestIds() {
   const pending = new Map();
 
   function requestId(key) {
-    const value = pending.get(key) || globalThis.crypto.randomUUID();
+    const value = pending.get(key) || pageRandomUUID();
     pending.set(key, value);
     return value;
   }

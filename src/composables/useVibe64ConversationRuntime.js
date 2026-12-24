@@ -18,6 +18,7 @@ import { isArchivedVibe64Session } from "@/lib/vibe64SessionViewModel.js";
 import { conversationGoalRealtimeShouldRefresh } from "@/lib/vibe64MountedSessionState.js";
 import { scopedDevelopmentApiUrl } from "@/lib/studioUrls.js";
 import { followHeldMessage, messageAnswerHeld, messageAnswerLost, recoverRestoredMessages } from "@/lib/vibe64HeldMessage.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 // The session action that stops one background item of the Main chat's turn (public #64), beside the turn's own Stop
 // ("/agent-turn/interrupt"): POST { itemId }, answered { ok, stopped }, or { ok: false, code, error } when the AI did
@@ -93,7 +94,7 @@ function createConversationApplication(conversation, { identity, viewer, summary
    * @param {{ message?: string, planAction: "pause" | "resume" }} payload
    * @param {{ messageId?: string }} options
    */
-  async function controlPlan(payload, { messageId = crypto.randomUUID() } = {}) {
+  async function controlPlan(payload, { messageId = pageRandomUUID() } = {}) {
     assertCanSend();
     try {
       const result = await sendControl({ messageId, text: String(payload.message || ""), data: { planAction: payload.planAction } });
@@ -134,16 +135,14 @@ function createConversationApplication(conversation, { identity, viewer, summary
       return result;
     } finally { void mounted.refresh({ reason: "agent-message-accepted" }).catch(() => {}); }
   }
-  async function interrupt(input = "user_interrupt") {
+  /**
+   * The person's Stop, whatever reason the page gives it: the supplied conversation's own Stop, which the server
+   * answers by stopping the goal's next turn, the saved request and the running answer.
+   */
+  async function interrupt() {
     if (!current.value) return false;
-    const control = typeof input === "object" ? input : { reason: input };
     try {
-      // Router cancellation is a product operation, including its reason and
-      // pending HTTP abort. Ordinary native Stop uses the supplied conversation.
-      const result = control.reason === "cancel-routing"
-        ? await getHttpWebClient().request(vibe64SessionPath(identity.sessionsApiPath, identity.sessionId, "/agent-turn/interrupt"),
-          { body: agentTurnControlPayloadFromContext(control), method: "POST" })
-        : await conversation.cancel();
+      const result = await conversation.cancel();
       if (result?.ok === false) throw vibe64ApiError(result, "Assistant turn could not be interrupted.");
       return result;
     } finally {
@@ -244,7 +243,11 @@ function useVibe64ConversationRuntime({ sessionId, projectSlug, sessionsApiPath,
       deliveries.set(conversationId, conversation.delivery);
       // A reload restored any message still on its way as unconfirmed; the server may still hold it.
       const recovery = new AbortController();
-      onScopeDispose(() => recovery.abort());
+      onScopeDispose(() => {
+        recovery.abort();
+        // A released conversation's delivery goes with it, unless the same id already has its next one.
+        if (deliveries.get(conversationId) === conversation.delivery) deliveries.delete(conversationId);
+      });
       void recoverRestoredMessages(conversation.delivery, {
         inspect: (messageId, signal) => api.inspectConversationDelivery(conversationId, messageId, { signal }),
         signal: recovery.signal

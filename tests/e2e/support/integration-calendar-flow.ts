@@ -1,7 +1,9 @@
 // The integrations.json that the Google Calendar flow in integrations.spec.ts
 // leaves: added, saved as "Team calendar", edited by the CLI beside an unsaved
-// draft, discarded and saved as "After CLI update". The tests that run the flow
-// pin it byte for byte; every other provider test starts from it.
+// draft, discarded and saved as "After CLI update". Only the responsive test
+// pins it byte for byte (the calendar test also checks Manage events). Which
+// tests start from it, and which from the token flow's file below, a seam file
+// or no file, is said where integrations.spec.ts writes each test's start file.
 export const INTEGRATIONS_AFTER_CALENDAR_FLOW = `{
   "schemaVersion": 1,
   "integrations": {
@@ -35,9 +37,11 @@ export const INTEGRATIONS_AFTER_CALENDAR_FLOW = `{
 }
 `;
 
-// The file the existing and responsive tests leave once they have also saved
-// Resend and Firecrawl with key references after that flow. They pin it byte
-// for byte; the compact Env test starts from it instead of repeating them.
+// The file the responsive-tokens test leaves once it has also saved Resend and
+// Firecrawl with key references after that flow; only that test pins it byte
+// for byte. The tests that start from it instead of repeating the flow
+// (startsAfterTokenFlow) are named where integrations.spec.ts writes each
+// test's start file.
 export const INTEGRATIONS_AFTER_TOKEN_FLOW = `{
   "schemaVersion": 1,
   "integrations": {

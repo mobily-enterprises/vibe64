@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { repositoryBranchCompare, repositoryBranchesOverview } from "../../packages/vibe64-project/src/server/repositoryBranchCompare.js";
+import { runProjectSourceExclusive } from "../../packages/vibe64-project/src/server/projectSourceMutationLock.js";
 
 // The Branches tab reads a page of the project's branches, each with its last commit and how far it is ahead of and
 // behind a base branch, and one branch compared with the base: its own commits and the files it changes. Both only
@@ -13,7 +14,6 @@ import { repositoryBranchCompare, repositoryBranchesOverview } from "../../packa
 
 const execFileAsync = promisify(execFile);
 const isolatedGit = { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
-const runExclusive = async (_root, operation) => operation();
 
 /** Runs Git in `cwd` as `author` at `date`. */
 async function git(cwd, args, { author = "Main Author", date = "2026-01-01T00:00:00Z" } = {}) {
@@ -77,7 +77,7 @@ async function withRepository(run) {
 test("a Vibe64 Git overview pages the branches with their last commit and how far each is ahead of and behind the base", async () => {
   await withRepository(async ({ project, commits }) => {
     const { runCommand, commands } = localRunner();
-    const read = (input) => repositoryBranchesOverview(project, input, { runCommand, runExclusive, env: {} });
+    const read = (input) => repositoryBranchesOverview(project, input, { runCommand, env: {} });
     const row = (name, commit, committedAt, author, subject, ahead, behind) => ({ name, commit, committedAt, author, subject, ahead, behind });
     const one = row("feature/one", commits.oneSecond, "2026-01-03T00:00:00.000Z", "One Author", "One second", 2, 1);
     const two = row("feature/two", commits.twoOnly, "2026-01-05T07:30:00.000Z", "Two Author", "Two only", 1, 0);
@@ -109,7 +109,7 @@ test("a Vibe64 Git overview pages the branches with their last commit and how fa
 test("a Vibe64 Git comparison answers the branch's own commits, newest first, and the files it changes since the merge base", async () => {
   await withRepository(async ({ project, commits }) => {
     const { runCommand, commands } = localRunner();
-    const compare = (input) => repositoryBranchCompare(project, input, { runCommand, runExclusive, env: {} });
+    const compare = (input) => repositoryBranchCompare(project, input, { runCommand, env: {} });
 
     const one = await compare({ branch: "feature/one" });
     assert.deepEqual(one, {
@@ -138,7 +138,19 @@ test("a Vibe64 Git comparison answers the branch's own commits, newest first, an
     await assert.rejects(compare({ branch: "-p" }), { code: "vibe64_repository_branch_name_invalid" });
     assert.equal(commands.length, before);
     await assert.rejects(repositoryBranchCompare({ ...project, repositoryMode: "local_source", repository: { mode: "local_source" } },
-      { branch: "feature/one" }, { runCommand, runExclusive, env: {} }), { code: "vibe64_repository_branches_local_folder" });
+      { branch: "feature/one" }, { runCommand, env: {} }), { code: "vibe64_repository_branches_local_folder" });
+  });
+});
+
+test("the overview and a comparison answer while a source operation holds the project's lock", async () => {
+  await withRepository(async ({ project, commits }) => {
+    const { runCommand } = localRunner();
+    await runProjectSourceExclusive(project.projectRuntimeRoot, async () => {
+      const overview = await repositoryBranchesOverview(project, {}, { runCommand, env: {} });
+      assert.equal(overview.baseCommit, commits.mainLater);
+      const compared = await repositoryBranchCompare(project, { branch: "feature/two" }, { runCommand, env: {} });
+      assert.deepEqual(compared.commits.map(({ commit }) => commit), [commits.twoOnly]);
+    });
   });
 });
 
@@ -184,7 +196,7 @@ function githubStandIn(count, compare = null) {
     if (!compare || endpoint !== compare.endpoint) return { ok: false, stdout: JSON.stringify({ message: "Not Found", status: "404" }), stderr: "HTTP 404" };
     return { ok: true, stdout: JSON.stringify(compare.answer) };
   }
-  return { branches, calls, options: { env: { VIBE64_GITHUB_ACCOUNT_MODE: "user" }, runCommand, runExclusive } };
+  return { branches, calls, options: { env: { VIBE64_GITHUB_ACCOUNT_MODE: "user" }, runCommand } };
 }
 
 test("a GitHub overview reads each page in one request, the branch ahead by the commits only it has", async () => {

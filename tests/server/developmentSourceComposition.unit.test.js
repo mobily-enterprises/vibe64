@@ -295,6 +295,57 @@ process.exitCode = await runSourceDevelopment({
   assert.equal(await readFile(events, "utf8"), "start:first\nstopped:first\nstart:second\n");
 });
 
+// A source edited while the app is composed (an agent's next edit, right after the one that restarted it) may miss the
+// copy: watching never pauses for a composition, so the app restarts with it.
+test("a source change made while the app is composed restarts it with that change", { timeout: 30_000 }, async (t) => {
+  const f = await fixture(t);
+  const source = await f.source("one", "first");
+  const kernel = path.join(source, "packages/kernel/index.js");
+  // The composition's last step, its installed-graph check, runs after the sources were copied: there the source
+  // changes again, as an edit made while Preview composes would.
+  await file(source, "tooling/jskit-catalog/scripts/project-packages.mjs", `import { readFileSync, writeFileSync } from 'node:fs';
+export const checkProject = async () => ({ issues: [] });
+export const checkInstalledGraph = async () => {
+  const text = readFileSync(${JSON.stringify(kernel)}, 'utf8');
+  if (text.includes('"second"')) writeFileSync(${JSON.stringify(kernel)}, text.replace('"second"', '"third"'));
+  return { issues: [] };
+};
+`);
+  const events = path.join(f.root, "events");
+  await writeFile(events, "");
+  await file(f.publicRoot, "server.js", `
+import { appendFileSync } from 'node:fs';
+import { value } from '@jskit-ai/kernel';
+appendFileSync(${JSON.stringify(events)}, 'start:' + value + '\\n');
+if (value === 'third') setTimeout(() => process.exit(0), 100);
+else setInterval(() => {}, 1000);
+`);
+  const runner = new URL("../../tooling/development/run.mjs", import.meta.url).href;
+  const selectionEnv = { VIBE64_JSKIT_SOURCE_ROOT: source, VIBE64_GENESIS_SOURCE_ROOT: "", VIBE64_CONNECTED_SOURCES_FILE: "" };
+  const running = exec(process.execPath, ["--input-type=module", "-e", `
+import { runSourceDevelopment } from ${JSON.stringify(runner)};
+process.exitCode = await runSourceDevelopment({
+  publicRoot: ${JSON.stringify(f.publicRoot)}, command: process.execPath,
+  args: ['server.js'], watch: true,
+  env: { ...process.env, ...${JSON.stringify(selectionEnv)} }
+});
+`], { timeout: 20_000 });
+  running.catch(() => {});
+  t.after(async () => { running.child.kill("SIGTERM"); await running.catch(() => {}); });
+  const until = async (text, message) => {
+    const deadline = Date.now() + 10_000;
+    while (!(await readFile(events, "utf8")).includes(text)) {
+      assert.ok(Date.now() < deadline, `${message}: ${await readFile(events, "utf8")}`);
+      await delay(50);
+    }
+  };
+  await until("start:first", "development app did not start");
+  await writeFile(kernel, (await readFile(kernel, "utf8")).replace('"first"', '"second"'));
+  await until("start:third", "the change made while the app was composed never restarted it");
+  await running;
+  assert.equal((await readFile(events, "utf8")).trim().split("\n").at(-1), "start:third");
+});
+
 test("the connected-source reader loads in a checkout that has installed nothing yet", async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-source-roots-bare-"));
   t.after(() => rm(root, { recursive: true, force: true }));

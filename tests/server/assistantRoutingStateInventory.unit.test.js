@@ -152,3 +152,40 @@ test("routing upgrade reports incomplete prepared archives without performing re
     assert.deepEqual(await readdir(pendingRoot), ["pending.tar.gz"]);
   });
 });
+
+test("a session record an upgrade cannot parse stops it, naming the file", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const store = createStore(targetRoot);
+    const temporaryRoot = scratchRoot(targetRoot);
+    await store.createSession({ runtimeKind: "genesis", sessionId: "damaged" });
+    const paths = store.paths("damaged");
+    const naming = (filePath) => (error) => {
+      assert.ok(error.message.includes(filePath), error.message);
+      return true;
+    };
+
+    const helperRecord = path.join(paths.backgroundTasksRoot, "helper.json");
+    await mkdir(paths.backgroundTasksRoot, { recursive: true });
+    await writeFile(helperRecord, "corrupt JSON");
+    await assert.rejects(store.prepareAssistantRoutingStateUpgrade({
+      temporaryRoot, transform: () => ({}), transformHelperRecord: (record) => record
+    }), naming(helperRecord));
+    await rm(helperRecord);
+
+    const rewound = path.join(paths.conversationLogRoot, "rewound.json");
+    await mkdir(paths.conversationLogRoot, { recursive: true });
+    await writeFile(rewound, "corrupt JSON");
+    await assert.rejects(store.prepareConversationStorageUpgrade({ temporaryRoot }), naming(rewound));
+    await rm(rewound);
+
+    const transcript = path.join(paths.conversationLogRoot, "transcript.json");
+    await writeFile(transcript, "corrupt JSON");
+    await assert.rejects(store.prepareConversationMessageDataUpgrade({ temporaryRoot, transform: () => [] }), naming(transcript));
+    await rm(transcript);
+
+    const chatRecord = path.join(paths.conversationsRoot, "temporary-1", "conversation.json");
+    await mkdir(path.dirname(chatRecord), { recursive: true });
+    await writeFile(chatRecord, "corrupt JSON");
+    await assert.rejects(store.prepareConversationMessageDataUpgrade({ temporaryRoot, transform: () => [] }), naming(chatRecord));
+  });
+});

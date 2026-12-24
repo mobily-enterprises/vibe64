@@ -24,7 +24,9 @@ vi.mock("@jskit-ai/connectors-web/client", () => ({ IntegrationConfigurationFiel
 vi.mock("@/components/common/Vibe64AsyncModuleState.vue", () => ({ default: {} }));
 vi.mock("@/components/studio/GoogleAdsSearchPanel.vue", () => ({ default: {} }));
 vi.mock("@/components/studio/PaymentConfigurationPanel.vue", () => ({ default: {} }));
-vi.mock("@/lib/browserLocalStorage.js", () => ({ readLocalStorageJson: (_key, fallback) => fallback, writeLocalStorageJson() {} }));
+vi.mock("@/lib/browserLocalStorage.js", () => ({
+  readLocalStorageJson: (_key, fallback) => fallback, writeLocalStorageJson() {}, writeRecentLocalStorageJson() {}
+}));
 vi.mock("@/composables/useVibe64ProjectScope.js", () => ({ useVibe64ProjectSlug: () => ref("shop") }));
 vi.mock("@/composables/useVibe64Integrations.js", () => ({ useVibe64Integrations: () => ({
   stagingReleaseId: ref(""), connection: ref(null), verificationInput: ref({}), dirty: ref(false),

@@ -1,6 +1,7 @@
 // The browser loan's actions, routes and the extension's socket: never tools, project or workspace operations whose
 // lender policy decides who lends; the socket address Lend answers; and the
 // socket route, which admits only the extension's origin and which the local editor's access gate leaves to that check.
+// The socket server is the editor's, with its frame limit, which ends a loan whose browser sends a larger frame.
 // browserLoan.unit.test.js covers what the loan itself answers, browserLoanRelay.unit.test.js the relay.
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -18,7 +19,8 @@ import { createBrowserLoanRelay } from "@local/vibe64-browser-loan/server/relay"
 import { registerBrowserLoanSocketRoute } from "@local/vibe64-browser-loan/server/routes";
 import { BROWSER_LOAN_SOCKET_PATH } from "@local/vibe64-browser-loan/shared";
 
-import { EXTENSION_IDS } from "../../packages/vibe64-browser-loan/extension/protocol.js";
+import { EXTENSION_IDS, MAX_FRAME_BYTES } from "../../packages/vibe64-browser-loan/extension/protocol.js";
+import { EDITOR_WEBSOCKET_OPTIONS } from "../../server/lib/editorSockets.js";
 import { localAccessCookieName, requireLocalAccessToken } from "../../server/lib/localAccess.js";
 
 const EDITOR = "acme.example.studio";
@@ -43,7 +45,7 @@ async function socketApp(t, accepted) {
     for (const client of app.websocketServer?.clients || []) client.terminate();
     await app.close();
   });
-  await app.register(fastifyWebsocket);
+  await app.register(fastifyWebsocket, EDITOR_WEBSOCKET_OPTIONS);
   registerBrowserLoanSocketRoute(app, { relay: { admits: relayAdmission(t), accept: (socket, connection) => accepted.push(connection) } });
   app.get("/api/vibe64/other-socket", { websocket: true }, () => {});
   await app.ready();
@@ -221,6 +223,52 @@ test("the local access gate lets the extension's upgrade to the socket through w
   }
   assert.equal(await rawUpgradeStatus(port, `${BROWSER_LOAN_SOCKET_PATH}?x=1`), 101, "a query leaves the path itself");
   assert.equal(accepted.length, 2);
+});
+
+test("a frame over the editor's 1 MiB closes the lent browser's socket and ends the loan as disconnected", async (t) => {
+  // The Program's limit, written out, so the server is held to it whatever its options say.
+  const limit = 1024 * 1024;
+  assert.ok(MAX_FRAME_BYTES < limit, "the extension's largest frame fits under the editor's limit");
+  const browserLoan = createBrowserLoan({ lenderPolicy: createLocalLenderPolicy({ localhostCheckBypassed: false }), publish: () => {} });
+  const relay = createBrowserLoanRelay({ browserLoan, extensionIds: EXTENSION_IDS, ops: [], protocolVersion: 1,
+    siteLists: async () => ({ allow: [], block: [], askBeforeNewSites: true }), logger: { warn() {} } });
+  const app = Fastify({ logger: false });
+  t.after(async () => {
+    relay.close();
+    for (const client of app.websocketServer?.clients || []) client.terminate();
+    await app.close();
+  });
+  await app.register(fastifyWebsocket, EDITOR_WEBSOCKET_OPTIONS);
+  registerBrowserLoanSocketRoute(app, { relay });
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const host = `127.0.0.1:${app.server.address().port}`;
+  const request = { host, ip: "127.0.0.1", protocol: "http", headers: { host, origin: `http://${host}` } };
+  const { pairingCode } = await browserLoan.lend({ projectSlug: "shop", sessionId: SESSION, minutes: 15 }, { requestMeta: { request } });
+  const ended = new Promise((resolve) => browserLoan.onEnd((loan, lastEnd) => resolve(lastEnd)));
+
+  const socket = new WebSocket(`ws://${host}${BROWSER_LOAN_SOCKET_PATH}`, { headers: { origin: EXTENSION_ORIGIN } });
+  t.after(() => socket.terminate());
+  // The server closes with 1009 once it has refused the frame; when the socket resets before that close frame
+  // arrives, ws reports the reset as a close with 1006 and no 'error' (its socketOnError only destroys the socket).
+  const closed = once(socket, "close").then(([code]) => code);
+  await once(socket, "open");
+  socket.send(JSON.stringify({ type: "hello", code: pairingCode, version: "1.0.0" }));
+  const [ready] = await once(socket, "message");
+  assert.equal(JSON.parse(String(ready)).type, "ready");
+
+  // A frame the server takes is followed by the pong to the ping sent after it; one it refuses ends the loan instead.
+  const sendThenPing = (bytes) => {
+    socket.send("x".repeat(bytes));
+    socket.ping();
+    return Promise.race([once(socket, "pong").then(() => "answered"), ended.then(({ reason }) => reason)]);
+  };
+  // A frame of exactly 1 MiB is taken (and, not being JSON, ignored).
+  assert.equal(await sendThenPing(limit), "answered", "a frame at the limit keeps the loan");
+  assert.equal(browserLoan.current().connected, true);
+  assert.equal(await sendThenPing(limit + 1), "disconnected");
+  const code = await closed;
+  assert.ok([1006, 1009].includes(code), `the socket closed (${code}): 1009, or a reset before the close frame arrived`);
+  assert.equal(browserLoan.current(), null);
 });
 
 /** The status an upgrade written byte for byte gets: its path reaches the server exactly as given, never normalised. */

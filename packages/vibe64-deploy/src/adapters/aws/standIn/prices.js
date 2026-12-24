@@ -39,6 +39,8 @@ function priceListOf(region) {
     entry("AmazonEC2", "Storage", { regionCode: region, volumeApiName: "gp2", volumeType: "General Purpose", usagetype: `${prefix}EBS:VolumeUsage.gp2` }, "0.1000000000", "GB-Mo"),
     entry("AmazonVPC", "VPC Public IPv4 Address", { regionCode: region, usagetype: `${fargate}PublicIPv4:InUseAddress`, group: "VPCPublicIPv4Address" }, "0.0050000000"),
     entry("AmazonVPC", "VPC Public IPv4 Address", { regionCode: region, usagetype: `${fargate}PublicIPv4:IdleAddress`, group: "VPCPublicIPv4Address" }, "0.0050000000"),
+    entry("AmazonVPC", "VpcEndpoint", { regionCode: region, usagetype: `${fargate}VpcEndpoint-Hours`, endpointType: "PrivateLink" }, "0.0100000000"),
+    entry("AmazonVPC", "VpcEndpoint", { regionCode: region, usagetype: `${fargate}VpcEndpoint-Bytes`, endpointType: "PrivateLink" }, "0.0100000000", "GigaBytes"),
     ...[["PostgreSQL", "0.1150000000"], ["MariaDB", "0.1150000000"]].flatMap(([databaseEngine, usd]) => [
       entry("AmazonRDS", "Database Storage", { regionCode: region, volumeType: "General Purpose-GP3", databaseEngine, deploymentOption: "Single-AZ", usagetype: `${prefix}RDS:GP3-Storage` }, usd, "GB-Mo"),
       entry("AmazonRDS", "Database Storage", { regionCode: region, volumeType: "General Purpose-GP3", databaseEngine, deploymentOption: "Multi-AZ", usagetype: `${prefix}RDS:Multi-AZ-GP3-Storage` }, (Number(usd) * 2).toFixed(10), "GB-Mo")

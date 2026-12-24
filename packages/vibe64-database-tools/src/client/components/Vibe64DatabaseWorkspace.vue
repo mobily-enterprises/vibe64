@@ -138,6 +138,7 @@
               @reset="resetTableQuery"
               @return-to-diagram="returnToDiagram"
               @run="requestRun"
+              @run-as-write="requestRunAsWrite"
               @save="snippetDialog = true"
               @update:sql-text="updateSqlText"
             />
@@ -184,6 +185,21 @@
       :updating="updating"
       @changed="refreshVisibleRows"
     />
+
+    <v-dialog :model-value="Boolean(pendingWrite)" max-width="40rem" @update:model-value="(open) => open || cancelWrite()">
+      <v-card>
+        <v-card-title>Run this write statement?</v-card-title>
+        <v-card-text>
+          <p>It can change data or schema in <code>{{ pendingWrite?.database }}</code>. It runs once, as written, and Database cannot undo it.</p>
+          <pre class="database-workspace__pending-write">{{ pendingWrite?.sql }}</pre>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn type="button" variant="text" @click="cancelWrite">Cancel</v-btn>
+          <v-btn color="error" type="button" variant="flat" @click="confirmWrite">Unlock writes and run</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
 
     <v-dialog v-model="snippetDialog" max-width="30rem">
       <v-card>
@@ -300,15 +316,19 @@ const {
   addFilter,
   admitSchemaTable,
   cancelActiveQuery,
+  cancelWrite,
+  confirmWrite,
   filters,
   forgetTableQueries,
   loadSql,
   openTable,
+  pendingWrite,
   queryResult,
   refreshVisibleRows,
   rememberSelectedTableState,
   removeFilter,
   requestRun,
+  requestRunAsWrite,
   resetTableQuery,
   resultSearch,
   selectTable,
@@ -496,6 +516,7 @@ async function removeSnippet(id) {
 .database-workspace__load-error strong { color: rgb(var(--v-theme-on-surface)); }
 
 .database-workspace__copilot { grid-template-rows: auto minmax(0, 1fr); border-left: 1px solid rgb(var(--v-theme-outline-variant)); }
+.database-workspace__pending-write { max-height: 12rem; margin-top: 0.75rem; padding: 0.6rem 0.75rem; overflow: auto; border-radius: 8px; background: rgb(var(--v-theme-surface-container-low)); font-family: monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @container (max-width: 1180px) {
   .database-workspace__body, .database-workspace__loading, .database-workspace__body--copilot-open { grid-template-columns: 13rem minmax(0, 1fr); }

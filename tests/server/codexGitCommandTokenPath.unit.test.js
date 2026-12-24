@@ -2,14 +2,12 @@
 // control route calls it (codexGitCommand.js run()): which commands carry it, whose identity and token they read,
 // what a cached token outlives, the repository config read, and exactly what the command runs with.
 
-import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { currentOsUser } from "@local/vibe64-core/server/osUserIdentity";
 import { VIBE64_RUNTIME_NAMESPACE_ENV } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
-import { createCodexGitCommandService } from "@local/vibe64-terminals/server/codexGitCommand";
 import { PUSH_CHECK_ENV, PUSH_CHECK_SCRIPT } from "../../packages/vibe64-terminals/src/server/gitPushCheck.js";
 import { withTemporaryRoot } from "./vibe64TestHelpers.js";
 import { githubSession, serviceForSession, sessionSource } from "./codexGitCommandFixtures.js";
@@ -64,28 +62,6 @@ async function githubFixture(root, sessionId, { gateway = scriptedGateway(), ...
   const service = serviceForSession(session, { env: ENV, runGatewayCommand: gateway.runGatewayCommand, ...options });
   const run = (command, args, extra = {}) => service.run({ args, command, cwd: source, sessionId: session.sessionId, ...extra });
   return { gateway, run, service, session, source };
-}
-
-// The fixtures' service with the person's account found by `osUserResolver`, which they do not take.
-function serviceWithResolver(session, runGatewayCommand, osUserResolver) {
-  return createCodexGitCommandService({
-    env: ENV,
-    logger: silentLogger,
-    osUserResolver,
-    project: {
-      currentProjectSlug: () => "",
-      async createSessionStore() {
-        return {
-          mutateSession: (_sessionId, operation) => operation(),
-          readMetadataValue: async (_sessionId, name) => session.metadata[name] || "",
-          readMetadataValues: async (_sessionId, names) => Object.fromEntries(names.map((name) => [name, session.metadata[name] || ""])),
-          writeMetadataValue: async (_sessionId, name, value) => { session.metadata[name] = value; },
-          readSessionSourceDescriptor: async (sessionId) => ({ metadata: { ...session.metadata }, sessionId })
-        };
-      }
-    },
-    runGatewayCommand
-  });
 }
 
 function pick(record, names) {
@@ -212,7 +188,9 @@ test("the token is read as the person in their own home; an empty answer is not 
       { exitCode: 1, ok: false, stderr: "not signed in to github.com" }
     ];
     const gateway = scriptedGateway({ token: () => tokenAnswers.shift() || { exitCode: 0, ok: true, stdout: `${TOKEN}\n` } });
-    const service = serviceWithResolver(session, gateway.runGatewayCommand, async (username) => ({ ...currentOsUser(), home, username }));
+    const service = serviceForSession(session, {
+      env: ENV, osUserResolver: async (username) => ({ ...currentOsUser(), home, username }), runGatewayCommand: gateway.runGatewayCommand
+    });
     const fetch = () => service.run({ args: ["fetch", "origin"], command: "git", sessionId: session.sessionId });
 
     const empty = await fetch();
@@ -232,7 +210,9 @@ test("the token is read as the person in their own home; an empty answer is not 
     });
 
     const homeless = scriptedGateway();
-    const lost = serviceWithResolver(session, homeless.runGatewayCommand, async (username) => ({ ...currentOsUser(), home: "", username }));
+    const lost = serviceForSession(session, {
+      env: ENV, osUserResolver: async (username) => ({ ...currentOsUser(), home: "", username }), runGatewayCommand: homeless.runGatewayCommand
+    });
     const refused = await lost.run({ args: ["fetch", "origin"], command: "git", sessionId: session.sessionId });
     assert.equal(refused.code, "vibe64_credential_home_required");
     assert.equal(refused.diagnostic.stage, "github-account");

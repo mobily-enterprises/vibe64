@@ -12,6 +12,7 @@ import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { requireCompletedNativeConversationReplacement, STATE_KEY } from "./mainConversationContext.js";
 import { createCodexMainMessagePreparation } from "./mainConversationMessages.js";
 import { isZapHandover } from "../shared/conversationZap.js";
+import { asSentence } from "../shared/sentenceText.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -269,7 +270,8 @@ async function createSessionConversationBinding(provider, sessionId, options = {
             if (await host.compactContext({ context, signal, input }) === false) return Math.max(bytes, 1024);
           } catch (error) {
             if (signal?.aborted) throw error;
-            throw new AppError(409, `The assistant's memory is full and could not be summarised automatically: ${error.message} Your chat is saved; try again.`, {
+            const reason = String(error?.message || "").trim();
+            throw new AppError(409, `The assistant's memory is full and could not be summarised automatically${reason ? `: ${asSentence(reason)}` : "."} Your chat is saved; try again.`, {
               code: "vibe64_assistant_context_full",
               params: { reason: error.message },
               messageCode: "vibe64_assistant_context_compaction_failed",

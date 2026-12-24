@@ -48,7 +48,7 @@ function createWebSocketTerminalDriver({
       throw new Error("Terminal session id is required.");
     }
 
-    // readable-check: allow no-raw-network - platform object: the terminal's own WebSocket protocol, with its handshake, recovery and binary frames, which openWebSocket's ticketed reconnecting socket does not carry
+    // readable-check: allow no-raw-network - platform object: the terminal's own WebSocket protocol of JSON text frames, with its handshake and recovery, which openWebSocket's ticketed reconnecting socket does not carry
     const socket = new WebSocket(String(webSocketUrl(normalizedSessionId) || ""));
     let closedByClient = false;
     let disconnected = false;

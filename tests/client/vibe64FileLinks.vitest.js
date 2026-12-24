@@ -31,7 +31,8 @@ describe("the file a chat link names", () => {
   });
 
   it("names no file for web addresses, other schemes, anchors and empty links", () => {
-    for (const href of ["https://example.com/a.txt", "mailto:a@example.com", "#vibe64-plan-history", "//cdn.example/x.js", "", "  ", "javascript:alert(1)", "../../etc/passwd"]) {
+    for (const href of ["https://example.com/a.txt", "mailto:a@example.com", "#vibe64-plan-history", "//cdn.example/x.js", "", "  ", "javascript:alert(1)", "../../etc/passwd",
+      "docs/../../etc/passwd"]) {
       expect(fileLinkTarget(href), href).toBeNull();
     }
   });

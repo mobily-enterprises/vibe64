@@ -433,7 +433,7 @@ const server = http.createServer(async (request, response) => {
     send(response, 403, { error: "Managed browser token is invalid.", ok: false });
     return;
   }
-  const task = commandQueue.then(async () => {
+  const settled = async () => {
     try {
       return {
         ok: true,
@@ -446,8 +446,15 @@ const server = http.createServer(async (request, response) => {
         ok: false
       };
     }
-  });
-  commandQueue = task.then(() => null, () => null);
+  };
+  // Status answers at once, beside a running command: it reads only this worker's own state, and its callers (a
+  // wrapper, the editor's browser start) wait 2 s for it before taking the worker for gone and starting another.
+  // Every other command waits for the one before it.
+  const queued = String(input.command || "").trim() !== "status";
+  const task = queued ? commandQueue.then(settled) : settled();
+  if (queued) {
+    commandQueue = task.then(() => null, () => null);
+  }
   const result = await task;
   send(response, result.ok ? 200 : 500, result);
   if (input.command === "close") {

@@ -422,6 +422,12 @@ function useVibe64SessionSaveWork(props, {
     return true;
   }
 
+  // Save offered from the session list's status alone opens before the session's own status names a destination: the
+  // first one read while the dialog is open is the one it reviews. One already shown stays: the server refuses a stale one.
+  watch(() => saveWorkConfirmOpen.value && !saveWorkReview.value && saveWorkRepositoryState.value?.destination, (destination) => {
+    if (destination) saveWorkReview.value = { ...destination };
+  });
+
   function retrySaveWork() {
     return saveWorkRetryable.value ? requestSaveWork() : false;
   }

@@ -1,4 +1,6 @@
-import { backtickedArguments, invalidStackOperation, isExplicitlyEmptyStackSection, processArguments } from "./stackOperation.js";
+import {
+  backtickedArguments, invalidStackOperation, isExplicitlyEmptyStackSection, processArguments, stackOperationSpecMessage
+} from "./stackOperation.js";
 
 /**
  * `## Test files`: for a check the Stack's `## Verification` declares, the runner's own command that runs only the files
@@ -60,14 +62,16 @@ function lintEntry(source, line) {
  * @param {string[]} lines the section's lines
  * @returns {{ entries: { label: string, argv: string[], listWith?: string[] }[],
  *   shards: { label: string, shard: { argument: string, max: number }, line: number }[],
- *   lints: { label: string, argv: string[], line: number }[] }}
+ *   lints: { label: string, argv: string[], line: number }[],
+ *   labels: { kind: "Files" | "Shards" | "Lint", label: string, line: number }[] }} labels: every entry's, in order
  */
 function parseTestFilesSection(lines) {
   if (!Array.isArray(lines)) invalidStackOperation(CODE, LOCATION, "Expected exact Test files section lines.");
-  if (isExplicitlyEmptyStackSection(lines)) return { entries: [], shards: [], lints: [] };
+  if (isExplicitlyEmptyStackSection(lines)) return { entries: [], shards: [], lints: [], labels: [] };
   const entries = [];
   const shards = [];
   const lints = [];
+  const labels = [];
   for (const [index, text] of lines.entries()) {
     const source = text.trim();
     if (!source) continue;
@@ -76,12 +80,14 @@ function parseTestFilesSection(lines) {
       const entry = lintEntry(source, line);
       if (lints.some(({ label }) => label === entry.label)) invalidStackOperation(CODE, LOCATION, "Duplicate lint Verification label.", line);
       lints.push(entry);
+      labels.push({ kind: "Lint", label: entry.label, line });
       continue;
     }
     if (source.startsWith("- Shards of ")) {
       const entry = shardEntry(source, line);
       if (shards.some(({ label }) => label === entry.label)) invalidStackOperation(CODE, LOCATION, "Duplicate sharded Verification label.", line);
       shards.push(entry);
+      labels.push({ kind: "Shards", label: entry.label, line });
       continue;
     }
     const match = source.match(/^- Files of `([^`\r\n]+)`(?:, listed with ((?:`[^`\r\n]+`[ \t]*)+))?:[ \t]+(.+)$/u);
@@ -96,9 +102,10 @@ function parseTestFilesSection(lines) {
       argv: processArguments(match[3], CODE, LOCATION, "A Test files command", line),
       ...(listWith ? { listWith } : {})
     });
+    labels.push({ kind: "Files", label: match[1], line });
   }
   if (!entries.length && !shards.length && !lints.length) invalidStackOperation(CODE, LOCATION, "Declare an entry or exactly `- Nothing.`.");
-  return { entries, shards, lints };
+  return { entries, shards, lints, labels };
 }
 
 /**
@@ -139,6 +146,27 @@ function verificationLints(commands, lints = []) {
   return lints;
 }
 
+/**
+ * Each entry whose label names no Verification entry, as a diagnostic naming its line: an entry serves a check the
+ * Stack's Verification declares, so a label that names none is a mistake (a `Files of` one is otherwise never used, a
+ * `Shards of` or `Lint of` one refused only when a run reads it). The Stack check reads the section with it, its grammar
+ * refused as a parse refuses it.
+ * @param {object} section Genesis's inspection of the section
+ * @param {{ label: string }[]} commands the Stack's Verification commands
+ * @returns {{ code: string, message: string, details: { path: string, line: number } }[]}
+ */
+function testFilesVerificationDiagnostics(section = {}, commands = []) {
+  if (section.status !== "ready") return [];
+  const declared = commands.map(({ label }) => label);
+  const known = declared.length ? `Declared: ${declared.map((label) => `\`${label}\``).join(", ")}.` : "The Stack declares none.";
+  return parseTestFilesSection(section.lines).labels.filter(({ label }) => !declared.includes(label))
+    .map(({ kind, label, line }) => ({
+      code: CODE,
+      message: stackOperationSpecMessage(CODE, `${kind} of \`${label}\` names no Verification entry (line ${line}). ${known}`),
+      details: { path: LOCATION, line }
+    }));
+}
+
 function vibe64TestFilesInspection(section = {}) {
   const { entries, shards, lints } = section.status === "ready" ? parseTestFilesSection(section.lines)
     : { entries: [], shards: [], lints: [] };
@@ -154,5 +182,6 @@ function vibe64TestFilesInspection(section = {}) {
 
 export {
   TEST_FILES_ENTRY_FORMS, VIBE64_TEST_FILES_CONTRACT, VIBE64_TEST_FILES_SECTION,
-  parseVibe64TestFilesLines, shardedVerification, verificationLints, vibe64TestFilesInspection
+  parseVibe64TestFilesLines, shardedVerification, testFilesVerificationDiagnostics, verificationLints,
+  vibe64TestFilesInspection
 };

@@ -71,7 +71,9 @@ Session status stops there. Preparation also does these checks:
 1. It requires that none of those paths is tracked.
 2. It asks Maven, through the ordinary command path (so `.mvn/maven.config` applies), for the
    runtime classpath:
-   `mvn -B -q org.apache.maven.plugins:maven-dependency-plugin:3.11.0:build-classpath -Dmdep.outputFile=… -Dmdep.includeScope=runtime`.
+   `mvn -B -q org.apache.maven.plugins:maven-dependency-plugin:3.11.0:build-classpath -Dmdep.outputFile=.development/maven-connected-classpath.txt -Dmdep.includeScope=runtime`.
+   The goal runs in every module of the reactor, and the relative output file is each module's
+   own, so in a multi-module session source every module's classpath is read (and removed).
 3. It requires a classpath entry inside the connected repository that is byte-identical to a jar
    the install recorded. When `pom.xml` asks for a version the checkout does not build, Maven
    resolves the published one, and the proof says so.
@@ -82,11 +84,13 @@ go. A project's own `.mvn/maven.config` is never touched.
 **Locked and bump (Save)**:
 
 - `locked` reads two versions for every artifact of the checkout (its pom and its modules') that
-  the session's `pom.xml` names. The first is what the checkout's pom declares. The second is
-  what the tracked `pom.xml` names, as a literal or as a property of the same pom; Staging and
-  Production resolve this one. A version from a parent or a BOM reads as unknown.
-- `bump` moves `pom.xml` to the checkout's version only when Maven finds that version in the
-  project's remote repositories.
+  the session's `pom.xml` or one of its modules' names. The first is what the checkout's pom
+  declares. The second is what those tracked poms name, as a literal or as a property of the same
+  pom; Staging and Production resolve this one. A version only from a parent or a BOM, or poms that
+  name different ones, read as unknown. The checkout's poms are read only inside it, never through
+  a link out of it.
+- `bump` moves each of those poms to the checkout's version only when Maven finds that version in
+  the project's remote repositories.
   - The check resolves `g:a:V:pom` with `-U` into `.development/maven-published-repository`, a
     repository that only remote repositories ever fill. On the command line,
     `-Dmaven.repo.local` and `-Dmaven.repo.local.tail` both name that repository, and the command
@@ -144,7 +148,7 @@ repository is a copy of the cache plus a released library 1.1.0. The step shows 
 
 ## Evidence
 
-Run `cad-jvm-p3` on usone (container `v64tests-1`, 2026-11-23) passed in 63 s, with Apache
+Run `cad-jvm-p3` on a test machine (in a container, 2026-11-23) passed in 63 s, with Apache
 Maven 3.10.1, OpenJDK 21.0.13 (both from nixpkgs through `nix shell`) and Node v26.5.0. An
 earlier run (`cad-jvm-p2`) had filled the cache online; this one used no network, the Save
 step's remote being the `file://` repository. Its Save lines:

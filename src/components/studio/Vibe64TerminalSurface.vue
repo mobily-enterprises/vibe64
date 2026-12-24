@@ -28,7 +28,12 @@
         <div class="vibe64-terminal-surface__heading">
           <slot name="heading" :title="title" :subtitle="subtitle">
             <strong class="vibe64-terminal-surface__title">{{ title }}</strong>
-            <span v-if="subtitle" class="vibe64-terminal-surface__subtitle">{{ subtitle }}</span>
+            <!-- The subtitle's line is kept while it is empty, so one that appears later (an exit, a run that ended)
+              never moves or shrinks the terminal below the header. -->
+            <span
+              class="vibe64-terminal-surface__subtitle"
+              :aria-hidden="subtitle ? undefined : 'true'"
+            >{{ subtitle }}</span>
           </slot>
         </div>
 
@@ -447,6 +452,11 @@ watch(() => props.starting, (starting) => {
 
 .vibe64-terminal-surface__title {
   font-size: 0.88rem;
+}
+
+/* Its line is kept while it is empty (see the template). */
+.vibe64-terminal-surface__subtitle {
+  min-block-size: 1lh;
 }
 
 .vibe64-terminal-surface__subtitle,

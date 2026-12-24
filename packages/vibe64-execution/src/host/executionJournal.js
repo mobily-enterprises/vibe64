@@ -52,8 +52,10 @@ function journalWindow(payload, now) {
   return { sinceMs, untilMs, maxLines };
 }
 
+// --quiet keeps journalctl's warnings (a damaged journal file it skips) off stderr on a read that works, so stderr
+// holds only an error.
 function windowArgs({ sinceMs, untilMs, maxLines }) {
-  return ["--no-pager", "--output=json", `--since=@${sinceMs / 1000}`, `--until=@${untilMs / 1000}`, `--lines=${maxLines + 1}`];
+  return ["--no-pager", "--quiet", "--output=json", `--since=@${sinceMs / 1000}`, `--until=@${untilMs / 1000}`, `--lines=${maxLines + 1}`];
 }
 
 function escapeRegex(text) {
@@ -126,15 +128,18 @@ function shortMessage(text) {
 
 /**
  * The entries of each call's JSON lines, oldest first: the editor's only when they are its JSON events for exactly the
- * session asked about, at most `maxLines` (the newest), and marked truncated when there were more.
+ * session asked about, at most `maxLines` (the newest), and marked truncated when there were more, or when a call
+ * filled journalctl's `--lines` (maxLines + 1), so older lines may be missing even when the helper dropped some it read.
  * @param {ReturnType<typeof executionJournalQueries>} query
  * @param {{ source: string, stdout: string }[]} outputs
  */
 function executionJournalEntries(query, outputs) {
   const entries = [];
+  let journalCut = false;
   for (const { source, stdout } of outputs) {
-    for (const line of String(stdout || "").split("\n")) {
-      if (!line.trim()) continue;
+    const lines = String(stdout || "").split("\n").filter((line) => line.trim());
+    if (lines.length > query.window.maxLines) journalCut = true;
+    for (const line of lines) {
       let record;
       try {
         record = JSON.parse(line);
@@ -168,7 +173,7 @@ function executionJournalEntries(query, outputs) {
   entries.sort((a, b) => a.at - b.at);
   const totalSeen = entries.length;
   let kept = entries.slice(-query.window.maxLines);
-  let truncated = kept.length < totalSeen;
+  let truncated = journalCut || kept.length < totalSeen;
   const answer = () => ({ ok: true, action: query.action, units: query.units, entries: kept, truncated, totalSeen });
   while (kept.length && Buffer.byteLength(JSON.stringify(answer())) > ANSWER_MAX_BYTES) {
     kept = kept.slice(Math.ceil(kept.length / 10));
@@ -179,8 +184,10 @@ function executionJournalEntries(query, outputs) {
 
 function readJournal(args) {
   const result = spawnSync("journalctl", args, { encoding: "utf8", timeout: JOURNAL_TIMEOUT_MS, maxBuffer: JOURNAL_BUFFER_BYTES });
-  // journalctl answers 1 when --grep finds nothing.
-  if (result.error || (result.status !== 0 && result.status !== 1)) {
+  // journalctl answers 1 when --grep finds nothing, and also on every error it reports: exit 1 is an empty read only
+  // for a --grep call that printed no error (with --quiet, a warning never reaches stderr).
+  const grepFoundNothing = result.status === 1 && args.some((arg) => arg.startsWith("--grep=")) && !String(result.stderr || "").trim();
+  if (result.error || (result.status !== 0 && !grepFoundNothing)) {
     throw journalError(`could not read the journal: ${String(result.error?.message || result.stderr || "").trim().slice(0, 300)}`);
   }
   return String(result.stdout || "");

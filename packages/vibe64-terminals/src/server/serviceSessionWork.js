@@ -11,7 +11,7 @@ import {
 import { requireCompletedConversationRewind } from "./assistantChangeover.js";
 import { readPlanFinish, recordPlanFinish } from "./assistantWorkPlan.js";
 import { repositoryContext, runSessionWorkOperation } from "./sessionWorkGit.js";
-import { createSessionConnectedRelease } from "./sessionConnectedRelease.js";
+import { createSessionConnectedRelease, inspectSessionWorkToSave } from "./sessionConnectedRelease.js";
 import {
   connectedCopyWork,
   recoverConnectedCopySaves,
@@ -348,6 +348,34 @@ function idleSessionUpkeep({ project, sessionAccess, upkeep }) {
 }
 
 /**
+ * A pull request proposes the session's own commits: one whose work is only in its copies is refused, since the pull
+ * request would hold no commit. createSessionPullRequest refuses it before it links the session to the pull request or
+ * pushes its branch (refusePullRequestWithoutOwnWork), so the Save it advises goes where Saves went; its Save
+ * refuses it again before any copy pushes, should the work have changed meanwhile. Any other Save of copies alone goes on.
+ * @param {{ creatingPullRequest?: boolean }} context
+ */
+function refuseCopiesOnlyPullRequest(context) {
+  if (context.creatingPullRequest) {
+    throw saveError(
+      "This session has no work of its own to propose: its work is only in its connected repositories. Save it instead.",
+      "vibe64_session_pull_request_no_own_work"
+    );
+  }
+}
+
+/**
+ * A pull request's refusals when it can hold nothing, made before it links the session to the pull request or pushes its
+ * branch, since once linked, every Save, the one a refusal advises included, goes to the proposal branch: a session with
+ * no work at all, with the answer its Save gives, and one whose work is only in its copies (refuseCopiesOnlyPullRequest).
+ * @param {{ project: ProjectService, projectRecord: object, session: object }} input
+ */
+async function refusePullRequestWithoutOwnWork({ project, projectRecord, session }) {
+  const work = await inspectSessionWorkToSave({ project, projectRecord, session });
+  if (!work.unsaved) throw saveError("This session has no work to save.", "vibe64_session_save_no_changes");
+  if (!work.ownSaves) refuseCopiesOnlyPullRequest({ creatingPullRequest: true });
+}
+
+/**
  * A session's work in its repository and its connected copies: the work execution, saving and its
  * recovery, updates, pull requests, the session source and its exclusive reads, and the Git command
  * actor.
@@ -446,7 +474,7 @@ function createServiceSessionWork({
       beforePush: async (ready) => {
         // Nothing to save is refused before anything pushes, with the answer the session's status gives.
         if (!release.hasWork(ownUnsaved, ready)) throw saveError("This session has no work to save.", "vibe64_session_save_no_changes");
-        if (!release.ownSaves(ownUnsaved, ready)) return;
+        if (!release.ownSaves(ownUnsaved, ready)) return refuseCopiesOnlyPullRequest(context);
         if (!ownUnsaved) await assertWorkflow();
         await refuseBehindSessionSave({
           commandOptions: execution.commandOptions,
@@ -745,9 +773,8 @@ function createServiceSessionWork({
       let source = session.metadata?.github_pull_request
         ? JSON.parse(session.metadata.github_pull_request)
         : await project.preparePullRequestSource(session, input);
-      if (source.number) {
-        return { ok: true, pullRequest: source };
-      }
+      if (source.number) return { ok: true, pullRequest: source };
+      await refusePullRequestWithoutOwnWork({ project, projectRecord, session });
 
       // Bind before any remote write: an interrupted attempt must never send a later Save to main.
       await runtime.store.mutateSession(sessionId, async () => {

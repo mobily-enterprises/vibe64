@@ -9,7 +9,6 @@ import {
 } from "@/lib/vibe64SessionApi.js";
 import { useVibe64CodexCommands } from "@/composables/useVibe64CodexCommands.js";
 import { useCodexTerminalLifecycle } from "@/composables/useCodexTerminalLifecycle.js";
-import { useCodexTerminalOutput } from "@/composables/useCodexTerminalOutput.js";
 import { useCodexTerminalPresentation } from "@/composables/useCodexTerminalPresentation.js";
 import { createWebSocketTerminalDriver } from "@/lib/vibe64TerminalDriver.js";
 import {
@@ -99,14 +98,6 @@ function useCodexTerminalSession({ props, emit, componentMounted }) {
     sessionSource.value
   ));
 
-  const {
-    appendTerminalOutput: noteTerminalOutputChunk,
-    clearCodexBusy,
-    clearCodexWorking,
-    markCodexBusy,
-    resetTerminalOutput,
-    writeTerminalOutput: noteTerminalOutputSnapshot
-  } = useCodexTerminalOutput();
   const terminalController = useVibe64Terminal({
     driver: createWebSocketTerminalDriver({
       closeSession: closeCodexTerminalDriverSession,
@@ -117,9 +108,7 @@ function useCodexTerminalSession({ props, emit, componentMounted }) {
     fitOnResize: true,
     initiallyVisible: false,
     liveResize: true,
-    onOutput: handleTerminalOutput,
     onStatusUpdate: handleTerminalStatusUpdate,
-    onUserData: handleTerminalUserData,
     readOnly: computed(() => props.readOnly),
     resizeReportDelayMs: 120
   });
@@ -179,7 +168,6 @@ function useCodexTerminalSession({ props, emit, componentMounted }) {
     emit,
     codexCommands,
     terminalController,
-    resetTerminalOutput,
     sessionId,
     serverTerminalSession,
     staleTerminalSessionIds,
@@ -212,47 +200,13 @@ function useCodexTerminalSession({ props, emit, componentMounted }) {
       : "Codex terminal attachment limit reached"
   ));
 
-  function handleTerminalInterrupt() {
-    clearCodexBusy();
-    clearCodexWorking();
-  }
-
-  function handleTerminalOutput({
-    chunk = "",
-    output = "",
-    source = ""
-  } = {}) {
-    if (source === "append") {
-      noteTerminalOutputChunk(chunk);
-      return;
-    }
-    noteTerminalOutputSnapshot(output);
-  }
-
   function handleTerminalStatusUpdate({
-    closeError = "",
-    status = ""
+    closeError = ""
   } = {}) {
     if (closeError) {
       terminalError.value = String(closeError);
     }
     emitTerminalSessionState();
-    if (status === "exited") {
-      clearCodexBusy();
-      clearCodexWorking();
-    }
-  }
-
-  function handleTerminalUserData(data) {
-    const input = String(data || "");
-    if (input.includes("\u0003")) {
-      clearCodexBusy();
-      clearCodexWorking();
-      return;
-    }
-    if (input.includes("\r")) {
-      markCodexBusy();
-    }
   }
 
   async function closeCodexTerminalDriverSession(terminalId) {
@@ -323,7 +277,6 @@ function useCodexTerminalSession({ props, emit, componentMounted }) {
     handleAttachmentDragLeave,
     handleAttachmentDragOver,
     handleAttachmentDrop,
-    handleTerminalInterrupt,
     removeAttachment,
     restartTerminal,
     retryAttachment,

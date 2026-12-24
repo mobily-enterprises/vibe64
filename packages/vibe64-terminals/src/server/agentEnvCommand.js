@@ -81,7 +81,7 @@ function commandSocketHostPath(wrapperHostDir = "") {
 const commandServers = createSessionCommandServers({
   routePrefix: "/agent-env-command",
   routes: {
-    "/agent-env-command/run": { handle: ({ commandService, input }) => commandService.run(input) }
+    "/agent-env-command/run": { handle: ({ commandService, input, projectSlug }) => commandService.run(input, { projectSlug }) }
   },
   label: "Env",
   maxBytes: AGENT_ENV_COMMAND_REQUEST_MAX_BYTES,
@@ -423,7 +423,11 @@ function createAgentEnvCommandService({
     return removeResult(parsed, toText(input.sessionId), projectSlug, binding.actor || null);
   }
 
-  async function run(input = {}) {
+  /**
+   * @param {object} [input]
+   * @param {{ projectSlug?: string }} [session] the project of the command server the request came through
+   */
+  async function run(input = {}, { projectSlug = "" } = {}) {
     const startedAtMs = Date.now();
     const parsed = parseCommandArgs(input.args);
     const sessionId = toText(input.sessionId);
@@ -432,7 +436,7 @@ function createAgentEnvCommandService({
       // The session's binding is checked before its input is: a session the command does not serve hears that alone.
       result = await projectBinding.run(sessionId, (binding) => (
         validateParsedCommand(parsed, input) || execute(parsed, input, binding)
-      ));
+      ), { projectSlug });
     } catch (error) {
       const payload = vibe64ErrorResponse(error, {
         fallbackCode: "vibe64_agent_env_command_failed",
@@ -459,14 +463,8 @@ function createAgentEnvCommandService({
     return result;
   }
 
-  async function closeAllForSession(sessionId = "") {
-    const normalizedSessionId = toText(sessionId);
-    const bound = Boolean(projectBinding.forget(normalizedSessionId));
-    const closed = await commandServers.closeForSession(normalizedSessionId);
-    return {
-      closed: closed + (bound && closed === 0 ? 1 : 0),
-      ok: true
-    };
+  function closeAllForSession(sessionId = "") {
+    return projectBinding.closeSession(sessionId, commandServers);
   }
 
   return Object.freeze({
@@ -560,7 +558,7 @@ async function prepareAgentEnvCommand({
       ok: false
     };
   }
-  await commandService.bindSession(normalizedSessionId);
+  const binding = await commandService.bindSession(normalizedSessionId);
   await writeExecutableFileIfChanged(
     commandWrapperHostPath(normalizedWrapperHostDir),
     agentEnvWrapperSource({
@@ -578,6 +576,7 @@ async function prepareAgentEnvCommand({
   }
   const server = await commandServers.ensure({
     commandService,
+    projectSlug: binding?.projectSlug,
     sessionId: normalizedSessionId,
     socketPath: commandSocketHostPath(normalizedWrapperHostDir)
   });

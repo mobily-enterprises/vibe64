@@ -374,7 +374,7 @@ test("terminal events publish direct session and project events without service 
   });
   await createProjectRuntimeChangedPublisher(events)({
     ok: true,
-    projectSlug: "dogandgroom",
+    projectSlug: "shop",
     runtime: { open: true },
     targetRoot: "/project"
   }, {
@@ -422,7 +422,8 @@ test("opening one runtime from multiple tabs publishes only its closed-to-open t
       assert.equal(recovered, 0, "feature setup must not recover before catalogue admission is configured");
       await hooks.find(hook => hook.name === "onReady").callback();
       assert.equal(recovered, 0, "recovery does not block Fastify's readiness hook");
-      await new Promise(resolve => setImmediate(resolve));
+      // Both recoveries start on a later turn of the event loop and may read files before they list sessions.
+      await eventually(() => recovered >= 2, "goal recovery and interrupted-turn recovery each list the open sessions");
       assert.equal(recovered, 2, "goal recovery and interrupted-turn recovery each list the open sessions once");
       const reasons = Array.from({ length: 6 }, (_, index) => `tab-${index}`);
       const results = await Promise.all(reasons.map((reason) => (

@@ -78,6 +78,38 @@ describe("recording requests", () => {
     expect([ids(requests.data.value)[0], requests.data.value.requests.length, requests.data.value.nextCursor]).toEqual(["r_000755", 200, "200"]);
   });
 
+  it("reads once more when asked to refresh while a read is under way, so the last requests are listed", async () => {
+    const recorded = requestRows(3);
+    const queries = [];
+    let held = null;
+    configureHttpWebClient({
+      async request(path, { query = {}, method, body } = {}) {
+        if (method === "POST") return { templates: body.requests.map(() => "") };
+        queries.push(query);
+        const rows = [...recorded].reverse();
+        const answer = { requests: rows.slice(0, 200), interactions: [], nextCursor: null, total: rows.length };
+        if (held) await held;
+        return answer;
+      }
+    });
+    const { requests } = useVibe64UsageWeb({ sessionId: "s1" });
+    const live = filter({ newestFirst: true });
+    await requests.run(live);
+    let release;
+    held = new Promise((resolve) => { release = resolve; });
+    // The poll's read answers with what was recorded when it started...
+    const polled = requests.refresh(live);
+    // ...then the recording stops with two more requests, and its final
+    // refreshes come while the poll's read is still under way.
+    recorded.push(...requestRows(2, 4));
+    const finals = [requests.refresh(live), requests.refresh(live)];
+    held = null;
+    release();
+    await Promise.all([polled, ...finals]);
+    expect(ids(requests.data.value)).toEqual(["r_000005", "r_000004", "r_000003", "r_000002", "r_000001"]);
+    expect(queries).toHaveLength(3);
+  });
+
   it("reads a request's own row with what it ran, to name it beyond the pages read", async () => {
     const reads = [];
     configureHttpWebClient({

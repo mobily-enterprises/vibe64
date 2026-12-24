@@ -439,21 +439,21 @@ function createTerminalActions({ terminals }) {
       id: ACTION_READ_GLOBAL_TERMINAL,
       input: globalTerminalInputValidator,
       extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
-      execute: (input) => terminals.readGlobalCodexTerminal(input.terminalSessionId)
+      execute: (input) => terminals.readGlobalCodexTerminal(input.terminalSessionId, input)
     }),
     Object.freeze({
       ...VIBE64_COMMAND,
       id: ACTION_CLOSE_GLOBAL_TERMINAL,
       input: globalTerminalInputValidator,
       extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
-      execute: (input) => terminals.closeGlobalCodexTerminal(input.terminalSessionId)
+      execute: (input) => terminals.closeGlobalCodexTerminal(input.terminalSessionId, input)
     }),
     Object.freeze({
       ...VIBE64_QUERY,
       id: ACTION_READ_GLOBAL_TERMINAL_CONTROL,
       input: globalTerminalInputValidator,
       extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
-      execute: (input) => terminals.readGlobalCodexTerminalControl(input.terminalSessionId)
+      execute: (input) => terminals.readGlobalCodexTerminalControl(input.terminalSessionId, input)
     }),
     Object.freeze({
       ...VIBE64_QUERY,

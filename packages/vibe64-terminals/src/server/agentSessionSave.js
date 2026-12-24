@@ -197,7 +197,7 @@ function afterSaveSteps(saved) {
 /**
  * The answer to `vibe64-helper session save`, from Save's own result: what it saved and what follows, or why it did
  * not save and what to do next. Nothing to save says so plainly, an Update needed first names the Update, and a running
- * Master pass leaves the save to its end; every other refusal or failure is Save's own message.
+ * Master pass holds it until its end, saying whether that end saves; every other refusal or failure is Save's own message.
  * @param {object} result what the session's Save returned
  */
 function agentSessionSaveAnswer(result) {
@@ -218,7 +218,8 @@ function agentSessionSaveAnswer(result) {
         status: "held",
         code,
         message: `Not saved: ${normalizeText(result.error)}`,
-        next: `Don't run ${SAVE_COMMAND} again while the Master pass runs: Vibe64 saves its work when it ends.`
+        // Save's own reason says whether the Master pass's end saves the work (its chat's Automatically save changes).
+        next: `Don't run ${SAVE_COMMAND} again while the Master pass runs.`
       };
     }
     return {

@@ -409,12 +409,19 @@ function recordedDepths(nodes = [], edges = []) {
   const ids = new Set(nodes.map((node) => node.id));
   const inside = edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to) && edge.from !== edge.to);
   const incoming = new Map(nodes.map((node) => [node.id, 0]));
-  for (const edge of inside) incoming.set(edge.to, incoming.get(edge.to) + 1);
+  // Each node's arrows out, in arrow order, so each arrow is walked once.
+  const outgoing = new Map();
+  for (const edge of inside) {
+    incoming.set(edge.to, incoming.get(edge.to) + 1);
+    const from = edge.from;
+    if (!outgoing.has(from)) outgoing.set(from, []);
+    outgoing.get(from).push(edge.to);
+  }
   const depth = new Map();
   const queue = nodes.filter((node) => incoming.get(node.id) === 0).map((node) => node.id);
   for (const id of queue) depth.set(id, 0);
   for (let head = 0; head < queue.length; head += 1) {
-    for (const edge of inside) if (edge.from === queue[head] && !depth.has(edge.to)) { depth.set(edge.to, depth.get(queue[head]) + 1); queue.push(edge.to); }
+    for (const to of outgoing.get(queue[head]) || []) if (!depth.has(to)) { depth.set(to, depth.get(queue[head]) + 1); queue.push(to); }
   }
   return nodes.map((node) => ({ ...node, depth: depth.get(node.id) ?? 0 }));
 }

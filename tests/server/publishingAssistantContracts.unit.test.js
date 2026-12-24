@@ -84,6 +84,31 @@ test("plan.read and history expose the plan and proof, not where keys or files l
   assert.doesNotMatch(JSON.stringify(history), SECRET_PATTERN);
 });
 
+test("every result is cut to the bounds its schema declares, so any history the action's own input accepts reaches the assistant", () => {
+  // history.list takes a limit of up to 100; the assistant sees the newest 30.
+  const releases = Array.from({ length: 40 }, (_, index) => ({
+    id: `r-20261023-1000${String(index).padStart(2, "0")}-abcdef`, kind: "release", status: "succeeded", planId: "c41d",
+    savedCommit: "c".repeat(40), tags: ["t".repeat(400)], versions: { sdk: "1.2.0" },
+    createdAt: "2026-10-23T10:00:00Z", targets: {}
+  }));
+  const history = shown("history.list", { ok: true, releases });
+  assert.equal(history.ok, true);
+  assert.deepEqual(history.releases.map(({ id }) => id), releases.slice(0, 30).map(({ id }) => id));
+  assert.equal(history.releases[0].tags.length, 300);
+
+  const targets = Array.from({ length: 60 }, (_, index) => ({ id: `t-${index}`, destination: "npm", package: "sdk", channel: null, settings: {} }));
+  const plan = shown("plan.read", { ok: true, plan: {
+    planId: "c41d", planHash: `sha256:${"c".repeat(64)}`, savedCommit: "c".repeat(40), tags: ["v".repeat(600)],
+    packages: [{ id: "sdk", version: "1.2.0" }], targets, toolchain: { node: "x".repeat(600) }, preflight: { checks: [] }
+  } });
+  assert.equal(plan.targets.length, 50);
+  assert.equal(plan.tags.length, 500);
+  assert.equal(plan.toolchain.length, 500);
+
+  const state = shown("state.read", { ok: true, packaging: { packages: [{ id: "sdk", label: "S".repeat(300), packer: "npm" }] } });
+  assert.equal(state.packages[0].label, "S".repeat(200));
+});
+
 test("failures reach the assistant as a code and a plain message", () => {
   const output = shown("dryrun.run", { ok: false, code: "VIBE64_PUBLISH_CONFIRMATION_PLAN_CHANGED", error: "The plan changed since you reviewed it." });
   assert.deepEqual(output, { ok: false, code: "VIBE64_PUBLISH_CONFIRMATION_PLAN_CHANGED", error: "The plan changed since you reviewed it." });

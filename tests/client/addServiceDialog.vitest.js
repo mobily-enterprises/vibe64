@@ -179,3 +179,33 @@ it("with no session open, it offers to open one and reads nothing", async () => 
   dialog.openSession();
   expect(openSession).toHaveBeenCalledTimes(1);
 });
+
+it("Reached by offers the chosen session's own services: its public one until the person chooses, and keeps their choice there", async () => {
+  const bySession = {
+    s1: choices(),
+    s2: { ...choices(), sessionId: "s2" }
+  };
+  bySession.s2.choices = bySession.s2.choices.map((choice) => (choice.kind === "service"
+    ? { ...choice, services: [{ id: "api", exposure: "public" }, { id: "jobs", exposure: "internal" }] }
+    : choice));
+  const request = vi.fn(async (path) => bySession[/sessions\/([^/]+)\//u.exec(path)[1]]);
+  const dialog = mount({ sessions: SESSIONS, sessionId: "s1", request });
+  await vi.waitFor(() => expect(dialog.rows.length).toBe(5));
+  dialog.selectedKind = "service";
+  expect(dialog.reachedBy).toBe("web");
+
+  dialog.chosenSessionId = "s2";
+  await nextTick();
+  await vi.waitFor(() => expect(dialog.reachedByItems.map(({ value }) => value)).toEqual(["api", "jobs", ""]));
+  await vi.waitFor(() => expect(dialog.reachedBy).toBe("api"));
+
+  dialog.reachedBy = "";
+  dialog.chosenSessionId = "s1";
+  await nextTick();
+  await vi.waitFor(() => expect(dialog.reachedByItems.map(({ value }) => value)).toEqual(["web", ""]));
+  await vi.waitFor(() => expect(dialog.reachedBy).toBe("web"));
+  dialog.chosenSessionId = "s2";
+  await nextTick();
+  await vi.waitFor(() => expect(dialog.reachedByItems.map(({ value }) => value)).toEqual(["api", "jobs", ""]));
+  expect(dialog.reachedBy, "the person's Nothing stays Nothing in the session they chose it in").toBe("");
+});

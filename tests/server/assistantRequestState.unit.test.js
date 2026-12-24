@@ -232,7 +232,7 @@ test("a restart after the request's turn ended resumes nothing; only the turn it
   assert.equal(f.sends.length, 1, "nothing is resumed");
 });
 
-// 22 Dec 2026, big mesh, a Senior chat: a request Vibe64 had closed kept its engine's turn alive (a background job's
+// 22 Dec 2026, a project's Senior chat: a request Vibe64 had closed kept its engine's turn alive (a background job's
 // notice woke it again), and every message the person sent joined that turn as steering of the closed request: the AI's
 // plan writes were judged on its Junior role while the chat said Senior, and its replies were refused. A message is an
 // act that makes a request of its own, at the chat's mode: an ended request's turn is ended first.

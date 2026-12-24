@@ -473,7 +473,8 @@ async function saveSessionSourceRecovery({
       worktreePath
     })
     : {
-        dirty: false,
+        // Without the source every fact is the earlier save's, which Retry archive goes on from.
+        dirty: metadataValue(session, "source_recovery_dirty") === "yes",
         patchArtifact: metadataValue(session, "source_recovery_patch_artifact"),
         untrackedArtifact: metadataValue(session, "source_recovery_untracked_artifact"),
         untrackedCount: Number(metadataValue(session, "source_recovery_untracked_count") || 0)
@@ -498,7 +499,9 @@ async function saveSessionSourceRecovery({
         checkpointBackup: metadataValue(session, "source_recovery_checkpoint_backup"),
         checkpointBackupError: metadataValue(session, "source_recovery_checkpoint_backup_error")
       };
-  const archivedAt = new Date().toISOString();
+  const archivedAt = worktreeIsGitWorktree
+    ? new Date().toISOString()
+    : metadataValue(session, "source_recovery_saved_at") || new Date().toISOString();
   const details = {
     branch,
     branchBundleArtifact,

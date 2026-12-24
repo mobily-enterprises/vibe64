@@ -96,6 +96,53 @@ function findNode(node, predicate) {
   return null;
 }
 
+/** An app on a renderer whose nodes are plain objects, with each Vuetify element as a plain node. */
+function treeApp(root) {
+  const renderer = Vue.createRenderer({
+    createElement: (type) => ({ type, children: [], props: {}, style: {}, parent: null, querySelector: () => null }),
+    createComment: (text) => ({ type: "comment", text, children: [], props: {} }),
+    createText: (text) => ({ type: "text", text, children: [], props: {} }),
+    insert(child, parent, anchor = null) {
+      const previous = child.parent?.children?.indexOf(child) ?? -1;
+      if (previous >= 0) child.parent.children.splice(previous, 1);
+      child.parent = parent;
+      const index = anchor ? parent.children.indexOf(anchor) : -1;
+      if (index < 0) parent.children.push(child);
+      else parent.children.splice(index, 0, child);
+    },
+    remove(child) {
+      const index = child.parent?.children.indexOf(child) ?? -1;
+      if (index >= 0) child.parent.children.splice(index, 1);
+    },
+    parentNode: (node) => node.parent,
+    nextSibling: (node) => node.parent?.children[node.parent.children.indexOf(node) + 1] || null,
+    patchProp: (node, key, _previous, value) => { node.props[key] = value; },
+    setElementText(node, text) { node.children = []; node.text = text; },
+    setText: (node, text) => { node.text = text; }
+  });
+  const app = renderer.createApp(root);
+  for (const [name, element] of [
+    ["VBtn", "button"], ["VBtnToggle", "div"], ["VIcon", "span"], ["VChip", "span"],
+    ["VTextField", "input"], ["VTextarea", "textarea"], ["VSelect", "select"],
+    ["VAutocomplete", "input"], ["VCheckbox", "input"], ["VSkeletonLoader", "div"],
+    ["VAlert", "aside"], ["VSpacer", "span"], ["VDialog", "dialog"],
+    ["VCard", "article"], ["VCardTitle", "header"], ["VCardText", "div"], ["VCardActions", "footer"]
+  ]) app.component(name, passthroughComponent(element));
+  app.provide(Vue.ssrContextKey, { modules: new Set() });
+  return app;
+}
+
+/** One part of the workspace on its own, with its props. */
+function mountPart(component, props) {
+  const app = treeApp({ setup: () => () => Vue.h(component, props) });
+  const container = { type: "root", children: [], props: {} };
+  app.mount(container);
+  return { container, unmount: () => app.unmount() };
+}
+
+const allNodes = (node) => [node, ...(node.children || []).flatMap(allNodes)];
+const nodeText = (node) => allNodes(node).map((one) => (one.type === "comment" ? "" : one.text ?? "")).join("").replace(/\s+/gu, " ").trim();
+
 async function flushWorkspace(runQuery) {
   await Vue.nextTick();
   await Promise.all(runQuery.mock.results.map((result) => result.value));
@@ -129,39 +176,9 @@ function mountDatabaseWorkspace({ active = true, initialState = null, saveLayout
     reload: vi.fn(async () => null), askAssistant, assistantBusy, assistantCommand,
     assistantEndpoint: Vue.computed(() => `/api/app/vibe64/database/sessions/${props.sessionId}/assistant`)
   };
-  const renderer = Vue.createRenderer({
-    createElement: (type) => ({ type, children: [], props: {}, style: {}, parent: null, querySelector: () => null }),
-    createComment: (text) => ({ type: "comment", text, children: [], props: {} }),
-    createText: (text) => ({ type: "text", text, children: [], props: {} }),
-    insert(child, parent, anchor = null) {
-      const previous = child.parent?.children?.indexOf(child) ?? -1;
-      if (previous >= 0) child.parent.children.splice(previous, 1);
-      child.parent = parent;
-      const index = anchor ? parent.children.indexOf(anchor) : -1;
-      if (index < 0) parent.children.push(child);
-      else parent.children.splice(index, 0, child);
-    },
-    remove(child) {
-      const index = child.parent?.children.indexOf(child) ?? -1;
-      if (index >= 0) child.parent.children.splice(index, 1);
-    },
-    parentNode: (node) => node.parent,
-    nextSibling: (node) => node.parent?.children[node.parent.children.indexOf(node) + 1] || null,
-    patchProp: (node, key, _previous, value) => { node.props[key] = value; },
-    setElementText(node, text) { node.children = []; node.text = text; },
-    setText: (node, text) => { node.text = text; }
-  });
-  const app = renderer.createApp({
+  const app = treeApp({
     setup: () => () => Vue.h(Vibe64DatabaseWorkspace, props)
   });
-  for (const [name, element] of [
-    ["VBtn", "button"], ["VBtnToggle", "div"], ["VIcon", "span"], ["VChip", "span"],
-    ["VTextField", "input"], ["VTextarea", "textarea"], ["VSelect", "select"],
-    ["VAutocomplete", "input"], ["VCheckbox", "input"], ["VSkeletonLoader", "div"],
-    ["VAlert", "aside"], ["VSpacer", "span"], ["VDialog", "dialog"],
-    ["VCard", "article"], ["VCardTitle", "header"], ["VCardText", "div"], ["VCardActions", "footer"]
-  ]) app.component(name, passthroughComponent(element));
-  app.provide(Vue.ssrContextKey, { modules: new Set() });
   app.provide(VIBE64_COLLEAGUE_DATABASE_KEY, colleagueDatabase);
   const container = { type: "root", children: [], props: {} };
   app.mount(container);
@@ -237,7 +254,108 @@ describe("Database Workspace automatic table admission", () => {
       expect(fixture.editor().props.value).toBe(sql);
       expect(fixture.runQuery).not.toHaveBeenCalled();
       await fixture.workspace.requestRun();
+      if (sql.startsWith("DELETE")) await fixture.workspace.confirmWrite();
       expect(fixture.runQuery).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sql, automatic: false }));
+    } finally { await fixture.close(); }
+  });
+
+  it("runs a manual read read-only, and a write only once its unlock and confirmation name the statement and database", async () => {
+    const fixture = mountDatabaseWorkspace({ initialState: firstState });
+    try {
+      await flushWorkspace(fixture.runQuery);
+      fixture.runQuery.mockClear();
+      fixture.workspace.updateSqlText("SELECT value FROM public.items;");
+      await fixture.workspace.requestRun();
+      expect(fixture.runQuery).toHaveBeenCalledExactlyOnceWith({
+        automatic: false, queryId: expect.any(String), readOnly: true, sql: "SELECT value FROM public.items;"
+      });
+      fixture.runQuery.mockClear();
+      fixture.workspace.updateSqlText("DELETE FROM public.items;");
+      await fixture.workspace.requestRun();
+      await flushWorkspace(fixture.runQuery);
+      expect(fixture.runQuery).not.toHaveBeenCalled();
+      expect(fixture.workspace.pendingWrite).toEqual({ database: "audit_database", sql: "DELETE FROM public.items;" });
+      expect(findNode(fixture.container, (node) => node.text === "Run this write statement?")).not.toBeNull();
+      expect(findNode(fixture.container, (node) => node.text === "audit_database")).not.toBeNull();
+      fixture.workspace.cancelWrite();
+      await flushWorkspace(fixture.runQuery);
+      expect(fixture.workspace.pendingWrite).toBeNull();
+      expect(findNode(fixture.container, (node) => node.text === "Run this write statement?")).toBeNull();
+      expect(fixture.runQuery).not.toHaveBeenCalled();
+      await fixture.workspace.requestRun();
+      // What runs is the statement the person confirmed, even if the editor changes behind the dialog.
+      fixture.workspace.updateSqlText("DROP TABLE public.items;");
+      await fixture.workspace.confirmWrite();
+      expect(fixture.runQuery).toHaveBeenCalledExactlyOnceWith({
+        automatic: false, confirmationDatabase: "audit_database", confirmed: true, queryId: expect.any(String),
+        readOnly: false, sql: "DELETE FROM public.items;", writeUnlocked: true
+      });
+      expect(fixture.workspace.pendingWrite).toBeNull();
+    } finally { await fixture.close(); }
+  });
+
+  it("asks before a SELECT that writes INTO a table, and runs a reading verb that writes through Run as write", async () => {
+    const fixture = mountDatabaseWorkspace({ initialState: firstState });
+    try {
+      await flushWorkspace(fixture.runQuery);
+      fixture.runQuery.mockClear();
+      fixture.workspace.updateSqlText("SELECT * INTO public.archive FROM public.items;");
+      await fixture.workspace.requestRun();
+      expect(fixture.runQuery).not.toHaveBeenCalled();
+      expect(fixture.workspace.pendingWrite).toEqual({ database: "audit_database", sql: "SELECT * INTO public.archive FROM public.items;" });
+      fixture.workspace.cancelWrite();
+      // Run keeps a reading verb read-only; Run as write asks first, then sends it as a confirmed write.
+      fixture.workspace.updateSqlText("SELECT nextval('public.items_id_seq');");
+      await fixture.workspace.requestRun();
+      expect(fixture.runQuery).toHaveBeenCalledExactlyOnceWith({
+        automatic: false, queryId: expect.any(String), readOnly: true, sql: "SELECT nextval('public.items_id_seq');"
+      });
+      fixture.runQuery.mockClear();
+      await flushWorkspace(fixture.runQuery);
+      const runAsWrite = findNode(fixture.container, (node) => node.type === "button" &&
+        (node.children || []).some((child) => child.text?.trim() === "Run as write"));
+      expect(runAsWrite).not.toBeNull();
+      runAsWrite.props.onClick();
+      await flushWorkspace(fixture.runQuery);
+      expect(fixture.runQuery).not.toHaveBeenCalled();
+      expect(fixture.workspace.pendingWrite).toEqual({ database: "audit_database", sql: "SELECT nextval('public.items_id_seq');" });
+      await fixture.workspace.confirmWrite();
+      expect(fixture.runQuery).toHaveBeenCalledExactlyOnceWith({
+        automatic: false, confirmationDatabase: "audit_database", confirmed: true, queryId: expect.any(String),
+        readOnly: false, sql: "SELECT nextval('public.items_id_seq');", writeUnlocked: true
+      });
+    } finally { await fixture.close(); }
+  });
+
+  it.each([
+    ["a row-returning INSERT", "INSERT", "INSERT INTO public.items(value) VALUES ('x') RETURNING id;"],
+    ["a data-changing WITH its driver called SELECT", "SELECT", "WITH gone AS (DELETE FROM public.items RETURNING *) SELECT * FROM gone;"]
+  ])("never repeats %s after a row changes, and reloads instead", async (_label, command, sql) => {
+    const fixture = mountDatabaseWorkspace({ initialState: firstState });
+    try {
+      await flushWorkspace(fixture.runQuery);
+      fixture.runQuery.mockClear();
+      mocks.database.reload.mockClear();
+      fixture.workspace.updateSqlText(sql);
+      fixture.workspace.queryResult = { kind: "result-set", command, columns: [], rows: [] };
+      await fixture.workspace.refreshVisibleRows();
+      expect(fixture.runQuery).not.toHaveBeenCalled();
+      expect(mocks.database.reload).toHaveBeenCalledTimes(1);
+      expect(fixture.workspace.queryResult).toBeNull();
+    } finally { await fixture.close(); }
+  });
+
+  it("repeats a SELECT read-only after a row changes", async () => {
+    const fixture = mountDatabaseWorkspace({ initialState: firstState });
+    try {
+      await flushWorkspace(fixture.runQuery);
+      fixture.runQuery.mockClear();
+      fixture.workspace.updateSqlText("SELECT value FROM public.items;");
+      fixture.workspace.queryResult = { kind: "result-set", command: "SELECT", columns: [], rows: [] };
+      await fixture.workspace.refreshVisibleRows();
+      expect(fixture.runQuery).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        readOnly: true, sql: "SELECT value FROM public.items;"
+      }));
     } finally { await fixture.close(); }
   });
 
@@ -348,10 +466,10 @@ describe("Database Workspace automatic table admission", () => {
       await flushWorkspace(fixture.runQuery);
       expect(fixture.state.value).toBe(retainedState);
       expect(fixture.runQuery).toHaveBeenCalledTimes(1);
-      expect(fixture.runQuery).toHaveBeenCalledWith(expect.objectContaining({
-        automatic: true, readOnly: true, confirmationDatabase: "audit_database",
+      expect(fixture.runQuery).toHaveBeenCalledWith({
+        automatic: true, queryId: expect.any(String), readOnly: true,
         sql: 'SELECT *\nFROM "public"."items";'
-      }));
+      });
       expect(fixture.editor().props.value).toBe('SELECT *\nFROM "public"."items";');
       fixture.props.active = false;
       await flushWorkspace(fixture.runQuery);
@@ -718,5 +836,43 @@ describe("Database Copilot supplied bounded-task binding", () => {
       ]);
       expect(mocks.database.askAssistant).toHaveBeenCalledTimes(2);
     } finally { await fixture.close(); }
+  });
+});
+
+describe("Database result cells and saved snippets", () => {
+  it("tells the person that one click edits a cell, as the results subtitle says", () => {
+    const part = mountPart(DatabaseQueryResults, {
+      queryResult: {
+        kind: "result-set", durationMs: 4, columns: [{ index: 0, label: "name", databaseType: "text" }],
+        rows: [["Ada"]], cellMeta: [[{ editable: true }]], rowMeta: [[]]
+      }
+    });
+    try {
+      const cell = allNodes(part.container).find((node) => node.type === "td" && /editable/u.test(String(node.props.class)));
+      expect(nodeText(part.container)).toContain("click one to change its source value");
+      expect(cell.props.title).toBe("Click to edit the physical source value");
+    } finally { part.unmount(); }
+  });
+
+  it("offers Load and Delete snippet as two separate buttons, neither inside the other", () => {
+    const onLoadSql = vi.fn();
+    const onRemoveSnippet = vi.fn();
+    const part = mountPart(DatabaseNavigator, {
+      history: [], schema: firstState.schema, tab: "saved", onLoadSql, onRemoveSnippet,
+      snippets: [{ id: "snippet-1", name: "Open orders", sql: "SELECT * FROM orders;", updatedAt: "2026-12-01T10:00:00.000Z" }]
+    });
+    try {
+      const buttons = allNodes(part.container).filter((node) => node.type === "button");
+      for (const button of buttons) {
+        expect(allNodes(button).slice(1).some((inner) => inner.type === "button" || inner.props?.role === "button")).toBe(false);
+      }
+      const remove = buttons.find((node) => node.props["aria-label"] === "Delete snippet Open orders");
+      remove.props.onClick({ stopPropagation() {} });
+      expect(onRemoveSnippet).toHaveBeenCalledWith("snippet-1");
+      expect(onLoadSql).not.toHaveBeenCalled();
+      const load = buttons.find((node) => nodeText(node).includes("Open orders") && node !== remove);
+      load.props.onClick({});
+      expect(onLoadSql).toHaveBeenCalledWith("SELECT * FROM orders;");
+    } finally { part.unmount(); }
   });
 });

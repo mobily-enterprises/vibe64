@@ -40,9 +40,10 @@ test("the startup script runs the image with every setting, the secrets read wit
   t.after(() => rm(root, { recursive: true, force: true }));
   const bin = path.join(root, "bin");
   await mkdir(bin);
-  // Values whose base64 ends in = and ==, with spaces and an =, so each line splits at its first = only.
-  const values = { MODE: "jobs", GREETING: "hello world = yes", SHORT: "ab" };
-  const secret = "s3cr=t value";
+  // Values whose base64 ends in = and ==, with spaces and an =, so each line splits at its first = only; and values
+  // ending in newlines (a PEM key), which reach the container whole, as Cloud Run passes them.
+  const values = { MODE: "jobs", GREETING: "hello world = yes", SHORT: "ab", PEM: "-----BEGIN KEY-----\nabc\n-----END KEY-----\n\n" };
+  const secret = "s3cr=t value\n";
   const env = metadataOf([...Object.entries(values).map(([name, value]) => ({ name, value })), { name: "TOKEN", valueSource: { secretKeyRef: { secret: "shop-workers-TOKEN", version: "2" } } }], "shop-standin");
   await writeFile(path.join(root, "env.txt"), env.env);
   await writeFile(path.join(root, "secrets.txt"), env.secrets);
@@ -65,7 +66,7 @@ test("the startup script runs the image with every setting, the secrets read wit
     "  *) exit 22;;",
     "esac"
   ].join("\n"));
-  await stub("docker", `root=${JSON.stringify(root)}\nprintf '%s\\n' "$*" >> "$root/docker.log"\nif [ "$1" = run ]; then prev=''; for arg in "$@"; do [ "$prev" = -e ] && printf '%s=%s\\n' "$arg" "\${!arg}" >> "$root/run-env.txt"; prev="$arg"; done; fi`);
+  await stub("docker", `root=${JSON.stringify(root)}\nprintf '%s\\n' "$*" >> "$root/docker.log"\nif [ "$1" = run ]; then prev=''; for arg in "$@"; do [ "$prev" = -e ] && printf '%s=%s\\0' "$arg" "\${!arg}" >> "$root/run-env.txt"; prev="$arg"; done; fi`);
   await stub("docker-credential-gcr", `printf '%s HOME=%s\\n' "$*" "$HOME" >> ${JSON.stringify(path.join(root, "credential.log"))}`);
   await stub("chown", "exit 0");
 
@@ -75,7 +76,8 @@ test("the startup script runs the image with every setting, the secrets read wit
   const ran = spawnSync("bash", [path.join(root, "startup.sh")], { env: { PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
   assert.equal(ran.status, 0, ran.stderr);
 
-  const runEnv = Object.fromEntries((await readFile(path.join(root, "run-env.txt"), "utf8")).trim().split("\n").map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+  // NUL-separated, so a value's own newlines stay its own.
+  const runEnv = Object.fromEntries((await readFile(path.join(root, "run-env.txt"), "utf8")).split("\0").filter(Boolean).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
   assert.deepEqual(runEnv, {
     ...values, TOKEN: secret, V64_INSTANCE_ID: "shop-workers-x1y2", V64_PRIVATE_ADDRESS: "10.64.0.7", V64_WORK_DIR: "/srv/work",
     V64_INSTANCE_URL: "http://shop-workers-x1y2.us-central1-b.c.shop-standin.internal:3000"
@@ -88,6 +90,66 @@ test("the startup script runs the image with every setting, the secrets read wit
   // Reached at any instance, with no sandbox: no instance address and no extra flags.
   const plain = startupScript({ image, region: "us-central1", port: 3000, reached: "any", machineFeatures: [] });
   assert.doesNotMatch(plain, /V64_INSTANCE_URL|--device|--security-opt/u);
+});
+
+// Each setting used to be exported into the startup script's own shell: HOME was replaced by the script's, PATH lost
+// curl and docker, DOCKER_* sent Docker's commands elsewhere, a `token` replaced the machine's bearer token, and an
+// `instance` the metadata's own value.
+test("a setting named as one of the startup script's own words reaches the container alone, never the script or Docker", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "google-machine-own-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = path.join(root, "bin");
+  await mkdir(bin);
+  const values = { HOME: "/app", PATH: "/nowhere", DOCKER_CONFIG: "/elsewhere", DOCKER_HOST: "tcp://127.0.0.1:2375", DOCKER_CONTEXT: "sandbox",
+    token: "app-token", instance: "app-instance", zone: "app-zone", address: "app-address", args: "app-args", MODE: "jobs" };
+  const secret = "s3cr=t";
+  const env = metadataOf([...Object.entries(values).map(([name, value]) => ({ name, value })), { name: "TOKEN", valueSource: { secretKeyRef: { secret: "shop-workers-TOKEN", version: "2" } } }], "shop-standin");
+  await writeFile(path.join(root, "env.txt"), env.env);
+  await writeFile(path.join(root, "secrets.txt"), env.secrets);
+  const stub = (name, body) => writeFile(path.join(bin, name), `#!/bin/bash\nroot=${JSON.stringify(root)}\n${body}\n`).then(() => chmod(path.join(bin, name), 0o755));
+  await stub("curl", [
+    "url=\"${@: -1}\"; auth=''",
+    "for arg in \"$@\"; do case \"$arg\" in Authorization:*) auth=\"$arg\";; esac; done",
+    "case \"$url\" in",
+    "  */instance/service-accounts/default/token) printf '{\"access_token\": \"ya29.machine\"}';;",
+    "  */instance/attributes/vibe64-env) cat \"$root/env.txt\";;",
+    "  */instance/attributes/vibe64-secrets) cat \"$root/secrets.txt\";;",
+    "  */instance/name) printf shop-workers-x1y2;;",
+    "  */instance/zone) printf projects/123456789012/zones/us-central1-b;;",
+    "  */instance/network-interfaces/0/ip) printf 10.64.0.7;;",
+    "  https://secretmanager.googleapis.com/v1/projects/shop-standin/secrets/shop-workers-TOKEN/versions/2:access)",
+    "    [ \"$auth\" = 'Authorization: Bearer ya29.machine' ] || exit 22",
+    `    printf '{"payload": {"data": "${Buffer.from(secret).toString("base64")}"}}';;`,
+    "  *) exit 22;;",
+    "esac"
+  ].join("\n"));
+  // Docker reads its own settings from its environment, as the real CLI does: a DOCKER_* there points it at another
+  // daemon, which fails here as it fails there. What run gives the container: its env files, then each -e NAME's value.
+  // Bash's own commands only: run's PATH is the container's.
+  await stub("docker", [
+    "printf '%s HOME=%s\\n' \"$1\" \"$HOME\" >> \"$root/docker.log\"",
+    "for name in $(compgen -e); do case \"$name\" in DOCKER_*) echo \"Cannot connect to the Docker daemon ($name=${!name}).\" >&2; exit 1;; esac; done",
+    "if [ \"$1\" = run ]; then",
+    "  prev=''; for arg in \"$@\"; do",
+    "    if [ \"$prev\" = --env-file ]; then while IFS= read -r line || [ -n \"$line\" ]; do [ -z \"$line\" ] || printf '%s\\0' \"$line\"; done < \"$arg\" >> \"$root/run-env.txt\"; fi",
+    "    [ \"$prev\" = -e ] && printf '%s=%s\\0' \"$arg\" \"${!arg}\" >> \"$root/run-env.txt\"",
+    "    prev=\"$arg\"",
+    "  done",
+    "fi"
+  ].join("\n"));
+  await stub("docker-credential-gcr", "printf 'HOME=%s\\n' \"$HOME\" >> \"$root/credential.log\"");
+  await stub("chown", "exit 0");
+  const script = startupScript({ image: "us-central1-docker.pkg.dev/shop-standin/vibe64/shop-workers:r-1", region: "us-central1", port: 3000, reached: "any", machineFeatures: [] })
+    .replaceAll("/home/vibe64", path.join(root, "host"));
+  await writeFile(path.join(root, "startup.sh"), script);
+  const ran = spawnSync("bash", [path.join(root, "startup.sh")], { env: { PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
+  assert.equal(ran.status, 0, ran.stderr);
+  const runEnv = Object.fromEntries((await readFile(path.join(root, "run-env.txt"), "utf8")).split("\0").filter(Boolean).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+  assert.deepEqual(runEnv, { ...values, TOKEN: secret, V64_INSTANCE_ID: "shop-workers-x1y2", V64_PRIVATE_ADDRESS: "10.64.0.7", V64_WORK_DIR: "/srv/work" });
+  // Docker's sign-in and pull ran in the machine's own home.
+  assert.equal(await readFile(path.join(root, "credential.log"), "utf8"), `HOME=${root}/host\n`);
+  const docker = (await readFile(path.join(root, "docker.log"), "utf8")).trim().split("\n");
+  assert.deepEqual(docker.filter((line) => !line.startsWith("run ")), ["rm HOME=" + `${root}/host`, `pull HOME=${root}/host`]);
 });
 
 test("a machine whose instance fact, setting or work folder can't be had starts no container, and fails", async (t) => {

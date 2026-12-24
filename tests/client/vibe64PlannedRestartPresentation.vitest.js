@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   plannedRestartAfterText,
   plannedRestartCountdown,
@@ -82,6 +82,24 @@ describe("planned restart words", () => {
     expect(plannedRestartAfterText(slept, { updated: true }))
       .toBe("This workspace slept at 02:10 after 30 minutes unused and woke at 08:41. Nothing was lost. " +
         "Reload to get the latest version.");
+  });
+
+  // The unused time is the editor's one idle rule (a project closes after it, and a host that sleeps follows it), never
+  // a number of the message's own.
+  it("after a sleep names the editor's idle time, whatever it is", async () => {
+    vi.resetModules();
+    vi.doMock("@local/vibe64-terminals/shared/projectRuntimeDormancy", async (importOriginal) => ({
+      ...await importOriginal(), PROJECT_RUNTIME_DORMANT_CLOSE_AFTER_MS: 45 * 60 * 1000
+    }));
+    try {
+      const presentation = await import("../../src/lib/vibe64PlannedRestartPresentation.js");
+      expect(presentation.plannedRestartAfterText({ kind: "sleep", restartedAt: at(2, 10).toISOString(),
+        backAt: at(8, 41).toISOString(), sessions: 0, stopped: [] }))
+        .toBe("This workspace slept at 02:10 after 45 minutes unused and woke at 08:41. Nothing was lost.");
+    } finally {
+      vi.doUnmock("@local/vibe64-terminals/shared/projectRuntimeDormancy");
+      vi.resetModules();
+    }
   });
 
   // A sleep comes only once nothing keeps the workspace in use, but its record still names what ran when it stopped:

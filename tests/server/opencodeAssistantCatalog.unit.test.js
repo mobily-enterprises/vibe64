@@ -541,7 +541,7 @@ test("a connected OpenCode read still reads the live catalogue", async () => {
   assert.deepEqual(serverStarts, ["catalogue"]);
 });
 
-// Platform release 19's canary (1 Dec 2026): OpenCode Zen's current model list was not read in time, once, and the whole
+// A host's release check (1 Dec 2026): OpenCode Zen's current model list was not read in time, once, and the whole
 // OpenCode catalogue failed with it, so a dev machine could not connect DeepSeek, which never needs Zen's list.
 const ZEN_UNREAD_MESSAGE = "OpenCode Zen's current model list could not be read just now, so its models cannot be " +
   "chosen. Try again in a minute.";

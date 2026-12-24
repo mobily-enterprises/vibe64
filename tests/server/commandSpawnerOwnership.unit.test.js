@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { parse } from "@typescript-eslint/parser";
 
@@ -92,10 +94,13 @@ const PROCESS_STARTERS = new Map([
 const HOST_HELPER = "The execution helper, its own program, which the editor runs through sudo.";
 const PROCESS_MODULE = /^(?:node:)?child_process$|^(?:@lydell\/)?node-pty$|^execa$|^open$/u;
 
+// Public's own root, whatever the working directory: each file is named relative to it, as PROCESS_STARTERS names them.
+const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+
 async function editorFiles() {
   const files = ["server.js"];
   async function walk(folder) {
-    for (const entry of await readdir(folder, { withFileTypes: true })) {
+    for (const entry of await readdir(path.join(REPO_ROOT, folder), { withFileTypes: true })) {
       const file = path.join(folder, entry.name);
       if (entry.isDirectory() && !["node_modules", "templates"].includes(entry.name)) await walk(file);
       else if (entry.isFile() && /\.(?:c|m)?js$/u.test(entry.name)) files.push(file);
@@ -147,7 +152,7 @@ function processUses(source) {
 test("every file that starts processes itself is listed with its number of uses and why: a new use anywhere fails", async () => {
   const found = new Map();
   for (const file of await editorFiles()) {
-    const source = await readFile(file, "utf8");
+    const source = await readFile(path.join(REPO_ROOT, file), "utf8");
     if (!/child_process|node-pty|execa|["']open["']/u.test(source)) continue;
     const uses = processUses(source);
     if (uses > 0) found.set(file, uses);
@@ -174,4 +179,16 @@ test("the count follows the code: a dynamic import, a require, a createRequire f
   assert.equal(processUses(`import open, { apps } from "open"; open(url, { app: { name: apps.browser } });`), 2);
   assert.equal(processUses(`socket.on("open", () => {}); emitter.emit("open");`), 0);
   assert.equal(processUses(`// child_process spawn\nconst text = "spawn(child_process)"; const o = { spawn: 1 }; o.spawn;`), 0);
+});
+
+test("the rule reads public's own files whatever the working directory", async () => {
+  const cwd = process.cwd();
+  process.chdir(os.tmpdir());
+  try {
+    const files = await editorFiles();
+    assert.ok(files.includes("server.js"));
+    for (const file of PROCESS_STARTERS.keys()) assert.ok(files.includes(file), file);
+  } finally {
+    process.chdir(cwd);
+  }
 });

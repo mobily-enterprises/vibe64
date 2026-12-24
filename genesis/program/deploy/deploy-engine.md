@@ -169,7 +169,10 @@ unknown or missing `V64_SERVICE` stops the instance, naming it. What stays each 
 exposure, reach, size, count, settings and connections. Services whose health
 paths or sandbox allowances differ are separate builds, each its own app, as
 before. Each declaration requires the base's packages, the runtime's, the
-shared Packages and its services' own, each once and at most 200 (a runtime's are its pack's, `RUNTIME_PACKAGES`: `postgresql`
+shared Packages and its services' own, each once and at most 200, counted per build, so services built together
+count together (`vibe64_app_package_packages_invalid`, naming them). A runtime's packages are its pack's, which the
+Stack's id names (`runtimePacksOf`, for the check and the build alike: `nodejs` is `node26`, and a pack's own name in
+`- Runtimes:` is refused, `vibe64_app_package_runtime_unsupported`), from `RUNTIME_PACKAGES` (`postgresql`
 gives PostgreSQL 18's tools, `postgresql_18`, the major of the only PostgreSQL
 mobilynet's catalogue runs, since `pg_dump` refuses a newer server and
 `pg_restore` a newer dump); declares the machine features its sandbox allowances need, a
@@ -306,7 +309,10 @@ as `.venv/bin/python -m <module>`. `deployMobilynetPythonNativeLibs.integration.
 builds such an app's upload as mobilynet's build runner does, runs it from
 another folder with the build gone, and needs mobilynet's packages and a folder
 of pinned wheels (`tests/fixtures/python-native-wheels.txt`), skipping without
-them.
+them. No configured run names that folder
+(`VIBE64_LANGUAGE_RUNTIME_TEST_ROOT`), so every ordinary run skips it and a
+host that has both runs it as its own file; until then the RUNPATH step is held
+only by `deployMobilynetDeclaration.unit.test.js`'s stand-in `patchelf`.
 
 No script of a release reads or sets a setting: each process already has them
 as its environment. Each serve script changes to the Stack's folder and runs
@@ -543,8 +549,10 @@ the owner confirmed (`production_deploy_plan_stale`) or whose plan has problems,
 the lease `deploy:<deployment id>` for 600 seconds where the adapter takes
 leases (refused `production_deploy_lease_held`, naming the holder and since when),
 then does one step at a time (`nextStep`, `applyStep`), keeping the record after
-each and renewing the lease, until the deployment is live or failed, and gives
-the lease up either way. Every call carries an idempotency key naming this
+each and renewing the lease before each, a wait's included, until the deployment
+is live or failed, and gives the lease up however it ended (its first reads and
+first save failing included); a provider that won't give it up is said (`lease`)
+and never replaces the outcome, the lease ending by itself. Every call carries an idempotency key naming this
 Deploy's run, so a call tried again gets its first answer while a later Deploy
 asking the same again is not answered with an old one; a Deploy cut short
 between a create and keeping its record is made whole by the next, which adopts
@@ -722,7 +730,8 @@ while mobilynet built or rolled. In order:
      hosted service Vibe64 made, the links mobilynet holds (issuing, active or
      failed), and a link the record names that mobilynet ended counts as none,
      so the next step makes it again. mobilynet ends every link the release a
-     service still runs doesn't name when a refresh of it fails or is aborted,
+     service still runs doesn't name when a refresh of it fails or is aborted
+     (one its refresh still under way moves to names stays, until that one ends),
      whichever run made the link and even when no Deploy reads that refresh
      (the run that made it stopped first, and the next began while it was
      still open). An owner may also remove a link by hand.
@@ -938,7 +947,11 @@ key needs approval for each request, and no approver of its mobilynet
 organisation is running mn approve: run mn approve on your computer (or ask an
 owner or admin of the mobilynet organisation to run it on theirs), then try
 again."; for `refused`, "… and the approver refused it: ask the approver why
-before trying again."). Each call's own async context names its run
+before trying again."). Only `refused` asks the approver why: a read of the
+approval that names none, or ends in a state without a reason, is told by that
+state's own words where mobilynet's reasons have some (`expired`: "… and its
+approval wasn't used within 60 seconds"), else by the state itself ("… and
+mobilynet refused its approval (cancelled)"), with mn approve's step. Each call's own async context names its run
 (`tellingWaits`), so a client that two runs and a page share tells each run its
 own calls' waits alone, and a call made outside any run waits as well, telling
 nobody. A key that needs no approval is never answered `428`: it sends exactly
@@ -1041,12 +1054,19 @@ M14, in its final shape, which its stand-in follows: only the refresh in
 progress counts, never a queued one; the link's settings go into that refresh
 and every change of settings queued behind it, and instances it started
 already are replaced (`link_changed`); when it fails, a link made ahead ends
-and its settings leave the changes queued. A link a service's running release
+and its settings leave the changes queued. A change queued behind it that is
+aborted leaves that link, which ends only with the refresh it was made ahead
+of (the stand-in's reading, to confirm against mobilynet). A link a service's running release
 and its release ahead both name is not made ahead: its settings refresh queues
 behind the move, and starts, as mobilynet's does, on the release that move
 brought (a settings or size refresh runs on the release its service runs as it
 starts, never the one it ran when queued). That is why the engine links such a
-service before handing it its release. The stand-in's `instantBuilds` switch
+service before handing it its release. A link removed while its service's first
+release is still under way leaves that release, its fields taken out of it. A
+link a service that runs a release can't take or let go, since a setting that
+release requires is given by nothing now (an app secret it took, removed since),
+is refused `422 settings_missing` with nothing changed, and so are its removal
+and its hosted service's delete with its links. The stand-in's `instantBuilds` switch
 starts a refresh whose build is done, and its first instances, in the step it
 starts, as mobilynet does with a reused build; a refresh asked held waits all
 the same, its build passed, until it is started. Until mobilynet runs M14, mobilynet links only against the
@@ -1162,7 +1182,7 @@ A Deploy given `secrets`:
    would go to, is given to that service by neither a plain Production Env
    entry nor the provider (`missingSecrets`); a name the provider holds is its
    alone, so a plain entry of that name gives it no service the provider's
-   doesn't go to. Where the provider has a most one service reads
+   doesn't go to. Where the provider bounds how many secrets one service reads
    (`readsMost`, AWS's 48), it is refused `production_secrets_too_many` (422,
    "AWS reads at most 48 Production secrets per service: web would read 49
    while this Deploy runs, …", `details` `{ service, reads, most }`) where a
@@ -1601,7 +1621,8 @@ credential is a token, or a source whose `token()` gives the token now and
   with the flags its sandbox needs (user namespaces, `/dev/fuse`), its
   settings, and the instance facts (`V64_INSTANCE_ID`, `V64_PRIVATE_ADDRESS`,
   `V64_WORK_DIR` and, reached at each instance, `V64_INSTANCE_URL`, the
-  machine's internal DNS name). A public group stands behind the same load
+  machine's internal DNS name), which reach the container alone, as on AWS
+  below. A public group stands behind the same load
   balancer; an internal one behind an internal passthrough load balancer whose
   DNS name the services reaching it are given. A Cloud Run service's count is
   its own scaling, not its template's, so a count change makes no revision; a
@@ -1609,16 +1630,25 @@ credential is a token, or a source whose `token()` gives the token now and
   requests it has (connection draining on its backend service; Google's
   default is none), and Cloud Run drains its own. A new release, setting or
   machine type is a new template, and the group replaces its machines, the new
-  ones first. A service can't move between Cloud Run and machines in place:
-  take the app offline, then deploy to production. A rollout is the refresh the steps wait
+  ones first. A release that changes the service's health path is refused
+  before it changes anything (`service_health_path_changed`): the group's one
+  health check judges every machine of it, for autohealing and its load
+  balancer, so moved as the group rolled it failed the machines still serving
+  the old release before any new one was ready; keep the path, or take the app
+  offline, then deploy to production. A service can't move between Cloud Run
+  and machines in place either: take the app offline, then deploy to
+  production. A rollout is the refresh the steps wait
   for: its id is the release it moves to, and it is `rolling` from the start,
   as Cloud Build built the image before it began, so a service is linked to its
   resources while it rolls (their credentials are in its settings already).
 - **Reaches.** A firewall rule opens the reached machines' port to the
-  reaching service: to its machines' tag, or, from Cloud Run, to the subnet
-  Cloud Run's Direct VPC egress leaves from, as that traffic carries no tag an
-  ingress rule matches, so such a rule lets every Cloud Run service of the
-  network in. An internal Cloud Run service takes no rule: its internal ingress
+  reaching service: to its machines' tag, or, from Cloud Run, to the range of
+  the region's subnet Cloud Run's Direct VPC egress leaves from, as that
+  traffic carries no tag an ingress rule matches, so such a rule lets every
+  Cloud Run service of the region in. Each region's two subnets (the
+  machines', Cloud Run's egress) take the first /20s of `10.64.0.0/12` that no
+  subnet of the project's one network, in any region, nor its private services
+  range holds, as Google refuses overlapping ranges on one network. An internal Cloud Run service takes no rule: its internal ingress
   admits the whole network.
 - **Resources.** `postgresql` and `mysql` are Cloud SQL (PostgreSQL 16, MySQL
   8.4, Enterprise edition) on a private address of the shared network, with
@@ -1626,19 +1656,30 @@ credential is a token, or a source whose `token()` gives the token now and
   names MySQL itself. Every service shares one login of a database, so each can
   use the tables another migrated. A `bucket` is Cloud Storage, private, reached
   through its S3-compatible API with an HMAC key of each service's own
-  account. `redis` is refused in the Plan with Google's reason (Memorystore for
+  account, kept in a secret of its own (Google shows a key's secret once): a
+  step cut short before that secret holds its key and is read by the account
+  makes the key again, its secret first, and deletes the account's keys no
+  secret names. `redis` is refused in the Plan with Google's reason (Memorystore for
   Valkey comes later), and so is `secrets` (Secret Manager speaks another API
   than OpenBao's). A resource's settings reach a service when it is made or
   handed a release (the release's declaration, kept beside its source, names
   what it needs), so its first instances start with them.
 - **Secrets, logs and the domain.** Secret settings and credentials are Secret
-  Manager's, read only by the service's account; logs go to Cloud Logging. The
+  Manager's, read only by the service's account; logs go to Cloud Logging, a
+  machine's account given log writing in the project's policy, read and
+  written as version 3 so its conditional bindings are kept. A service
+  deleted takes its secrets and its account's bucket keys first, while it
+  still names its deployment, so taking the app offline again after a failure
+  past them leaves none. The
   domain is a Certificate Manager certificate with a DNS authorisation, on the
   load balancer's address; `domainRecords()` gives the records the owner adds.
 - **Images.** Cloud Build builds each service's image from its upload (the
   Containerfile `imageUpload()` adds) into Artifact Registry, once per upload;
   while a build runs, the step asks again at the next one, and a failed build
-  fails the Deploy with Cloud Build's reason and log.
+  fails the Deploy with Cloud Build's reason and log. The next Deploy of the
+  same upload builds it again (a timeout or a failure of Google's own needs no
+  change of source); a build tagged with the Deploy's release that started it
+  is never started again by that Deploy.
 - **Labels.** Everything a deployment makes carries Vibe64's labels where
   Google keeps them (Cloud Run services, instance templates, Cloud SQL
   instances, buckets, secrets). Google's label values take no `.`, so the item
@@ -1681,7 +1722,13 @@ refreshed once.
   inventory reads only what carries this deployment's tags; every call that
   changes a thing reads it first and refuses one found under its name that
   isn't tagged as this deployment's (`aws_not_ours`), as it refuses a bucket
-  name another AWS account holds.
+  name another AWS account holds: its private names (Cloud Map's namespace)
+  and log group among them, and a bucket this account holds untagged (in
+  us-east-1 S3 answers a make of it as it answers a new one, so its tags are
+  read first). What is found by name inside the deployment's own VPC or
+  namespace (its security groups, a service's entry in the private names) is
+  its own; the databases' subnet group is taken by its name alone, RDS
+  refusing it at once when its subnets aren't the deployment's VPC's.
 - **Network.** The deployment's own VPC with two subnets in two zones, an
   internet gateway, a free S3 gateway endpoint and interface endpoints for ECR,
   and no NAT gateway: each task and machine has a public address of its own for
@@ -1702,8 +1749,18 @@ refreshed once.
   its health path. A release is a new task definition revision, which ECS rolls
   out and rolls back by its circuit breaker, or a new template version, which an
   instance refresh rolls in, the new machines ready before the old go; a count
-  changes in place. A task or machine leaving the load balancer drains for its
-  target group's deregistration delay, AWS's default of 300 seconds. A rollout
+  changes in place. A release that changes a public service's health path is
+  refused before it changes anything (`aws_health_path_changed`): its target
+  group's one health check judges what serves now and the new release alike;
+  keep the path, or take the app offline, then deploy to production. The
+  target group (`targetGroupOf` in `domain.js`, named after the service) is
+  kept while it serves: an App Service made again beside the one it serves is
+  refused another path the same way. Once the listener forwards to it no more
+  (the app taken offline, or its public service deleted), it judges nothing,
+  so the Deploy that makes the service again deletes it and makes it again
+  when it asks another path or holds the other target type. A task or
+  machine leaving the load balancer drains for its target group's
+  deregistration delay, AWS's default of 300 seconds. A rollout
   is the refresh the steps wait for: its id (the create, release or change and
   the revision or version it moves to) is kept as the service's
   `vibe64-refresh` tag, and it is `rolling` from the start, as CodeBuild built
@@ -1712,19 +1769,22 @@ refreshed once.
   (its image, settings and where each secret is) is kept in the releases
   bucket under its SHA-256, which the task definition's label and the
   template's user data name: a machine reads it as it starts and runs nothing
-  if it isn't the one named. So neither grows with the settings, and a service
-  takes as many as AWS does: AWS counts none, its limits being 64 KB of task
-  definition (the settings once) and 64 KB for the secret that holds a
-  service's secret settings; a machine's user data (16 KB at AWS) holds only
-  the script and that place.
+  if it isn't the one named. A machine's user data (16 KB at AWS) holds only
+  the script and that place, so it doesn't grow with the settings; a Fargate
+  task definition also carries the plain settings as its environment and each
+  secret as a reference, so its 64 KB bounds them, and Secrets Manager's 64 KB
+  bounds the secret that holds a service's secret settings (`ownSettings`),
+  which only AWS checks, as the secret is written.
 - **Reaches.** A security group rule opens the reached service's port to the
   reaching service's group; each database's group lets in the services linked
   to it.
 - **Roles.** The build has the deployment's one role; each service has its
   own under `/vibe64/<short>/`, made as it is first given what it runs: its
   tasks' execution role (pull the deployment's images, write its logs) or its
-  machines' role with their instance profile (the same, its private names, its
-  readiness, its own spec alone), each reading only the secrets its service
+  machines' role with their instance profile (the same, its own entry in the
+  private names and the records of their hosted zone alone, its readiness, its
+  own spec alone: an app on the machine's network reaches its credentials),
+  each reading only the secrets its service
   runs (Production's secrets above), each by a pattern of its name
   (`arn:aws:secretsmanager:*:*:secret:<name>-??????`). IAM holds 10,240
   characters of a role's inline policies, so a service reads at most 48
@@ -1765,12 +1825,26 @@ refreshed once.
 - **Prices.** The offer reads AWS's list prices from the Price List API in US
   dollars for the region: Fargate per vCPU-hour and GB-hour, machines per hour
   with their 40 GiB root disk, a public IPv4 address for each, databases with
-  their first 20 GiB, the load balancer by the hour. A price it needs that the
-  Price List lacks refuses the offer, naming it.
+  their first 20 GiB, the load balancer by the hour with its public IPv4
+  address in each of its two zones. The load balancer's line also carries the
+  network every deployment has, as each has exactly one public service: the
+  two ECR interface endpoints in each of the two zones, by the endpoint-hour.
+  What is billed as used (capacity units, data through the endpoints, S3) is
+  not in it. A price it needs that the Price List lacks refuses the offer,
+  naming it.
 
-A service's settings travel in its spec in the releases bucket, not in its task
-definition or its machines' user data, so neither ECS's nor EC2's size limits
-bound them; no limit on their count or names is known, and none is checked.
+A service's settings travel in its spec in the releases bucket. A machine's user
+data names only that place, so EC2's 16 KB doesn't bound a machine's settings. A
+Fargate service's plain settings are also in its task definition's environment,
+its secrets as references, so ECS's 64 KB of task definition does bound them;
+only ECS checks that, as the revision is registered.
+No limit on their count or names is checked before a Deploy. A setting named as
+one of `machine.sh`'s own words, `PATH` or the AWS CLI's (`AWS_ACCESS_KEY_ID`)
+reaches the container alone: the script hands the settings to its `docker run`
+only, and those the Docker CLI reads itself (`DOCKER_HOST`, `DOCKER_CONTEXT`,
+`DOCKER_CONFIG`, `DOCKER_TLS_VERIFY` and the rest of `DOCKER_*`) through an env
+file read from a pipe rather than its environment, unless a value holds a line
+break, which an env file can't carry. Google's startup script does the same.
 
 AWS has no leases: the adapter takes none, safe only while one editor deploys an
 environment. Its stand-in (`standIn.js` and `standIn/`) answers every call the

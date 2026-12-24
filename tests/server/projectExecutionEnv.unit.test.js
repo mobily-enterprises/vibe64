@@ -255,6 +255,11 @@ test("resource configuration follows resolved application settings without secre
     assert.equal((await service.saveEnvUserValues({ environment: "staging", values: {
       WORKERS: { value: "100", secret: false }
     } })).ok, true);
+    // Saving Staging Env leaves the Development .env a session's processes read as it was.
+    const developmentDotenv = await readFile(path.join(targetRoot, ".env"), "utf8");
+    assert.match(developmentDotenv, /^WORKERS=6$/mu);
+    assert.match(developmentDotenv, /^PRIVATE_SETTING=private-two$/mu);
+    assert.equal(developmentDotenv.includes("WORKERS=100"), false);
     assert.equal((await loadProjectExecutionEnvRecords(input)).resourceConfigurationFingerprint, overridden.resourceConfigurationFingerprint);
     const beforePrepare = inspections;
     const prepared = await loadProjectExecutionEnvRecords({ ...input, prepare: true });

@@ -280,7 +280,7 @@ process.exit(Number.isInteger(payload.exitCode) ? payload.exitCode : (payload.ok
 const commandServers = createSessionCommandServers({
   routePrefix: "/agent-pages-command",
   routes: {
-    "/agent-pages-command/run": { handle: ({ commandService, input }) => commandService.run(input) }
+    "/agent-pages-command/run": { handle: ({ commandService, input, projectSlug }) => commandService.run(input, { projectSlug }) }
   },
   label: "pages",
   maxBytes: AGENT_PAGES_COMMAND_REQUEST_MAX_BYTES,
@@ -396,7 +396,7 @@ function createAgentPagesCommandService({ logger, project, readPages }) {
     };
   }
 
-  async function runPagesCommand(parsed, input, sessionId) {
+  async function runPagesCommand(parsed, input, sessionId, projectSlug) {
     const pages = readPages();
     if (!pages) throw vibe64Error("Vibe64 pages are unavailable here.", "vibe64_agent_pages_command_unavailable");
     if (parsed.command === "guide") return { guide: await pages.designGuide() };
@@ -428,7 +428,7 @@ function createAgentPagesCommandService({ logger, project, readPages }) {
         });
       }
       return pages.updatePage({ pageId: parsed.positionals[1], title, files: input.files, by, sessionId });
-    });
+    }, { projectSlug });
   }
 
   function commandOutput(parsed, payload) {
@@ -450,7 +450,11 @@ function createAgentPagesCommandService({ logger, project, readPages }) {
     return publishedText(done, payload.page);
   }
 
-  async function run(input = {}) {
+  /**
+   * @param {object} [input]
+   * @param {{ projectSlug?: string }} [session] the project of the command server the request came through
+   */
+  async function run(input = {}, { projectSlug = "" } = {}) {
     const startedAt = Date.now();
     const parsed = parsePagesArgs(input.args);
     const sessionId = toText(input.sessionId);
@@ -458,7 +462,7 @@ function createAgentPagesCommandService({ logger, project, readPages }) {
     try {
       result = validateCommand(parsed);
       if (!result) {
-        const payload = await runPagesCommand(parsed, input, sessionId);
+        const payload = await runPagesCommand(parsed, input, sessionId, projectSlug);
         result = { exitCode: 0, ok: true, stdout: commandOutput(parsed, payload) };
       }
     } catch (error) {
@@ -481,11 +485,8 @@ function createAgentPagesCommandService({ logger, project, readPages }) {
     return result;
   }
 
-  async function closeAllForSession(sessionId = "") {
-    const normalizedSessionId = toText(sessionId);
-    const bound = Boolean(projectBinding.forget(normalizedSessionId));
-    const closed = await commandServers.closeForSession(normalizedSessionId);
-    return { closed: closed + (bound && closed === 0 ? 1 : 0), ok: true };
+  function closeAllForSession(sessionId = "") {
+    return projectBinding.closeSession(sessionId, commandServers);
   }
 
   return Object.freeze({
@@ -506,11 +507,12 @@ async function prepareAgentPagesCommand({ commandService, sessionId = "", wrappe
   const normalizedSessionId = toText(sessionId);
   const normalizedWrapperHostDir = toText(wrapperHostDir);
   if (!normalizedSessionId || !normalizedWrapperHostDir) return { env: {}, ok: false };
-  await commandService.bindSession(normalizedSessionId);
+  const binding = await commandService.bindSession(normalizedSessionId);
   const controlFilePath = agentControlFilePath(normalizedWrapperHostDir, "pages");
   await writeExecutableFileIfChanged(wrapperHostPath(normalizedWrapperHostDir), commandWrapperSource(controlFilePath));
   const server = await commandServers.ensure({
     commandService,
+    projectSlug: binding?.projectSlug,
     sessionId: normalizedSessionId,
     socketPath: commandSocketHostPath(normalizedWrapperHostDir)
   });

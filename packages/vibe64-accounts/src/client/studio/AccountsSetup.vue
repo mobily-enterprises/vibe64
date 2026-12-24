@@ -4,6 +4,7 @@
     :account-rows="accountRows"
     :choose-another-label="chooseAnotherLabel"
     :continue-label="continueLabel"
+    :host-error="connectError"
     :lede="lede"
     :needed-label="neededLabel"
     :ready-label="readyLabel"
@@ -29,6 +30,7 @@ const emit = defineEmits(accountsSetupEmits);
 const {
   accounts,
   accountRows,
+  connectError,
   statusLoaded
 } = useAccountsSetup(props, emit);
 </script>

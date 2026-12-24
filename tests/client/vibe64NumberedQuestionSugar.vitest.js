@@ -9,6 +9,13 @@ import {
   parseNumberedQuestionPrompt,
   UI_QUESTION_FIELD_PREFIX
 } from "@jskit-ai/assistant-core/shared/conversation";
+import {
+  assistantReplyAsksPerson,
+  latestAssistantQuestionsAwaitingUserReply
+} from "../../packages/vibe64-runtime/src/shared/conversationQuestions.js";
+
+// JSKIT's numbered-question parser, as the chat's answer fields use it: these cases pin the behaviour Vibe64 depends
+// on, so a JSKIT release that changes it fails here as well as in JSKIT's own tests.
 
 const plainResponseField = {
   kind: "textarea",
@@ -453,5 +460,30 @@ describe("vibe64NumberedQuestionSugar", () => {
     ].join("\n"));
 
     expect(sugar.questions).toEqual([]);
+  });
+});
+
+// Vibe64's own reading of the parser above (conversationQuestions.js): which AI reply still asks the person, as the
+// chat's answer fields, routing, Colleague and the person's acts all read it.
+describe("the AI's questions the person can still answer", () => {
+  const QUESTIONS = "Codex needs these details:\n[1] Which file should change?\n[2] What should it contain?";
+  const log = (...messages) => ({ turns: [{ messages: [{ role: "user", text: "Make the change." }, ...messages] }] });
+
+  it("names a reply that asks numbered questions, and no plain reply", () => {
+    expect(assistantReplyAsksPerson(QUESTIONS)).toBe(true);
+    expect(assistantReplyAsksPerson("I changed the file.")).toBe(false);
+  });
+
+  it("offers the questions only while nothing the AI wrote follows them", () => {
+    expect(latestAssistantQuestionsAwaitingUserReply(log({ role: "assistant", text: QUESTIONS }))).toBe(QUESTIONS);
+    // A tool call with no words keeps them.
+    expect(latestAssistantQuestionsAwaitingUserReply(log({ role: "assistant", text: QUESTIONS }, { role: "commentary", text: "" })))
+      .toBe(QUESTIONS);
+    // Any later words end them, a short closing line included.
+    expect(latestAssistantQuestionsAwaitingUserReply(log({ role: "assistant", text: QUESTIONS },
+      { role: "commentary", text: "I'll wait for your answers." }))).toBe("");
+    // The person's own reply answers them.
+    expect(latestAssistantQuestionsAwaitingUserReply({ turns: [...log({ role: "assistant", text: QUESTIONS }).turns,
+      { messages: [{ role: "user", text: "src/app.js, a greeting." }] }] })).toBe("");
   });
 });

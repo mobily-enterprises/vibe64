@@ -140,6 +140,19 @@ function unsupportedRuntimes(runtimes) {
 }
 
 /**
+ * A Deployment's `- Runtimes:` read once, for its check and its build alike: the runtime packs a declaration is built
+ * with (`packs`), and the Stack's runtimes no package can declare (`unsupported`, by the Stack's ids): one
+ * STACK_RUNTIME_PACKS doesn't name, a pack's own name among them (node26, where the Stack's id is nodejs), or one whose
+ * pack RUNTIME_PACKAGES lacks. A check that read a pack's name as itself passed a runtime the build then dropped.
+ * @param {ReadonlyArray<string>} runtimeRequirements the Stack's runtimes
+ */
+function runtimePacksOf(runtimeRequirements) {
+  const packOf = (runtime) => (Object.hasOwn(STACK_RUNTIME_PACKS, runtime) ? STACK_RUNTIME_PACKS[runtime] : null);
+  const unsupported = runtimeRequirements.filter((runtime) => !packOf(runtime) || unsupportedRuntimes([packOf(runtime)]).length > 0);
+  return { packs: [...new Set(runtimeRequirements.filter((runtime) => !unsupported.includes(runtime)).map(packOf))], unsupported };
+}
+
+/**
  * The packages a declaration requires: the base's, the runtimes' and the Deployment's own, each once.
  * @param {ReadonlyArray<string>} runtimes @param {ReadonlyArray<string>} [packages] @param {ReadonlyArray<string>} [base]
  *   what every package needs, BASE_PACKAGES unless a provider's needs more (an image's, image.js)
@@ -347,6 +360,11 @@ function appPackage({
   return { declaration, scripts };
 }
 
+/** Names as a sentence lists them: `web`, `web and computers`, `a, b and c`. @param {string[]} names */
+function namesList(names) {
+  return [names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ");
+}
+
 /** A refusal a caller shows as it is, with its code and HTTP status. */
 function declarationError({ code, message }) {
   return Object.assign(new Error(message), { code, status: 422 });
@@ -367,8 +385,8 @@ function reservedWhy(name) {
 
 /**
  * Why mobilynet can't take a package for these services, as `{ code, message }`, or null: a Deployment that isn't
- * ready, a runtime or sandbox allowance no package can declare yet, a health path check can't ask, a service's
- * packages mobilynet can't take, a resource whose need would name no setting, a name a service would be given or a
+ * ready, a runtime or sandbox allowance no package can declare yet, a health path check can't ask, packages mobilynet
+ * can't take (a service's, or those of the services built together, which one declaration holds), a resource whose need would name no setting, a name a service would be given or a
  * release declares or fills that mobilynet gives every process itself, bash holds read-only or that isn't a setting's
  * name, a release declaring more than MAX_RELEASE_SETTINGS with its needs' names, or a service whose instances would
  * get more names than its region holds (releaseSettingsProblem). Each names the service and the fix.
@@ -397,8 +415,7 @@ function servicePackagesProblem(deployment, settings = {}, { needs, settingsMax 
         + "Name it otherwise in genesis/stack.md (the coding agent can do this), Save, then deploy to production."
     };
   }
-  const runtimes = deployment.runtimeRequirements.map((runtime) => STACK_RUNTIME_PACKS[runtime] ?? runtime);
-  const unsupported = unsupportedRuntimes(runtimes);
+  const { packs: runtimes, unsupported } = runtimePacksOf(deployment.runtimeRequirements);
   if (unsupported.length > 0) {
     return {
       code: "vibe64_app_package_runtime_unsupported",
@@ -446,6 +463,15 @@ function servicePackagesProblem(deployment, settings = {}, { needs, settingsMax 
     }
   }
   for (const { services, declaration } of releasesOf("app", deployment, needs, defaults)) {
+    // Services built together are one declaration holding all their packages, so each fitting alone isn't enough.
+    const together = services.length > 1 ? packagesProblem(declaration.requiredPackages, []) : "";
+    if (together) {
+      return {
+        code: "vibe64_app_package_packages_invalid",
+        message: `genesis/stack.md's Deployment - Packages: for services ${namesList(services.map((service) => service.id))}, built together, `
+          + `can't be declared: ${together} Fix it in genesis/stack.md (the coding agent can do this), Save, then deploy to production.`
+      };
+    }
     const problem = releaseSettingsProblem(services, declaration, settings, settingsMax);
     if (problem) return problem;
   }
@@ -478,7 +504,7 @@ function releaseSettingsProblem(services, declaration, settings, settingsMax) {
     return {
       code: "vibe64_app_package_too_many_settings",
       message: `mobilynet takes a release of at most ${MAX_RELEASE_SETTINGS} settings, the names its needs' links fill among them, and the release `
-        + `of ${[ids.slice(0, -1).join(", "), ids.at(-1)].filter(Boolean).join(" and ")} would have ${declared.length + needNames.length}: `
+        + `of ${namesList(ids)} would have ${declared.length + needNames.length}: `
         + `${declared.length} it declares and ${needNames.length} its links fill. Give fewer Environment defaults in genesis/stack.md `
         + "(the coding agent can do this), Save, then deploy to production."
     };
@@ -573,7 +599,7 @@ function servicePackages({ app, deployment, needs, settings, settingsMax, defaul
  * @returns {Array<{ services: any[], declaration: object, scripts: Record<string, string> }>}
  */
 function releasesOf(app, deployment, needs, defaults) {
-  const runtimes = deployment.runtimeRequirements.map((runtime) => STACK_RUNTIME_PACKS[runtime]);
+  const runtimes = runtimePacksOf(deployment.runtimeRequirements).packs;
   const step = (role) => {
     const steps = deployment.steps.filter((entry) => entry.role === role);
     // One line each, so set -e stops the script at the first that fails: joined with &&, bash ignored a failure left
@@ -668,6 +694,7 @@ export {
   needFieldOf,
   packagesProblem,
   requiredPackagesOf,
+  runtimePacksOf,
   serviceAppName,
   servicePackages,
   servicePackagesProblem,

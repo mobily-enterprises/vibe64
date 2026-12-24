@@ -5,10 +5,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createMaterialVuetifyOptions } from "@jskit-ai/material-web/client";
 import { theme as vibe64Theme } from "../../src/theme/index.js";
 
-const mocks = vi.hoisted(() => ({ sessions: null }));
+const mocks = vi.hoisted(() => ({ sessions: null, auth: null }));
 vi.mock("../../packages/vibe64-accounts/src/client/composables/useAccountAuthSessions.js", async () => {
   const { computed, reactive: makeReactive, ref: makeRef } = await import("vue");
-  return { useAccountAuthSessions: () => ({
+  // The last sign-in sessions handed out, so a test can answer and read its calls.
+  return { useAccountAuthSessions: () => (mocks.auth = {
     activeSessionFor: (id) => mocks.sessions[id] || null,
     authBusy: computed(() => Object.values(mocks.sessions).some((session) => session.status === "authenticating")),
     authCopyStatus: makeReactive({}), authSessionNeedsTerminalAttention: () => false, cancelSession: vi.fn(),
@@ -108,6 +109,37 @@ it("names each sign-in phase and spins only while Vibe64 or the provider is work
   const claudeAccount = { id: "claude", label: "Claude Code", authLabel: "Sign in with Claude" };
   expect([setup.primaryAuthPending(claudeAccount), setup.primaryAuthLabel(claudeAccount), setup.primaryAuthWaitLabel(claudeAccount)])
     .toEqual([true, "Sign in with Claude", "Sign-in in progress…"]);
+});
+
+// A sign-in setup over Claude and Codex rows, neither connected.
+function signInSetup() {
+  mocks.sessions = reactive({});
+  return effectScope().run(() => useProviderAccountsSetup({
+    accounts: { isLoading: ref(false), saveGitIdentityCommand: {} }, actionsEnabled: true, statusLoaded: true,
+    accountRows: [{ id: "claude", label: "Claude Code", connected: false }, { id: "codex", label: "Codex", connected: false }]
+  }));
+}
+
+it("tries a failed sign-in again only once it was cancelled", async () => {
+  const setup = signInSetup();
+  const claude = { id: "claude", label: "Claude Code", connected: false };
+  const failed = { id: "auth-claude", account: claude, status: "failed" };
+  mocks.auth.cancelSession.mockResolvedValueOnce(false);
+  await setup.retryAccountAuth(claude, failed);
+  expect([mocks.auth.cancelSession.mock.calls, mocks.auth.startBrowserAuth.mock.calls.length]).toEqual([[[failed]], 0]);
+  mocks.auth.cancelSession.mockResolvedValueOnce(true);
+  await setup.retryAccountAuth(claude, failed);
+  expect(mocks.auth.startBrowserAuth.mock.calls).toEqual([["claude", {}]]);
+});
+
+it("clears a typed API key once its sign-in ends, also when the provider refuses it", async () => {
+  const setup = signInSetup();
+  const codex = { id: "codex", label: "Codex", connected: false };
+  setup.apiKeyInput(codex).value = "  fixture-key  ";
+  mocks.auth.startApiKeyAuth.mockRejectedValueOnce(new Error("OpenAI refused the key."));
+  await expect(setup.startAccountApiKeyAuth(codex)).rejects.toThrow("OpenAI refused the key.");
+  expect([mocks.auth.startApiKeyAuth.mock.calls, setup.apiKeyInput(codex).value, setup.authStartBusy.value])
+    .toEqual([[["codex", "fixture-key"]], "", false]);
 });
 
 // Public #64: while the AI waits on background work, its background tasks panel lists each item it waits on, with what it
@@ -405,8 +437,13 @@ it("says the AI doesn't list its background tasks, for an engine that can't, wit
   state.turn = { backgroundTasks: 0, backgroundItems: null, backgroundItemsUnknown: true };
   await nextTick();
   expect([items.count, items.heading, items.buttonLabel]).toEqual([null, "Background tasks", "Background tasks"]);
-  expect(stopButtons(html)).toHaveLength(0);
-  expect(listItems(html)).toBe(0);
+  // The panel as drawn for that state: the same sentence, a heading with no count, and nothing to stop or list.
+  const after = await renderBackground(items);
+  expect(after).toContain("This AI doesn&#39;t list its background tasks.");
+  expect(after).toMatch(/<h2[^>]*>Background tasks<\/h2>/u);
+  expect(after).not.toContain("· 2");
+  expect(stopButtons(after)).toHaveLength(0);
+  expect(listItems(after)).toBe(0);
 });
 
 it("shows nothing, and ticks nothing, while the working line says something else", async () => {

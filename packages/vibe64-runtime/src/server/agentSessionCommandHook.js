@@ -11,20 +11,18 @@ const WRAPPER_ENV_NAME = "VIBE64_WRAPPER";
 const CONTROL_ENV_NAME = "VIBE64_SESSION_RENAME_CONTROL";
 const RECORD_TIMEOUT_MS = 20_000;
 
+/** The hook's input object; it throws for input over the limit (read to its end, kept only to the limit) or not a JSON object. */
 async function readInput() {
   const chunks = [];
   let size = 0;
   for await (const chunk of process.stdin) {
     size += chunk.length;
-    if (size > INPUT_MAX_BYTES) {
-      throw new Error("Agent shell hook input is too large.");
-    }
-    chunks.push(chunk);
+    if (size <= INPUT_MAX_BYTES) chunks.push(chunk);
   }
+  if (size > INPUT_MAX_BYTES) throw new Error("Agent shell hook input is too large.");
   const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-  return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-    ? parsed
-    : {};
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Agent shell hook input is not a JSON object.");
+  return parsed;
 }
 
 function hookOutput(toolInput) {
@@ -89,11 +87,18 @@ if (engine) {
   process.exit(0);
 }
 
-const input = await readInput();
+// A hook that fails, or prints nothing, lets the agent run the original command outside the wrapper: input this hook
+// cannot read is refused, and so is any that is not a PreToolUse Bash call, the only call both engines register it for.
+const input = await readInput().catch(() => null);
 const command = input?.tool_input?.command;
-if (input.hook_event_name === "PreToolUse" && input.tool_name === "Bash") {
-  const output = typeof command === "string" && command
+let output;
+if (!input) {
+  output = denyOutput("Vibe64 could not read this shell command, so it did not run it.");
+} else if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash") {
+  output = denyOutput();
+} else {
+  output = typeof command === "string" && command
     ? hookOutput(input.tool_input)
     : denyOutput("Vibe64 rejected a shell command without valid command text.");
-  process.stdout.write(`${JSON.stringify(output)}\n`);
 }
+process.stdout.write(`${JSON.stringify(output)}\n`);

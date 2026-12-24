@@ -355,7 +355,16 @@ function createOpenCodeHostPreparation({
           return recordOpenCodeSessionIdentity(context, nativeId);
         },
         async publish(nativeId) {
-          sessionEnvironments.get(context.key).upstreamSessionId = nativeId;
+          const environment = sessionEnvironments.get(context.key);
+          if (!environment) {
+            // A release or a failed preparation removed the session's environment while OpenCode created this
+            // conversation, so nothing may run in it.
+            throw openCodeError(
+              "vibe64_opencode_process_not_running",
+              "The OpenCode conversation closed while it was starting. Send the message again."
+            );
+          }
+          environment.upstreamSessionId = nativeId;
           await writeSessionEnvironmentRegistry();
         }
       }

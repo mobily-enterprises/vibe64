@@ -59,7 +59,7 @@ test("the Colleague avatar chooses between the Merc and Yu artworks", async () =
   assert.match(canonicalAvatar, /<MercIllustratedAvatar\s+v-if="avatar === 'merc'"[\s\S]*?<MercBlueMangaIllustratedAvatar\s+v-else/u);
   assert.match(canonicalAvatar, /:mouth-level="mouthLevel"[\s\S]*?:mouth-pose="mouthPose"[\s\S]*?:state="state"[\s\S]*?:mouth-level="mouthLevel"[\s\S]*?:mouth-pose="mouthPose"[\s\S]*?:state="state"/u);
   for (const artwork of [canonicalAvatar, blueMangaIllustration, originalAvatar]) assert.doesNotMatch(artwork, /appearance|girlVariant/u);
-  assert.match(blueMangaIllustration, /Illustrated blue-haired manga girl AI avatar of Merc/u);
+  // What a screen reader announces for each artwork is rendered in tests/client/voiceAvatarIdleCycle.vitest.js.
   assert.match(blueMangaIllustration, /class="merc-avatar merc-avatar--blond-girl"/u);
   assert.match(blueMangaIllustration, /class="merc-avatar__hair merc-avatar__hair--crown-spikes"/u);
   assert.match(blueMangaIllustration, /class="merc-avatar__eye-light merc-avatar__eye-star"/u);
@@ -68,7 +68,6 @@ test("the Colleague avatar chooses between the Merc and Yu artworks", async () =
     assert.match(artwork, /<style scoped src="\.\/mercAvatarMotion\.css"><\/style>/u);
   }
   assert.match(sharedStyle, /prefers-reduced-motion: reduce/u);
-  assert.match(originalAvatar, /aria-label="Illustrated AI avatar of Merc"/u);
   assert.match(originalAvatar, /class="merc-avatar"/u);
   assert.match(originalAvatar, /class="merc-avatar__hair merc-avatar__hair--back"/u);
   assert.match(originalAvatar, /class="merc-avatar__hair merc-avatar__hair--fringe"/u);

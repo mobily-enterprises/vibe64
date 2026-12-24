@@ -52,6 +52,8 @@ const { quoteIdentifier: pgName, stringLiteral: pgString } = SQL_QUOTING.postgre
 // The longest database name a GRANT takes, each escaping \ counted: MariaDB refuses a longer one or, in some
 // versions, keeps its first 64 characters, so that once it reloads its grants it grants another name.
 const GRANT_NAME_LENGTH = 64;
+// What a test database's longest copy grant adds to its escaped name: `\___`, a literal `_` and two characters.
+const COPY_SUFFIX_LENGTH = 4;
 
 /**
  * A database as a GRANT names it exactly. In a GRANT's database name `_` matches any one character, `%` any
@@ -65,28 +67,30 @@ function grantName(name) {
 /**
  * The GRANT names of a test database's numbered copies, which a JSKIT test run makes for each test file or browser
  * worker running at once (`<name>_1`, `<name>_2`, ...): `<name>\__` and `<name>\___` are the name escaped, a literal
- * `_` and one or two characters, so copies 1 to 99. None when the escaped name is too long for a GRANT.
+ * `_` and one or two characters, so copies 1 to 99. A name too long for them is refused first (grantRefusal).
  */
 function copyGrantNames(name) {
   const escaped = grantName(name);
-  return [...escaped].length + 4 > GRANT_NAME_LENGTH ? [] : [`${escaped}\\__`, `${escaped}\\___`];
+  return [`${escaped}\\__`, `${escaped}\\___`];
 }
 
 /**
- * Why there is no MariaDB command, naming the fix: the database or a test database is longer than a GRANT can name
- * exactly once escaped. A test database Vibe64 guesses is named from the database, so the database is the one to
- * shorten. Empty when every name fits.
+ * Why there is no MariaDB command, naming the fix: the database, or a test database with its numbered copies' suffix,
+ * is longer than a GRANT can name exactly once escaped. A test database Vibe64 guesses is named from the database, so
+ * the database is the one to shorten. Empty when every name fits.
  */
 function grantRefusal({ database, testDatabases, testDeclared, databaseVariable, testDatabaseVariable }) {
   const databaseName = databaseVariable || "the database name";
   for (const [name, what] of [[database, "database"], ...testDatabases.map((name) => [name, "test database"])]) {
-    const length = [...grantName(name)].length;
+    const length = [...grantName(name)].length + (what === "database" ? 0 : COPY_SUFFIX_LENGTH);
     if (length <= GRANT_NAME_LENGTH) continue;
     const fix = what === "database" ? `Shorten ${databaseName} to fit.`
       : testDeclared ? `Shorten ${testDatabaseVariable || "the test database name"} in Env to fit.`
         : `Shorten ${databaseName} to fit: its test databases are named from it.`;
+    const needs = what === "database" ? `this one needs ${length}`
+      : `with the _ and two digits of its numbered copies (“${name}_1” to “${name}_99”) this one needs ${length}`;
     return `MariaDB can't grant the ${what} “${name}” exactly: a grant names at most ${GRANT_NAME_LENGTH} characters, `
-      + `each _, % and \\ counting as two, and this one needs ${length}. ${fix}`;
+      + `each _, % and \\ counting as two, and ${needs}. ${fix}`;
   }
   return "";
 }

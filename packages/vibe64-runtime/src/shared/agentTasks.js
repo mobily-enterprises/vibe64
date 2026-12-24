@@ -1,31 +1,13 @@
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 
+// The kinds an earlier task turn's result could still name: an ephemeral conversation's progress reads continue's message
+// (codexScopedConversationPreparation.js).
 const VIBE64_AGENT_TASK_RESULT_KINDS = Object.freeze({
   COMPLETE: "complete",
   CONTINUE: "continue"
 });
 
-const VIBE64_AGENT_TASK_RESULT_SCHEMA = Object.freeze({
-  additionalProperties: false,
-  properties: {
-    kind: {
-      enum: Object.values(VIBE64_AGENT_TASK_RESULT_KINDS),
-      type: "string"
-    },
-    message: {
-      description: "Normal Markdown shown to the user for this task turn.",
-      type: "string"
-    },
-    report: {
-      description: "A concise factual handoff for the main conversation when the task is complete; otherwise an empty string.",
-      type: "string"
-    }
-  },
-  required: ["kind", "message", "report"],
-  type: "object"
-});
-
-// What an AI task's turn reports. Main keeps its own schema above.
+// What an AI task's turn reports, the one task result schema a turn is given (temporaryConversationTurns.js).
 const VIBE64_AI_TASK_RESULT_KINDS = Object.freeze({
   CANNOT: "cannot",
   COMPLETE: "complete",
@@ -88,7 +70,6 @@ function normalizeVibe64AgentTaskResult(value = null) {
 }
 
 export {
-  VIBE64_AGENT_TASK_RESULT_SCHEMA,
   VIBE64_AI_TASK_RESULT_SCHEMA,
   normalizeVibe64AgentTaskResult
 };

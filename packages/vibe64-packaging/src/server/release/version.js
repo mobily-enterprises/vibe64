@@ -68,6 +68,49 @@ function compareSemver(left, right) {
   return 0;
 }
 
+// A PEP 440 public version in any spelling PEP 440 normalises (1.5.0rc1, 1.5.0-rc.1, 1.5.0.post1, 1.5.0-1, 1.5.0.dev2):
+// epoch, release numbers, pre-release, post-release and dev release.
+const PEP440 = /^v?(?:(\d+)!)?(\d+(?:\.\d+)*)(?:[-_.]?(a|b|c|rc|alpha|beta|pre|preview)[-_.]?(\d+)?)?(?:-(\d+)|[-_.]?(post|rev|r)[-_.]?(\d+)?)?(?:[-_.]?(dev)[-_.]?(\d+)?)?$/iu;
+const PEP440_PRE_ORDER = Object.freeze({ a: 0, alpha: 0, b: 1, beta: 1, c: 2, rc: 2, pre: 2, preview: 2 });
+
+/** PEP 440's sort key of a version, as `packaging` builds it, or null for one it cannot read. */
+function pep440Key(version) {
+  const match = PEP440.exec(String(version || "").trim());
+  if (!match) return null;
+  const [, epoch, release, preLabel, preNumber, postImplicit, postLabel, postNumber, devLabel, devNumber] = match;
+  const parts = release.split(".").map(Number);
+  while (parts.length > 1 && parts.at(-1) === 0) parts.pop();
+  const post = postImplicit !== undefined ? Number(postImplicit) : postLabel ? Number(postNumber || 0) : null;
+  const dev = devLabel ? Number(devNumber || 0) : null;
+  // A dev release of a final release comes before its pre-releases, and the final release after them.
+  const pre = preLabel
+    ? [PEP440_PRE_ORDER[preLabel.toLowerCase()], Number(preNumber || 0)]
+    : [post === null && dev !== null ? -Infinity : Infinity, 0];
+  return [Number(epoch || 0), parts, pre, [post ?? -Infinity], [dev ?? Infinity]];
+}
+
+function compareNumbers(left, right) {
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const order = Math.sign((left[index] ?? 0) - (right[index] ?? 0));
+    if (order) return order;
+  }
+  return 0;
+}
+
+/**
+ * PEP 440's order of two versions, the one PyPI keeps; null when either is no PEP 440 version.
+ */
+function comparePep440(left, right) {
+  const [a, b] = [pep440Key(left), pep440Key(right)];
+  if (!a || !b) return null;
+  if (a[0] !== b[0]) return Math.sign(a[0] - b[0]);
+  for (let index = 1; index < a.length; index += 1) {
+    const order = compareNumbers(a[index], b[index]);
+    if (order) return order;
+  }
+  return 0;
+}
+
 /**
  * Only prereleases PEP 440 can express: alpha|a, beta|b, rc, dev, post with one number.
  */
@@ -89,4 +132,4 @@ function pep440FromSemver(version) {
   return `${release}${suffix}${Number(number)}`;
 }
 
-export { RELEASE_TAG, compareSemver, isReleaseVersion, isSemver, pep440FromSemver };
+export { RELEASE_TAG, comparePep440, compareSemver, isReleaseVersion, isSemver, pep440FromSemver };

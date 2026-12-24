@@ -426,6 +426,21 @@ function metadataFilePath(sessionPaths, name) {
   return path.join(isTrustedSessionRecord(safeName) && sessionPaths.trustedRecordsRoot || sessionPaths.metadataRoot, safeName);
 }
 
+/**
+ * Refuses a stopped-writer upgrade helper that reads each temporary chat's record as conversation.json in the chat's
+ * own folder on a store that keeps those records with the session's trusted records (conversationRecordPath), where it
+ * would find no chat and do nothing, silently. Only upgrades ordered before 20261203-trusted-records use such a helper,
+ * and the upgrade command runs them in the records' former place (Core's inTrustedRecordsFormerPlace).
+ * @param {object} sessionPaths
+ * @param {string} helper what refuses, for the message
+ */
+function assertChatRecordsInFormerPlace(sessionPaths, helper) {
+  if (!sessionPaths.trustedRecordsRoot) return;
+  throw new Error(`${helper} reads temporary chats' records in their former place, conversation.json in each chat's ` +
+    `folder, but this store keeps them with session ${sessionPaths.sessionId}'s trusted records. Run it only for an ` +
+    "upgrade ordered before 20261203-trusted-records, as the upgrade command does.");
+}
+
 /** Whether the store keeps the metadata value `name` in the editor's private state, so writes it as the editor's alone. */
 function metadataIsPrivate(sessionPaths, name) {
   return Boolean(sessionPaths.trustedRecordsRoot) && isTrustedSessionRecord(name);
@@ -486,6 +501,7 @@ export {
   answersSession,
   archiveCommandError,
   artifactFilePath,
+  assertChatRecordsInFormerPlace,
   assertSafeArtifactPath,
   backgroundTaskFilePath,
   buildingRenewalArchiveRoot,

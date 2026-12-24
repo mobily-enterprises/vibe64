@@ -47,6 +47,16 @@ function failureMessage(error, fallback) {
 }
 
 /**
+ * The public origin an open session's Preview sleeps at, from its record, or "".
+ * @param {{ metadata?: Record<string, string>, status?: string }} session
+ */
+function sleepingOriginOf(session) {
+  if (!vibe64SessionStatusIsOpen(String(session.status || "").trim() || VIBE64_SESSION_STATUS.ACTIVE)) return "";
+  const { asleepSince, publicOrigin } = previewSleepState(session.metadata);
+  return asleepSince ? publicOrigin : "";
+}
+
+/**
  * The public origin a session's Preview sleeps at, as its metadata says, or "" when it no longer does: awake, asleep
  * with no public origin, no longer open, or gone.
  * @param {{ getSessionWithoutSource: (sessionId: string) => Promise<{ metadata?: Record<string, string>, status?: string }> }} runtime
@@ -60,24 +70,18 @@ async function sleepingPreviewOrigin(runtime, sessionId) {
     if (error?.code === "vibe64_session_not_found") return "";
     throw error;
   }
-  if (!vibe64SessionStatusIsOpen(String(session.status || "").trim() || VIBE64_SESSION_STATUS.ACTIVE)) return "";
-  const { asleepSince, publicOrigin } = previewSleepState(session.metadata);
-  return asleepSince ? publicOrigin : "";
+  return sleepingOriginOf(session);
 }
 
 /**
- * The project's open sessions whose Preview sleeps at a public origin, from one listing of them: what rebuilds an
- * unreadable sleeping Previews record.
- * @param {{ listSessions: (options: { statusGroup: string }) => Promise<Array<{ sessionId?: string }>>,
- *   getSessionWithoutSource: (sessionId: string) => Promise<{ metadata?: Record<string, string>, status?: string }> }} runtime
+ * The project's open sessions whose Preview sleeps at a public origin, judged from one listing of them and the records
+ * it carries: what rebuilds an unreadable sleeping Previews record.
+ * @param {{ listSessions: (options: { statusGroup: string }) => Promise<Array<{ sessionId?: string,
+ *   metadata?: Record<string, string>, status?: string }>> }} runtime
  */
 async function asleepAtPublicOrigin(runtime) {
   const sessions = await runtime.listSessions({ statusGroup: "open" });
-  const asleep = [];
-  for (const sessionId of sessions.map(sessionRecordId).filter(Boolean)) {
-    if (await sleepingPreviewOrigin(runtime, sessionId)) asleep.push(sessionId);
-  }
-  return asleep;
+  return sessions.filter(session => sleepingOriginOf(session)).map(sessionRecordId).filter(Boolean);
 }
 
 function projectClosingRefusal() {

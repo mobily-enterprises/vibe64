@@ -675,7 +675,8 @@ async function assertBringInBranch(runCommand, context, branch, options) {
  * changes switched, Preview restarted); Save then keeps it on the session's branch as a merge (sessionWorkSave.js).
  * The merge takes the session's committed files, so a conflict is Update's own: its files are listed with a review id,
  * and the run with that id takes the person's resolved files for exactly those paths, the only ones that may differ
- * from the session's commit then. The session's saved commit, and what Vibe64 remembers of it, stay as they were.
+ * from the session's commit then, while the merge still conflicts there. The session's saved commit, and what Vibe64
+ * remembers of it, stay as they were.
  */
 async function prepareSessionWorkBringInDirect({
   checkpoint = {},
@@ -703,17 +704,20 @@ async function prepareSessionWorkBringInDirect({
     );
   }
   const previous = reviewedConflictId ? normalizedConflictRecovery(conflictRecovery) : null;
-  const resolvedPaths = new Set(previous?.fromBranch === branch ? previous.conflictPaths : []);
+  // Only the run of that very review, on the same session, takes the person's resolved files.
+  const reviewed = previous?.fromBranch === branch && previous.reviewId === reviewedConflictId &&
+    previous.oldHead === oldHead && previous.oldIndexTree === oldIndexTree;
+  const resolvedPaths = new Set(reviewed ? previous.conflictPaths : []);
   const derived = new Set(normalizedDerivedArtifactPaths(derivedArtifactPaths));
-  const unsaved = (await changedPathsBetween(runCommand, context, oldHead, checkpointTree, options))
-    .filter((filePath) => !derived.has(filePath) && !resolvedPaths.has(filePath));
-  if (unsaved.length) {
-    throw saveError(
-      `Save this session's work first, then bring in ${branch}: the merge brings ${branch} into this session's saved work.`,
-      "vibe64_session_bring_in_save_first",
-      { branch, unsavedPaths: unsaved.slice(0, 20) }
-    );
-  }
+  const changed = (await changedPathsBetween(runCommand, context, oldHead, checkpointTree, options))
+    .filter((filePath) => !derived.has(filePath));
+  const saveFirst = (paths) => saveError(
+    `Save this session's work first, then bring in ${branch}: the merge brings ${branch} into this session's saved work.`,
+    "vibe64_session_bring_in_save_first",
+    { branch, unsavedPaths: paths.slice(0, 20) }
+  );
+  const unsaved = changed.filter((filePath) => !resolvedPaths.has(filePath));
+  if (unsaved.length) throw saveFirst(unsaved);
   const fromCommit = await readBranchCommit(runCommand, context, branch, operationId, options);
   const broughtIn = { branch, commit: fromCommit };
   if (await commitIsAncestor(runCommand, context, fromCommit, oldHead, options)) {
@@ -739,6 +743,9 @@ async function prepareSessionWorkBringInDirect({
       tree: await commitTree(runCommand, context, oldHead, options)
     })
   });
+  // The branch moved so that it no longer conflicts: the merge takes the session's committed files, so the person's
+  // resolved files, not yet saved, would be switched away.
+  if (!merged.conflictPaths.length && changed.length) throw saveFirst(changed);
   const mergedTree = merged.conflictPaths.length
     ? await resolvedConflictTree(runCommand, context, {
       currentRecovery: {

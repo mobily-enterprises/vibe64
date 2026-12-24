@@ -84,6 +84,17 @@ test("runtime config secret detection treats key names as segments", () => {
   assert.equal(runtimeConfigKeyLooksSecret("DB_PASSWORD"), true);
   assert.equal(runtimeConfigKeyLooksSecret("DATABASE_URL"), true);
   assert.equal(runtimeConfigKeyLooksSecret("OPENAI_API_KEY"), true);
+  // Keys may be lower or mixed case; a secret's word counts in any case.
+  // An acronym before the secret word is a word of its own too.
+  for (const key of ["db_password", "database_url", "stripe_secret_key", "ApiToken", "dbPassword", "stripeAPIKey", "githubAPIToken",
+    "APIKey", "AWSSecret"]) {
+    assert.equal(runtimeConfigKeyLooksSecret(key), true, key);
+  }
+  for (const key of ["keyboard_layout", "monkey", "passport_country", "auth_dev_bypass_enabled"]) {
+    assert.equal(runtimeConfigKeyLooksSecret(key), false, key);
+  }
+  assert.equal(normalizeRuntimeConfigRecord({ key: "db_password", owner: "system", value: "hunter2" }).secret, true,
+    "a system record named so is redacted in the Env view");
 });
 
 test("runtime config resolver accepts records directly and rejects removed profiles", () => {
@@ -352,7 +363,13 @@ test("runtime config .env values read back exactly with Node's parseEnv", () => 
   assert.equal(runtimeConfigDotenvValue("it's"), "\"it's\"");
   assert.equal(runtimeConfigDotenvValue("one\ntwo"), "\"one\\ntwo\"");
 
+  assert.equal(runtimeConfigDotenvValue("a\n\"b\""), "'a\n\"b\"'", "a break with \" spans lines in single quotes, which all three keep");
+  assert.equal(runtimeConfigDotenvValue("it's \"x\""), "`it's \"x\"`", "' with \" takes backticks, which Node and dotenv keep");
+
   const tricky = {
+    APOS_BACKSLASH_N: "it's C:\\new",
+    APOS_DOLLAR: "it's $HOME",
+    APOS_QUOTE: "it's \"x\"",
     APOSTROPHE: "it's $5 \\ C:\\temp",
     BACKSLASH_N: "C:\\new\\table",
     BACKTICKS: "`uname`",
@@ -363,6 +380,7 @@ test("runtime config .env values read back exactly with Node's parseEnv", () => 
     INLINE_HASH: "value # not a comment",
     JSON: "{\"a\":[1,2],\"b\":\"c d\"}",
     MULTILINE: "line one\nline two\n\nline four\n",
+    NEWLINE_QUOTE: "a\n\"b\"",
     PADDED: "  padded  ",
     PEM: "-----BEGIN KEY-----\nMIIB+abc/def==\n-----END KEY-----",
     PLAIN: "plain-value_1.2:3/4@5%6+7=8,9",
@@ -381,11 +399,44 @@ test("runtime config .env values read back exactly with Node's parseEnv", () => 
   });
 
   assert.deepEqual({ ...parseEnv(content) }, tricky);
-  assert.equal(content.split("\n").filter((line) => line && !line.startsWith("#")).length, keys.length,
-    "every value, including multi-line ones, is on one line");
+  assert.equal(content.split("\n").filter((line) => line && !line.startsWith("#")).length, keys.length + 1,
+    "every value is on one line but NEWLINE_QUOTE's, whose break no one-line quoting all three read keeps");
   assert.match(content, /^PLAIN=plain-value_1\.2:3\/4@5%6\+7=8,9$/mu);
   assert.match(content, /^DOLLARS='\$HOME \$\{PATH\} \$\$ price\$5 \\\$'$/mu, "Compose keeps single-quoted $ literal");
   assert.match(content, /^EMPTY=$/mu);
+  for (const [, inside] of content.matchAll(/^\w+="(.*)"$/gmu)) {
+    assert.doesNotMatch(inside.replaceAll("\\n", ""), /[$\\"]/u, `no double-quoted value holds $, \\ or ", which Compose reads otherwise: ${inside}`);
+  }
+  // Only a value Compose cannot read back as written says so, right above it.
+  assert.deepEqual(
+    [...content.matchAll(/^# Docker Compose reads (\w+)'s value below otherwise\.\n\1=/gmu)].map((match) => match[1]),
+    ["APOS_BACKSLASH_N", "APOS_DOLLAR", "APOS_QUOTE", "APOSTROPHE", "TRAILING_BACKSLASH"]
+  );
+
+  const unwritable = "it's `x` \"y\"";
+  const without = runtimeConfigDotenvFile({
+    environment: "development",
+    project: "tricky",
+    records: [{ editable: true, key: "ALL_QUOTES", valuePresent: true }],
+    values: { ALL_QUOTES: unwritable }
+  });
+  assert.match(without, /^# No \.env quoting keeps ALL_QUOTES's value \(it holds ', ` and " or \\\): set it by hand\.\nALL_QUOTES=$/mu);
+  assert.deepEqual({ ...parseEnv(without) }, { ALL_QUOTES: "" }, "never a garbled value");
+
+  // 23 Dec 2026 review: a carriage return (a key pasted with Windows line ends) was written as it is, and every reader
+  // turns it into a line end or drops it: Node's parseEnv has no escape for it in any quoting. Such a value is set by hand.
+  const returns = { CRLF: "line\r\nline", LONE_CR: "a\rb" };
+  const withReturns = runtimeConfigDotenvFile({
+    environment: "development",
+    project: "tricky",
+    records: Object.keys(returns).map((key) => ({ editable: true, key, valuePresent: true })),
+    values: returns
+  });
+  for (const key of Object.keys(returns)) {
+    assert.match(withReturns, new RegExp(`^# No \\.env quoting keeps ${key}'s value \\(it holds a carriage return\\): set it by hand\\.\\n${key}=$`, "mu"));
+  }
+  assert.doesNotMatch(withReturns, /\r/u, "no carriage return reaches the file");
+  assert.deepEqual({ ...parseEnv(withReturns) }, { CRLF: "", LONE_CR: "" }, "never a garbled value");
 });
 
 test("Env user value store writes 0600 state and preserves empty records", async () => {

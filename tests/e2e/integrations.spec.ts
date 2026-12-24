@@ -406,7 +406,6 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
       ? "compact integration form checks each provider's verification input and keeps two Gmail accounts apart"
     : "integration form saves the CLI configuration and protects drafts";
   test(name, async ({ page }) => {
-    test.setTimeout(120_000);
     await page.setViewportSize(viewport);
     const root = await mkdtemp(path.join(tmpdir(), "vibe64-integration-browser-"));
     const source = path.join(root, "sessions", "active", directChatSessionId, "source");
@@ -466,7 +465,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         if (providerBatch === "google-ads-search" && operation.startsWith("ads-")) {
           const input = route.request().postDataJSON();
           const config = JSON.parse(await readFile(path.join(source, "integrations.json"), "utf8"));
-          const account = { id: "1234567890", descriptiveName: "Dog And Groom", currencyCode: "AUD", timeZone: "Australia/Perth", status: "ENABLED" };
+          const account = { id: "1234567890", descriptiveName: "Shop", currencyCode: "AUD", timeZone: "Australia/Perth", status: "ENABLED" };
           const conversion = { id: "22", name: "Booking", status: "ENABLED", type: "WEBPAGE", tagSnippets: [{ eventSnippet: "<script>window.__adsMustNotExecute = true</script>" }] };
           const replies = {
             "ads-discover": input.ads.customerId ? { account, clients: [], conversions: [{ conversionAction: conversion }], campaigns: [] } : { accounts: ["customers/1234567890"] },
@@ -513,10 +512,17 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
       });
       const listedTokenProviders = providerBatch === "resend" ? [["Resend", "resend"]] : providerBatch === "replicate" ? [["Replicate", "replicate"]] : providerBatch === "pipedrive" ? [["Pipedrive", "pipedrive"]] : providerBatch === "perplexity" ? [["Perplexity", "perplexity"]] : providerBatch === "notion" ? [["Notion", "notion"]] : providerBatch === "mapbox" ? [["Mapbox", "mapbox"]] : providerBatch === "mailgun" ? [["Mailgun", "mailgun"]] : providerBatch === "logo-dev" ? [["Logo.dev", "logo-dev"]] : providerBatch === "lexware" ? [["Lexware", "lexware"]] : providerBatch === "klipy" ? [["KLIPY", "klipy"]] : providerBatch === "incident-io" ? [["incident.io", "incident-io"]] : providerBatch === "google-maps" ? [["Google Maps Platform", "google-maps-platform"]] : ["gmail", "google-docs", "google-drive", "google-search-console", "google-sheets", "google-slides", "heygen", "hubspot", "lightspeed", "linear", "linkedin", "microsoft-excel", "microsoft-onedrive", "microsoft-onenote", "microsoft-outlook", "microsoft-sharepoint", "microsoft-teams", "fabric", "miro", "n8n", "oura", "existing-tokens", "existing-tokens-2", "existing-tokens-3", "existing-google", "compact-env", "compact-verification"].includes(providerBatch) ? [] : providerBatch === "gitlab-api" ? [["GitLab API", "gitlab-api"]] : providerBatch === "github-api" ? [["GitHub API", "github-api"]] : providerBatch === "gatewayapi" ? [["GatewayAPI", "gatewayapi"]] : providerBatch === "fireflies" ? [["Fireflies", "fireflies"]] : providerBatch === "firecrawl" ? [["Firecrawl", "firecrawl"]] : providerBatch === "elevenlabs" ? [["ElevenLabs", "elevenlabs"]] : providerBatch === "contentful" ? [["Contentful", "contentful"]] : providerBatch === "clay" ? [["Clay", "clay"]] : providerBatch === "calendly" ? [["Calendly", "calendly"]] : providerBatch === "airtable" ? [["Airtable", "airtable"]] : providerBatch === "apify" ? [["Apify", "apify"]] : providerBatch === "apollo" ? [["Apollo.io", "apollo-io"]] : providerBatch === "asana" ? [["Asana", "asana"]] : providerBatch === "brevo" ? [["Brevo", "brevo"]] : providerBatch === "attention" ? [["Attention", "attention"]] : providerBatch === "ashby" ? [["Ashby", "ashby"]] : null;
       // The Resend and Firecrawl token flow runs in full in the responsive-tokens test, which starts from the file the
-      // responsive test's calendar flow pins and pins the file it leaves (INTEGRATIONS_AFTER_TOKEN_FLOW); every other
-      // test that names no token providers of its own starts from that file instead of repeating the flow.
+      // responsive test's calendar flow pins and pins the file it leaves (INTEGRATIONS_AFTER_TOKEN_FLOW). Whatever their
+      // group below, these batches start otherwise: calendar and responsive run the calendar flow from an empty source
+      // (calendarFlow; responsive pins the file it leaves, INTEGRATIONS_AFTER_CALENDAR_FLOW); google-ads-search,
+      // analytics, bigquery and aws-s3 start from no file; and aws-athena, shopify-token, slack-user and
+      // microsoft-documents-powerpoint start from their seam file. Of the rest, two kinds of test start from the token
+      // flow's file instead of repeating the flow (startsAfterTokenFlow): every batch the table above does not list
+      // (null) but responsive-tokens, and compact-env and compact-verification. Every other batch, responsive-tokens and
+      // those the table maps to [] among them, starts from the calendar flow's file (INTEGRATIONS_AFTER_CALENDAR_FLOW).
       const tokenProviders = listedTokenProviders ?? (providerBatch === "responsive-tokens" ? [["Resend", "resend"], ["Firecrawl", "firecrawl"]] : []);
-      const startsAfterTokenFlow = listedTokenProviders === null && !["responsive", "responsive-tokens"].includes(providerBatch);
+      const startsAfterTokenFlow = ["compact-env", "compact-verification"].includes(providerBatch) ||
+        listedTokenProviders === null && !["responsive", "responsive-tokens"].includes(providerBatch);
       // Fourteen token providers save one after another beside the existing configuration, in three tests of a few
       // each, so they run on separate workers at once instead of one after another in one long test.
       if (providerBatch === "existing-tokens") tokenProviders.push(
@@ -546,7 +552,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
       const calendarFlow = ["calendar", "responsive"].includes(providerBatch);
       if (!calendarFlow && !["google-ads-search", "analytics", "bigquery", "aws-s3"].includes(providerBatch)) {
         await writeFile(path.join(source, "integrations.json"),
-          ["compact-env", "compact-verification"].includes(providerBatch) || startsAfterTokenFlow ? INTEGRATIONS_AFTER_TOKEN_FLOW : INTEGRATIONS_AFTER_CALENDAR_FLOW);
+          startsAfterTokenFlow ? INTEGRATIONS_AFTER_TOKEN_FLOW : INTEGRATIONS_AFTER_CALENDAR_FLOW);
       }
       // The second test of a split behaviour starts from the file the first one pins (support/integration-seams.ts).
       const seamFile = ({ "aws-athena": INTEGRATIONS_AFTER_AWS_S3, "shopify-token": INTEGRATIONS_AFTER_SHOPIFY_CLIENT_CREDENTIALS,
@@ -915,9 +921,11 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
       }
       const filePath = path.join(source, "integrations.json");
       // The Google Calendar flow: add, validate, save, reload, a CLI edit beside an
-      // unsaved draft, discard and save again. It runs in full in the calendar and
-      // responsive tests, and pins the file it leaves; every other provider test
-      // starts from that file instead of repeating it.
+      // unsaved draft, discard and save again. It runs in full only in the calendar
+      // and responsive tests (calendarFlow), and only responsive pins the file it
+      // leaves (INTEGRATIONS_AFTER_CALENDAR_FLOW): calendar also checks Manage events,
+      // so its file differs. Which tests start from that file instead of repeating
+      // the flow is said where each test's start file is written, above.
       const runCalendarFlow = async () => {
         await addIntegration(panel, "Google Calendar");
         if (providerBatch === "calendar") {
@@ -1225,7 +1233,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
             try {
               const controller = new AbortController();
               const mounted = await mountGoogleMap({ element, maps, center: { lat: -31.95, lng: 115.86 }, mapId: "DEMO_MAP_ID",
-                markers: [{ position: { lat: -31.95, lng: 115.86 }, title: "DogAndGroom" }], path: [{ lat: -31.95, lng: 115.86 }, { lat: -31.96, lng: 115.87 }], signal: controller.signal });
+                markers: [{ position: { lat: -31.95, lng: 115.86 }, title: "Shop" }], path: [{ lat: -31.95, lng: 115.86 }, { lat: -31.96, lng: 115.87 }], signal: controller.signal });
               const rendered = element.textContent;
               controller.abort(); mounted.dispose();
               const disposed = element.childNodes.length === 0 && created.filter(item => item.instance).every(item => item.instance.map === null);
@@ -1236,7 +1244,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
                 mapId: created[0].options.mapId, markerTitle: created[1].options.title, path: created[2].options.path };
             } finally { element.remove(); }
           }, moduleUrl);
-          expect(result).toMatchObject({ rendered: "Controlled map surface", disposed: true, invalid: true, aborted: true, unchanged: true, imports: ["maps", "marker"], cleared: 3, mapId: "DEMO_MAP_ID", markerTitle: "DogAndGroom" });
+          expect(result).toMatchObject({ rendered: "Controlled map surface", disposed: true, invalid: true, aborted: true, unchanged: true, imports: ["maps", "marker"], cleared: 3, mapId: "DEMO_MAP_ID", markerTitle: "Shop" });
           expect(result.path).toEqual([{ lat: -31.95, lng: 115.86 }, { lat: -31.96, lng: 115.87 }]);
           await page.reload();
           await panel.getByRole("list", { name: "Configured integrations" }).getByText("Google Maps Platform", { exact: true }).click();
@@ -1356,7 +1364,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
             "href", "https://support.airtable.com/docs/creating-personal-access-tokens");
         }
       }
-      // The compact-env test starts from this file.
+      // Only this test pins the file; the tests that start from it are named where each test's start file is written.
       if (providerBatch === "responsive-tokens") expect(await readFile(filePath, "utf8")).toBe(INTEGRATIONS_AFTER_TOKEN_FLOW);
       if (["account-readers", "sales-readers", "path-readers", "public-resources"].includes(providerBatch)) {
         await page.reload();
@@ -4197,7 +4205,9 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Provisioned cluster", exact: true }).click();
         await expect(workgroup).toHaveCount(0); await expect(cluster).toHaveValue("");
-        await save.click();
+        // Refused on the empty Cluster identifier before the file is read, so a save that went through is not missed.
+        await save.click(); await expect(panel.locator(".v-input--error")).toHaveCount(1);
+        await expect(panel.locator(".v-input--error").getByRole("textbox", { name: "Cluster identifier", exact: true })).toHaveCount(1);
         expect(JSON.parse(await readFile(filePath, "utf8")).integrations["amazon-redshift"].settings.deploymentType).toBe("serverless");
         await cluster.fill("analytics-cluster"); await user.fill("report_reader"); await save.click(); await expect(save).toBeDisabled();
         file = JSON.parse(await readFile(filePath, "utf8"));
@@ -4952,7 +4962,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         // The Env writes below leave feedback that times out on the page's own timers (see waitForFeedbackToClear).
         await page.clock.install();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("After CLI update", { exact: true }).click();
-        const url = "https://person-dogandgroom.apps.example.test/integrations/google/callback";
+        const url = "https://person-shop.apps.example.test/integrations/google/callback";
         await panel.getByRole("textbox", { name: "Suggested callback URL", exact: true }).fill(url);
         await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
         await expect(panel.getByRole("textbox", { name: "Configured callback URL", exact: true })).toHaveValue("https://previous.example/callback");
@@ -5120,7 +5130,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
       }
       expect(errors).toEqual([]);
     } finally {
-      service.close();
+      await service.close();
       await rm(root, { recursive: true, force: true });
     }
   });

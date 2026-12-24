@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -10,6 +9,7 @@ import { managedSessionSourcePath, SESSION_SOURCE_PATH_AUTHORITY_MANAGED, sessio
 import { sessionSecretsPath } from "../../packages/vibe64-runtime/src/server/sessionTempFolder.js";
 import { moveSessionSecretValues } from "../../packages/vibe64-runtime/src/server/sessionSecretsUpgrade.js";
 import { createVibe64SessionStore } from "../../packages/vibe64-runtime/src/server/sessionStore.js";
+import { IO_COUNTED, bytesRead, rssGrowthDuring } from "./processIo.js";
 
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
@@ -166,16 +166,10 @@ test("the given values' upgrade stops, moving nothing, at values in both places 
   assert.equal(await readFile(path.join(both.next, "OLD_KEY"), "utf8"), "old-value");
 });
 
-/** The bytes this process has read through read calls so far (rchar). */
-function bytesRead() {
-  const line = readFileSync("/proc/self/io", "utf8").split("\n").find((entry) => entry.startsWith("rchar: "));
-  return Number(line.slice("rchar: ".length));
-}
-
 // An upgrade's cost follows what it changes, never what is stored (docs/state-upgrades.md, the size rule): with the
 // same sessions, GBs of files in their temporary folders and values, and thousands of files beside them, its check and
 // apply read, hold and take what a small workspace's do: one lstat per session, one rename per session with values.
-test("the given values' upgrade reads, holds and takes the same with GBs and thousands of files beside the values as without", async (t) => {
+test("the given values' upgrade reads, holds and takes the same with GBs and thousands of files beside the values as without", IO_COUNTED, async (t) => {
   const SESSIONS = 40;
   const runs = {};
   for (const [name, large] of [["small", false], ["large", true]]) {
@@ -195,13 +189,17 @@ test("the given values' upgrade reads, holds and takes the same with GBs and tho
     }
     const before = bytesRead();
     const started = performance.now();
-    await f.run(false);
-    const checked = bytesRead();
-    const checkMs = performance.now() - started;
-    await f.run(true);
+    let checked = 0;
+    let checkMs = 0;
+    const { rssGrowth } = await rssGrowthDuring(async () => {
+      await f.run(false);
+      checked = bytesRead();
+      checkMs = performance.now() - started;
+      await f.run(true);
+    });
     const applyMs = performance.now() - started - checkMs;
     runs[name] = { checkRead: checked - before, applyRead: bytesRead() - checked, checkMs: Math.round(checkMs),
-      applyMs: Math.round(applyMs), maxRssBytes: process.resourceUsage().maxRSS * 1024 };
+      applyMs: Math.round(applyMs), rssGrowth };
     for (const session of sessions) assert.equal(await exists(path.join(session.next, "API_TOKEN")), true);
     if (large) runs[name].gib = SESSIONS * (16 + 128) * MiB / GiB;
   }
@@ -209,7 +207,9 @@ test("the given values' upgrade reads, holds and takes the same with GBs and tho
   for (const phase of ["checkRead", "applyRead"]) {
     assert.ok(runs.large[phase] - runs.small[phase] < MiB, `${phase} grows: ${summary}`);
   }
-  assert.ok(runs.large.maxRssBytes - runs.small.maxRssBytes < 64 * MiB, `memory grows: ${summary}`);
-  assert.ok(runs.large.applyMs < 10_000, `large apply time: ${summary}`);
+  assert.ok(runs.large.rssGrowth - runs.small.rssGrowth < 64 * MiB, `memory grows: ${summary}`);
+  // Well inside the 10 s this test gets, setup included (JSKIT's testMs), so a slow apply fails here with its summary
+  // instead of being stopped by name without it.
+  assert.ok(runs.large.applyMs < 5_000, `large apply time: ${summary}`);
   t.diagnostic(summary);
 });

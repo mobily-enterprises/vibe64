@@ -466,8 +466,21 @@ function createSessionRenewalDraft(text = "", options = {}) {
   });
 }
 
-function assertSessionRenewalOperation(state = {}, operationKey = "") {
+/**
+ * The renewal a change names by its operation key: a session with no renewal
+ * (`state` null) refuses as not found, another renewal as a conflict.
+ * @param {object | null} state
+ * @param {string} [operationKey]
+ */
+function assertSessionRenewalOperation(state, operationKey = "") {
   const expected = renewalOperationKey(operationKey);
+  if (!state) {
+    throw renewalStateError(
+      "This session has no renewal to change.",
+      "vibe64_session_renewal_not_found",
+      { statusCode: 404 }
+    );
+  }
   if (toText(state.operationKey) !== expected) {
     throw renewalStateError(
       "Another session renewal operation is already in progress.",

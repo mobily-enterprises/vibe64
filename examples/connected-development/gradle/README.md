@@ -95,8 +95,10 @@ the session's commands no longer get that home.
   module from the build's own repositories.
   - The check runs a detached configuration through a separate init script in the default
     Gradle home, whose `init.d` has no connection, never the composite.
-  - It then rewrites `gradle.lockfile` with `gradle dependencies --write-locks` in that home when
-    the build locks. If that fails, the script edit is undone.
+  - It then rewrites every project's `gradle.lockfile` in that home when the build locks: the same
+    script registers a `connectedLock` task in every project that resolves its configurations, run
+    with `--write-locks` (Gradle's `dependencies` task would lock only the root project). If that
+    fails, the script edit is undone.
   - A `-SNAPSHOT` is never looked up. An unpublished version, or an unreachable repository,
     changes nothing and leaves a line saying why.
 
@@ -123,7 +125,7 @@ on Save, and only to a published version.
 - Only the checkout's root project is read for `locked` and `bump`.
 - The consumer's Gradle builds the included build, so the two must be compatible.
 - Vibe64 runs `gradle` from the runtime, never `./gradlew`.
-- A full JDK is required.
+- A full JDK is required; the proof also runs `python3`, which builds and serves its stand-in remote Maven repository.
 - The published check trusts the build's repositories. A build that reads `mavenLocal()`, as this
   fixture does, treats what is installed there as published. The composite itself never installs
   anything there.
@@ -151,7 +153,7 @@ The Save step publishes a released 1.1.0 to that `mavenLocal()` and shows three 
 
 ## Evidence
 
-Run `cad-gh-r3` on usone (container `v64tests-1`, 2026-11-23) passed in 175 s, with Gradle
+Run `cad-gh-r3` on a test machine (in a container, 2026-11-23) passed in 175 s, with Gradle
 8.14.8, OpenJDK 21.0.13 (both from nixpkgs through `nix build`) and Node v26.5.0. The session's
 commands ran the app with no flag, and read the localhost module offline from the shared
 read-only cache. Its Save lines:

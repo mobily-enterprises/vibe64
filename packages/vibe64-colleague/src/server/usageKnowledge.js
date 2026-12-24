@@ -36,7 +36,8 @@ function createColleagueUsageKnowledge({ directory = path.join(resolveStudioAppR
       const text = await file.readFile("utf8");
       measured.characters = Array.from(text).length;
       if (measured.characters > maxGuideCharacters) {
-        throw new Error(`The ${topicId} usage guide needs to be split into smaller topics in the application release.`);
+        throw new Error(`The ${topicId} usage guide is longer than the ${maxGuideCharacters.toLocaleString("en-US")} characters ` +
+          "Colleague reads whole. Its application release needs a higher limit.");
       }
       const title = text.match(/^# ([^\n]+)$/mu)?.[1]?.trim();
       if (!title) throw new Error("This usage guide has no title. Its release documentation needs correction.");

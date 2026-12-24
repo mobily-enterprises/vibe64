@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import {
   access,
   appendFile,
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -19,7 +20,9 @@ import test from "node:test";
 import { promisify } from "node:util";
 
 import { saveEnvUserValues } from "@local/vibe64-core/server/envUserValues";
+import { privateProjectRoot } from "@local/vibe64-core/server/privateStores";
 import { archiveBytes, archiveLimitMs } from "@local/vibe64-execution/server/archiveProgress";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
 import { prepareSessionTempFolder } from "@local/vibe64-runtime/server/sessionTempFolder";
 import { createProjectArchiveService } from "../../packages/vibe64-project/src/server/projectArchive.js";
@@ -96,11 +99,23 @@ async function withArchiveTest(callback) {
     });
     await callback({ projectContext, tempRoot });
   } finally {
-    await rm(tempRoot, {
-      force: true,
-      recursive: true
-    });
+    // A tree a test leaves read-only (leaveReadOnlyTree) goes too.
+    await removeTree(tempRoot);
   }
+}
+
+// A tree a tool left read-only, the incident's shape (removeTree.unit.test.js): a composition's .jskit folder 0550 with
+// 0440 files, and a Go module cache 2500. A plain recursive rm stops half way in it with EACCES.
+async function leaveReadOnlyTree(root) {
+  const jskit = path.join(root, "app-composition", ".jskit");
+  const goCache = path.join(root, "go", "pkg", "mod", "example.com", "lib@v1.0.0");
+  await mkdir(path.join(jskit, "state"), { recursive: true });
+  await mkdir(goCache, { recursive: true });
+  await writeFile(path.join(jskit, "state", "entry.json"), "{}\n");
+  await writeFile(path.join(goCache, "lib.go"), "package lib\n");
+  for (const file of [path.join(jskit, "state", "entry.json"), path.join(goCache, "lib.go")]) await chmod(file, 0o440);
+  for (const folder of [path.join(jskit, "state"), jskit]) await chmod(folder, 0o550);
+  for (const folder of [goCache, path.dirname(goCache)]) await chmod(folder, 0o2500);
 }
 
 function practiceTraining(learnerUid = 42) {
@@ -558,6 +573,32 @@ test("a pinned source blocks deletion before deletion state or resources change"
   });
 });
 
+test("deleting a project whose session source and state hold a tree a tool left read-only removes both whole", async () => {
+  await withArchiveTest(async ({ projectContext }) => {
+    await projectContext.createWorkspaceProjectRecord({ slug: "tools" });
+    const projectContextRoot = path.join(projectContext.projectsRoot, "tools");
+    const projectRuntimeRoot = projectContext.projectRuntimeRootForSlug("tools");
+    await leaveReadOnlyTree(path.join(projectContextRoot, "sessions", "active", "s1", "source"));
+    await leaveReadOnlyTree(path.join(projectRuntimeRoot, "sessions", "active", "s1", "tools"));
+    const service = createProjectArchiveService({ closeProjectRuntime: async () => ({ ok: true }), projectContext,
+      runCommand: runVibe64Command });
+    assert.equal((await service.archiveProject({ slug: "tools" })).ok, true);
+    await assert.rejects(access(projectContextRoot), { code: "ENOENT" });
+    await assert.rejects(access(projectRuntimeRoot), { code: "ENOENT" });
+  });
+});
+
+test("removing a practice project whose session source and state hold a tree a tool left read-only removes both whole", async () => {
+  await withPracticeTest(async ({ inScope, projectContext, projectContextRoot, projectRuntimeRoot, slug }) => {
+    await leaveReadOnlyTree(path.join(projectContextRoot, "sessions", "active", "s1", "source"));
+    await leaveReadOnlyTree(path.join(projectRuntimeRoot, "sessions", "active", "s1", "tools"));
+    const service = createProjectArchiveService({ projectContext, closeProjectRuntime: async () => ({ ok: true }) });
+    assert.equal((await inScope(() => service.removeProject({ slug }))).removed, true);
+    await assert.rejects(access(projectContextRoot), { code: "ENOENT" });
+    await assert.rejects(access(projectRuntimeRoot), { code: "ENOENT" });
+  });
+});
+
 test("light practice deletion resumes after namespace removal failure", async () => {
   await withPracticeTest(async ({ actor, inScope, projectContext, projectContextRoot, slug, training }) => {
     let closeAttempts = 0;
@@ -887,6 +928,78 @@ test("a finished archive left where it was built, or whose finish stopped after 
       (error) => error.code === "vibe64_project_archive_private_conflict" && error.message.includes(name));
     assert.equal(await readFile(path.join(built, "source.tgz"), "utf8"), "another archive");
     assert.equal(await inode(building), original);
+  });
+});
+
+test("an archive stopped after its runtime state went still removes the project's private state, and forgets it, on its replay", async () => {
+  await withArchiveTest(async ({ projectContext }) => {
+    const slug = "private-left";
+    await projectContext.createWorkspaceProjectRecord({ slug });
+    const { projectRuntimeRoot } = await projectContext.readWorkspaceProjectState({ slug });
+    await saveEnvUserValues({ projectRuntimeRoot, environment: "dev", values: { API_KEY: { secret: true, value: "fixture-left-secret" } } });
+    const privateRoot = privateProjectRoot(projectRuntimeRoot);
+    const forgotten = [];
+    let privateRemovals = 0;
+    const service = createProjectArchiveService({ projectContext, closeProjectRuntime: async () => ({ ok: true }),
+      hostResources: { forget: async ({ slug: forgottenSlug }) => { forgotten.push(forgottenSlug); } },
+      removePath: async (targetPath, options) => {
+        if (path.resolve(targetPath) === privateRoot && ++privateRemovals === 1) {
+          throw Object.assign(new Error("private state busy"), { code: "private_busy" });
+        }
+        return rm(targetPath, options);
+      } });
+    await assert.rejects(service.archiveProject({ slug }), { code: "private_busy" });
+    await assert.rejects(access(projectRuntimeRoot), { code: "ENOENT" }, "stopped after the project's record went");
+    await access(privateRoot);
+    const completed = await service.archiveProject({ slug });
+    assert.equal(completed.ok, true);
+    await access(path.join(completed.bundlePath, "private-state", path.basename(projectRuntimeRoot), "env", "user-values.json"));
+    await assert.rejects(access(privateRoot), { code: "ENOENT" }, "a project created later with this name inherits no Env values");
+    assert.deepEqual(forgotten, [slug]);
+  });
+});
+
+test("a light removal stopped after its runtime state went still removes the project's private state on its replay", async () => {
+  await withPracticeTest(async ({ inScope, projectContext, projectRuntimeRoot, slug }) => {
+    await saveEnvUserValues({ projectRuntimeRoot, environment: "dev", values: { API_KEY: { secret: true, value: "fixture-left-secret" } } });
+    const privateRoot = privateProjectRoot(projectRuntimeRoot);
+    const forgotten = [];
+    let privateRemovals = 0;
+    const service = createProjectArchiveService({ projectContext, closeProjectRuntime: async () => ({ ok: true }),
+      hostResources: { forget: async ({ slug: forgottenSlug }) => { forgotten.push(forgottenSlug); } },
+      removePath: async (targetPath, options) => {
+        if (path.resolve(targetPath) === privateRoot && ++privateRemovals === 1) {
+          throw Object.assign(new Error("private state busy"), { code: "private_busy" });
+        }
+        return rm(targetPath, options);
+      } });
+    await assert.rejects(inScope(() => service.removeProject({ slug })), { code: "private_busy" });
+    await access(privateRoot);
+    assert.deepEqual(await inScope(() => service.removeProject({ slug })), { ok: true, slug, removed: false });
+    await assert.rejects(access(privateRoot), { code: "ENOENT" });
+    assert.deepEqual(forgotten, [slug]);
+  });
+});
+
+test("a private-state copy an earlier run stopped inside is copied again whole, never kept torn", async () => {
+  await withArchiveTest(async ({ projectContext }) => {
+    const slug = "torn-copy";
+    await projectContext.createWorkspaceProjectRecord({ slug });
+    const { projectRuntimeRoot } = await projectContext.readWorkspaceProjectState({ slug });
+    await saveEnvUserValues({ projectRuntimeRoot, environment: "dev", values: { API_KEY: { secret: true, value: "fixture-whole-secret" } } });
+    const key = path.basename(projectRuntimeRoot);
+    const source = await readFile(path.join(privateProjectRoot(projectRuntimeRoot), "env", "user-values.json"));
+    // What an editor stopped inside the copy left in the bundle's private part.
+    const name = `20260619T090000000Z-${slug}`;
+    const torn = path.join(projectContext.systemRoot, "editor-private", "project-archives-building", slug, `${name}.private-state`,
+      key, "env", "user-values.json");
+    await mkdir(path.dirname(torn), { recursive: true });
+    await writeFile(torn, source.subarray(0, 10));
+    const service = createProjectArchiveService({ projectContext, clock: () => new Date("2026-06-19T09:00:00.000Z"),
+      closeProjectRuntime: async () => ({ ok: true }) });
+    const archived = await service.archiveProject({ slug });
+    assert.equal(path.basename(archived.bundlePath), name);
+    assert.deepEqual(await readFile(path.join(archived.bundlePath, "private-state", key, "env", "user-values.json")), source);
   });
 });
 

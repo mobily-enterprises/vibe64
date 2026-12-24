@@ -134,4 +134,55 @@ describe("Vibe64 terminal drivers", () => {
       }
     ]);
   });
+
+  function openTerminal(sessionId = "terminal-1") {
+    const events = [];
+    const driver = createWebSocketTerminalDriver({
+      webSocketUrl: (id) => `ws://terminal/${id}`
+    });
+    const connection = driver.openConnection({ onEvent: (event) => events.push(event), sessionId });
+    return { connection, events, socket: FakeWebSocket.instances.at(-1) };
+  }
+
+  // The terminal's connection reads `intentional` to decide whether to reconnect.
+  it("reports its own close as an intentional disconnection, once, and sends nothing after it", async () => {
+    const { connection, events, socket } = openTerminal();
+    socket.dispatch("open");
+    await connection.ready;
+
+    connection.close();
+    connection.close();
+
+    expect(events).toEqual([{ type: "connected" }, { intentional: true, type: "disconnected" }]);
+    expect(connection.isOpen()).toBe(false);
+    expect(connection.sendInput("y")).toBe(false);
+    expect(connection.sendResize({ cols: 90, rows: 30 })).toBe(false);
+    expect(socket.sentMessages()).toEqual([]);
+  });
+
+  it("reports a frame that is not JSON as a terminal error", async () => {
+    const { connection, events, socket } = openTerminal();
+    socket.dispatch("open");
+    await connection.ready;
+
+    socket.dispatch("message", { data: "not json" });
+
+    expect(events.at(-1)).toEqual({ error: "Terminal stream returned an invalid message.", type: "error" });
+  });
+
+  it("settles ready to false when the connection fails before it opens, and reports the loss once", async () => {
+    const { connection, events, socket } = openTerminal();
+
+    expect(connection.sendInput("y")).toBe(false);
+    socket.dispatch("error");
+    socket.disconnect();
+
+    await expect(connection.ready).resolves.toBe(false);
+    expect(events).toEqual([{ intentional: false, type: "disconnected" }]);
+  });
+
+  it("refuses to open a connection without a session id", () => {
+    expect(() => openTerminal(" ")).toThrow("Terminal session id is required.");
+    expect(FakeWebSocket.instances).toHaveLength(0);
+  });
 });

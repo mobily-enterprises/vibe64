@@ -16,6 +16,7 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import stripAnsi from "strip-ansi";
 import { useVibe64TerminalDisplay } from "@/composables/useVibe64TerminalDisplay.js";
 import { terminalColours } from "@/theme/terminal.js";
 
@@ -84,8 +85,9 @@ function reset() {
   display.resetTerminalDisplay();
 }
 
+/** What the terminal shows, as text: its colour and cursor codes are for the display, never for a copy. */
 function text() {
-  return appendedChunks.join("");
+  return stripAnsi(appendedChunks.join(""));
 }
 
 function followLatest() {

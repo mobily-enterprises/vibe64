@@ -182,20 +182,30 @@ test("a Production made with one app per service moves to one app on its next De
   assert.match(replaced.note, /keeps serving until the new one is healthy/u);
 
   // While it deploys, the old computers serves until the new one is healthy, and web always reaches a computers that serves.
+  // Each pause is seen as the Deploy left it and once mobilynet has moved on.
   const seen = [];
-  const pause = () => {
-    standIn.advance();
+  const look = () => {
     const fresh = standIn.services.all().filter((one) => one.name !== "memobot-web" && one.id !== oldComputers && one.state !== "deleted");
     const oldOne = standIn.services.service(oldComputers);
     seen.push({
       oldServing: oldOne.state !== "deleted" && oldOne.state !== "deleting",
+      newMade: fresh.length > 0,
       newHealthy: fresh.some((one) => one.instances.healthy > 0)
     });
+  };
+  const pause = () => {
+    look();
+    standIn.advance();
+    look();
   };
   const at = standIn.requests().length;
   const moved = await run({ stack: stackOf(), record: old.record, commit: "c2", pause });
   assert.equal(moved.outcome, "live", moved.message);
+  assert.ok(seen.length > 0, "the Deploy paused while mobilynet worked");
   assert.ok(seen.every((one) => one.oldServing || one.newHealthy), "a computers serves at every step");
+  // The overlap itself was seen: the new computers made but not yet healthy while the old one served, then both.
+  assert.ok(seen.some((one) => one.newMade && !one.newHealthy && one.oldServing), "the old computers served while the new one was not yet healthy");
+  assert.ok(seen.some((one) => one.newHealthy && one.oldServing), "the old computers still served once the new one was healthy");
   const asked = standIn.requests().slice(at);
   assert.deepEqual(uploadsOf(asked), ["memobot-web"], "one upload, of the one app");
   // web kept its App Service (its routes and domain); computers is a new App Service of web's app; the old one deleted

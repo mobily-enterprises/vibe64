@@ -519,9 +519,6 @@ describe("session creation controls", () => {
     const autopilotSource = fs.readFileSync(path.resolve(
       "src/components/studio/vibe64-session/Vibe64AutopilotSessionHeader.vue"
     ), "utf8");
-    const runtimeHostSource = fs.readFileSync(path.resolve(
-      "src/composables/useVibe64SessionRuntimeHost.js"
-    ), "utf8");
 
     expect(panelSource).toContain(
       ':create-visible="!emptyStateInitialLoading && toolbar.createSessionVisible"'
@@ -531,12 +528,7 @@ describe("session creation controls", () => {
     expect(autopilotSource).toContain(
       ':create-visible="props.sessionToolbar.createSessionVisible === true"'
     );
-    expect(runtimeHostSource).toContain(
-      "createSessionRunning: props.sessionData.createSessionRunning"
-    );
-    expect(runtimeHostSource).toContain(
-      "createSessionVisible: props.sessionData.createSessionVisible"
-    );
+    // The runtime host's toolbar carries the server's answer (useVibe64SessionRuntimeHost.vitest.js).
     expect(buttonSource).toContain("min-height: 3rem");
     expect(buttonSource).toContain("min-width: 3rem");
     expect(buttonSource).toContain("prefers-reduced-motion: reduce");

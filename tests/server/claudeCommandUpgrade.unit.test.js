@@ -174,7 +174,14 @@ test("older local-command subtype data is retained while exact command proof is 
   assert.equal(assistantGoalManagementMessage(message), true);
 });
 
-for (const defect of ["duplicate identity", "malformed transcript", "symlink", "incomplete native history"])
+// Each defect is refused by its own guard, so a guard that goes is not covered by a later refusal of another kind.
+const UNSAFE_EVIDENCE = {
+  "duplicate identity": /native command evidence conflicts with its saved message/,
+  "malformed transcript": /Conversation storage is not valid JSON/,
+  symlink: /inventory contains a symbolic link/,
+  "incomplete native history": /ended in an incomplete frame/
+};
+for (const [defect, refusal] of Object.entries(UNSAFE_EVIDENCE))
   test(`command repair refuses unsafe evidence before backup or publication: ${defect}`, async t => {
     const f = await fixture(t);
     if (defect === "duplicate identity") {
@@ -187,7 +194,7 @@ for (const defect of ["duplicate identity", "malformed transcript", "symlink", "
       await symlink(outside, f.file);
     } else await writeFile(f.nativePath, f.nativeBytes + '{"type":');
     const before = await readFile(f.file);
-    await assert.rejects(f.upgrade(true), /conflicts|valid JSON|symbolic link|incomplete/);
+    await assert.rejects(f.upgrade(true), refusal);
     assert.deepEqual(await readFile(f.file), before);
     await assert.rejects(readFile(path.join(f.backupRoot, "manifest.json")), { code: "ENOENT" });
   });

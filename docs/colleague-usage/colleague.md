@@ -44,6 +44,9 @@ you minimize or resize; Close explicitly discards unsent speech.
 While minimized, a badge on the header avatar shows voice; a microphone and ring
 mean it is listening. Tap the avatar to reopen, or its adjacent **Stop voice chat**
 button to stop audio without reopening or stopping the agent's work.
+While Colleague works, a dot shows on the header avatar, and a screen reader
+reads "Colleague is working" (your name for it) after the button's name, which
+stays **Open Colleague** or **Minimize Colleague**.
 See [Voice chat](voice-chat.md) for recording, sound, target switching and recovery.
 
 The temporary speech bubble has **Discard unsent message** (X) and **Edit unsent

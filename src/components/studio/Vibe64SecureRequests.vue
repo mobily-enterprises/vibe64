@@ -12,10 +12,14 @@ const props = defineProps({
   send: { type: Function, default: requestStudio }
 });
 const requests = ref([]);
+// Reads answer in any order: only the newest one decides the list.
+let reading = 0;
 
 async function refresh() {
+  const current = ++reading;
   try {
     const result = await props.send(`/api/vibe64/secure-requests?asker=${encodeURIComponent(props.asker)}`, { method: "GET" });
+    if (current !== reading) return;
     requests.value = Array.isArray(result?.requests) ? result.requests : [];
   } catch {
     // The next change reads them again; a card already shown stays until then.

@@ -120,18 +120,29 @@ async function stepWaitsForIdle({ agent, records }, context, request, error) {
 }
 
 /**
- * The role the plan command acts as for the request's running turn: "" (read only) for Deslop, the UI pass or no
- * working request; "review" for the plan's Review and Deslop, the one turn that completes a plan; Senior for a Genesis
- * pass the person started (the Master pass among them), which makes and builds its own plan as Genesis's deep run says;
- * otherwise the turn's own role (assistantWorkflowRole), also in a turn that only answers: a person asking "Are you
- * going to do it?" gets their plan ticked. Senior and Junior change a plan alike (the owner, 22 Dec 2026: a level is
- * only a choice of model), and a Custom chat's turn, a pass the person typed among them, changes it as Senior (the
- * owner, 23 Dec 2026).
+ * Whether the request runs Deslop or the UI pass the person typed on its own ("Deslop", a typed UI pass), outside the
+ * plan. Run by name (`genesisTask`: Run in Passes, or a suggestion's Run), Genesis runs it as a deep run whose checklist
+ * is the host's plan, as any pass's (the catch-up review, 23 Dec 2026: such a run was refused its plan, so it could never
+ * finish).
+ * @param {object | null} request the saved routing request
+ */
+function typedOutsidePlan(request) {
+  return ["deslop", "ui_pass"].includes(assistantTaskPurpose(request?.task)) && !request.input?.genesisTask;
+}
+/**
+ * The role the plan command acts as for the request's running turn: "" (read only) for a typed Deslop or UI pass
+ * (typedOutsidePlan) or no working request; "review" for the plan's Review and Deslop, the one turn that completes a
+ * plan; Senior for a Genesis pass the person started (the Master pass, and Deslop or the UI pass run by name, among
+ * them), which makes and builds its own plan as Genesis's deep run says; otherwise the turn's own role
+ * (assistantWorkflowRole), also in a turn that only answers: a person asking "Are you going to do it?" gets their plan
+ * ticked. Senior and Junior change a plan alike (the owner, 22 Dec 2026: a level is only a choice of model), and a
+ * Custom chat's other turns (a typed Deslop or UI pass is read only there too) change it as Senior (the owner, 23 Dec
+ * 2026).
  * @param {object | null} request the saved routing request
  */
 function assistantPlanRole(request) {
   const purpose = assistantTaskPurpose(request?.task);
-  if (purpose && purpose !== "pass" || request?.status !== REQUEST_OPEN || request.delivery !== "accepted") return "";
+  if (typedOutsidePlan(request) || request?.status !== REQUEST_OPEN || request.delivery !== "accepted") return "";
   if (assistantRunsPlanReview(request)) return "review";
   const role = purpose ? "senior" : assistantWorkflowRole(request);
   return role === "custom" ? "senior" : role;
@@ -145,8 +156,8 @@ function readOnlyPlanRefusal(request) {
   const role = assistantPlanRole(request);
   const only = ", so it can update ticks, State lines and Progress but can't make, reopen or archive a plan or change its " +
     "scope: that was not saved.";
-  // A Genesis pass makes its own plan (assistantPlanRole): only Deslop and the UI pass are outside the plan.
-  const task = { deslop: "Deslop", ui_pass: "the UI pass" }[assistantTaskPurpose(request?.task)];
+  // A Genesis pass makes its own plan (assistantPlanRole): only a typed Deslop or UI pass is outside the plan.
+  const task = typedOutsidePlan(request) ? { deslop: "Deslop", ui_pass: "the UI pass" }[assistantTaskPurpose(request.task)] : "";
   const next = task
     ? `This turn runs ${task}, which the person started on its own, outside the plan${only} Say in your reply what the ` +
       "plan should record; the person gets it on the plan by asking for it in a new message once this turn ends."
@@ -452,6 +463,7 @@ export {
   routingOutcomeInstructions,
   runsFullTestSuite,
   savesAutomatically,
+  typedOutsidePlan,
   worksInParallel,
   usesWorkPlan,
   waitInMasterPass,

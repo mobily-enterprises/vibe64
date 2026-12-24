@@ -1,4 +1,4 @@
-import { effectScope, nextTick, ref } from "vue";
+import { effectScope, nextTick, ref, watch } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const renewalHarness = vi.hoisted(() => ({
@@ -648,6 +648,61 @@ describe("useVibe64SessionRenewal", () => {
       path: expect.stringMatching(/\/renewal\/confirm$/u)
     }));
     expect(controller.phase.value).toBe("progress");
+
+    scope.stop();
+  });
+
+  it("keeps the source suspended and the dialog busy from a confirm's draft save through the confirm", async () => {
+    renewalHarness.endpoint.data.value = {
+      ok: true,
+      viewerScope: VIEWER_SCOPE,
+      renewal: renewalState()
+    };
+    renewalHarness.patchRun.mockResolvedValue({
+      ok: true,
+      viewerScope: VIEWER_SCOPE,
+      renewal: renewalState({
+        draft: {
+          hash: SAVED_HASH,
+          revision: 2,
+          text: "Reviewed handover",
+          updatedAt: "2026-08-24T01:01:00.000Z"
+        },
+        revision: 2
+      })
+    });
+    let finishConfirm;
+    renewalHarness.postRun.mockImplementation(() => new Promise((resolve) => {
+      finishConfirm = resolve;
+    }));
+    const { controller, scope } = mountRenewal();
+    controller.draftText.value = "Reviewed handover";
+    // The session's source watchers run synchronously: one false between the
+    // save and the confirm releases the source to update checks mid-renewal.
+    const suspensions = [];
+    const busyStates = [];
+    scope.run(() => {
+      watch(controller.sourceOperationsSuspended, (value) => suspensions.push(value), { flush: "sync" });
+      watch(controller.busy, (value) => busyStates.push(value), { flush: "sync" });
+    });
+
+    const confirmation = controller.confirm();
+    expect(controller.actionLabel.value).toBe("Saving…");
+    await vi.waitFor(() => expect(renewalHarness.postRun).toHaveBeenCalledOnce());
+    expect(renewalHarness.patchRun).toHaveBeenCalledOnce();
+    expect(suspensions).toEqual([true]);
+    expect(busyStates).toEqual([true]);
+    expect(controller.pendingAction.value).toBe("confirm");
+    expect(controller.actionLabel.value).toBe("Renewing…");
+
+    finishConfirm({
+      ok: true,
+      viewerScope: VIEWER_SCOPE,
+      renewal: renewalState({ revision: 3, stage: "old_quiescing", status: "running" })
+    });
+    await expect(confirmation).resolves.toMatchObject({ status: "running" });
+    expect(suspensions).toEqual([true]);
+    expect(busyStates).toEqual([true, false]);
 
     scope.stop();
   });

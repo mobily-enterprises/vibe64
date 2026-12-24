@@ -188,8 +188,8 @@ async function localRepositoryRemote(project, input = {}, options = {}) {
     const incoming = known && state.head && upstreamCommit ? await count(state.head, upstreamCommit) : null;
     const localAhead = known && state.head && upstreamCommit ? await count(upstreamCommit, state.head) : null;
     const outgoing = known && state.head && state.push ? await count(pushCommit, state.head) : null;
-    const dirty = Boolean(await git(["status", "--porcelain", "--untracked-files=all"]));
-    const branches = (await git(["for-each-ref", "--format=%(refname:short)", "refs/remotes"])).split("\n").filter(Boolean);
+    // What the page shows, and nothing that grows with the folder's files or the remote's branches: this runs on
+    // every background refresh, inside the project source lock. The Switch dialog offers the local branches.
     const localBranches = (await git(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"])).split("\n").filter(Boolean);
     const target = (value) => value ? { remote: value.remote, branch: value.branch, url: safeText(value.url) } : null;
     return {
@@ -197,9 +197,7 @@ async function localRepositoryRemote(project, input = {}, options = {}) {
       supported: true,
       branch: state.branch,
       head: state.head,
-      dirty,
       remotes: state.remotes.map((remote) => ({ name: remote.name, url: safeText(remote.url) })),
-      branches,
       localBranches,
       upstream: target(state.upstream),
       push: target(state.push),

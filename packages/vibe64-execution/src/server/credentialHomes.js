@@ -6,6 +6,7 @@ import {
   resolveOsUser
 } from "./osUserIdentity.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
+import { normalizeInteger } from "./normalize.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
@@ -29,11 +30,6 @@ function normalizeGithubAccountMode(value = "", fallback = GITHUB_ACCOUNT_MODE_U
 function normalizeHome(value = "") {
   const normalized = normalizeText(value);
   return normalized && path.isAbsolute(normalized) ? path.resolve(normalized) : "";
-}
-
-function normalizeId(value = null) {
-  const normalized = Number(value);
-  return Number.isSafeInteger(normalized) && normalized >= 0 ? normalized : null;
 }
 
 function credentialHomeRequiredError(label = "credential") {
@@ -83,6 +79,15 @@ function accountUnreadableMessage(username, unread) {
     `moment; if it keeps happening, the workspace owner can check ${username}'s account.`;
 }
 
+// The refusal for a person whose account's user or group id this machine could not read: never root's 0 instead.
+function accountIdsUnreadable(username, accountMode) {
+  return githubRefusal(
+    "vibe64_os_user_identity_required",
+    accountUnreadableMessage(username, `read the user and group of ${username}'s account`),
+    accountMode
+  );
+}
+
 function actingUsernameFromUser(user) {
   return normalizeText(user?.username || user?.osUsername || user?.name);
 }
@@ -92,11 +97,11 @@ function actingHomeFromUser(user) {
 }
 
 function actingUidFromUser(user) {
-  return normalizeId(user?.uid ?? user?.osUid);
+  return normalizeInteger(user?.uid ?? user?.osUid);
 }
 
 function actingGidFromUser(user) {
-  return normalizeId(user?.gid ?? user?.osGid);
+  return normalizeInteger(user?.gid ?? user?.osGid);
 }
 
 function currentUserCredentialContext() {
@@ -105,11 +110,11 @@ function currentUserCredentialContext() {
     return credentialHomeRequiredError("local user");
   }
   return {
-    gid: normalizeId(user.gid),
+    gid: normalizeInteger(user.gid),
     home: user.home,
     ok: true,
     scope: APP_CREDENTIAL_SCOPE,
-    uid: normalizeId(user.uid),
+    uid: normalizeInteger(user.uid),
     username: user.username
   };
 }
@@ -129,11 +134,11 @@ function appCredentialContext({
   }
   return {
     home: resolvedHome,
-    gid: normalizeId(gid),
+    gid: normalizeInteger(gid),
     ok: true,
     scope: APP_CREDENTIAL_SCOPE,
     toolHomeSource: resolvedHome,
-    uid: normalizeId(uid),
+    uid: normalizeInteger(uid),
     username: resolvedUsername,
     userKey: resolvedUsername || APP_CREDENTIAL_SCOPE
   };
@@ -183,13 +188,7 @@ function githubCredentialContext(input, options = {}) {
       resolvedAccountMode
     );
   }
-  if (uid === null || gid === null) {
-    return githubRefusal(
-      "vibe64_os_user_identity_required",
-      accountUnreadableMessage(username, `read the user and group of ${username}'s account`),
-      resolvedAccountMode
-    );
-  }
+  if (uid === null || gid === null) return accountIdsUnreadable(username, resolvedAccountMode);
   return {
     accountMode: resolvedAccountMode,
     home,
@@ -245,7 +244,14 @@ async function resolveGithubHomeForStoredActor({
   if (!username) {
     return githubRefusal(GITHUB_PERSON_REQUIRED_CODE, GITHUB_PERSON_REQUIRED_MESSAGE, resolvedAccountMode);
   }
-  const osUser = await osUserResolver(username);
+  // A stored owner whose account was removed since is refused like one with no home, never thrown at the caller.
+  let osUser;
+  try {
+    osUser = await osUserResolver(username);
+  } catch (error) {
+    if (error?.code !== "vibe64_os_user_not_found") throw error;
+    osUser = null;
+  }
   const home = normalizeHome(osUser?.home);
   if (!home) {
     return githubRefusal(
@@ -254,11 +260,14 @@ async function resolveGithubHomeForStoredActor({
       resolvedAccountMode
     );
   }
+  const hostUid = normalizeInteger(osUser?.uid);
+  const hostGid = normalizeInteger(osUser?.gid);
+  if (hostUid === null || hostGid === null) return accountIdsUnreadable(username, resolvedAccountMode);
   return {
     accountMode: resolvedAccountMode,
     credentialScope: USER_CREDENTIAL_SCOPE,
-    hostGid: normalizeId(osUser?.gid),
-    hostUid: normalizeId(osUser?.uid),
+    hostGid,
+    hostUid,
     ok: true,
     ownerUserKey: username,
     toolHomeSource: home

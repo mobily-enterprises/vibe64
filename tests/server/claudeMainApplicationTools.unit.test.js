@@ -107,9 +107,23 @@ test("a turn Vibe64 sends for a person, as a project message, runs Claude's appl
       String(frame.message?.content).includes("another message")), "Claude receives the message");
     const id = `${asked.uuid}-search`;
     await h.waitFor(async () => !await h.turnActive(), "the turn ends");
+    // The send found the person unresolved, so its turn carries no authority for application tools
+    // (mainTurnAuthority.js), only why, and the call is answered, once, with that reason: the person's access is
+    // gone, never a missing goal-control request. The turn ends because Claude got that answer, not by an interrupt
+    // that left the call unanswered.
+    assert.ok(h.warnings.some(record => record?.event === "vibe64.agent_message.tool_authority_refused" &&
+      record.code === "vibe64_assistant_actor_unavailable"), JSON.stringify(h.warnings));
     const answered = (await frames()).filter(frame => frame.type === "control_response" && frame.response?.request_id === id);
-    assert.equal(answered.some(frame => frame.response.subtype === "success" &&
-      !JSON.stringify(frame.response.response).includes('"isError":true')), false, JSON.stringify(answered));
-    assert.equal((await toolCalls(h)).filter(call => call.id === id && call.result?.ok === true).length, 0);
+    assert.equal(answered.length, 1, JSON.stringify(answered));
+    const answer = JSON.stringify(answered[0].response.response);
+    assert.match(answer, /"isError":true/u, JSON.stringify(answered));
+    assert.match(answer, /vibe64_assistant_actor_unavailable/u, JSON.stringify(answered));
+    assert.match(answer, /no longer has workspace access/u, JSON.stringify(answered));
+    assert.doesNotMatch(answer, /vibe64_main_goal_control_request_required/u, JSON.stringify(answered));
+    const refused = (await toolCalls(h)).filter(call => call.id === id);
+    assert.equal(refused.length, 1, JSON.stringify(refused));
+    assert.equal(refused[0].status, "not-executed", JSON.stringify(refused));
+    assert.equal(refused[0].result?.ok, false, JSON.stringify(refused));
+    assert.equal(refused[0].result.error?.code, "vibe64_assistant_actor_unavailable", JSON.stringify(refused));
   });
 });

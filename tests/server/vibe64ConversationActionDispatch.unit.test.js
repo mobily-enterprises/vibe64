@@ -93,7 +93,10 @@ test("standalone Main and temporary conversations use the selected local project
         context: { ...pauseContext, mainGoalControl: undefined } }), { code: "vibe64_main_goal_control_required" });
       assert.equal((await app.inject({ url: "/main", headers: { ...headers, origin: "https://foreign.example" } })).statusCode, 403);
       assert.equal((await app.inject({ url: "/main", headers, remoteAddress: "198.51.100.9" })).statusCode, 403);
-      assert.notEqual((await app.inject({ url: "/main?project=another-project", headers })).statusCode, 200);
+      // Another project is refused as the local editor refuses it, never by a failure on the way.
+      const another = await app.inject({ url: "/main?project=another-project", headers });
+      assert.deepEqual([another.statusCode, another.json().code], [404, "vibe64_project_route_unavailable"], another.body);
+      assert.equal(reads, 2, "Another project's conversation is never read");
       configure(true);
       for (const conversation of retained) await assert.rejects(conversation.read(), { statusCode: 403 });
       assert.equal(reads, 2, "A catalogue context without an authority contributor cannot inherit local access");
@@ -267,6 +270,11 @@ test("conversation HTTP handlers and automation execute the same authorized acti
       projectSlug: slug, sessionId: "session-1", conversationId: "temporary-1", message: [], messageId: "bad"
     }, context: { channel: "automation", surface: "app" } }), { code: "ACTION_VALIDATION_FAILED" });
     assert.equal(calls.length, count);
+    // A new chat's mode decides its model, so creation takes no model settings it would save unchecked and never use.
+    await assert.rejects(actions.execute({ actionId: "vibe64.terminals.temporary-conversation.create", input: {
+      projectSlug: slug, sessionId: "session-1", agentSettings: { model: "missing-model" }
+    }, context: { channel: "automation", surface: "app" } }), { code: "ACTION_VALIDATION_FAILED" });
+    assert.equal(calls.length, count, "a refused creation writes nothing");
     assert.equal(currentProjectRequestContext(), null);
   });
 });

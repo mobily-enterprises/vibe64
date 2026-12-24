@@ -54,8 +54,12 @@ async function untilPrepared(running, signal) {
  * the workspace owner's approval, an interrupted turn, and the integration
  * setup a turn asked for.
  * @param {object} dependencies
+ * @param {number} [dependencies.answerMs] the held answer window of a Main chat send and an integration continuation
+ *   (`createHeldWork`), by default two seconds
  * @param {import("./types.js").ConversationSizeMeasure} dependencies.conversationSize the host's measure of
  *   a session's AI conversation: past its limits a message is warned of, or waits for Zap context (conversationSize.js)
+ * @param {number} [dependencies.conversationSizeCheckMs] how often a message waiting at the limit checks again
+ *   (CONVERSATION_FULL_CHECK_MS unless given)
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
  * @param {MainBrowserAuthority} dependencies.mainBrowserAuthority
  * @param {ProjectService} dependencies.project
@@ -66,7 +70,9 @@ async function untilPrepared(running, signal) {
  * @param {TerminalsService} dependencies.terminals
  */
 function createSessionMessages({
+  answerMs,
   conversationSize,
+  conversationSizeCheckMs,
   logger,
   mainBrowserAuthority,
   project,
@@ -83,9 +89,13 @@ function createSessionMessages({
     publishProjectChanged,
     deliver: sendAgentMessage
   });
-  const heldMessages = createHeldMessages({ logger, records: createHeldMessageRecords(project) });
-  const conversationSizeGate = createConversationSizeGate({ measure: conversationSize, publishSessionChanged });
-  const heldContinuations = createHeldWork({ component: "vibe64.integration_continuation_resume", logger });
+  const heldMessages = createHeldMessages({ answerMs, logger, records: createHeldMessageRecords(project) });
+  const conversationSizeGate = createConversationSizeGate({
+    measure: conversationSize,
+    publishSessionChanged,
+    checkMs: conversationSizeCheckMs
+  });
+  const heldContinuations = createHeldWork({ answerMs, component: "vibe64.integration_continuation_resume", logger });
 
   /**
    * Delivers a message to the session's assistant once the project is open and its workspace prepared.

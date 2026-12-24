@@ -37,7 +37,7 @@ test("temporary conversations use the same element and retain app-owned attachme
 test("the reported repair reply renders its list, bold labels, and inline code as structured blocks", () => {
   const blocks = parseLongTextReviewBlocks([
     "The Vibe64 service itself is healthy based on the snapshot:", "",
-    "- **Service**: `vibe64@merc.service` is `active` and `running`",
+    "- **Service**: `vibe64@kim.service` is `active` and `running`",
     "- **Release**: current release `20260906062523-0069a2f` is valid", "",
     "1. **Memory pressure**: more evidence is needed.", "",
     "```sh", "echo '<script>not executable</script>'", "```"
@@ -47,7 +47,7 @@ test("the reported repair reply renders its list, bold labels, and inline code a
   const inline = parseLongTextInlineParts(blocks[1].items[0].text);
   assert.deepEqual(inline[0], { type: "strong", text: "Service" });
   assert.deepEqual(inline.filter(part => part.type === "code").map(part => part.text), [
-    "vibe64@merc.service", "active", "running"
+    "vibe64@kim.service", "active", "running"
   ]);
   assert.equal(blocks[3].text, "echo '<script>not executable</script>'");
 });

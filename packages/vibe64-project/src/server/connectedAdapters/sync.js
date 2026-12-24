@@ -14,13 +14,19 @@ const watchers = new Map();
 
 /** Swaps and syncs of one session's trees, one at a time. */
 const pendingByTree = new Map();
+/**
+ * Starts and stops of one session's watcher, one at a time: a start reads its adapters' files before it keeps its
+ * watcher, and a second start in that while would otherwise keep another, leaving one nothing closes.
+ */
+const pendingBySession = new Map();
 
 function serializeForTrees(sessionSourceRoot, operation) {
   return serializeByKey(pendingByTree, path.resolve(sessionSourceRoot), operation);
 }
 
 /**
- * Starts (or restarts) the session's watcher over the source folders its adapters watch.
+ * Starts (or restarts) the session's watcher over the source folders its adapters watch, after any start or stop of
+ * the same session under way.
  * @param {object} input
  * @param {string} input.sessionId
  * @param {string} input.sessionSourceRoot
@@ -29,8 +35,12 @@ function serializeForTrees(sessionSourceRoot, operation) {
  * @param {(repository: string) => Promise<void>} input.reapply puts one connection in effect again
  * @param {(event: { kind: "synced" | "reapplied" | "failed", repository: string, ms: number, message?: string }) => void} [input.onEvent]
  */
-async function startConnectedSync({ sessionId, sessionSourceRoot, watched, sync: follow, reapply, onEvent = () => {} }) {
-  await stopConnectedSync(sessionId);
+function startConnectedSync(input) {
+  return serializeByKey(pendingBySession, input.sessionId, () => startWatcher(input));
+}
+
+async function startWatcher({ sessionId, sessionSourceRoot, watched, sync: follow, reapply, onEvent = () => {} }) {
+  await stopWatcher(sessionId);
   const sources = await watched();
   if (!sources.size) return null;
   const timers = new Map();
@@ -83,8 +93,12 @@ async function startConnectedSync({ sessionId, sessionSourceRoot, watched, sync:
   return entry;
 }
 
-/** Stops the session's watcher, if it has one. */
-async function stopConnectedSync(sessionId) {
+/** Stops the session's watcher, if it has one, once any start of it under way has kept its watcher. */
+function stopConnectedSync(sessionId) {
+  return serializeByKey(pendingBySession, sessionId, () => stopWatcher(sessionId));
+}
+
+async function stopWatcher(sessionId) {
   const entry = watchers.get(sessionId);
   if (!entry) return;
   watchers.delete(sessionId);

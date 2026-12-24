@@ -1,7 +1,10 @@
 // Builds one declared package from one saved commit: export the commit into a
 // throwaway folder, run the packer's credential-free Stage 1 recipe there, store
 // the checksummed artifacts and check them. The editor and `vibe64-publish build`
-// both use this, so the same commit gives the same bytes wherever it is built.
+// both use this, so a commit is built by the same recipe wherever it is built.
+// Its bytes are the same too, except a `capacitor` package's: its shell has no
+// lockfile, so `npm install` resolves the shell's own transitive packages on the
+// day (shellTemplate/index.js), and a later build of the commit can differ.
 import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -17,8 +20,9 @@ import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /**
  * Without a release plan (a build on its own), the result store is keyed by
- * everything that decides the bytes: commit, Packaging, package, version and,
- * for app packages, the build number and the pinned native template.
+ * everything Vibe64 pins for the bytes: commit, Packaging, package, version and,
+ * for app packages, the build number and the pinned native template (a
+ * `capacitor` shell's transitive npm packages, resolved on the day, are not).
  */
 function buildOnlyKey({ commit, packagingHash, packageId, version, versionCode = null, template = null }) {
   return sha256(canonicalJson({
@@ -41,7 +45,8 @@ function buildOnlyKey({ commit, packagingHash, packageId, version, versionCode =
  * @param {string | null} [request.version]
  * @param {string | null} [request.planHash]
  * @param {string} request.resultStore
- * @param {string} [request.workRoot]
+ * @param {string} [request.workRoot] the caller's own temporary folder, where the exported source and the build's
+ *   throwaway HOME are made (else TMPDIR)
  * @param {import("../stages.js").BaseEnvironment} request.baseEnvironment the environment the process started with;
  *   its PATH and locale reach the build
  * @param {string} [request.cacheDirectory]
@@ -145,6 +150,7 @@ async function buildPackage({
       baseEnvironment,
       cacheDirectory,
       projectSlug,
+      tempRoot: workRoot,
       signal
     }, { runCommand });
     const check = await packer.checkArtifacts({ artifacts, version });

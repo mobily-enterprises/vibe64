@@ -198,13 +198,22 @@ test("payment catalogue commands require explicit environments and bounded revie
     const value = structuredClone(response); mutate(value);
     assert.throws(() => parseIntegrationSetupResponse(JSON.stringify(value), request), { code: "vibe64_integration_setup_invalid" });
   }
-  for (const selection of [
-    { operation: "payments-preview", integrationId: "billing" },
-    { operation: "payments-publish", integrationId: "billing", paymentEnvironment: "live" },
-    { operation: "payments-preview", integrationId: "billing", paymentEnvironment: "sandbox", reviewId: review.reviewId },
-    { operation: "status", integrationId: "billing", paymentEnvironment: "sandbox" },
-    { operation: "payments-preview", integrationId: "billing", paymentEnvironment: "sandbox", setupRequest: {} }
-  ]) await assert.rejects(runIntegrationSetupCommand({ ...options, selection, runCommand: async () => assert.fail("must reject before execution") }));
+  // Each refusal is the request validation's own 422: a command that ran and failed (its throw included) would
+  // reject too, as vibe64_integration_setup_failed, so only the code and the count of runs show it never started.
+  let runs = 0;
+  for (const [selection, code] of [
+    [{ operation: "payments-preview", integrationId: "billing" }, "vibe64_integration_setup_payment_review_required"],
+    [{ operation: "payments-publish", integrationId: "billing", paymentEnvironment: "live" }, "vibe64_integration_setup_payment_review_required"],
+    [{ operation: "payments-preview", integrationId: "billing", paymentEnvironment: "sandbox", reviewId: review.reviewId },
+      "vibe64_integration_setup_payment_review_required"],
+    [{ operation: "status", integrationId: "billing", paymentEnvironment: "sandbox" }, "vibe64_integration_setup_payment_operation_required"],
+    [{ operation: "payments-preview", integrationId: "billing", paymentEnvironment: "sandbox", setupRequest: {} },
+      "vibe64_integration_setup_payment_review_required"]
+  ]) {
+    await assert.rejects(runIntegrationSetupCommand({ ...options, selection, runCommand: async () => { runs += 1; return { ok: false }; } }),
+      { code, statusCode: 422 }, JSON.stringify(selection));
+  }
+  assert.equal(runs, 0, "no refused payment selection starts the command");
 });
 
 test('payment readiness requires each bounded check and the selected environment', () => {

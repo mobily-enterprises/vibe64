@@ -54,7 +54,9 @@ function courseProgress(course, lessonProgress = [], active = null, history = []
     // The lesson in progress (open) is resumed, not started; any other lesson starts as a new attempt.
     return { lesson, status, current: Boolean(saved?.open), ...(earlier ? { earlier } : {}) };
   });
-  const next = lessons.find(value => value.status !== "completed" && offered(course, value.lesson, canTryPreviews))?.lesson || null;
+  // Never the lesson in progress: another course holding the same lesson would otherwise offer to start it again,
+  // and starting it archives that attempt.
+  const next = lessons.find(value => value.status !== "completed" && !value.current && offered(course, value.lesson, canTryPreviews))?.lesson || null;
   const counted = lessons.some(value => value.lesson.required) ? lessons.filter(value => value.lesson.required) : lessons;
   const lessonsByTopic = grouped(lessons, value => lessonKey(value.lesson.topicId, value.lesson.topicRelease));
   const topics = course.topics.map(topic => ({ ...topic, lessons: lessonsByTopic.get(lessonKey(topic.topicId, topic.release)) || [] }));

@@ -112,17 +112,21 @@ async function recoverSessionWorkSave({
         { messageCode: "vibe64_session_save_interrupted_unpushed" }
       );
     }
-    if (authorityCommit !== proposedCommit) {
+    // Saved work built on the proposed commit since (another session updated onto it and saved) proves it was published:
+    // the session is reconciled onto it, and the newer work is left to Update.
+    if (authorityCommit !== proposedCommit &&
+        !await commitIsAncestor(runCommand, context, proposedCommit, authorityCommit, { commandOptions, project })) {
       throw saveError(
         "Canonical history advanced while the interrupted Save was being recovered.",
         "vibe64_session_save_recovery_history_advanced",
         { authorityCommit, expectedCanonicalCommit, proposedCommit }
       );
     }
+    // The mirror follows the branch, so it is verified against the branch's commit.
     const cacheMaintenance = await refreshVerifiedGithubMirror(
       runCommand,
       context,
-      proposedCommit,
+      authorityCommit,
       { commandOptions, project }
     );
     const reconciliation = await reconcileSession(runCommand, context, {

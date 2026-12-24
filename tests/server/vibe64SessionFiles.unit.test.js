@@ -54,7 +54,7 @@ async function fixture(t) {
     const store = stores.get(currentProjectRequestContext().slug);
     return { store, getSession: store.readSession, getSessionWithoutSource: store.readSession };
   }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } } });
-  t.after(async () => { service.close(); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
   const call = (operation, input = {}, role = "owner", slug = "one", options) => runWithProjectRequestContext({
     slug, targetRoot: path.join(root, slug), vibe64User: { username: role, role }
   }, () => service[AREA_METHODS[operation]]({ sessionId: "shared-id", area: "drop-zone", ...input }, options));
@@ -278,7 +278,10 @@ test("HTTP Files routes retain trusted identity and stream binary uploads/downlo
 
 });
 
-test("archival waits for an admitted upload and rejects writes queued after closing", async (t) => {
+// An upload streams into the Drop Zone without the session's lease and takes it only to publish
+// (vibe64FileTransfers.unit.test.js proves the streaming), so archival never waits for one still arriving: closing
+// goes ahead, and the upload and every write queued after it are refused, with nothing published.
+test("archival goes ahead of an upload still arriving and refuses it and writes queued after closing", async (t) => {
   const { stores, call } = await fixture(t);
   const store = stores.get("one");
   const started = Promise.withResolvers();
@@ -293,15 +296,16 @@ test("archival waits for an admitted upload and rejects writes queued after clos
   };
   const upload = call("upload", { path: "in-flight.txt" }, "member", "one", { readUpload });
   await started.promise;
-  let closed = false;
-  const closing = store.writeMetadataValue("shared-id", "session_closing_reason", "closing").then(() => { closed = true; });
+  await store.writeMetadataValue("shared-id", "session_closing_reason", "closing");
   const next = call("delete", { path: "shared.txt" }, "member");
-  assert.equal(closed, false);
   release.resolve();
-  assert.equal((await upload).ok, true);
-  await closing;
+  const refused = await upload;
+  assert.equal(refused.statusCode, 409);
+  assert.equal(refused.code, "vibe64_files_drop_zone_closing");
   assert.equal((await next).statusCode, 409);
-  assert.equal(await readFile(path.join(store.paths("shared-id").dropZoneRoot, "in-flight.txt"), "utf8"), "firstlast");
+  const zone = store.paths("shared-id").dropZoneRoot;
+  await assert.rejects(readFile(path.join(zone, "in-flight.txt"), "utf8"), { code: "ENOENT" });
+  assert.equal(await readFile(path.join(zone, "shared.txt"), "utf8"), "one exchange");
 });
 
 test("renewal snapshots exclude the old Drop Zone and a successor starts empty", async (t) => {

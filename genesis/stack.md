@@ -155,6 +155,7 @@
 - Subsystem: `packages/vibe64-publishing`
 - Subsystem: `packages/vibe64-pages`
 - Subsystem: `packages/vibe64-browser-loan`
+- Subsystem: `packages/vibe64-ai-tasks`
 - Subsystem: `packages/vibe64-packaging`
 
 ### Group `workspace`: Workspace services
@@ -177,7 +178,6 @@
 - Kind: `support`
 - Purpose: `Supports development and distribution; these are not a runtime layer.`
 - Subsystem: `tooling`
-- Subsystem: `scripts`
 - Subsystem: `docs`
 - Subsystem: `examples`
 - Subsystem: `src/assets`
@@ -192,4 +192,5 @@
 - Subsystem: `packages/vibe64-execution`
 - Subsystem: `packages/vibe64-genesis`
 - Subsystem: `packages/vibe64-deploy`
+- Subsystem: `packages/vibe64-atomic-file`
 - Subsystem: `packages/studio-terminal-core`

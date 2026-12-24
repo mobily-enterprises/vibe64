@@ -378,9 +378,18 @@ function createAssistantRoutingDelivery({
       }
     }, sendContext);
     const timelineTrigger = automatic ? followupTimelineTrigger(state, { checks }) : "";
-    const result = automatic
-      ? await runWithoutActionRequest(() => sent({ ...selectedContext, timelineTrigger }))
-      : await sent(selectedContext);
+    let result;
+    try {
+      result = automatic
+        ? await runWithoutActionRequest(() => sent({ ...selectedContext, timelineTrigger }))
+        : await sent(selectedContext);
+    } catch (error) {
+      // A refusal that proves the message never reached the AI (a missing attachment, found while its input was
+      // prepared) leaves no attempt to check, even once one was recorded: every caller then ends the request unsent,
+      // failed with Retry or pending for a step Vibe64 prepared, never uncertain (16 Dec 2026).
+      if (error?.delivery === "not-sent" || error?.details?.delivery?.status === "not-sent") delete state.attemptedMessageId;
+      throw error;
+    }
     records.mark(state.messageId, "dispatched");
     if (result?.delivered !== true) throw failure(result?.error || "The assistant did not confirm delivery.", result?.code || "vibe64_assistant_routing_delivery_unconfirmed");
     // A Cancel that arrived during dispatch stops the turn this message started.

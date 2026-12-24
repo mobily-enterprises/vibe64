@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -50,6 +50,52 @@ test("a test run's home and XDG folders are its own, inside its TMPDIR, and a ch
   // Git finds no identity of the account's there.
   const git = spawnSync("git", ["config", "--global", "user.email"], { encoding: "utf8", env });
   assert.equal(git.stdout.trim(), "");
+});
+
+// Catch-up review, 23 Dec 2026: the run's home kept the account's global Git settings out, but Git still read the
+// system file and the settings an environment passes it (GIT_CONFIG_COUNT with its keys and values, and
+// GIT_CONFIG_PARAMETERS, which `git -c` hands its children), so a host's commit.gpgsign or core.hooksPath could still
+// decide every test that runs real Git.
+test("a test run's Git reads no system settings and none the account's environment passes it", async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "vibe64-run-git-proof-"));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const systemFile = path.join(tmp, "system-gitconfig");
+  await writeFile(systemFile, "[commit]\n\tgpgsign = true\n");
+  const account = { GIT_CONFIG_SYSTEM: systemFile, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath",
+    GIT_CONFIG_VALUE_0: "/home/someone/hooks", GIT_CONFIG_PARAMETERS: "'init.templateDir'='/home/someone/templates'" };
+  const env = withRunHome({ ...process.env, ...account, TMPDIR: tmp });
+  assert.equal(env.GIT_CONFIG_NOSYSTEM, "1");
+  for (const name of Object.keys(account)) assert.equal(env[name], undefined, name);
+  const listed = spawnSync("git", ["config", "--list"], { cwd: tmp, encoding: "utf8", env });
+  assert.doesNotMatch(listed.stdout, /gpgsign|hookspath|templatedir/iu);
+});
+
+// Catch-up review 140 F1, 23 Dec 2026: the variables above were dropped, but others act on Git as much: GIT_TEMPLATE_DIR
+// is init.templateDir, whose hooks every `git init` copies, and a runner started from a Git hook inherits GIT_DIR and
+// the other location variables, which send every test's Git at the hook's repository. No GIT_* of the account's
+// reaches a test.
+test("a test run's Git takes no template, repository or other setting the account's GIT_* variables name", async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "vibe64-run-git-env-proof-"));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const template = path.join(tmp, "template");
+  await mkdir(path.join(template, "hooks"), { recursive: true });
+  await writeFile(path.join(template, "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const hookRepository = path.join(tmp, "hook-repository");
+  assert.equal(spawnSync("git", ["init", "-q", hookRepository], { encoding: "utf8" }).status, 0);
+  const account = { GIT_TEMPLATE_DIR: template, GIT_DIR: path.join(hookRepository, ".git"), GIT_WORK_TREE: hookRepository,
+    GIT_INDEX_FILE: path.join(hookRepository, ".git", "index"), GIT_OBJECT_DIRECTORY: path.join(hookRepository, ".git", "objects"),
+    GIT_COMMON_DIR: path.join(hookRepository, ".git"), GIT_CEILING_DIRECTORIES: tmp };
+  const env = withRunHome({ ...process.env, ...account, TMPDIR: tmp });
+  for (const name of Object.keys(account)) assert.equal(env[name], undefined, name);
+  const own = path.join(tmp, "own");
+  const git = (...args) => spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args],
+    { cwd: own, encoding: "utf8", env });
+  await mkdir(own);
+  assert.equal(git("init", "-q").status, 0);
+  assert.equal(existsSync(path.join(own, ".git", "hooks", "pre-commit")), false, "the account's template gave no hook");
+  const commit = git("commit", "-q", "--allow-empty", "-m", "first");
+  assert.equal(commit.status, 0, commit.stderr);
+  assert.equal(git("rev-parse", "--absolute-git-dir").stdout.trim(), path.join(own, ".git"));
 });
 
 // 12 Dec 2026 review: the publishing tests' throwaway registries (Verdaccio, pypiserver) were installed into the

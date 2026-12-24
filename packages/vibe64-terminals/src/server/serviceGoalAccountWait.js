@@ -32,7 +32,7 @@ const goalWaitsForAccount = intent => Boolean(intent?.active) && !intent.pending
  * A goal whose turn its AI account stopped, as a Main or temporary chat's turn is (assistantRoutingInterruptions.js):
  * a sign-out that ends its turn, an account change that paused it (Codex), or a restart whose continuation the account
  * refused marks the goal's own interruption record (awaitsAccount, naming its intent) instead of ending it for the
- * person's Continue, and the sweep that follows every AI account set (serviceTurnsAfterAccountSet.js) continues it
+ * person's Continue, and the sweep that follows every AI account set (serviceGoalsAfterAccountSet.js) continues it
  * once, through the goal's one resume (resumeGoal in serviceGoalInterruptions.js), as the person who set it. An account
  * change that leaves an account its person can use continues it at once, and so does a sign-out whose end finds one set
  * already.

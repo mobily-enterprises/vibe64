@@ -66,13 +66,15 @@ async function repositoryInputs(gitDir) {
 
 /**
  * The key of a probe's answer, or "" when it is not one this cache reuses.
- * @param {{ cwd: string, globalArgs: string[], lookupEnv: Record<string, string> }} request
+ * @param {{ cwd: string, fromSession?: (given: string) => string, globalArgs: string[], lookupEnv: Record<string, string> }} request
+ *   fromSession: a path the command names, as this editor finds it (codexGitCommandPlaces.js's places.fromSession): on a
+ *   managed host the probe runs where /tmp is the session's temporary folder, so a -C there is keyed by that folder
  */
-async function discoveryKey({ cwd, globalArgs, lookupEnv }) {
+async function discoveryKey({ cwd, fromSession = (given) => given, globalArgs, lookupEnv }) {
   let start = cwd;
   for (let index = 0; index < globalArgs.length; index += 2) {
     if (globalArgs[index] !== "-C" || typeof globalArgs[index + 1] !== "string") return "";
-    start = path.resolve(start, globalArgs[index + 1]);
+    start = path.resolve(start, fromSession(globalArgs[index + 1]));
   }
   const ceilings = new Set(String(lookupEnv.GIT_CEILING_DIRECTORIES || "").split(":").filter(Boolean));
   try {

@@ -20,22 +20,22 @@ const revision = computed(() => connections.catalogProvider.value?.id === props.
 
 onMounted(() => connections.reloadCatalog().catch(() => null));
 
+// One save at a time, held busy from the first wait (the provider details) to its end.
 async function save() {
+  if (saving.value) return;
   error.value = "";
   if (!apiKey.value.trim()) {
     error.value = "Paste your API key.";
     return;
   }
-  if (!revision.value) {
-    await connections.reloadCatalog().catch(() => null);
+  saving.value = true;
+  emit("busy", true);
+  try {
+    if (!revision.value) await connections.reloadCatalog().catch(() => null);
     if (!revision.value) {
       error.value = connections.catalogLoadError.value || "The provider details could not be loaded. Try again.";
       return;
     }
-  }
-  saving.value = true;
-  emit("busy", true);
-  try {
     const response = await connections.saveConnection({ apiKey: apiKey.value, label: props.label,
       providerId: props.modelProviderId, providerRevision: revision.value });
     if (response?.ok === false) {

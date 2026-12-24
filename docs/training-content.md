@@ -126,22 +126,30 @@ topic with every step kind; the copyable template is `docs/templates/learn-topic
   lists at most 16 commands to run in order; each `name` is a command the
   visual declares, and `parameters` is a `{name: string}` map that supplies
   every required parameter within its `maxLength` and nothing undeclared.
-- `guide` (optional) points at a real Vibe64 place: `target` is one of the
-  declared guide places (`preview`, `dashboard`, `database-erd`,
+- `guide` (optional) points at a real Vibe64 place: `target` is any of the
+  installation's guide places, the same list as the beats' **Places** below
+  (the project places `preview`, `dashboard`, `database-erd`,
   `database-data`, `files`, `changes`, `git-log`, `session-info`,
-  `architecture`, or `learning` for the **L** button). `navigate:true` opens
-  it as well as highlighting it (`dashboard` can only be pointed at).
+  `architecture`, `packages`, `chat`, `save` and `reload-preview`; the studio
+  places `learning` for the **L** button, `lesson`, `lesson-bar`, `courses`,
+  `colleague` and the account places `account-menu`, `account-settings`,
+  `report-a-problem` and `ai-setup`), or a place its topic declares.
+  `navigate:true` opens it as well as highlighting it. Only a place with a
+  view opens (`preview`, `database-erd`, `database-data`, `files`, `changes`,
+  `git-log`, `session-info`, `architecture`, `packages`, and `learning`,
+  which opens Courses); every other place can only be pointed at, and
+  `navigate:true` on one is refused (`VIBE64_TRAINING_GUIDE_PLACE_UNOPENABLE`,
+  or `VIBE64_TRAINING_GUIDE_DASHBOARD_UNOPENABLE` for `dashboard`).
   `filePath` is allowed only with `files` and is a relative project path
   without `..`. `caption` is at most 256 characters. A lesson without an
-  `exercise` has no practice project, so its guide uses a studio place
-  (`learning`, `lesson`, `lesson-bar`, `courses`, `colleague`, the account
-  places); a project place such as `preview` is refused.
+  `exercise` has no practice project, so its guide uses a studio place; a
+  project place such as `preview` is refused.
 - `check.kind` is one of:
   - `auto` — runs the declared check named by `check` (one of `checks[].id`)
     and needs the lesson's `exercise`. A response check names no `files`
     (omit them or use `[]`). A code check (`kind:"code"` in `checks`) names
-    1–8 distinct exercise-relative `files`, the same file rules as a v1 code
-    question above.
+    1–8 distinct exercise-relative `files`, with the file rules of
+    **Authoring a code question** below.
   - `choice` — `question` (at most 2000 characters), 2–8 `options` and
     `answer`, a non-empty list of unique option indexes (0-based, in range).
     The learner passes by selecting exactly the answer indexes.
@@ -197,18 +205,22 @@ One beat per line: `<show|do|check> <target>[ <path>]: <text>`.
   `agent-finished`, `app-pressed`, `colleague-minimised` and `learning` (which
   it only points at). A `check done` step whose do beats were
   all detected is recorded done without a press.
-- `check <auto|done>: <text>` is the step's own check (`auto` for
-  `check.kind:"auto"`, `done` for `self`): at most one, and the last line.
+- `check <auto|done|fact>: <text>` is the step's own check (`auto` for
+  `check.kind:"auto"`, `done` for `self`, `fact` for `check.kind:"fact"`): at
+  most one, and the last line.
   `check review` (for `check.kind:"review"`) takes no text: the bar shows the
   step's `check.rubric` from `lesson.json`, its single source.
 - Places: `preview`, `dashboard`, `database-erd`, `database-data`, `files`,
-  `changes`, `git-log`, `session-info`, `architecture`, `learning` (the **L**
-  button), `lesson` (the **Lesson** toggle), `chat` (the coding chat), `colleague`,
-  `courses`, `lesson-bar` (the bar itself), `save` and `reload-preview`.
-  `dashboard` and `lesson-bar` can only be shown.
-- 1–8 beats. Only `lesson`, `lesson-bar`, `courses`, `learning`,
-  `colleague`, `colleague-minimised` and `check done` work in a lesson without an `exercise`; every
-  other beat needs the practice project.
+  `changes`, `git-log`, `session-info`, `architecture`, `packages`, `learning`
+  (the **L** button), `lesson` (the **Lesson** toggle), `chat` (the coding chat),
+  `colleague`, `courses`, `lesson-bar` (the bar itself), `save`,
+  `reload-preview`, and the account places `account-menu`, `account-settings`,
+  `report-a-problem` and `ai-setup`. `dashboard` and `lesson-bar` can only be
+  shown.
+- 1–8 beats. Only the studio places (`lesson`, `lesson-bar`, `courses`,
+  `learning`, `colleague` and the account places), `colleague-minimised`,
+  `check done`, `check fact` and a topic's declared names work in a lesson
+  without an `exercise`; every other beat needs the practice project.
 - A step with beats has no `guide`; **Show me** plays its beats from the first.
 
 `vibe64 training validate` rejects an unknown kind, place or action, an
@@ -275,7 +287,7 @@ heading is green and nothing else broke":
 
 Choice answers stay on the server. The lesson descriptor is never served to a
 browser: a step body, `notes`, visual SVG/controller/asset or exercise file
-cannot be any v2 lesson descriptor of the topic (for example, an exercise
+cannot be any stepped (v2 or v3) lesson descriptor of the topic (for example, an exercise
 `source` of `.` beside `lesson.json` is refused). The installed reader strips
 `answer` from every projection; only the server comparator reads it.
 
@@ -360,11 +372,25 @@ asset lists may be omitted.
 
 A visual descriptor has schema version 1, `id`, `title`, `svg`, `controller`,
 `description`, `initialState`, `states` and `commands`, with optional `assets`
-relative to the visual descriptor for local modules, styles or other inputs. Each command declares
+relative to the visual descriptor for local modules, styles or other inputs. The
+`title` is one line and the `description` may break lines and use tabs; neither
+may be blank or hold another control character, or bundling refuses the visual,
+as the lesson player would. Each command declares
 `name`, `parameters`, `completionState` and `description`. Parameters are bounded
 display strings described by `{name,required,maxLength}`. A completion state must
 be declared, or `unchanged` for pause. The runtime sandbox and channel own playback
 and acknowledgements; local validation does not prove animation behavior or safety.
+
+The `controller` is an ES module that exports `mountVisual(svg, port, init)`. The
+lesson player imports it in the diagram's sandboxed frame and calls it with the
+mounted SVG, a message port and `init` (`playerInstanceId`, `initialState`,
+`reducedMotion` and, when restoring, `snapshot`). The controller posts `ready` with
+its declared command names, answers each `command` with `accepted` then
+`completed` (or `failed`) and each `snapshot` request with its semantic state, and
+returns a function that releases what it mounted. The player refuses a controller
+without `mountVisual` when it plays the diagram; validation and bundling never run
+the controller, so they do not check its exports. The fixture
+`tests/fixtures/training/steps-v3/visuals/flow/controller.js` is a complete one.
 
 All paths resolve relative to their descriptor and stay inside the topic root.
 Use regular files without symlinks. Local content is limited to 1 MiB per file,
@@ -444,7 +470,7 @@ The reader freshly validates the declared inputs and complete ordered manifests,
 rejecting aliases, symlinks, missing, changed or unrecorded files.
 `readLesson({topicId,commit,topicHash,lessonCode,lessonHash})` requires the exact published
 lesson. For a v1 lesson it returns its checked teaching text, anchored rubrics
-and visual metadata. For a v2 lesson it returns the verified bundle (`pin`,
+and visual metadata. For a stepped (v2 or v3) lesson it returns the verified bundle (`pin`,
 `lesson`, `manifest`, `hash`, `descriptorPath`), `steps` (each declared step plus
 its `bodyText`), `notesText` when the lesson declares notes, and `visuals`; there
 is no `document` or `rubrics`. Every lesson projection — `readTopic`,
@@ -453,7 +479,7 @@ step's `answer`.
 
 `readChoiceAnswer({topicId,commit,topicHash,lessonCode,lessonHash,stepId})` is the
 server-only comparator accessor. It applies the same verification and draft rules
-and returns `{pin,lessonCode,lessonHash,stepId,answer}` for one v2 choice step; it
+and returns `{pin,lessonCode,lessonHash,stepId,answer}` for one choice step of a stepped lesson; it
 refuses a v1 lesson, an unknown step or a step of another kind. Never return its
 result to a browser or assistant. `compareChoiceAnswer(answer, selected)`, exported
 by the same module, passes only when `selected` lists exactly the answer indexes
@@ -724,9 +750,11 @@ Learn mode is a separate per-learner flag, `learning-mode.json`
 `{schemaVersion:2,learnerId,on}` (absent means off). `setLearningMode({actor,on})`
 saves it and never ends or changes the lesson in progress.
 `readLearningMode({actor,includeTitle?})` returns
-`{on,currentAttemptId,lessonCode,lessonTitle,practiceSlug}`: the current attempt
-is the one in progress, `lessonTitle` is filled only with `includeTitle`, and
-`practiceSlug` is empty until preparation begins.
+`{on,currentAttemptId,lessonCode,lessonTitle,lessonStage,practiceSlug}`: the
+current attempt is the one in progress, `lessonTitle` and `lessonStage` (where a
+format 3 lesson runs, `studio` or `project`; empty for a retired format) are
+filled only with `includeTitle`, and `practiceSlug` is empty until preparation
+begins.
 
 Step results (`step-progress.json`, schema version 3) belong to the attempt in
 progress: `{learnerId,revision,attemptId,lesson,results,receipts}`, at most 64

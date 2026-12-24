@@ -335,7 +335,12 @@ test("a browser that stops answering pings loses the loan", async () => {
   assert.deepEqual(socket.last(), { type: "site-lists", allow: [], block: ["bank.example", "*.ads.example"] });
   timers.fire(20_000);
   assert.equal(socket.pings, 1);
+  // Each pong starts the 45 s again: the deadline set at ready never ends a browser that answers.
+  const [deadline] = timers.live(45_000);
   socket.emit("pong");
+  assert.equal(deadline.cleared, true, "the pong cleared the deadline set at ready");
+  assert.equal(timers.live(45_000).length, 1, "and set one new deadline");
+  assert.equal(browserLoan.current().connected, true);
   timers.fire(20_000);
   assert.equal(socket.pings, 2);
   timers.fire(45_000);

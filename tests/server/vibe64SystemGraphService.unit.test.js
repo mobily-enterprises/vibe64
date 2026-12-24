@@ -634,6 +634,21 @@ test('failed inspectors retain bounded command diagnostics and the preceding art
   });
 });
 
+test('an inspector whose output passed its limit is said to be oversized, even when it exited 0', async () => {
+  await withTempRoot(async root => {
+    const project = { ...projectServiceFor(root), async readCurrentProject() { return {}; }, async projectInspectionEnvironment() { return {}; } };
+    const service = createService({ logger: console, publishSessionChanged: async () => null, project, runtimeReader: () => ({ available: true, runtimes: [] }), inspectorReader: async () => inspectorFixture(),
+      refresher: async input => { await input.observations(architectureFixture().architecture); assert.fail('Oversized output must not publish'); },
+      // What the capture answers once the inspector's stdout passed maxBuffer: its first part, cut at the limit.
+      runCommand: async () => ({ ok: false, exitCode: 0, code: 'vibe64_command_capture_output_too_large', stdout: '{'.repeat(4096),
+        error: "Command's stdout was larger than 4096 characters: node inspect.mjs\nmaxBuffer exceeded" })
+    });
+    const result = await service.refresh({ sessionId: 'session-1' });
+    assert.equal(result.code, 'vibe64_architecture_output_too_large');
+    assert.equal(result.error, 'Fixture returned oversized output.');
+  });
+});
+
 
 test('Architecture view keeps public ranges and complete dependency evidence without returning private symbol detail', async () => {
   await withTempRoot(async root => {
@@ -730,12 +745,14 @@ test('Architecture projects hash-matched source size and declared entry files wi
 });
 
 
-// A configured inspector can scan for minutes, longer than the hosted edge lets a request wait.
-test('a scan that outlasts two seconds answers that it is refreshing and goes on to its outcome in the status', async () => {
+// A configured inspector can scan for minutes, longer than the hosted edge lets a request wait. The service answers
+// within its held-answer window (two seconds by default), which this test shortens so no run waits it out.
+test('a scan that outlasts the held-answer window answers that it is refreshing and goes on to its outcome in the status', async () => {
   await withTempRoot(async root => {
     await writeCities(root);
     const release = Promise.withResolvers();
     const service = createService({ logger: console,
+      answerMs: 20,
       project: projectServiceFor(root),
       inspectorReader: async () => ({ status: 'unconfigured', inspectors: [] }),
       publishSessionChanged: async () => null,
@@ -746,7 +763,7 @@ test('a scan that outlasts two seconds answers that it is refreshing and goes on
     });
     const answer = await Promise.race([
       service.refresh({ sessionId: 'session-1' }),
-      delay(3_000, 'still waiting', { ref: false })
+      delay(1_000, 'still waiting', { ref: false })
     ]);
     assert.notEqual(answer, 'still waiting', 'The refresh waited for its scan');
     assert.equal(answer.ok, true, JSON.stringify(answer));
@@ -762,6 +779,47 @@ test('a scan that outlasts two seconds answers that it is refreshing and goes on
     assert.equal(status, 'complete');
     assert.equal((await readGenesisCity(root, 'machine')).exists, true);
   });
+});
+
+// A source's last scan status is kept for the page that follows the scan, as long as the held outcome, and no
+// longer: an editor that has served many sessions keeps the statuses of recent scans, not one for every session it
+// ever scanned.
+test('finished scan statuses are forgotten after the outcome window, so their count does not grow with the sessions scanned', async () => {
+  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vibe64-architecture-statuses-'));
+  const rootFor = sessionId => path.join(temporaryRoot, 'sessions', 'active', sessionId, 'source');
+  try {
+    async function statusesKept(count) {
+      const sessionIds = Array.from({ length: count }, (_, index) => `session-${count}-${index}`);
+      for (const sessionId of sessionIds) {
+        await mkdir(rootFor(sessionId), { recursive: true });
+        await writeCities(rootFor(sessionId));
+      }
+      const service = createService({ logger: console, outcomeMs: 0,
+        project: {
+          createRuntime({ sessionId }) { return projectServiceFor(rootFor(sessionId)).createRuntime(); },
+          createRuntimeWithoutSource(options) { return this.createRuntime(options); }
+        },
+        inspectorReader: async () => ({ status: 'unconfigured', inspectors: [] }),
+        publishSessionChanged: async () => null,
+        refresher: async () => ({ machine: machineCityFixture(), program: programCityFixture() })
+      });
+      for (const sessionId of sessionIds) assert.equal((await service.refresh({ sessionId })).ok, true);
+      const kept = async () => (await Promise.all(sessionIds.map(sessionId => service.readRefreshStatus({ sessionId }))))
+        .filter(answer => answer.refresh).length;
+      // The window ends on a timer: wait for it, within a bound.
+      let statuses = await kept();
+      for (let attempt = 0; attempt < 50 && statuses > 0; attempt++) {
+        await delay(10);
+        statuses = await kept();
+      }
+      return statuses;
+    }
+    const small = await statusesKept(2);
+    const large = await statusesKept(6);
+    assert.equal(large, small, `statuses kept after scanning 2 sessions: ${small}; after 6: ${large}`);
+  } finally {
+    await rm(temporaryRoot, { recursive: true, force: true });
+  }
 });
 
 test('scan status and notifications survive readers leaving, duplicate admission and a failed next scan', async () => {

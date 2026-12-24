@@ -162,6 +162,7 @@ async function commitInCopy(f, name, file, content) {
  * service over it and its copies. Every Git command of the service goes through the fixture's GitHub.
  * `sessionAccess(runtime)` gives the service a real session access (its agent-write lock) in place of
  * one that runs every write at once. `ownFiles` are on the project's main before the session clones it;
+ * the answer's `project` is the Project stand-in the service holds, so a test can add what one case needs;
  * `connectedSaveRunner` and `bumpConnectedDependencies` stand in for the workspace recipe's Save
  * commands and Project's published-version moves; `runProjectSourceExclusive` for Project's source lock.
  */
@@ -229,6 +230,7 @@ async function sessionService(f, {
     destinationReview: { branch: "main", mode: "github", repository: "example/project", sessionId: SESSION_ID },
     inspection: createServiceSessionWorkInspection({ codexGitCommand, env: {}, project, sessionAccess, sessionWork: work }),
     own,
+    project,
     runtime,
     work
   };

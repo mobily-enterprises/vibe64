@@ -38,7 +38,11 @@
         "surfaces": [
           {
             "subpath": "./server",
-            "summary": "Exports the plain session runtime, durable session store, workspace preparation state, Codex bridge, source inspection, and session debug helpers."
+            "summary": "Exports the Codex app-server runtime folder and the session store's agent-run states and session statuses."
+          },
+          {
+            "subpath": "./server/*",
+            "summary": "Each module exports one concern: the plain session runtime, the durable session store, workspace preparation state, the Codex bridge, source inspection, session debug helpers and the session state upgrades."
           }
         ]
       }

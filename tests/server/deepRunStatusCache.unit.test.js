@@ -49,8 +49,9 @@ async function deepRun(t, count, plan = PLAN) {
   await mkdir(path.dirname(main), { recursive: true });
   await writeFile(main, JSON.stringify({ type: "user", message: { role: "user", content: REQUEST } }) + "\n");
   const transcripts = { main: [main], helpers: [], unmeasured: [] };
-  // `hold`: a promise each coverage query waits on before it starts, while one is set.
-  const counted = { git: [], queries: 0, hold: null };
+  // `hold`: a promise each coverage query waits on before it starts, while one is set; `entered`, called as a query
+  // begins to wait on it.
+  const counted = { git: [], queries: 0, hold: null, entered: null };
   const git = async (directory, args, { input } = {}) => {
     counted.git.push(args.filter((arg, index) => arg !== "-c" && args[index - 1] !== "-c")[0]);
     return execFileSync("git", ["-C", directory, ...args], { encoding: "utf8", input });
@@ -60,6 +61,7 @@ async function deepRun(t, count, plan = PLAN) {
   const sources = { sourceRoot: source, connectedRoots: [], transcripts: async () => transcripts, requestText: REQUEST, git,
     coverage: { ...coverage, read: async (query) => {
       counted.queries += 1;
+      counted.entered?.();
       await counted.hold;
       return coverage.read(query);
     } } };
@@ -185,8 +187,12 @@ test("a plan read answers while a deep run's view is still counting", async (t) 
   await run.read("README.md");
   let release;
   run.counted.hold = new Promise((resolve) => { release = resolve; });
+  const entered = new Promise((resolve) => { run.counted.entered = resolve; });
   const counting = run.view();
   try {
+    // The read starts only once the view is inside its coverage query, holding whatever it holds while it counts.
+    const ended = counting.then(() => "ended", () => "ended");
+    assert.equal(await Promise.race([entered.then(() => "counting"), ended]), "counting", "the view ended without a coverage query");
     let bound;
     // jskit-test: fixed-wait - a failure bound only: a plan read that waits for the view never answers before it
     const waited = new Promise((resolve) => { bound = setTimeout(() => resolve("waited"), 5000); });

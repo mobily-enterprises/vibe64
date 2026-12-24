@@ -415,7 +415,10 @@ async function startOrphanedDetachedProcessGroup(directory) {
     "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], { stdio: 'ignore' });",
     "writeFileSync(process.argv[1], String(child.pid));",
     "child.unref();",
-    "setTimeout(() => {}, 100);"
+    // The leader ends only when the test closes its stdin, once the test has read its identity: a leader that ended
+    // first, on a busy host, would leave no /proc entry to read.
+    "process.stdin.resume();",
+    "process.stdin.on('end', () => process.exit(0));"
   ].join("\n");
   const runtimeToken = randomUUID();
   const commandHash = randomUUID().replaceAll("-", "").slice(0, 12);
@@ -426,18 +429,25 @@ async function startOrphanedDetachedProcessGroup(directory) {
       VIBE64_CODEX_APP_SERVER_COMMAND_HASH: commandHash,
       VIBE64_CODEX_APP_SERVER_RUNTIME_TOKEN: runtimeToken
     },
-    stdio: "ignore"
+    stdio: ["pipe", "ignore", "ignore"]
   });
-  const processGroupId = leader.pid;
-  const processIdentity = await processIdentityForFixture(
-    processGroupId,
-    runtimeToken,
-    commandHash
-  );
-  await new Promise((resolve, reject) => {
+  // Listening from the start: an exit while the test reads the leader's identity is still seen.
+  const leaderExited = new Promise((resolve, reject) => {
     leader.once("error", reject);
     leader.once("exit", resolve);
   });
+  const processGroupId = leader.pid;
+  let processIdentity = null;
+  try {
+    processIdentity = await processIdentityForFixture(
+      processGroupId,
+      runtimeToken,
+      commandHash
+    );
+  } finally {
+    leader.stdin.end();
+    await leaderExited;
+  }
   return {
     childPid: Number(await readFile(childPidPath, "utf8")),
     processGroupId,
@@ -814,13 +824,13 @@ test("codex provider scopes default runtime directory by target root", () => {
   const runtimeRoot = "/tmp/vibe64-agent-runtime";
   const first = codexAppServerRuntimeDir({
     runtimeRoot,
-    targetRoot: "/home/workspace/vibe64/beepollen",
-    workdir: "/home/workspace/.local/share/vibe64-local-editor/state/projects/beepollen-test/sessions/active/one/source"
+    targetRoot: "/home/workspace/vibe64/shop",
+    workdir: "/home/workspace/.local/share/vibe64-local-editor/state/projects/shop-test/sessions/active/one/source"
   });
   const second = codexAppServerRuntimeDir({
     runtimeRoot,
-    targetRoot: "/home/workspace/vibe64/dogandgroom",
-    workdir: "/home/workspace/.local/share/vibe64-local-editor/state/projects/dogandgroom-test/sessions/active/one/source"
+    targetRoot: "/home/workspace/vibe64/books",
+    workdir: "/home/workspace/.local/share/vibe64-local-editor/state/projects/books-test/sessions/active/one/source"
   });
 
   assert.match(first, /^\/tmp\/vibe64-agent-runtime\/codex-app-server-[a-f0-9]{12}$/u);
@@ -830,8 +840,8 @@ test("codex provider scopes default runtime directory by target root", () => {
 
 test("codex provider scopes app-server runtime directories by runtime instance", () => {
   const runtimeRoot = "/tmp/vibe64-agent-runtime";
-  const targetRoot = "/home/workspace/vibe64/beepollen";
-  const workdir = "/home/workspace/.local/share/vibe64-local-editor/state/projects/beepollen-test/sessions/active/one/source";
+  const targetRoot = "/home/workspace/vibe64/shop";
+  const workdir = "/home/workspace/.local/share/vibe64-local-editor/state/projects/shop-test/sessions/active/one/source";
   const first = codexAppServerRuntimeDir({
     runtimeRoot,
     runtimeInstanceId: "session-one",
@@ -858,8 +868,8 @@ test("codex provider scopes app-server runtime directories by runtime instance",
 
 test("codex provider scopes runtime directories by explicit runtime namespace", async () => {
   const runtimeRoot = "/tmp/vibe64-agent-runtime";
-  const targetRoot = "/home/workspace/vibe64/beepollen";
-  const workdir = "/home/workspace/.local/share/vibe64-local-editor/state/projects/beepollen-test/sessions/active/one/source";
+  const targetRoot = "/home/workspace/vibe64/shop";
+  const workdir = "/home/workspace/.local/share/vibe64-local-editor/state/projects/shop-test/sessions/active/one/source";
   await assert.rejects(
     () => withRuntimeNamespace("", () => codexAppServerRuntimeDir({
       runtimeRoot,
@@ -1159,11 +1169,11 @@ test("codex provider replaces a live runtime when the execution context changes"
       sessionId: "old-session"
     };
     const newProject = {
-      workspace: "sas"
+      workspace: "northwind"
     };
     const newSession = {
       metadata: {
-        session_git_command_actor_user_key: "merc"
+        session_git_command_actor_user_key: "kim"
       },
       sessionId: "session-1"
     };
@@ -1184,7 +1194,7 @@ test("codex provider replaces a live runtime when the execution context changes"
       readyTimeoutMs: 2000,
       runtimeDir,
       session: newSession,
-      userKey: "merc",
+      userKey: "kim",
       WebSocketImpl: ResponsiveFakeWebSocket
     });
 
@@ -1192,12 +1202,12 @@ test("codex provider replaces a live runtime when the execution context changes"
     assert.equal(runtime.executionContextHash, executionContextHash({
       project: newProject,
       session: newSession,
-      userKey: "merc"
+      userKey: "kim"
     }));
     assert.equal(commandCalls.length, 1);
     assert.deepEqual(commandCalls[0].project, newProject);
     assert.deepEqual(commandCalls[0].session, newSession);
-    assert.equal(commandCalls[0].userKey, "merc");
+    assert.equal(commandCalls[0].userKey, "kim");
   });
 });
 
@@ -1284,11 +1294,11 @@ test("codex provider starts one app-server and stores reusable runtime metadata"
     const workdir = path.join(targetRoot, ".vibe64", "sessions", "active", "session-1", "source");
     const gitCommandWrapperHostDir = path.join(codexAttachmentHostRoot({ env: process.env }), "codex-git-command", "test-runtime");
     const project = {
-      workspace: "sas"
+      workspace: "northwind"
     };
     const session = {
       metadata: {
-        session_git_command_actor_user_key: "merc"
+        session_git_command_actor_user_key: "kim"
       },
       sessionId: "session-1",
       targetRoot
@@ -1305,7 +1315,7 @@ test("codex provider starts one app-server and stores reusable runtime metadata"
       DB_PORT: "24712",
       DB_USER: "vibe64_dev_app",
       PLAYWRIGHT_BROWSERS_PATH: "/tmp/wrong-codex-app-server-playwright",
-      VIBE64_WORKSPACE: "sas"
+      VIBE64_WORKSPACE: "northwind"
     };
     await mkdir(workdir, {
       recursive: true
@@ -1330,7 +1340,7 @@ test("codex provider starts one app-server and stores reusable runtime metadata"
       targetRoot,
       terminalEnv,
       toolHomeSource,
-      userKey: "merc",
+      userKey: "kim",
       WebSocketImpl: ResponsiveFakeWebSocket,
       workdir
     });
@@ -1360,13 +1370,13 @@ test("codex provider starts one app-server and stores reusable runtime metadata"
     assert.equal(runCall.baseEnv.DB_HOST, "127.0.0.1");
     assert.equal(runCall.baseEnv.DB_NAME, "codex_app_server_db");
     assert.equal(runCall.baseEnv.DB_PASSWORD, "test-root-password");
-    assert.equal(runCall.baseEnv.VIBE64_WORKSPACE, "sas");
+    assert.equal(runCall.baseEnv.VIBE64_WORKSPACE, "northwind");
     assert.equal(Object.hasOwn(runCall.baseEnv, "DBUS_SESSION_BUS_ADDRESS"), false);
     assert.equal(Object.hasOwn(runCall.baseEnv, "DBUS_STARTER_ADDRESS"), false);
     assert.equal(Object.hasOwn(runCall.baseEnv, "DBUS_STARTER_BUS_TYPE"), false);
     assert.deepEqual(runCall.project, project);
     assert.deepEqual(runCall.session, session);
-    assert.equal(runCall.userKey, "merc");
+    assert.equal(runCall.userKey, "kim");
     assert.ok(runCall.runtimes.includes("mariadb"));
     assert.ok(runCall.runtimes.includes("playwright"));
     assert.deepEqual(runCall.shimDirs, [
@@ -1482,7 +1492,7 @@ test("codex provider starts one app-server and stores reusable runtime metadata"
     assert.equal(stored.executionContextHash, executionContextHash({
       project,
       session,
-      userKey: "merc"
+      userKey: "kim"
     }));
     assert.equal(stored.processCwd, workdir);
     assert.equal(stored.endpoint, unixEndpointForRuntime(runtimeDir));
@@ -3761,81 +3771,84 @@ test("codex provider forwards cancellation through every model catalog page", as
 });
 
 test("codex helper provider authoritatively inventories active and archived threads with bounded pagination", async () => {
-  const calls = [];
-  const runtimeDir = "/tmp/vibe64-helper-thread-inventory";
-  const accountIdentitySignature = `sha256:${"b".repeat(64)}`;
-  const responses = [{
-    data: [{ id: "thread-two" }],
-    nextCursor: "next-active"
-  }, {
-    data: [{ id: "thread-one" }],
-    nextCursor: null
-  }, {
-    data: [{ id: "thread-archived" }],
-    nextCursor: null
-  }];
-  const provider = createCodexAppServerAgentProvider({
-    env: process.env,
-    accountIdentitySignature,
-    executionMode: CODEX_APP_SERVER_EXECUTION_MODES.HELPER,
-    runtimeDir
-  });
-  provider.ensureRuntime = async () => {
-    provider.runtime = {
+  // listHelperThreads makes the Helper's private workspace below runtimeDir, so the test owns that folder.
+  await withTemporaryDirectory(async (baseDir) => {
+    const calls = [];
+    const runtimeDir = path.join(baseDir, "helper-runtime");
+    const accountIdentitySignature = `sha256:${"b".repeat(64)}`;
+    const responses = [{
+      data: [{ id: "thread-two" }],
+      nextCursor: "next-active"
+    }, {
+      data: [{ id: "thread-one" }],
+      nextCursor: null
+    }, {
+      data: [{ id: "thread-archived" }],
+      nextCursor: null
+    }];
+    const provider = createCodexAppServerAgentProvider({
+      env: process.env,
       accountIdentitySignature,
       executionMode: CODEX_APP_SERVER_EXECUTION_MODES.HELPER,
-      processCwd: codexAppServerHelperWorkspaceDir(runtimeDir),
       runtimeDir
+    });
+    provider.ensureRuntime = async () => {
+      provider.runtime = {
+        accountIdentitySignature,
+        executionMode: CODEX_APP_SERVER_EXECUTION_MODES.HELPER,
+        processCwd: codexAppServerHelperWorkspaceDir(runtimeDir),
+        runtimeDir
+      };
+      return provider.runtime;
     };
-    return provider.runtime;
-  };
-  provider.activeClient = async () => ({
-    async request(method, params, options) {
-      calls.push({ method, options, params });
-      return responses.shift();
-    }
+    provider.activeClient = async () => ({
+      async request(method, params, options) {
+        calls.push({ method, options, params });
+        return responses.shift();
+      }
+    });
+
+    const result = await provider.listHelperThreads();
+
+    assert.deepEqual(result.threadIds, [
+      "thread-archived",
+      "thread-one",
+      "thread-two"
+    ]);
+    assert.equal(Object.isFrozen(result.threadIds), true);
+    assert.deepEqual(calls.map(({ method, params }) => ({ method, params })), [{
+      method: "thread/list",
+      params: {
+        archived: false,
+        cwd: codexAppServerHelperWorkspaceDir(runtimeDir),
+        limit: 100,
+        modelProviders: [],
+        sourceKinds: ["appServer"],
+        useStateDbOnly: false
+      }
+    }, {
+      method: "thread/list",
+      params: {
+        archived: false,
+        cursor: "next-active",
+        cwd: codexAppServerHelperWorkspaceDir(runtimeDir),
+        limit: 100,
+        modelProviders: [],
+        sourceKinds: ["appServer"],
+        useStateDbOnly: false
+      }
+    }, {
+      method: "thread/list",
+      params: {
+        archived: true,
+        cwd: codexAppServerHelperWorkspaceDir(runtimeDir),
+        limit: 100,
+        modelProviders: [],
+        sourceKinds: ["appServer"],
+        useStateDbOnly: false
+      }
+    }]);
   });
-
-  const result = await provider.listHelperThreads();
-
-  assert.deepEqual(result.threadIds, [
-    "thread-archived",
-    "thread-one",
-    "thread-two"
-  ]);
-  assert.equal(Object.isFrozen(result.threadIds), true);
-  assert.deepEqual(calls.map(({ method, params }) => ({ method, params })), [{
-    method: "thread/list",
-    params: {
-      archived: false,
-      cwd: codexAppServerHelperWorkspaceDir(runtimeDir),
-      limit: 100,
-      modelProviders: [],
-      sourceKinds: ["appServer"],
-      useStateDbOnly: false
-    }
-  }, {
-    method: "thread/list",
-    params: {
-      archived: false,
-      cursor: "next-active",
-      cwd: codexAppServerHelperWorkspaceDir(runtimeDir),
-      limit: 100,
-      modelProviders: [],
-      sourceKinds: ["appServer"],
-      useStateDbOnly: false
-    }
-  }, {
-    method: "thread/list",
-    params: {
-      archived: true,
-      cwd: codexAppServerHelperWorkspaceDir(runtimeDir),
-      limit: 100,
-      modelProviders: [],
-      sourceKinds: ["appServer"],
-      useStateDbOnly: false
-    }
-  }]);
 });
 
 test("codex provider inventories only active app-server threads for one exact session cwd", async () => {
@@ -3923,64 +3936,66 @@ test("codex session thread inventory fails closed for another cwd or repeated pa
 });
 
 test("codex helper thread inventory fails closed on a repeated cursor or an unusable id and keeps only ids", async () => {
-  const runtimeDir = "/tmp/vibe64-helper-thread-inventory-invalid";
-  const accountIdentitySignature = `sha256:${"c".repeat(64)}`;
-  const provider = createCodexAppServerAgentProvider({
-    env: process.env,
-    accountIdentitySignature,
-    executionMode: CODEX_APP_SERVER_EXECUTION_MODES.HELPER,
-    runtimeDir
-  });
-  provider.ensureRuntime = async () => {
-    provider.runtime = {
+  await withTemporaryDirectory(async (baseDir) => {
+    const runtimeDir = path.join(baseDir, "helper-runtime");
+    const accountIdentitySignature = `sha256:${"c".repeat(64)}`;
+    const provider = createCodexAppServerAgentProvider({
+      env: process.env,
       accountIdentitySignature,
       executionMode: CODEX_APP_SERVER_EXECUTION_MODES.HELPER,
-      processCwd: codexAppServerHelperWorkspaceDir(runtimeDir),
       runtimeDir
+    });
+    provider.ensureRuntime = async () => {
+      provider.runtime = {
+        accountIdentitySignature,
+        executionMode: CODEX_APP_SERVER_EXECUTION_MODES.HELPER,
+        processCwd: codexAppServerHelperWorkspaceDir(runtimeDir),
+        runtimeDir
+      };
+      return provider.runtime;
     };
-    return provider.runtime;
-  };
-  provider.activeClient = async () => ({
-    async request() {
-      return {
-        data: [{ id: "thread-one" }],
-        nextCursor: "same-cursor"
-      };
-    }
-  });
-  await assert.rejects(provider.listHelperThreads(), (error) => {
-    assert.equal(error.code, "vibe64_codex_helper_thread_inventory_invalid");
-    assert.doesNotMatch(error.message, /same-cursor/u);
-    return true;
-  });
+    provider.activeClient = async () => ({
+      async request() {
+        return {
+          data: [{ id: "thread-one" }],
+          nextCursor: "same-cursor"
+        };
+      }
+    });
+    await assert.rejects(provider.listHelperThreads(), (error) => {
+      assert.equal(error.code, "vibe64_codex_helper_thread_inventory_invalid");
+      assert.doesNotMatch(error.message, /same-cursor/u);
+      return true;
+    });
 
-  // Only thread ids are kept, so a long title Codex sends and the inventory
-  // discards is no reason to refuse it.
-  provider.activeClient = async () => ({
-    async request() {
-      return {
-        data: [{
-          id: "long-title-thread",
-          title: "x".repeat(70 * 1024)
-        }],
-        nextCursor: null
-      };
-    }
-  });
-  assert.deepEqual((await provider.listHelperThreads()).threadIds, ["long-title-thread"]);
+    // Only thread ids are kept, so a long title Codex sends and the inventory
+    // discards is no reason to refuse it.
+    provider.activeClient = async () => ({
+      async request() {
+        return {
+          data: [{
+            id: "long-title-thread",
+            title: "x".repeat(70 * 1024)
+          }],
+          nextCursor: null
+        };
+      }
+    });
+    assert.deepEqual((await provider.listHelperThreads()).threadIds, ["long-title-thread"]);
 
-  provider.activeClient = async () => ({
-    async request() {
-      return {
-        data: [{ id: "x".repeat(513) }],
-        nextCursor: null
-      };
-    }
-  });
-  await assert.rejects(provider.listHelperThreads(), (error) => {
-    assert.equal(error.code, "vibe64_codex_helper_thread_inventory_invalid");
-    assert.match(error.message, /listed a thread id longer than 512 characters/u);
-    return true;
+    provider.activeClient = async () => ({
+      async request() {
+        return {
+          data: [{ id: "x".repeat(513) }],
+          nextCursor: null
+        };
+      }
+    });
+    await assert.rejects(provider.listHelperThreads(), (error) => {
+      assert.equal(error.code, "vibe64_codex_helper_thread_inventory_invalid");
+      assert.match(error.message, /listed a thread id longer than 512 characters/u);
+      return true;
+    });
   });
 });
 

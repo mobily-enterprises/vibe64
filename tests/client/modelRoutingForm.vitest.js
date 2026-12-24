@@ -1,9 +1,9 @@
-import { computed, createRenderer, createSSRApp, nextTick, ref, ssrContextKey } from "vue";
+import { computed, createRenderer, createSSRApp, h, nextTick, ref, ssrContextKey } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { createVuetify } from "vuetify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ resource: null, scopeKey: null, request: vi.fn(), command: null }));
+const mocks = vi.hoisted(() => ({ resource: null, scopeKey: null, request: vi.fn(), command: null, run: null }));
 vi.mock("../../packages/vibe64-accounts/src/client/composables/useModelRouting.js", () => ({
   useModelRouting: () => ({ resource: mocks.resource, scopeKey: mocks.scopeKey,
     engines: computed(() => mocks.resource.data.value?.engines || []),
@@ -11,7 +11,7 @@ vi.mock("../../packages/vibe64-accounts/src/client/composables/useModelRouting.j
     setups: computed(() => mocks.resource.data.value?.setups || null), loadError: ref("") })
 }));
 vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
-  useCommand(options) { mocks.command = options; return { run: vi.fn() }; }
+  useCommand(options) { mocks.command = options; return { run: (...args) => mocks.run(...args) }; }
 }));
 vi.mock("@jskit-ai/http-web/client/lib/httpClient", () => ({ getHttpWebClient: () => ({ request: mocks.request }) }));
 vi.mock("../../packages/vibe64-accounts/src/client/lib/accountsGateApi.js", () => ({ ACCOUNTS_ENDPOINT: "/api/accounts" }));
@@ -52,13 +52,16 @@ function resourceData({ owner = GOLD, nonOwner = {}, canConfigure = true } = {})
     } };
 }
 let app;
-function mount(component, props = {}) {
-  const renderer = createRenderer({ createComment: (text) => ({ text }), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
-  const events = [];
-  app = renderer.createApp({ ...component, render: () => null }, { ...props, onUpdate: (value) => events.push(["update", value]),
-    onAddTeamKey: () => events.push(["add-team-key"]), onConnectProvider: (id) => events.push(["connect-provider", id]) });
+const renderer = createRenderer({ createComment: (text) => ({ text }), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
+function mountApp(component, props) {
+  app = renderer.createApp(component, props);
   app.provide(ssrContextKey, { modules: new Set() });
   app.mount({});
+}
+function mount(component, props = {}) {
+  const events = [];
+  mountApp({ ...component, render: () => null }, { ...props, onUpdate: (value) => events.push(["update", value]),
+    onAddTeamKey: () => events.push(["add-team-key"]), onConnectProvider: (id) => events.push(["connect-provider", id]) });
   return Object.assign(app._instance.setupState, { events });
 }
 async function render(component, props = {}) {
@@ -71,6 +74,7 @@ beforeEach(() => {
   mocks.scopeKey = ref("owner:first");
   mocks.resource = { data: ref(resourceData()), isInitialLoading: ref(false), loadError: ref(""), reload: vi.fn(async () => {}) };
   mocks.request.mockReset();
+  mocks.run = vi.fn(async () => ({ ok: true }));
 });
 afterEach(() => { app?.unmount(); app = null; vi.useRealTimers(); });
 
@@ -204,6 +208,20 @@ describe("setups", () => {
     expect(state.draft.owner.quickHelper.variantId).toBe("high");
   });
 
+  it("tells its host the save is over even when the host closes the form on saved", async () => {
+    // Every host but one unmounts the form on saved; the busy it reported must not stay true.
+    const busy = [];
+    const open = ref(true);
+    mountApp({ setup: () => () => open.value ? h({ ...ModelRoutingForm, render: () => null },
+      { onBusy: (value) => busy.push(value), onSaved: () => { open.value = false; } }) : null });
+    const form = app._instance.subTree.component.setupState;
+    await form.save();
+    await nextTick();
+    expect(mocks.run).toHaveBeenCalledTimes(1);
+    expect(open.value).toBe(false);
+    expect(busy).toEqual([true, false]);
+  });
+
   it("drops an unsaved draft immediately when the active viewer changes", async () => {
     const state = mount(ModelRoutingForm);
     state.update("owner", "quickHelper", flash);
@@ -217,6 +235,10 @@ describe("setups", () => {
 });
 
 describe("proposals after a connection", () => {
+  const preferredRoles = () => Object.fromEntries(Object.entries({ senior: proClaude, junior: { ...proClaude, variantId: "medium" }, router: flash,
+    quickHelper: flash, colleague: { follows: "senior" } }).map(([role, recommendation]) => [role, { recommendation }]));
+  const preferProvider = { setup: "owner", modelProviderId: "deepseek", engineId: "claude" };
+
   it("proposes owner roles whose global recommendation moves onto the connection", async () => {
     mocks.resource.data.value.setups.owner.roles.router.recommendation = flash;
     const state = mount(ModelRoutingForm, { connectionId: "deepseek" });
@@ -228,16 +250,28 @@ describe("proposals after a connection", () => {
   });
 
   it("Use as main AI proposes Senior, Junior, Router and Quick helper on that provider and tool, even deliberate ones", async () => {
-    const preferred = Object.fromEntries(Object.entries({ senior: proClaude, junior: { ...proClaude, variantId: "medium" }, router: flash,
-      quickHelper: flash, colleague: { follows: "senior" } }).map(([role, recommendation]) => [role, { recommendation }]));
-    mocks.request.mockResolvedValueOnce({ ok: true, setups: { owner: { roles: preferred } } });
+    mocks.request.mockResolvedValueOnce({ ok: true, setups: { owner: { roles: preferredRoles() } } });
     mocks.resource.data.value.setups.owner.roles.senior.value = { ...opus, selectionSource: "explicit" };
     const state = mount(ModelRoutingForm, { connectionId: "deepseek", preferEngineId: "claude" });
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.request).toHaveBeenCalledWith("/api/accounts/model-routing/preview", { method: "POST", signal: undefined,
-      body: { revision: 3, preferProvider: { setup: "owner", modelProviderId: "deepseek", engineId: "claude" } } });
+      body: { revision: 3, preferProvider } });
     expect(state.proposals).toEqual(["owner:senior", "owner:junior", "owner:router", "owner:quickHelper"]);
     expect(Object.keys(mocks.command.buildRawPayload().owner)).toEqual(["senior", "junior", "router", "quickHelper"]);
+  });
+
+  it("Retry after a failed Use as main AI preview asks for that preview again, not the global proposals", async () => {
+    mocks.request.mockResolvedValueOnce({ ok: false, error: "Routing preview could not be loaded." })
+      .mockResolvedValueOnce({ ok: true, setups: { owner: { roles: preferredRoles() } } });
+    mocks.resource.data.value.setups.owner.roles.senior.value = { ...opus, selectionSource: "explicit" };
+    const state = mount(ModelRoutingForm, { connectionId: "deepseek", preferEngineId: "claude" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.loadError).toBe("Routing preview could not be loaded.");
+    await state.reload();
+    expect(mocks.request).toHaveBeenCalledTimes(2);
+    expect(mocks.request.mock.calls[1][1].body).toEqual({ revision: 3, preferProvider });
+    expect(state.loadError).toBe("");
+    expect(state.proposals).toEqual(["owner:senior", "owner:junior", "owner:router", "owner:quickHelper"]);
   });
 });
 
@@ -266,6 +300,22 @@ describe("rows", () => {
     app.unmount();
     const single = mount(ModelRoutingRow, { role: role("quickHelper"), value: flash, choices: OWNER_CHOICES });
     expect([single.hasAdvanced, single.elsewhere]).toEqual([false, ["codex", "opencode"]]);
+  });
+
+  it("disables a model without coding tools for every role whose requests code, as the server refuses it", () => {
+    // 23 Dec 2026: Senior's picker offered a tool-less model the server then refused on save and at dispatch.
+    const toolless = OWNER_CHOICES.map((item) => item.modelId === "deepseek-flash" ? { ...item, capabilities: { toolcall: false } } : item);
+    const flashStatus = (id) => {
+      const row = mount(ModelRoutingRow, { role: role(id), value: opus, choices: toolless });
+      const item = row.items.find(({ label }) => label === "DeepSeek V4.1 Flash");
+      app.unmount();
+      app = null;
+      return [id, item.status, item.props.disabled];
+    };
+    expect(OWNER_ROLES.map(flashStatus)).toEqual([
+      ["senior", "Tools unavailable", true], ["junior", "Tools unavailable", true], ["router", "", false],
+      ["colleague", "", false], ["fix", "Tools unavailable", true], ["explain", "", false], ["quickHelper", "", false]
+    ]);
   });
 
   it("keeps an unavailable saved choice visible and disabled", () => {

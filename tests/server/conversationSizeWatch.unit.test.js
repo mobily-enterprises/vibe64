@@ -27,7 +27,12 @@ async function world(t, { measure = true } = {}) {
     agent_identity_provider: "claude",
     agent_identity_conversation_id: CONVERSATION_ID
   } });
-  const state = { bytes: 0, time: 0, items: [], intervals: [] };
+  const state = {
+    bytes: 0, time: 0, items: [], intervals: [], failInterrupts: 0, warningsExpected: false, warnings: [],
+    // When set, the fake terminals publish a turn change while they stop, as the event bus does (it awaits each
+    // listener's answer); it is called with the turn and must settle.
+    publishTurnChange: null
+  };
   const calls = [];
   const published = [];
   const watch = createConversationSizeWatch({
@@ -42,12 +47,24 @@ async function world(t, { measure = true } = {}) {
       stopAgentBackgroundItem: async (_sessionId, { itemId }) => {
         calls.push(["stop-item", itemId]);
         state.items = state.items.filter((item) => item.id !== itemId);
+        if (state.publishTurnChange) await state.publishTurnChange(TURN);
         return { ok: true, stopped: true };
       },
-      interruptAgentTurn: async (_sessionId, input) => { calls.push(["interrupt", input.reason]); return { ok: true }; }
+      interruptAgentTurn: async (_sessionId, input) => {
+        calls.push(["interrupt", input.reason]);
+        if (state.publishTurnChange) await state.publishTurnChange(TURN);
+        if (state.failInterrupts > 0) {
+          state.failInterrupts -= 1;
+          throw new Error("The turn could not be interrupted.");
+        }
+        return { ok: true };
+      }
     },
     publishSessionChanged: async (_sessionId, event) => { published.push(event.reason); },
-    logger: { warn: (fields) => assert.fail(`no check fails: ${JSON.stringify(fields)}`) },
+    logger: { warn: (fields, message) => {
+      if (!state.warningsExpected) assert.fail(`no check fails: ${JSON.stringify(fields)}`);
+      state.warnings.push(message);
+    } },
     now: () => state.time,
     timers: {
       setInterval: (callback, ms) => { const timer = { callback, ms, cleared: false }; state.intervals.push(timer); return timer; },
@@ -91,6 +108,82 @@ test("a working turn reaching 2 GB stops with its helper agents, once, and the c
   w.state.bytes = 0.1 * GB;
   await w.watch.turnActive(TURN);
   assert.deepEqual(w.calls.at(-1), ["measure", CONVERSATION_ID, { fresh: true }]);
+  assert.deepEqual(await w.notices(), [STOPPED]);
+});
+
+test("a stop that fails at 2 GB leaves the turn watched, and the next check stops it", async (t) => {
+  const w = await world(t);
+  w.state.bytes = 2.1 * GB;
+  w.state.failInterrupts = 1;
+  w.state.warningsExpected = true;
+  await w.watch.turnActive(TURN);
+  assert.deepEqual(w.calls, [["measure", CONVERSATION_ID, { fresh: true }], ["interrupt", "conversation-size"]]);
+  assert.equal(w.state.warnings.length, 1);
+  assert.equal(w.state.intervals[0].cleared, false, "the minute's check still runs");
+  assert.deepEqual(await w.notices(), []);
+  // The next check, the minute's or a turn change past ten seconds, measures again and stops the turn.
+  w.state.time = 60_000;
+  await w.state.intervals[0].callback();
+  assert.deepEqual(w.calls.slice(2), [["measure", CONVERSATION_ID, { fresh: true }], ["interrupt", "conversation-size"]]);
+  assert.deepEqual(await w.notices(), [STOPPED]);
+  assert.deepEqual(w.published, ["conversation-size"]);
+  assert.equal(w.state.intervals[0].cleared, true);
+  w.state.time = 120_000;
+  assert.equal(w.watch.turnActive(TURN), null, "once stopped, the turn is not measured again");
+  assert.equal(w.state.warnings.length, 1);
+});
+
+test("a turn change the stop itself publishes never waits on the stop, so the stop ends", async (t) => {
+  const w = await world(t);
+  w.state.bytes = 2.1 * GB;
+  w.state.items = [{ id: "agent-1" }];
+  // The stop's item stop and interrupt each publish a turn change inside the stop's own call chain (an unconfirmed
+  // Claude stop does, 23 Dec 2026), and the event bus awaits the watch's answer. An answer that is the stop's own check
+  // would never settle: the interrupt hung, and the watch never measured again.
+  let check = null;
+  const answers = [];
+  w.state.publishTurnChange = async (turn) => {
+    const answer = w.watch.turnActive(turn);
+    answers.push(answer === null ? "none" : answer === check ? "the stop's own check" : "another check");
+    if (answer === check) throw new Error("the stop would wait on itself");
+    await answer;
+  };
+  check = w.watch.turnActive(TURN);
+  await check;
+  assert.deepEqual(answers, ["none", "none"]);
+  assert.deepEqual(w.calls, [
+    ["measure", CONVERSATION_ID, { fresh: true }], ["stop-item", "agent-1"], ["interrupt", "conversation-size"]
+  ]);
+  assert.deepEqual(await w.notices(), [STOPPED]);
+  assert.equal(w.state.intervals[0].cleared, true);
+});
+
+test("a stop that fails while it publishes turn changes still lets the next check stop the turn", async (t) => {
+  const w = await world(t);
+  w.state.bytes = 2.1 * GB;
+  w.state.failInterrupts = 1;
+  w.state.warningsExpected = true;
+  let check = null;
+  const answers = [];
+  w.state.publishTurnChange = async (turn) => {
+    const answer = w.watch.turnActive(turn);
+    answers.push(answer === null ? "none" : answer === check ? "the stop's own check" : "another check");
+    if (answer === check) throw new Error("the stop would wait on itself");
+    await answer;
+  };
+  check = w.watch.turnActive(TURN);
+  await check;
+  assert.deepEqual(w.state.warnings, ["A working turn's AI conversation size could not be checked; the next check tries again."]);
+  // The failed stop is no longer stopping: a turn change past ten seconds measures again and stops the turn.
+  w.state.time = 20_000;
+  check = w.watch.turnActive(TURN);
+  await check;
+  assert.deepEqual(answers, ["none", "none"]);
+  assert.equal(w.state.warnings.length, 1);
+  assert.deepEqual(w.calls, [
+    ["measure", CONVERSATION_ID, { fresh: true }], ["interrupt", "conversation-size"],
+    ["measure", CONVERSATION_ID, { fresh: true }], ["interrupt", "conversation-size"]
+  ]);
   assert.deepEqual(await w.notices(), [STOPPED]);
 });
 

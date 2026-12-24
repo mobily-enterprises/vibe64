@@ -48,7 +48,8 @@ function displayValue(value) {
 
 /**
  * Text a person typed for a cell, as the value to write. A number or boolean keeps the type of the value it
- * replaces; an object, or an array or object typed into a JSON column, is parsed as JSON.
+ * replaces, and empty text is refused for a number; an object, or an array or object typed into a JSON column, is
+ * parsed as JSON.
  * @param {string} text
  * @param {unknown} original the cell's current value
  * @param {{ databaseType?: string }} [column]
@@ -56,7 +57,8 @@ function displayValue(value) {
  */
 function parsedValue(text, original, column = {}) {
   if (typeof original === "number") {
-    const number = Number(text);
+    // Number("") is 0: an emptied cell is no number, and NULL has its own Set NULL choice.
+    const number = text.trim() ? Number(text) : Number.NaN;
     if (!Number.isFinite(number)) throw new Error("Enter a valid number.");
     return number;
   }

@@ -85,10 +85,14 @@ function useVibe64DevelopmentDatabaseSettings({ resource }) {
     ) {
       return;
     }
-    await databaseSaveCommand.run({
-      scope: scopeDraft.value,
-      allowSharedDatabaseSessions: sharedSessionsDraft.value
-    });
+    try {
+      await databaseSaveCommand.run({
+        scope: scopeDraft.value,
+        allowSharedDatabaseSessions: sharedSessionsDraft.value
+      });
+    } catch {
+      // The command already presents the failure through shared action feedback; the choice stays for another try.
+    }
     await resource.reload();
   }
 

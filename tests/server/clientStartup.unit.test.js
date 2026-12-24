@@ -332,6 +332,20 @@ test("the entry's static imports come in its own file, and the project page's in
   const withSharedTerminal = { ...graph, "terminal.js": { imports: ["terminal-font.js", "panel.js"] } };
   assert.equal(names(withSharedTerminal)["panel.js"], "project-shared-panel", "the launcher loads the terminal too");
 
+  // Rolldown makes one group of every module given the same name, so two sets of sharers whose first modules have the
+  // same file name still get a file each: the terminal and the launcher each share an index.js of their own.
+  const withSameFileNames = {
+    ...graph,
+    [project]: { imports: [...graph[project].imports, "a/index.js", "b/index.js"], lazy: ["terminal.js"] },
+    [launcher]: { imports: ["toolbar.js", "b/index.js"], lazy: ["terminal.js"] },
+    "terminal.js": { imports: ["terminal-font.js", "a/index.js"] }
+  };
+  const sameFileNames = names(withSameFileNames);
+  assert.equal(sameFileNames["a/index.js"], "project-shared-index");
+  assert.equal(sameFileNames["b/index.js"], "project-shared-index-2");
+  assert.equal(sameFileNames["layout.js"], "project-shared-layout-frame");
+  assert.equal(sameFileNames["toolbar.js"], "project-shared-toolbar");
+
   const withoutProjectPage = { [file("index.html")]: { imports: [file("src/main.js")] }, [file("src/main.js")]: { imports: ["startup.js"] } };
   assert.throws(() => names(withoutProjectPage), /the build has no .*\[slug\]\.vue/u);
 });

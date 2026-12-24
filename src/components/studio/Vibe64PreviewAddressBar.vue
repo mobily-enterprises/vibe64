@@ -16,35 +16,6 @@
       variant="text"
       @click="goPreviewBack"
     />
-    <v-menu
-      v-if="previewRoutesAvailable"
-      location="bottom start"
-    >
-      <template #activator="{ props: menuProps }">
-        <v-btn
-          v-bind="menuProps"
-          aria-label="Preview pages"
-          icon="$route"
-          size="small"
-          title="Preview pages"
-          type="button"
-          variant="text"
-        />
-      </template>
-
-      <v-list
-        class="vibe64-launch-controls__route-menu"
-        density="compact"
-      >
-        <v-list-item
-          v-for="route in previewRoutes"
-          :key="route.id"
-          :subtitle="route.pathTemplate"
-          :title="route.label"
-          @click="openPreviewRoute(route)"
-        />
-      </v-list>
-    </v-menu>
     <input
       v-model="previewAddressDraft"
       aria-label="Preview URL"
@@ -117,7 +88,7 @@
 
 <script setup>
 // The Preview's client group: the page shown in this browser, its address,
-// history, routes and the actions on that page.
+// history and the actions on that page.
 
 const props = defineProps({
   surface: {
@@ -132,7 +103,6 @@ const {
   goPreviewBack,
   launchActions,
   openAction,
-  openPreviewRoute,
   previewAddressBlur,
   previewAddressDraft,
   previewAddressError,
@@ -143,8 +113,6 @@ const {
   previewPickAvailable,
   previewPickBusy,
   previewPicking,
-  previewRoutes,
-  previewRoutesAvailable,
   previewSuspended,
   reloadPreview,
   resetPreviewAddressDraft,
@@ -202,11 +170,6 @@ const {
 
 .vibe64-launch-controls__preview-address:focus {
   color: rgba(var(--v-theme-on-surface), 0.95);
-}
-
-.vibe64-launch-controls__route-menu {
-  max-width: min(24rem, 92vw);
-  min-width: min(14rem, 92vw);
 }
 
 @media (max-width: 980px) {

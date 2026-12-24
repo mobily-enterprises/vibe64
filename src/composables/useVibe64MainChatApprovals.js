@@ -13,10 +13,14 @@ import {
   vibe64SessionPath,
   vibe64SessionQueryKey
 } from "@/lib/vibe64SessionRequestConfig.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 // Decided messages stay as one-line rows for a day, then behind "Show earlier".
 const RECENT_DECISION_MS = 24 * 60 * 60 * 1000;
 const APPROVAL_REASON = /^main-chat-approval-/u;
+// The chat whose Review the owner pressed, until that chat's own reader reveals it.
+// readable-check: allow module-state - shared resource: every session host on the page keeps a reader, and Review on one host's notice may open another host's chat
+const reviewRequest = ref("");
 
 function titleWithoutCount(title = "") {
   return String(title).replace(/^\(\d+\) /u, "");
@@ -31,8 +35,10 @@ function titleWithoutCount(title = "") {
  *   projectLabel?: import("vue").MaybeRefOrGetter<string>,
  *   sessionId: import("vue").MaybeRefOrGetter<string>,
  *   sessionsApiPath: import("vue").MaybeRefOrGetter<string>,
- *   onReview: (sessionId: string) => void
- * }} options onReview opens the chat whose message the owner chose to review.
+ *   onReview: (sessionId: string) => void,
+ *   onReveal: () => void
+ * }} options onReview opens the chat whose message the owner chose to review; onReveal shows this chat's messages for
+ *   approval, called by the reviewed chat's own reader once it is shown and read, wherever Review was pressed.
  */
 function useVibe64MainChatApprovals({
   active = true,
@@ -40,7 +46,8 @@ function useVibe64MainChatApprovals({
   projectLabel = projectSlug,
   sessionId,
   sessionsApiPath,
-  onReview
+  onReview,
+  onReveal
 }) {
   const feedback = useShellWebErrorRuntime();
   const slug = computed(() => String(readRefOrGetterValue(projectSlug) || ""));
@@ -81,9 +88,11 @@ function useVibe64MainChatApprovals({
   const decided = computed(() => entries.value.filter((entry) => !["waiting", "sending"].includes(entry.status)).reverse());
   const now = ref(Date.now());
   const clock = setInterval(() => { now.value = Date.now(); }, 60_000);
-  const recentDecided = computed(() => decided.value.filter((entry) =>
-    now.value - Date.parse(entry.decidedAt || entry.updatedAt) < RECENT_DECISION_MS));
-  const earlierDecided = computed(() => decided.value.slice(recentDecided.value.length));
+  // Decided in creation order, so an older message decided today sits behind newer ones decided before it: each
+  // message is recent or earlier by its own decision time.
+  const decidedRecently = (entry) => now.value - Date.parse(entry.decidedAt || entry.updatedAt) < RECENT_DECISION_MS;
+  const recentDecided = computed(() => decided.value.filter(decidedRecently));
+  const earlierDecided = computed(() => decided.value.filter((entry) => !decidedRecently(entry)));
   const pending = reactive({});
   const sending = ref(false);
 
@@ -117,7 +126,7 @@ function useVibe64MainChatApprovals({
     if (sending.value || !String(message || "").trim()) return false;
     sending.value = true;
     try {
-      await request("/agent-message", { message, messageId: globalThis.crypto.randomUUID() }, "POST",
+      await request("/agent-message", { message, messageId: pageRandomUUID() }, "POST",
         "The message could not be sent for approval.");
       return true;
     } catch (error) {
@@ -170,9 +179,20 @@ function useVibe64MainChatApprovals({
       source: "vibe64.main-chat-approvals.queued", intent: "action-feedback", severity: "info", channel: "snackbar",
       message: `${payload.approvalSender || "A team member"} sent a message for your approval in ${readRefOrGetterValue(projectLabel) || slug.value}`,
       dedupeKey: `approval:${payload.sessionId}:${payload.approvalId || ""}`,
-      action: { label: "Review", handler: () => onReview(payload.sessionId) }
+      action: { label: "Review", handler: () => review(payload.sessionId) }
     })
   });
+
+  function review(reviewedSessionId) {
+    reviewRequest.value = String(reviewedSessionId || "");
+    onReview(reviewedSessionId);
+  }
+  // The reviewed chat's reader reveals its messages once its chat is shown and its queue read, then forgets the request.
+  watch(() => enabled.value && loaded.value && reviewRequest.value === id.value, (requested) => {
+    if (!requested) return;
+    reviewRequest.value = "";
+    onReveal();
+  }, { immediate: true });
 
   // The owner's tab title counts what waits for them.
   watch([waitingCount, isOwner, loaded], ([count, owner, ready]) => {

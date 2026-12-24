@@ -86,6 +86,46 @@ export async function processGroupMembersLeftRunning(groupId, { members = livePr
   }
 }
 
+/**
+ * Stops a child a test started as a process-group leader (detached), and with it every member of its group: SIGTERM to
+ * the group, then SIGKILL to what of it still runs after `graceMs`, whether or not the leader has exited by then (a
+ * Codex app-server's children can outlast its own prompt exit), and returns once the leader has exited and its group
+ * has no live member, or `killWaitMs` after the SIGKILL, when what still runs is the caller's to name. A child that has
+ * exited with nothing of its group left returns at once without a signal, and a group that ends before a signal reaches
+ * it (ESRCH) is already stopped, so a teardown never throws on a race or waits without bound.
+ * @param {import("node:child_process").ChildProcess | null | undefined} child
+ * @param {{ graceMs?: number, killWaitMs?: number }} [options]
+ */
+export async function stopProcessGroup(child, { graceMs = 2_000, killWaitMs = 2_000 } = {}) {
+  if (!child?.pid) return;
+  const leaderRuns = child.exitCode === null && child.signalCode === null;
+  if (!leaderRuns && !liveProcessGroupMembers(child.pid).length) return;
+  const exited = leaderRuns ? new Promise((resolve) => child.once("exit", resolve)) : Promise.resolve();
+  let leaderExited = !leaderRuns;
+  void exited.then(() => {
+    leaderExited = true;
+  });
+  const signalGroup = (signal) => {
+    try {
+      process.kill(-child.pid, signal);
+    } catch (error) {
+      if (error?.code !== "ESRCH") throw error;
+    }
+  };
+  // Until the leader has exited (Node has reaped it) and nothing of its group runs, or the deadline.
+  const stoppedBy = async (deadline) => {
+    for (;;) {
+      if (leaderExited && !liveProcessGroupMembers(child.pid).length) return true;
+      if (Date.now() >= deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  signalGroup("SIGTERM");
+  if (await stoppedBy(Date.now() + graceMs)) return;
+  signalGroup("SIGKILL");
+  await stoppedBy(Date.now() + killWaitMs);
+}
+
 /** Each member as a failure names it: pid, command, state and flags. */
 export function describeProcessGroupMembers(members) {
   return members.map(({ pid, command, state, flags, exiting }) => [

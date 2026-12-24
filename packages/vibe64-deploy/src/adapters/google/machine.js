@@ -41,16 +41,20 @@ function startupScript({ image, region, port, reached, machineFeatures }) {
     "md() { curl -fsS -H 'Metadata-Flavor: Google' \"http://metadata.google.internal/computeMetadata/v1/$1\"; }",
     "field() { tr -d '\\n' | sed -n \"s/.*\\\"$1\\\" *: *\\\"\\([^\\\"]*\\)\\\".*/\\1/p\"; }",
     "token=\"$(md instance/service-accounts/default/token | field access_token)\"",
-    "args=()",
+    // What the container is given, each NAME=value: the settings, then the instance facts. They reach the container
+    // alone, through env in front of its docker run, never this script's own shell: exported here, HOME was replaced by
+    // the script's own, PATH lost curl and docker, a `token` replaced the machine's bearer token, and an `instance`,
+    // `zone` or `address` the metadata's value.
+    "given=()",
     // Each line NAME=<base64>, or NAME=<secret version>: split at its first =, as a base64 value can end in =.
     "while IFS= read -r line; do",
     "  [ -n \"$line\" ] || continue",
     "  name=\"${line%%=*}\"",
-    // Each value is decoded into a variable first: inside export's $( ) a failure is export's success, and the
-    // container started with what base64 made of it.
-    "  value=\"$(printf '%s' \"${line#*=}\" | base64 -d)\"",
-    "  export \"$name=$value\"",
-    "  args+=(-e \"$name\")",
+    // Each value is decoded into a variable first: a failure inside a $( ) given to a command is that command's
+    // success, and the container started with what base64 made of it. $( ) drops a value's trailing newlines (a PEM
+    // key's), which Cloud Run keeps: an x after a decoding that succeeded keeps them, and goes.
+    "  value=\"$(printf '%s' \"${line#*=}\" | base64 -d && printf x)\"",
+    "  given+=(\"$name=${value%x}\")",
     // Kept: a template whose service has no setting of a kind may hold no such attribute, which the metadata server
     // answers 404, read here as no lines.
     "done <<< \"$(md instance/attributes/vibe64-env || true)\"",
@@ -58,21 +62,18 @@ function startupScript({ image, region, port, reached, machineFeatures }) {
     "  [ -n \"$line\" ] || continue",
     "  name=\"${line%%=*}\"",
     "  data=\"$(curl -fsS -H \"Authorization: Bearer $token\" \"https://secretmanager.googleapis.com/v1/${line#*=}:access\" | field data)\"",
-    "  value=\"$(printf '%s' \"$data\" | base64 -d)\"",
-    "  export \"$name=$value\"",
-    "  args+=(-e \"$name\")",
+    "  value=\"$(printf '%s' \"$data\" | base64 -d && printf x)\"",
+    "  given+=(\"$name=${value%x}\")",
     "done <<< \"$(md instance/attributes/vibe64-secrets || true)\"",
+    // Each fact is read into a variable first for the same reason.
     "instance=\"$(md instance/name)\"",
     "zone=\"$(md instance/zone)\"",
-    // Read first for the same reason: a failed read inside export's $( ) gave the container an empty fact.
     "address=\"$(md instance/network-interfaces/0/ip)\"",
-    "export V64_INSTANCE_ID=\"$instance\" V64_PRIVATE_ADDRESS=\"$address\" V64_WORK_DIR=" + WORK_DIR,
-    "args+=(-e V64_INSTANCE_ID -e V64_PRIVATE_ADDRESS -e V64_WORK_DIR)",
+    `given+=("V64_INSTANCE_ID=$instance" "V64_PRIVATE_ADDRESS=$address" "V64_WORK_DIR=${WORK_DIR}")`,
     ...(reached === "each"
       ? [
         "project=\"$(md project/project-id)\"",
-        `export V64_INSTANCE_URL="http://$instance.\${zone##*/}.c.$project.internal:${port}"`,
-        "args+=(-e V64_INSTANCE_URL)"
+        `given+=("V64_INSTANCE_URL=http://$instance.\${zone##*/}.c.$project.internal:${port}")`
       ]
       : []),
     // Two lines, so a failed mkdir stops the script: left of an && set -e ignored it.
@@ -84,7 +85,25 @@ function startupScript({ image, region, port, reached, machineFeatures }) {
     // Kept: the first boot has no app container to remove.
     "docker rm -f app > /dev/null 2>&1 || true",
     `docker pull ${image}`,
-    `docker run -d --name app --restart=always --network=host --log-driver=gcplogs -v ${HOST_WORK_DIR}:${WORK_DIR} "\${args[@]}"${flags ? ` ${flags}` : ""} ${image}`,
+    // The Docker CLI reads its own settings from its environment: there, a DOCKER_* of the container's (DOCKER_HOST for
+    // its sandbox's daemon, DOCKER_CONTEXT, DOCKER_CONFIG) sent docker run to another daemon or context. Those reach the
+    // container through an env file read from a pipe instead, never written to disk; it holds one line a setting, so one
+    // whose value has a line break stays in the environment. Each other setting is named with -e, its value in docker
+    // run's environment.
+    "args=()",
+    "passed=()",
+    "own=()",
+    "for pair in \"${given[@]}\"; do",
+    "  if [[ \"$pair\" == DOCKER_* && \"${pair#*=}\" != *[$'\\n\\r']* ]]; then",
+    "    own+=(\"$pair\")",
+    "  else",
+    "    passed+=(\"$pair\")",
+    "    args+=(-e \"${pair%%=*}\")",
+    "  fi",
+    "done",
+    // Docker found here, as a PATH among the settings is the container's.
+    "docker=\"$(command -v docker)\"",
+    `env -- "\${passed[@]}" "$docker" run -d --name app --restart=always --network=host --log-driver=gcplogs -v ${HOST_WORK_DIR}:${WORK_DIR} "\${args[@]}" --env-file <(printf '%s\\n' "\${own[@]}")${flags ? ` ${flags}` : ""} ${image}`,
     ""
   ].join("\n");
 }

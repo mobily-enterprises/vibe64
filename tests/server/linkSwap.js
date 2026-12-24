@@ -10,19 +10,23 @@ import path from "node:path";
 /**
  * For the rest of test t, once fs.promises.lstat has answered for `trigger`,
  * renames `folder` aside and puts a link to `target` in its place (once).
- * Returns a function telling whether the swap happened.
+ * Returns a function telling whether the swap happened: true only once the link
+ * is in place, never for a swap that failed.
  * @param {import("node:test").TestContext} t
  * @param {{ trigger: string, folder: string, target: string }} swap
  */
 function swapFolderForLinkAfterCheck(t, { trigger, folder, target }) {
   const original = fs.promises.lstat;
+  let tried = false;
   let swapped = false;
   fs.promises.lstat = async function lstatThenSwap(file, ...rest) {
     const result = await Reflect.apply(original, this, [file, ...rest]);
-    if (!swapped && path.resolve(String(file)) === path.resolve(trigger)) {
-      swapped = true;
+    if (!tried && path.resolve(String(file)) === path.resolve(trigger)) {
+      tried = true;
       fs.renameSync(folder, `${folder}.aside`);
       fs.symlinkSync(target, folder);
+      // Counted only once the link is in place: a swap that failed must not let its test pass with no link ever made.
+      swapped = true;
     }
     return result;
   };
@@ -49,10 +53,10 @@ function swapFileForLinkOnCall(t, { name, nth, target }) {
   let swapped = false;
   for (const method of Object.keys(originals)) {
     fs.promises[method] = async function swapThenCall(file, ...rest) {
-      if (armed && !swapped && path.basename(String(file)) === name && ++seen === nth) {
-        swapped = true;
+      if (armed && path.basename(String(file)) === name && ++seen === nth) {
         fs.renameSync(String(file), path.join(path.dirname(String(file)), `${name}.aside`));
         fs.symlinkSync(target, String(file));
+        swapped = true;
       }
       return Reflect.apply(originals[method], this, [file, ...rest]);
     };

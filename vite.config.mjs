@@ -6,6 +6,7 @@ import vuetify from "vite-plugin-vuetify";
 import VueRouter from "vue-router/vite";
 import { createJskitClientBootstrapPlugin } from "@jskit-ai/kernel/client/vite";
 import { testConcurrency } from "@jskit-ai/jskit-catalog/test-budget";
+import { MCP_PUBLIC_PATHS } from "@local/vibe64-colleague/server/mcp";
 
 function toPositiveInt(value, fallback) {
   const parsed = Number.parseInt(String(value || "").trim(), 10);
@@ -19,6 +20,12 @@ const apiProxyTarget = String(process.env.VITE_API_PROXY_TARGET || "").trim() ||
 // VIBE64_LOCAL_ACCESS_TOKEN given to both lets this proxy send it.
 const localAccessToken = String(process.env.VIBE64_LOCAL_ACCESS_TOKEN || "").trim();
 const localAccessHeaders = localAccessToken ? { "x-vibe64-local-access": localAccessToken } : {};
+// Colleague's MCP door and its OAuth paths go to the editor, each exactly (with any query), so an outside agent can
+// use this server's address; they carry their own authority, so they need no access key.
+const mcpProxy = Object.fromEntries(MCP_PUBLIC_PATHS.map((route) => [
+  `^${route.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?:\\?.*)?$`,
+  { target: apiProxyTarget, changeOrigin: false }
+]));
 const clientEntry = (() => {
   const normalized = String(process.env.VITE_CLIENT_ENTRY || "").trim();
   if (!normalized) {
@@ -117,11 +124,19 @@ function projectPageModules(chunking) {
     }
   });
   // A shared file is named after its first module, as Rolldown names its own, so it keeps its name across builds.
+  // Rolldown makes one group of every module given the same name, so a name already taken gets a number.
   const sharedChunks = new Map();
+  const takenNames = new Set();
   return new Map([...sharers].map(([id, entries]) => {
     const key = entries.join();
     if (key && !sharedChunks.has(key)) {
-      sharedChunks.set(key, `project-shared-${path.basename(id).replace(/[?#].*$/u, "").replace(/\.[^.]+$/u, "")}`);
+      const base = `project-shared-${path.basename(id).replace(/[?#].*$/u, "").replace(/\.[^.]+$/u, "")}`;
+      let name = base;
+      for (let count = 2; takenNames.has(name); count += 1) {
+        name = `${base}-${count}`;
+      }
+      takenNames.add(name);
+      sharedChunks.set(key, name);
     }
     return [id, key ? sharedChunks.get(key) : "project"];
   }));
@@ -249,7 +264,8 @@ export default defineConfig({
         changeOrigin: false,
         headers: localAccessHeaders,
         ws: true
-      }
+      },
+      ...mcpProxy
     }
   }
 });

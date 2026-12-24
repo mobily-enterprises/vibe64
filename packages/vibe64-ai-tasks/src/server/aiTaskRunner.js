@@ -24,8 +24,15 @@ const WRITE_BUSY_CODE = "vibe64_agent_write_mode_busy";
 // A check's step report is saved with the task: its name and the end of its output are enough for the window.
 const PROGRESS_STEP_MAX_CHARACTERS = 200;
 const PROGRESS_OUTPUT_MAX_CHARACTERS = 2_000;
-// Failures a person can fix in AI setup, not in this chat.
-const UNAVAILABLE_FAILURE = /\b(401|403|unauthori[sz]ed|authentication|credentials?|api key|log(?:ged|ging)? ?in|sign(?:ed|ing)? ?in|quota|model)\b/iu;
+// Failures a person can fix in AI setup, not in this chat: a model only when it can't be had, never an error that merely
+// names it ("The model is overloaded", "the model's maximum context length"). A model's id may stand after "model"
+// ("The model gpt-x is not available"), and an engine may say it is not supported on this account (Codex) or that there
+// is an issue with the selected model (Claude Code).
+const UNAVAILABLE_FAILURE = new RegExp(["\\b(401|403|unauthori[sz]ed|authentication|credentials?|api key|log(?:ged|ging)? ?in",
+  "sign(?:ed|ing)? ?in|quota|model_not_found|(?:unknown|unsupported|invalid) model)\\b",
+  "\\bmodel (?:\\S+ )?(?:is )?(?:not found|not available|unavailable|not supported)\\b",
+  "\\bmodel \\S+ (?:does not|doesn't) exist\\b", "\\bissue with the selected model\\b",
+  "\\bno access to (?:the |this )?model\\b"].join("|"), "iu");
 
 /**
  * The event for a turn or send that failed.

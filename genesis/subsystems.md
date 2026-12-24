@@ -260,9 +260,10 @@ Learning UI adapter supplies actor-scoped original Training reads and captured
 Start/Resume coordination for the Learning environment (L); server owners retain
 admission and progress. Live learner acceptance remains a separate gate.
 Owns the shared fresh-actor lesson operations (course list/create/install,
-learning read, start, resume, end and retained-pin continuation) and the step
-operations (lesson read, step observe/check/answer/done, reader position and
-practice deletion). A step result is recorded only for the learner's own action;
+available-course list, learning read, Learn/Develop mode read/set, lesson start,
+resume, restart and finish) and the step operations (lesson read, step
+observe/check/review/answer/done, step evidence read, reader position, practice
+list, lesson deletion and archived-lesson deletion). A step result is recorded only for the learner's own action;
 a check Colleague runs reports its finding and saves nothing. Colleague teaches
 every lesson from its steps. Owns bounded durable assessment receipts and lesson
 resume state from version 1 lessons, checked against the installed pin and kept
@@ -271,9 +272,11 @@ original project/App/managed-command owners and confirm server observations, not
 learner passes. A host composes the shared preparation coordinator with the
 original project/repository, session and Workspace setup facilities. Without an
 exercise provisioner, exercise start/resume reports unavailable before practice
-effects. This subsystem owns start/resume/end/retained-pin continuation policy
-while hosts supply concrete resources and provisioning; ending a lesson stops no
-agent work, because a practice project and its sessions are ordinary. The
+effects. This subsystem owns start/resume/restart/finish/delete policy while
+hosts supply concrete resources and provisioning; restart, finish, a start that
+archives the current lesson and delete all close the attempt through the learning
+space's one `closeAttempt`, which archives or removes its practice project through
+the shared project archive. The
 explicit numbered practice-history operation separately adopts only an exact
 preparation-owned initial session under its saved learner/pin and immutable
 project marker. Training owns authority/retry validation, Runtime owns offline
@@ -343,11 +346,12 @@ preserves unrequested records and extensions. The existing setup owner retains c
 payment and advertising authorization and revision checks. Source tools remain
 with coding conversations; Colleague delegates source investigation.
 
-A practice lesson's Files tab mounts the same editor through lesson-scoped routes
-(tree, file, find, search, path resolve, download and stars read with observe
-access; file create and star set with write access) for the saved attempt; its
-save is Training's ledgered action. File areas, uploads, integrations, the
-Interface view and explanations stay unavailable there.
+A practice project is an ordinary project of its learner, so a practice
+lesson's Files tab is the ordinary project-scoped editor; no route of it is
+lesson-scoped. Training's ledgered save is the save owner Training installs
+(`createTrainingCodeSaveOwner`, through `setFileSaveOwner`) on the ordinary
+`vibe64.source-editor.file.save`, which ledgers only a save of the actor's own
+practice project with an active attempt.
 
 Provides the shared file viewer and editor used by Files and Architecture, including saved-source reads, edits, conflict checks, downloads and source references. File overviews and per-function pseudocode are generated only on request through the asker's Explain & check model. Informational answers are cached against source and guidance identity; they remain separate from authored subsystem and Program explanations. Terminal orchestration owns publishing session source through Save work.
 
@@ -892,8 +896,9 @@ routing decision.
 
 Owns each session's secret questions (its `secret_questions` metadata of names,
 labels and states, written through the Runtime session store, and the 0600
-files below a 0700 `secrets` folder of the session's temporary folder that
-hold the values given): the AI asks, lists and forgets them through its
+files that hold the values given, in the session's 0700 folder
+`v64-session-secrets/<the temporary folder's name>` beside its temporary
+folder, `sessionSecretsPath`): the AI asks, lists and forgets them through its
 vibe64-helper command, Colleague may ask for one, and the person gives or
 declines each through the session's routes; the Main chat's AI is told a given
 value's file, never the value.
@@ -957,8 +962,8 @@ save waits (`automaticSaveWait.js`); each pass plan ends with one review that co
 or saves a pass plan on its own. However the request ends (finished, stopped, cancelled, failed, its plan archived, a
 new request replacing it), it has Genesis record each pass that settled at the commit it had seen through, by the same
 record commit, only from a run log that names that request (`masterPassRecord.js`, `finishEndedMasterPass`), with the
-chat's note and its Retry, then saves the Master pass's work once (`masterPassEnded` in
-`assistantRoutingPlanFinish.js`), also after a refused record; a failed record saves nothing, and Retry records, then
+chat's note and its Retry, then, when its chat's Automatically save changes is on, saves the Master pass's work once
+(`masterPassEnded` in `assistantRoutingPlanFinish.js`), also after a refused record; a failed record saves nothing, and Retry records, then
 saves. It serves
 `vibe64-helper passes page`, a Vibe64 page per run of Genesis's run status that the session publishes and keeps up to
 date as a deep run's plan changes (`passRunPage.js`), and publishes itself, with its link in the chat, when a Master
@@ -1031,10 +1036,12 @@ Its explicit offline-copy operation prepares saved session work through JSKIT;
 the invoking host owns isolated file transfer and native goal pause.
 Owns the selected source alias and optional pinned source alias; pinning keeps that
 selection fixed and protects the session and project until explicitly unpinned.
-The same Runtime/Store accepts constructor-authorized learning scopes and
-atomically retains their immutable owner/attempt/pin/conversation binding.
-No-exercise scopes retain private native identity; explicit practice scopes reuse
-the original actual-source creator, descriptor, Genesis environment and Git owner.
+The same Runtime/Store accepts a constructor-authorized practice learning scope
+(`noExercise: false`, with its actual session source; the source-less
+`noExercise: true` scope is retired and refused with
+`vibe64_learning_scope_invalid`) and atomically retains its immutable
+owner/attempt/pin/conversation binding. A practice scope reuses the original
+actual-source creator, descriptor, Genesis environment and Git owner.
 It preserves the existing supported storage format, archive history and native
 state readers; it does not authorize Training content or create a parallel
 runtime. Historical learning reads cannot acquire an executable root; no browser
@@ -1200,7 +1207,7 @@ Owns the editor server's crash records (`crashRecords.js`, Node only, read by ho
 
 Owns held work (`heldWork.js`, `@local/vibe64-core/server/heldWork`): work a request starts and answers before it ends, so a slow dependency never keeps a request past a hosted edge's minute. One work runs per key and later runs join it; a run answers with the work's result when it ends within two seconds, and otherwise held, with an operation id and the stage it waits on, readable with its outcome for 15 minutes after it ends; each work's timing is logged when it ends, with each stage's start from arrival (`stages`) and its duration (`stageMs`; the held answer's `answered` mark is no stage), and the fields its caller names, such as the archive's `sessionId` and `requestId` (`createHeldRequests`'s `scopeNames`); a failed outcome also names its error's code and the first lines of its message (`error`), never its output. The Main chat send (`heldMessages.js`) is built on it; a host's long routes can use it too. The caller owns the key, what the page reads and any record that must outlive a restart.
 
-Owns the project's saved versions record (`savedVersions.js`, `@local/vibe64-core/server/savedVersions`): one JSON file, `<projectRuntimeRoot>/saved-versions.json`, holding the newest 200 versions Save made in the project, each with the saving session's id, name and time, written atomically with the shared file mode under the caller's lock. Sessions records each Save in it and reads it to name who saved the newer versions a session behind main is told about; a missing or unreadable record reads as empty and never fails a caller.
+Owns the project's saved versions record (`savedVersions.js`, `@local/vibe64-core/server/savedVersions`): one JSON file, `<projectRuntimeRoot>/saved-versions.json`, holding the newest 200 versions Save made in the project, each with the saving session's id, name and time, written atomically with the shared file mode under the caller's lock. Sessions records each Save in it and reads it to name who saved the newer versions a session behind main is told about. Terminals' deep run reads one session's own entries (`sessionSavedCommits`) to count the commits that session saved as its own changes, so a saved commit pushed out of the newest 200 reads as an outside change. A missing or unreadable record reads as empty and never fails a caller.
 
 Owns the session timeline (`sessionTimeline.js`) and its reader, `vibe64 timeline` (`sessionTimelineCli.js`): one bounded, private JSON-lines file per session under `<projectRuntimeRoot>/timeline/`, holding event metadata only; it makes only that folder, never a removed project's runtime folder. Each package records its own events through it (Sessions the browser connections, Terminals the turns, conversations, engine processes and server stop, AI tasks their windows, and the route wrapper here the failed session requests); none reads it back.
 
@@ -1329,22 +1336,6 @@ Execution retains process and PTY lifetime; Terminals supplies product admission
 
 ### Source
 - Directory `packages/studio-terminal-core`
-
-### Program
-- Nothing.
-
-### Data owned
-- Nothing.
-
-### Data used
-- Nothing.
-
-## `vibe64-pre-restore-20260517-161105` Restore archive
-
-Preserves the tracked historical source snapshot; it is not active application code.
-
-### Source
-- Directory `.vibe64.pre-restore.20260517-161105`
 
 ### Program
 - Nothing.

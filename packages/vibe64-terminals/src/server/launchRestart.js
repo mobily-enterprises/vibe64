@@ -14,6 +14,12 @@ import { pathInsideOrEqual } from "@local/vibe64-core/server/core";
 
 const LAUNCH_RESTART_REASON_SOURCE_CHANGED = "server_source_changed";
 const MAX_RESTART_CHANGED_FILES = 20;
+// The last answer for each source, by what decides it: the launch's baseline, HEAD now, and the files dirty now with
+// their content. A file not dirty holds HEAD's content, so while these stay the same the answer does too, and a
+// repeated status read hashes only the files dirty now, never every tracked one again.
+// readable-check: allow no-process-state - per-process: a cache of answers read from the source on disk; a miss reads it again
+const restartStateAnswers = new Map();
+const MAX_RESTART_STATE_ANSWERS = 64;
 
 function normalizeLaunchRestartBaseline(input = null) {
   const source = input && typeof input === "object" && !Array.isArray(input) ? input : {};
@@ -101,7 +107,9 @@ async function dirtyRestartPaths(root = "", rules = null, options = {}) {
   return [...new Set(pathGroups.flat())].sort();
 }
 
-async function fileContentSignature(root = "", relativePath = "") {
+async function fileContentSignature(root = "", relativePath = "", {
+  readFile = readFileBeneath
+} = {}) {
   const absolutePath = path.resolve(root, normalizeLaunchRestartPath(relativePath));
   if (!pathInsideOrEqual(root, absolutePath)) {
     return "outside";
@@ -113,7 +121,7 @@ async function fileContentSignature(root = "", relativePath = "") {
     if (!stats.isFile()) {
       return stats.isDirectory() ? "directory" : "other";
     }
-    const content = await readFileBeneath(root, below);
+    const content = await readFile(root, below);
     return crypto.createHash("sha256").update(content).digest("hex");
   } catch (error) {
     if (isBeneathRefusal(error)) return "outside";
@@ -130,7 +138,7 @@ function hashRestartEntries(entries = []) {
 async function dirtyRestartSignature(root = "", rules = null, options = {}) {
   const paths = await dirtyRestartPaths(root, rules, options);
   const entries = await Promise.all(paths.map(async (relativePath) => {
-    const signature = await fileContentSignature(root, relativePath);
+    const signature = await fileContentSignature(root, relativePath, options);
     return `${relativePath}\t${signature}`;
   }));
   return {
@@ -152,32 +160,38 @@ function dirtyEntrySignatureMap(entries = []) {
   return signatures;
 }
 
-async function contentChangedSinceLaunchDirtyState(root = "", relativePath = "", launchDirtySignatures = new Map()) {
-  const launchSignature = launchDirtySignatures.get(normalizeLaunchRestartPath(relativePath));
-  if (!launchSignature) {
-    return true;
-  }
-  return await fileContentSignature(root, relativePath) !== launchSignature;
-}
-
-async function committedRestartPathsChangedSinceLaunch(root = "", paths = [], baseline = null) {
-  const launchDirtySignatures = dirtyEntrySignatureMap(baseline?.dirtyEntries);
+/**
+ * The server files, of `paths`, whose content differs from what the Preview launched with. A file dirty at launch
+ * launched with its signature then; any other launched with the launch's HEAD, so one of `paths` (a commit changed
+ * it, or it is dirty now) has changed. A file dirty now has its signature from `currentSignatures`, read once.
+ */
+async function restartPathsChangedSinceLaunch(root = "", paths = [], {
+  currentSignatures = new Map(),
+  launchSignatures = new Map()
+} = {}, options = {}) {
   const changed = await Promise.all(paths.map(async (relativePath) => {
-    const contentChanged = await contentChangedSinceLaunchDirtyState(root, relativePath, launchDirtySignatures);
-    return contentChanged ? relativePath : "";
+    const launchSignature = launchSignatures.get(relativePath);
+    if (!launchSignature) {
+      return relativePath;
+    }
+    const signature = currentSignatures.get(relativePath) || await fileContentSignature(root, relativePath, options);
+    return signature === launchSignature ? "" : relativePath;
   }));
   return changed.filter(Boolean);
 }
 
-async function committedRestartPathsFromUnbornLaunch(root = "", baseline = null, rules = null, options = {}) {
-  if (baseline?.head) {
+/**
+ * The paths whose committed content may differ from what the Preview launched with: those a commit since the launch's
+ * HEAD changed, or, for a launch before the first commit, every tracked one.
+ */
+async function committedRestartCandidates(root = "", baseline = null, currentHead = "", options = {}) {
+  if (!currentHead || baseline.head === currentHead) {
     return [];
   }
-  return committedRestartPathsChangedSinceLaunch(
-    root,
-    await changedPathsFromGit(root, ["ls-files", "-z"], rules, options),
-    baseline
-  );
+  const args = baseline.head
+    ? ["diff", "--name-only", "-z", `${baseline.head}..${currentHead}`, "--"]
+    : ["ls-files", "-z"];
+  return changedPathsFromGit(root, args, baseline.rules, options);
 }
 
 async function createLaunchRestartBaseline({
@@ -221,25 +235,10 @@ async function launchRestartState({
     gitHead(root, options),
     dirtyRestartSignature(root, rules, options)
   ]);
-  const committedFiles = currentHead
-    ? normalizedBaseline.head && normalizedBaseline.head !== currentHead
-      ? await committedRestartPathsChangedSinceLaunch(
-        root,
-        await changedPathsFromGit(
-          root,
-          ["diff", "--name-only", "-z", `${normalizedBaseline.head}..${currentHead}`, "--"],
-          rules,
-          options
-        ),
-        normalizedBaseline
-      )
-      : await committedRestartPathsFromUnbornLaunch(root, normalizedBaseline, rules, options)
-    : [];
-  const dirtyFiles = dirtyState.signature !== normalizedBaseline.dirtySignature ? dirtyState.files : [];
-  const changedFiles = [...new Set([
-    ...committedFiles,
-    ...dirtyFiles
-  ])].sort();
+  const answerKey = JSON.stringify([normalizedBaseline, currentHead, dirtyState.signature]);
+  const changedFiles = restartStateAnswers.get(root)?.key === answerKey
+    ? restartStateAnswers.get(root).changedFiles
+    : rememberRestartAnswer(root, answerKey, await restartChangedFiles(root, normalizedBaseline, currentHead, dirtyState, options));
   return {
     changedFiles: changedFiles.slice(0, MAX_RESTART_CHANGED_FILES),
     changedFilesTruncated: changedFiles.length > MAX_RESTART_CHANGED_FILES,
@@ -247,6 +246,33 @@ async function launchRestartState({
     reason: rules.reason,
     stale: changedFiles.length > 0
   };
+}
+
+function rememberRestartAnswer(root = "", key = "", changedFiles = []) {
+  restartStateAnswers.delete(root);
+  restartStateAnswers.set(root, { changedFiles, key });
+  if (restartStateAnswers.size > MAX_RESTART_STATE_ANSWERS) {
+    restartStateAnswers.delete(restartStateAnswers.keys().next().value);
+  }
+  return changedFiles;
+}
+
+async function restartChangedFiles(root = "", normalizedBaseline = null, currentHead = "", dirtyState = {}, options = {}) {
+  const launchSignatures = dirtyEntrySignatureMap(normalizedBaseline.dirtyEntries);
+  const currentSignatures = dirtyEntrySignatureMap(dirtyState.entries);
+  // A file dirty at launch or now, once the dirty files differ: one reverted, deleted or edited since the launch
+  // changed, and one still dirty as it was at launch did not.
+  const dirtyCandidates = dirtyState.signature === normalizedBaseline.dirtySignature
+    ? []
+    : [...launchSignatures.keys(), ...currentSignatures.keys()];
+  const candidates = [...new Set([
+    ...await committedRestartCandidates(root, normalizedBaseline, currentHead, options),
+    ...dirtyCandidates
+  ])];
+  return (await restartPathsChangedSinceLaunch(root, candidates, {
+    currentSignatures,
+    launchSignatures
+  }, options)).sort();
 }
 
 function staleLaunchRecovery({

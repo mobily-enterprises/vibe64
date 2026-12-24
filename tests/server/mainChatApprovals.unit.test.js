@@ -266,16 +266,21 @@ test("approval operations are people's actions, not assistant tools", () => {
 test("project lists count the waiting messages of every open session", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-approvals-"));
   try {
-    const write = async (sessionId, statuses) => {
+    const writeRaw = async (sessionId, text) => {
       const directory = path.join(root, "sessions", "active", sessionId, "metadata");
       await mkdir(directory, { recursive: true });
-      await writeFile(path.join(directory, MAIN_CHAT_APPROVALS_METADATA),
-        JSON.stringify({ schemaVersion: 1, entries: statuses.map((status) => ({ status })) }));
+      await writeFile(path.join(directory, MAIN_CHAT_APPROVALS_METADATA), text);
     };
+    const write = (sessionId, statuses) =>
+      writeRaw(sessionId, JSON.stringify({ schemaVersion: 1, entries: statuses.map((status) => ({ status })) }));
     assert.equal(await countWaitingMainChatApprovals({ projectRuntimeRoot: root }), 0);
     await write("a", ["waiting", "sent", "waiting"]);
     await write("b", ["declined", "waiting"]);
     await mkdir(path.join(root, "sessions", "active", "c"), { recursive: true });
+    assert.equal(await countWaitingMainChatApprovals({ projectRuntimeRoot: root }), 3);
+    // One unreadable queue (not JSON, or another schema) leaves the other sessions' counts intact.
+    await writeRaw("d", "not json");
+    await writeRaw("e", JSON.stringify({ schemaVersion: 2, entries: [{ status: "waiting" }] }));
     assert.equal(await countWaitingMainChatApprovals({ projectRuntimeRoot: root }), 3);
   } finally {
     await rm(root, { force: true, recursive: true });

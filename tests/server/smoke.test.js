@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { access, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { createServer as createNetServer } from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { createInstalledRuntime } from "@jskit-ai/kernel/server/platform";
+import { LOCALHOST_CHECK_BYPASS_ENV } from "@local/vibe64-core/server/localhostCheckBypass";
 import {
   VIBE64_PROJECTS_ROOT_ENV,
   VIBE64_SELF_TARGET_SYSTEM_ROOT_ENV,
@@ -17,6 +19,7 @@ import { configureVibe64Host } from "../../packages/vibe64-execution/src/server/
 import { ownEditorRoots } from "../fixtures/ownEditorRoots.js";
 import { createServer, resolveListenTarget, startServer } from "../../server.js";
 import { resolveRuntimeEnv } from "../../server/lib/runtimeEnv.js";
+import { assertSafeLocalModeListenTarget } from "../../server/lib/runtimeProfile.js";
 
 process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
 
@@ -46,6 +49,45 @@ test("server defaults to loopback host", () => {
       process.env.PORT = previousPort;
     }
   }
+});
+
+// A TCP port is reachable from the whole network unless the server binds loopback: the local editor refuses any other
+// host before it starts anything, and refuses to start with no folder to edit.
+test("the local editor refuses to listen anywhere but loopback, and to start with no target folder", async (t) => {
+  const previousBypass = process.env[LOCALHOST_CHECK_BYPASS_ENV];
+  delete process.env[LOCALHOST_CHECK_BYPASS_ENV];
+  t.after(() => {
+    if (previousBypass === undefined) delete process.env[LOCALHOST_CHECK_BYPASS_ENV];
+    else process.env[LOCALHOST_CHECK_BYPASS_ENV] = previousBypass;
+  });
+  const roots = await ownEditorRoots(t);
+  for (const host of ["0.0.0.0", "::", "192.168.1.20", "person.example.test"]) {
+    await assert.rejects(startServer({ ...roots, host, port: 0, strictPort: false }), { code: "vibe64_local_mode_public_host" }, host);
+  }
+  const local = { mode: "local" };
+  for (const host of ["127.0.0.1", "localhost", "::1", "[::1]", "LOCALHOST"]) {
+    assert.doesNotThrow(() => assertSafeLocalModeListenTarget(local, { transport: "tcp", host }), host);
+  }
+  assert.doesNotThrow(() => assertSafeLocalModeListenTarget(local, { transport: "socket", socketPath: path.join(roots.systemRoot, "editor.sock") }));
+  await assert.rejects(
+    createServer({ ...roots, runtimeProfile: { local: true, mode: "local", singleTargetRoot: "" } }),
+    { code: "vibe64_local_mode_target_required" }
+  );
+});
+
+// A start whose port is taken fails, and leaves nothing of the editor behind: its runtime is closed and its stop
+// handlers are gone, as when its socket cannot be bound.
+test("a TCP start whose port is taken closes the editor it made before failing", async (t) => {
+  const holder = createNetServer();
+  await new Promise((resolve) => holder.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => holder.close(resolve)));
+  const signals = () => [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")];
+  const before = signals();
+  await assert.rejects(
+    startServer({ ...await ownEditorRoots(t), host: "127.0.0.1", port: holder.address().port, strictPort: true }),
+    { code: "EADDRINUSE" }
+  );
+  assert.deepEqual(signals(), before, "the failed start's stop handlers are removed");
 });
 
 test("runtime env carries the Learning catalogue repository the Training provider installs from", () => {
@@ -433,13 +475,13 @@ test("started server defaults to Unix socket when PORT is not set", async (t) =>
     ...roots,
     listenSocket: socketPath,
     publicOrigin: "https://person.example.test",
-    startupSlug: "beepollen"
+    startupSlug: "shop"
   });
 
   try {
     assert.equal(app.vibe64Listen.transport, "socket");
     assert.equal(app.vibe64Listen.socketPath, socketPath);
-    assert.equal(app.vibe64Url, "https://person.example.test/app/project/beepollen");
+    assert.equal(app.vibe64Url, "https://person.example.test/app/project/shop");
     await access(socketPath);
     const socketInfo = await lstat(socketPath);
     assert.equal(socketInfo.mode & 0o777, 0o600, "only this user reaches a local server socket");
@@ -453,7 +495,7 @@ test("started server defaults to Unix socket when PORT is not set", async (t) =>
     ...roots,
     listenSocket: socketPath,
     publicOrigin: "https://person.example.test",
-    startupSlug: "beepollen"
+    startupSlug: "shop"
   });
   try {
     assert.equal((await lstat(socketPath)).mode & 0o777, 0o660);

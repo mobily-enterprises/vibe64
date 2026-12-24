@@ -49,7 +49,9 @@ function createAssistantRoutingContinue({ records, decisions, delivery }) {
       }
       return await delivery.deliver(sessionId, { ...context, continuedByPerson: true }, state, Boolean(state.followup));
     } catch (error) {
-      state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
+      // Unattempted, the person's own message never left (failed, with Retry, as admission leaves it); a step Vibe64
+      // prepared waits to be sent (pending).
+      state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
       moveRequest(state, "refuse");
       state.error = error.message;
       await records.save(context, state);

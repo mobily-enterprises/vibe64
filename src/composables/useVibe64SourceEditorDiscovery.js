@@ -74,6 +74,8 @@ function useVibe64SourceEditorDiscovery({
     return index.total ? `${action}: ${index.scanned} of ${index.total} files…` : `${action}…`;
   });
   let fileMatchesRequestId = 0;
+  // The query the loaded matches answer: Enter opens a match only of the query typed.
+  let fileMatchesQuery = "";
   let searchRequestId = 0;
   let fileMatchesTimer = null;
   let searchTimer = null;
@@ -94,6 +96,7 @@ function useVibe64SourceEditorDiscovery({
 
   function clearFileMatches() {
     fileMatchesRequestId += 1;
+    fileMatchesQuery = "";
     fileMatches.value = [];
     fileMatchesError.value = "";
     fileMatchesLoading.value = false;
@@ -141,10 +144,12 @@ function useVibe64SourceEditorDiscovery({
         return;
       }
       fileMatches.value = normalizeFileMatches(response.files);
+      fileMatchesQuery = query;
       fileMatchesTruncated.value = response.truncated === true;
     } catch (error) {
       if (requestId === fileMatchesRequestId) {
         fileMatches.value = [];
+        fileMatchesQuery = "";
         fileMatchesError.value = String(error?.message || error || "File matches could not be loaded.");
       }
     } finally {
@@ -177,10 +182,20 @@ function useVibe64SourceEditorDiscovery({
     await openFile(normalizedPath);
   }
 
-  function openFirstFileMatch() {
+  /**
+   * Enter in Open file: the first match of the query typed. Pressed before that query's matches arrived (within the
+   * typing pause, or while they load), it reads them at once and opens the first, unless the query changed meanwhile.
+   */
+  async function openFirstFileMatch() {
+    const query = normalizeText(fileQuery.value);
+    if (query && fileMatchesQuery !== query) {
+      clearFileMatchesTimer();
+      await loadFileMatches();
+      if (normalizeText(fileQuery.value) !== query || fileMatchesQuery !== query) return;
+    }
     const firstFile = fileMatches.value[0];
     if (firstFile?.path) {
-      void openFileMatch(firstFile.path);
+      await openFileMatch(firstFile.path);
     }
   }
 

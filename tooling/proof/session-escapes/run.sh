@@ -5,8 +5,8 @@
 # test plays a session: a command in a unit the helper starts, as that account, attacking the editor's state. The VM
 # is deleted by its exact name on every exit, a failed or interrupted proof included, and its deletion is checked.
 #
-# Run from any directory, on a machine whose Incus runs VMs (its own `incus`, else `sudo -n incus`), with node and
-# python3 on PATH and the tree's dependencies installed (npm ci):
+# Run from any directory, on a machine whose Incus runs VMs (its own `incus`, else `sudo -n incus`), with node on PATH
+# and the tree's dependencies installed (npm ci); the VM's image needs python3, which the proof checks inside the VM:
 #   tooling/proof/session-escapes/run.sh
 # VIBE64_PROOF_VM_IMAGE names the image (default images:ubuntu/26.04). Exit 0 only when the proof ran and passed.
 set -euo pipefail
@@ -68,7 +68,7 @@ tar -C "$tree" --exclude=./.git -cf - . | "${incus[@]}" exec "$vm" -- bash -c \
 # for), the workspace's folders with the editor's payload folder, and a sudo rule that lets that account run the
 # helper alone, as a managed host's root command does.
 I exec "$vm" -- bash -euo pipefail -c "
-  command -v python3 > /dev/null
+  command -v python3 > /dev/null || { echo \"proof: the VM's image ($image) has no python3, which the proof needs\" >&2; exit 2; }
   getent group vibe64 > /dev/null || groupadd --system vibe64
   getent group nix-users > /dev/null || groupadd --system nix-users
   useradd --system --user-group --groups vibe64 --home-dir '/home/$owner' --shell /bin/bash '$owner'
@@ -87,7 +87,7 @@ I exec "$vm" -- bash -euo pipefail -c "
   for folder in services services/postgresql services/postgresql/data services/mariadb services/sqlite; do
     install -d -o '$owner' -g vibe64 -m 0700 \"/var/lib/vibe64/$workspace/\$folder\"
   done
-  # The execution controller's records, which say which session ran which execution (Online's resource-state).
+  # The execution controller's records, which say which session ran which execution (a host's resource-state folder).
   install -d -o '$owner' -g vibe64 -m 2750 '/var/lib/vibe64/$workspace/resource-state'
   echo controller-record > '/var/lib/vibe64/$workspace/resource-state/record.json'
   install -o '$owner' -g vibe64 -m 0600 /dev/null '/var/lib/vibe64/$workspace/services/sqlite/shop.sqlite'

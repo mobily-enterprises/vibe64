@@ -18,15 +18,15 @@ describe("Vibe64 session info", () => {
         base_branch: "main",
         base_commit: "1234567890abcdef",
         branch: "vibe64/2026-08-17_01-02-03",
-        source_remote_url: "https://secret@example.test/company/dogandgroom.git?token=hidden"
+        source_remote_url: "https://secret@example.test/company/shop.git?token=hidden"
       },
       sessionId: "2026-08-17_01-02-03",
-      sessionRoot: "/home/sas/.local/state/vibe64/projects/dogandgroom/sessions/active/2026-08-17_01-02-03",
-      sourcePath: "/home/merc/.local/state/vibe64/managed-sources/sas/projects/dogandgroom/sessions/active/2026-08-17_01-02-03/source",
+      sessionRoot: "/home/northwind/.local/state/vibe64/projects/shop/sessions/active/2026-08-17_01-02-03",
+      sourcePath: "/home/kim/.local/state/vibe64/managed-sources/northwind/projects/shop/sessions/active/2026-08-17_01-02-03/source",
       sourceReady: true,
       status: "active"
     }, {
-      githubRepository: { fullName: "company/dogandgroom" }
+      githubRepository: { fullName: "company/shop" }
     });
 
     expect(Object.fromEntries(facts.map((fact) => [fact.label, fact.copyValue]))).toMatchObject({
@@ -35,15 +35,31 @@ describe("Vibe64 session info", () => {
       "Base branch": "main",
       "Base commit": "1234567890abcdef",
       "Session branch": "vibe64/2026-08-17_01-02-03",
-      Repository: "https://example.test/company/dogandgroom.git",
+      Repository: "https://example.test/company/shop.git",
       Session: "2026-08-17_01-02-03",
-      Source: "/home/merc/.local/state/vibe64/managed-sources/sas/projects/dogandgroom/sessions/active/2026-08-17_01-02-03/source"
+      Source: "/home/kim/.local/state/vibe64/managed-sources/northwind/projects/shop/sessions/active/2026-08-17_01-02-03/source"
     });
     const context = vibe64SessionInfoText(facts, { status: "active" });
     expect(context).toContain("Status: active");
-    expect(context).toContain("Source: /home/merc/.local/state/vibe64/managed-sources/sas/projects/dogandgroom/sessions/active/2026-08-17_01-02-03/source");
+    expect(context).toContain("Source: /home/kim/.local/state/vibe64/managed-sources/northwind/projects/shop/sessions/active/2026-08-17_01-02-03/source");
     expect(context).not.toContain("secret");
     expect(context).not.toContain("token=hidden");
+  });
+
+  it("puts Status after the Session line in a pull request session too", () => {
+    const facts = vibe64SessionInfoFacts({
+      metadata: {
+        github_pull_request: JSON.stringify({ headBranch: "fix-cart", headRepository: "someone/shop", number: 7, title: "Fix cart" })
+      },
+      sessionId: "2026-08-17_01-02-03",
+      status: "active"
+    });
+    expect(vibe64SessionInfoText(facts, { status: "active" }).split("\n").slice(0, 4)).toEqual([
+      "PR #7: Fix cart",
+      "Save destination: someone/shop:fix-cart",
+      "Session: 2026-08-17_01-02-03",
+      "Status: active"
+    ]);
   });
 
   it("accepts safe Git SCP remotes and rejects ambiguous credential-bearing text", () => {

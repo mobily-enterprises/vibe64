@@ -57,14 +57,16 @@ function useAiTaskHost({
    * @param {string} kind
    * @param {HTMLElement | null} opener what focus returns to; a request from a dialog that closed has none
    * @param {object} input what only the page knows about the problem, such as a failed sign-in
+   * @param {{ quiet?: boolean }} [options] quiet: the press of the open task's own button, which already shows that
+   *   task; the server's refusal (its kind's problem moved while the task works, say) shows nowhere
    * @returns {Promise<object | null>} the task, or null when it was refused, so a form can stay open; a refusal toasts
    *   unless the task window is open, showing the task the refusal is about
    */
-  async function start(kind, opener, input) {
-    const task = await tasks.start(kind, input);
+  async function start(kind, opener, input, { quiet = false } = {}) {
+    const task = await tasks.start(kind, input, { quiet });
     if (task) await nextTick();
     if (task) taskWindow.show(opener);
-    else if (!taskWindow.open.value) toast.value = { text: tasks.error.value, action: false };
+    else if (!quiet && !taskWindow.open.value) toast.value = { text: tasks.error.value, action: false };
     return task;
   }
 

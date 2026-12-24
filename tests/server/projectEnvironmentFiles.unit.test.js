@@ -90,6 +90,19 @@ test("project environment files are deterministic shared-workspace Stack project
   assert.equal((await lstat(path.join(sourceRoot, ".git", "info", "exclude"))).mode & 0o777, 0o600);
 });
 
+test("a generated file the Stack no longer declares, and its backups, stay out of Git", async (t) => {
+  const sourceRoot = await temporarySource(t);
+  const excludePath = path.join(sourceRoot, ".git", "info", "exclude");
+  await materializeProjectEnvironmentFiles({ environment: { DB_PASSWORD: "secret" }, files: [{ format: "dotenv", path: ".env" }], sourceRoot });
+  const renamed = { environment: { DB_PASSWORD: "secret" }, files: [{ format: "dotenv", path: ".env.local" }], sourceRoot };
+  await materializeProjectEnvironmentFiles(renamed);
+
+  const block = (await readFile(excludePath, "utf8")).split("# BEGIN Vibe64 managed environment files\n")[1].split("\n# END")[0];
+  assert.deepEqual(block.split("\n"), ["/.env", "/.env.local", "/.env.local.vibe64-backup-*", "/.env.vibe64-backup-*"]);
+  assert.match(await readFile(path.join(sourceRoot, ".env"), "utf8"), /DB_PASSWORD=secret/u, "the earlier file is left where it was");
+  assert.equal(await projectEnvironmentFilesAreCurrent(renamed), true, "keeping the earlier paths is current, not a change");
+});
+
 test("a value of several lines, a secrets store's CA certificate, reads back whole from the generated .env", async (t) => {
   const sourceRoot = await temporarySource(t);
   const certificate = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIU+/Q=\n-----END CERTIFICATE-----\n";

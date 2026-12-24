@@ -84,3 +84,18 @@ for (const [name, component] of [["Merc", MercIllustratedAvatar], ["Yu", MercBlu
     expect(still.writes).toBe(0);
   });
 }
+
+// What a screen reader announces for each artwork, as rendered: the name the avatar chooser gives it.
+for (const [name, component, label] of [
+  ["Merc", MercIllustratedAvatar, "Illustrated AI avatar of Merc"],
+  ["Yu", MercBlueMangaIllustratedAvatar, "Illustrated blue-haired manga AI avatar of Yu"]
+]) {
+  it(`${name}'s image is announced by its own name`, () => {
+    const root = node("root");
+    app = renderer.createApp(component, { state: "idle" });
+    app.provide(ssrContextKey, { modules: new Set() });
+    app.mount(root);
+    const { role, "aria-label": announced } = root.children[0].props;
+    expect([role, announced]).toEqual(["img", label]);
+  });
+}

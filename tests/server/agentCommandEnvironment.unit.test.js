@@ -15,6 +15,7 @@ import {
 import {
   genesisCommandShimDirectory
 } from "../../packages/vibe64-genesis/src/server/index.js";
+import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 
 test("assistant engines share one complete session command environment", async () => {
   const calls = [];
@@ -161,6 +162,32 @@ test("session cleanup drains admitted preparation, rejects overlapping acquisiti
   assert.deepEqual(calls, ["prepare", "close"]);
   await prepareAgentSessionCommandEnvironment(options);
   assert.deepEqual(calls, ["prepare", "close", "prepare"]);
+});
+
+test("a session closing in one project never holds back another project's session of the same id", async () => {
+  let release;
+  let started;
+  const closing = new Promise((resolve) => { started = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  const inProject = (slug, operation) => runWithProjectRequestContext({ slug }, operation);
+  // Two projects' sessions started in the same second share an id.
+  const options = {
+    env: process.env, sessionId: "same-second-session", gitCommand: {},
+    prepareGitCommand: async () => ({ ok: true, hostWrapperDir: "/tmp/example", env: {} }),
+    prepareHelperCommand: async () => ({ ok: true })
+  };
+  const closed = inProject("shop", () => closeAgentSessionCommandEnvironment(options.sessionId, async () => {
+    started();
+    await gate;
+    return "closed";
+  }));
+  await closing;
+  assert.equal((await inProject("blog", () => prepareAgentSessionCommandEnvironment(options))).ok, true);
+  await assert.rejects(inProject("shop", () => prepareAgentSessionCommandEnvironment(options)), {
+    code: "vibe64_agent_command_boundary_unavailable"
+  });
+  release();
+  assert.equal(await closed, "closed");
 });
 
 test("readiness proves live control identity and lifecycle logs exclude credentials", async () => {

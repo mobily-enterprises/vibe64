@@ -3,6 +3,7 @@ import { useRealtimeSocket } from "@jskit-ai/realtime/client/composables/useReal
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { vibe64BrowserTabOriginId } from "@/lib/vibe64BrowserTabOrigin.js";
 import { PROJECT_WATCH, PROJECT_WATCH_RELEASE } from "@local/vibe64-sessions/shared/project-watch";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 // Session changes reach only the pages that watch them: a page watching its
 // project receives summaries of every session's changes, and a page watching
@@ -13,7 +14,7 @@ import { PROJECT_WATCH, PROJECT_WATCH_RELEASE } from "@local/vibe64-sessions/sha
 // and is held while the session id is known.
 function useVibe64ProjectWatch({ projectSlug, sessionId = null } = {}) {
   const socket = useRealtimeSocket();
-  const watchId = globalThis.crypto.randomUUID();
+  const watchId = pageRandomUUID();
   let disposed = false;
   let watchedKey = "";
   function target() {

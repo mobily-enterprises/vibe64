@@ -566,6 +566,12 @@ function createSessionConversationStore({
     }, false);
   }
 
+  /**
+   * The first user message the chat ever had, a rewound turn's included: it names the session only while it is the
+   * message being sent (Terminals' sessionNaming.js), so a rewind never makes a later message name it
+   * (sessionNaming.unit.test.js, "later messages including after rewind do not backfill names").
+   * @param {string} sessionId
+   */
   async function readFirstUserMessage(sessionId) {
     return archiveAccess.withReadableSessionPaths(sessionId, (paths) => readOnceMoreIfHistoryMoved(async () => {
       const { record, saved } = await readConversationRecord(paths);

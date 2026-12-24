@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { goalHarness } from "./claudeGoalTestHelpers.js";
 
 // A goal whose turn its AI account stopped is marked, on the goal's own interruption record, as stopped by the account,
@@ -76,8 +75,9 @@ test("a Claude goal whose turn the AI ends as signed out while AI Accounts shows
     assert.match(waiting.system.text, /\nNot resumed yet: the AI still says it isn't signed in, although AI Accounts shows the account connected\. Sign in to it again in AI Accounts, and Vibe64 continues it, or choose Continue to try again now\.$/u);
     assert.equal((await h.intent()).error, "The AI still says it isn't signed in, although AI Accounts shows the account connected. " +
       "Sign in to it again in AI Accounts, and Vibe64 continues the goal, or choose Continue to try again now.");
-    // jskit-test: fixed-wait - the window, after the notice that it waits, in which the follow-up of the turn the sign-in was refused again in must not continue the goal: the service announces that follow-up's end (conversationTurns.settled, after followMainTurn), but goalHarness gives it a publisher that drops it
-    await delay(300);
+    // The follow-up of the turn the sign-in was refused again in, which wrote that notice, has ended (and with it every
+    // earlier turn's): a continuation it started would have sent its goal command by then.
+    await h.waitFor(() => h.mainTurnsFollowedUp(), "the refused turn's follow-up work ends");
     assert.equal(await h.goalCommands(), commandsBefore + 1, "it is not continued again by itself");
     // The person signs in again in AI Accounts: it continues once.
     await h.setAccount(OWNER);

@@ -15,7 +15,8 @@ function publishingRequest(suffix = "", { method = "GET", body } = {}) {
 }
 
 /**
- * The Packages page's state and calls. `active` is false while the page is hidden, which reads nothing then.
+ * The Packages page's state and calls. `active` is false while the page is hidden, which reads nothing then, and
+ * reads it again when it is shown.
  * @param {{
  *   active: () => boolean,
  *   request?: typeof publishingRequest
@@ -65,6 +66,10 @@ function usePublishing({ active, request = publishingRequest }) {
     if (running) timer = setInterval(refresh, 2000);
   }, { immediate: true });
   onBeforeUnmount(() => clearInterval(timer));
+  // A page that was hidden reads its state again once it is shown.
+  watch(active, (shown) => {
+    if (shown) void refresh();
+  });
 
   return { state, loading, loadError, busy, refresh, call };
 }

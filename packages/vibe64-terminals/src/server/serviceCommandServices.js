@@ -178,7 +178,9 @@ function createServiceCommandServices({
     readPages: () => state.slots.pagesProvider
   });
   const authorizeProjectMessage = (actor, slug) => state.assistantRuntime.authorizeProjectMessage(actor, slug);
-  const assertProjectOpen = () => projectServices.assertOpen(sessionAccess.projectRuntimeContext());
+  // Each caller may give its own refusal for a closing project (projectServices.js's assertOpen).
+  const assertProjectOpen = (_projectRecord, refusal) =>
+    projectServices.assertOpen(sessionAccess.projectRuntimeContext(), refusal);
   const { quietWaits, commandRepeats } = createRoutedTurnWakes({
     logger,
     sessionAccess,

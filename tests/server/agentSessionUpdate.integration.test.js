@@ -238,27 +238,35 @@ test("the AI's own turn runs session update and gets its answer while the turn s
   assert.equal(released.acquired, true, "Update released the session's agent-write lock");
 });
 
-test("session update while a Master pass runs prints Update's own reason and says Vibe64 saves at its end, with no retry", async (t) => {
+// The catch-up review (23 Dec 2026): the answer said Vibe64 saves at the Master pass's end with Automatically save changes
+// off, when nothing saves then. Update's own reason says which, and the next step promises no save of its own.
+test("session update while a Master pass runs prints Update's own reason, saying whether its end saves, with no retry", async (t) => {
   const s = await updatableSession(t);
   const ownSaved = await pushPeer(s.own, "peer.txt", "peer\n");
   const before = await git(s.f.session.sourcePath, ["rev-parse", "HEAD"]);
   s.f.session.metadata.assistant_routing_request = JSON.stringify({
     messageId: "m1", status: "working", submittedBy: PERSON, task: "master-pass"
   });
+  const hold = "A Master pass is running in this session. Its passes keep commit ids that a Save or Update would " +
+    "rewrite, so Save and Update wait until it ends";
+  const expected = (message) => ({
+    code: "vibe64_master_pass_running",
+    message,
+    next: "Update waits for the Master pass's end: don't run vibe64-helper session update again while it runs.",
+    status: "held"
+  });
 
   const held = await s.helper(["update", "--json"]);
 
   assert.equal(held.code, 1);
   const { code, message, next, status } = JSON.parse(held.stdout);
-  assert.deepEqual({ code, message, next, status }, {
-    code: "vibe64_master_pass_running",
-    message: "A Master pass is running in this session. Its passes keep commit ids that a Save or Update would " +
-      "rewrite, so Save and Update wait until it ends; Vibe64 saves its work then.",
-    next: "Update waits for the Master pass's end, and Vibe64 saves its work then: don't run vibe64-helper session " +
-      "update again while it runs.",
-    status: "held"
-  });
+  assert.deepEqual({ code, message, next, status }, expected(`${hold}. Its chat's Automatically save changes is off, so ` +
+    "nothing saves its work then: choose Save once it ends."));
   assert.doesNotMatch(next, /again in a moment/u);
+  s.f.session.metadata.assistant_routing = JSON.stringify({ mode: "senior", autoSave: true });
+  const heldSaving = JSON.parse((await s.helper(["update", "--json"])).stdout);
+  assert.deepEqual({ code: heldSaving.code, message: heldSaving.message, next: heldSaving.next, status: heldSaving.status },
+    expected(`${hold}; Vibe64 saves its work then.`));
   assert.equal(await git(s.f.session.sourcePath, ["rev-parse", "HEAD"]), before, "nothing moved");
   assert.notEqual(before, ownSaved);
 });

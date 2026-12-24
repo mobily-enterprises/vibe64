@@ -31,4 +31,43 @@ describe("the diagram's queued layout saves", () => {
     expect(stored).toBe(6);
     scope.stop();
   });
+
+  // 23 Dec 2026 review: a remote revision seen while this viewer's saves waited raised the revision its next save was
+  // sent on, so a save built without the other viewer's change was accepted over it.
+  it("refuse a queued save over another viewer's change that arrived while it waited, then show that change", async () => {
+    const sent = [];
+    let stored = 4;
+    let releaseFirst;
+    const firstHeld = new Promise((resolve) => { releaseFirst = resolve; });
+    const state = ref({ layout: { revision: stored, nodes: [] } });
+    const scope = effectScope();
+    const { erdLayout, saveDiagramLayout } = scope.run(() => useDatabaseDiagramLayout({
+      active: () => true,
+      sessionId: () => "session",
+      state: { get value() { return state.value; } },
+      saveLayout: async (layout) => {
+        sent.push(layout.revision);
+        if (sent.length === 1) await firstHeld;
+        if (layout.revision !== stored) throw new Error("conflict");
+        stored += 1;
+        return { layout: { ...layout, revision: stored } };
+      }
+    }));
+    await nextTick();
+    saveDiagramLayout({ nodes: [{ table: "orders", x: 1, y: 0 }] });
+    const second = saveDiagramLayout({ nodes: [{ table: "orders", x: 2, y: 0 }] });
+    while (!sent.length) await Promise.resolve();
+    // Another viewer saves while the first save is in flight, and the refresh brings its layout here.
+    const remote = { revision: 5, nodes: [{ table: "customers", x: 9, y: 9 }] };
+    stored = 5;
+    state.value = { layout: remote };
+    await nextTick();
+    releaseFirst();
+    await second;
+    expect(sent).toEqual([4, 4]);
+    expect(stored).toBe(5);
+    await nextTick();
+    expect(erdLayout.value).toEqual(remote);
+    scope.stop();
+  });
 });

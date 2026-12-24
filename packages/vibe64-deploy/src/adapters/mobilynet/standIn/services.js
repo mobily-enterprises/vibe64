@@ -46,8 +46,9 @@ import { TASK_NAME } from "./releases.js";
 // services.js refuseTakingClashes); one sharing a name with a value of the service's own is refused at its next release
 // or settings refresh instead, until a release removes it (`remove`), as only a release can.
 // STAND-IN ONLY: ids are the stand-in's own (`svc_s000123`), a connection makes no allow rule (`ruleId` null), no
-// value is held to mobilynet's bytes for all of a service's settings, and unlinking a link made ahead queues a settings
-// refresh rather than changing its refresh ahead.
+// value is held to mobilynet's bytes for all of a service's settings, and unlinking a link made ahead of a service that
+// runs a release queues a settings refresh rather than changing its refresh ahead (one with no release yet has its
+// first refresh changed, as none can queue behind it).
 
 const OPEN_REFRESH = Object.freeze(["queued", "building", "rolling", "aborting"]);
 const RUNNING_REFRESH = Object.freeze(["building", "rolling", "aborting"]);
@@ -171,6 +172,79 @@ function startHeld({ failure, answer }, refresh, started) {
   refresh.held = false;
   refresh.steps.push(started);
   return answer(202, { refresh: refreshView(refresh) });
+}
+
+/**
+ * The settings a service's links give it or take out (mobilynet's serviceLinks.js): into its refresh ahead, a
+ * settings refresh, or its first refresh; checked first, so a link it can't take or let go is refused.
+ * @param {object} parts the services stand-in's own
+ */
+function standInLinkSettings({ refreshesOf, queuedSettings, settingsAhead, changeRefusal, changeOrRefresh, engine }) {
+  /**
+   * A link made ahead (M14, serviceLinks.js intoRefreshAhead): its settings and secrets join its refresh ahead's
+   * target and each change of settings queued behind it, so none runs without them; the instances that refresh started
+   * already are drained (`link_changed`), and its roll starts them again with them.
+   * @param {any} service @param {any} ahead the refresh ahead @param {{ settings: Record<string, string>, secrets: Record<string, string> }} values
+   */
+  function linkSettingsAhead(service, ahead, { settings, secrets }) {
+    for (const refresh of [ahead, ...queuedSettings(service.id)]) {
+      refresh.target = {
+        ...refresh.target,
+        settings: { ...(refresh.target.settings ?? service.settings), ...settings },
+        secrets: { ...(refresh.target.secrets ?? service.secrets), ...secrets }
+      };
+    }
+    engine.restartFresh(service, ahead, "link_changed");
+  }
+
+  /** Takes ended links' settings out of each change of settings still queued (M14, serviceLinks.js dropLinkSettings). */
+  function dropLinkSettings(service, names) {
+    const kept = (values) => Object.fromEntries(Object.entries(values).filter(([name]) => !names.includes(name)));
+    for (const refresh of queuedSettings(service.id)) refresh.target = { ...refresh.target, settings: kept(refresh.target.settings), secrets: kept(refresh.target.secrets) };
+  }
+
+  /** The settings refresh a link's settings given to or taken out of a service asks for, from those it runs with ahead. */
+  function linkTarget(service, { settings = {}, secrets = {}, remove: names = [] }) {
+    const ahead = settingsAhead(service);
+    const kept = (values) => Object.fromEntries(Object.entries(values).filter(([name]) => !names.includes(name)));
+    return { kind: "settings", target: { settings: { ...kept(ahead.settings), ...settings }, secrets: { ...kept(ahead.secrets), ...secrets } } };
+  }
+
+  /**
+   * Why a link's settings can't be given to or taken out of a service that runs a release now, or null
+   * (changeRefusal): asked before the link is kept or ended, so a link a service can't take, or let go, is refused
+   * with nothing changed. One with no release yet takes them at once or in its first refresh (linkSettings).
+   */
+  const linkSettingsRefusal = (service, values) => (["deleting", "deleted"].includes(service.state) || !service.version
+    ? null : changeRefusal(service, linkTarget(service, values)));
+
+  /**
+   * A link's fields taken out of the first refresh of a service with no release yet (a link made ahead of it, M14),
+   * as no settings refresh queues behind that refresh: the instances it started with them drained (`link_changed`),
+   * its roll starting them again without. @param {any} service @param {string[]} names
+   */
+  function unlinkFirst(service, names) {
+    const first = refreshesOf(service.id).find((one) => OPEN_REFRESH.includes(one.state));
+    if (!first) return;
+    const kept = (values) => Object.fromEntries(Object.entries(values).filter(([name]) => !names.includes(name)));
+    first.target = { ...first.target, settings: kept(first.target.settings ?? service.settings), secrets: kept(first.target.secrets ?? service.secrets) };
+    engine.restartFresh(service, first, "link_changed");
+  }
+
+  /**
+   * A link's settings given to or taken out of a service (serviceLinks.js linkSettings): a settings refresh; taken
+   * out of its first refresh while that is still under way (unlinkFirst).
+   */
+  function linkSettings(service, values) {
+    if (["deleting", "deleted"].includes(service.state)) return { refresh: null };
+    if (!service.version && service.state !== "failed") {
+      unlinkFirst(service, values.remove ?? []);
+      return { refresh: null };
+    }
+    return changeOrRefresh(service, linkTarget(service, values));
+  }
+
+  return { linkSettingsAhead, dropLinkSettings, linkSettingsRefusal, linkSettings };
 }
 
 /**
@@ -382,19 +456,28 @@ function createStandInServices(world, { releases, network }) {
   }
 
   /**
+   * Why a change of settings or size can't be taken now (changeOrRefresh), or null: a service whose first release is
+   * still under way refuses it, and one that runs a release refuses settings that lack one it requires. Asked before
+   * anything else of the call changes, so a refusal changes nothing.
+   */
+  function changeRefusal(service, { kind, target }) {
+    if (!service.version) return service.state === "failed" ? null : invalidState(service.state);
+    if (kind !== "settings") return null;
+    const missing = lacking(declarationOf(service), service, target);
+    return missing.length > 0 ? failure(422, "settings_missing", settingsMissingWords(missing), { settings: missing }) : null;
+  }
+
+  /**
    * A change of settings or size (services.js changeOrRefresh): a refresh of a service that runs a release, its
    * settings checked against that release now; a service whose first release failed takes it at once; one whose first
    * release is still under way refuses it. @returns {{ refusal: any } | { refresh: any }}
    */
   function changeOrRefresh(service, { kind, target }) {
+    const refusal = changeRefusal(service, { kind, target });
+    if (refusal) return { refusal };
     if (!service.version) {
-      if (service.state !== "failed") return { refusal: invalidState(service.state) };
       patch(service, { ...(target.settings ? { settings: target.settings } : {}), ...(target.secrets ? { secrets: target.secrets } : {}), ...(target.size ? { size: target.size } : {}) });
       return { refresh: null };
-    }
-    if (kind === "settings") {
-      const missing = lacking(declarationOf(service), service, target);
-      if (missing.length > 0) return { refusal: failure(422, "settings_missing", settingsMissingWords(missing), { settings: missing }) };
     }
     return { refresh: queueRefresh(service, { kind, toVersion: service.version, target }) };
   }
@@ -472,7 +555,9 @@ function createStandInServices(world, { releases, network }) {
     const count = fields.instances ?? service.instances;
     const before = taking(service.instances, service.size);
     const after = taking(count, fields.size ?? service.size);
+    const resizing = fields.size !== undefined && fields.size !== service.size;
     const refused = unchangeable(service)
+      ?? (resizing ? changeRefusal(service, { kind: "size", target: { size: fields.size } }) : null)
       ?? (fields.connections ? connectableRefusal(service.projectId, service.id, fields.connections) : null)
       ?? (fields.routes ? routesRefusal(service.projectId, service.id, fields.routes) : null)
       ?? (raising && faults.noCapacity ? failure(409, "no_capacity", "The region has no room for that many instances now; the count stays as it was.") : null)
@@ -493,12 +578,8 @@ function createStandInServices(world, { releases, network }) {
     const named = [...(tagged ? ["tags"] : []), ...["secretsApp", "appSecretNames"].filter((field) => rest[field] !== undefined)];
     if (named.length > 0) event(service, "service.changed", { fields: named });
     if (asked) askRoutes(service, asked);
-    let refresh = null;
-    if (size && size !== service.size) {
-      const changed = changeOrRefresh(service, { kind: "size", target: { size } });
-      if (changed.refusal) return changed.refusal;
-      ({ refresh } = changed);
-    }
+    // Its refusal asked before anything changed (changeRefusal), the size change is taken now.
+    const { refresh } = resizing ? changeOrRefresh(service, { kind: "size", target: { size } }) : { refresh: null };
     return answer(refresh ? 202 : 200, { service: view(service), refresh: refreshView(refresh) });
   }
 
@@ -663,7 +744,7 @@ function createStandInServices(world, { releases, network }) {
       if (!refresh || refresh.serviceId !== service.id) return notFound("refresh");
       if (!refreshPath[2]) return answer(200, { refresh: refreshView(refresh) });
       if (refreshPath[3] === "start") return startHeld(world, refresh, stepOf("started"));
-      if (!engine.abort(service, refresh)) return failure(409, "refresh_not_running", `This refresh is ${refresh.state}: only a refresh building or rolling can be aborted.`, { state: refresh.state });
+      if (!engine.abort(service, refresh)) return failure(409, "refresh_not_running", `This refresh is ${refresh.state}: only a refresh queued, building or rolling can be aborted.`, { state: refresh.state });
       return answer(202, { refresh: refreshView(refresh) });
     }
     return null;
@@ -697,36 +778,9 @@ function createStandInServices(world, { releases, network }) {
     return { service, declaration: declarationOf(service), ahead, pending: Boolean((ahead && !ahead.declaration) || queued) };
   }
 
-  /**
-   * A link made ahead (M14, serviceLinks.js intoRefreshAhead): its settings and secrets join its refresh ahead's
-   * target and each change of settings queued behind it, so none runs without them; the instances that refresh started
-   * already are drained (`link_changed`), and its roll starts them again with them.
-   * @param {any} service @param {any} ahead the refresh ahead @param {{ settings: Record<string, string>, secrets: Record<string, string> }} values
-   */
-  function linkSettingsAhead(service, ahead, { settings, secrets }) {
-    for (const refresh of [ahead, ...queuedSettings(service.id)]) {
-      refresh.target = {
-        ...refresh.target,
-        settings: { ...(refresh.target.settings ?? service.settings), ...settings },
-        secrets: { ...(refresh.target.secrets ?? service.secrets), ...secrets }
-      };
-    }
-    engine.restartFresh(service, ahead, "link_changed");
-  }
-
-  /** Takes ended links' settings out of each change of settings still queued (M14, serviceLinks.js dropLinkSettings). */
-  function dropLinkSettings(service, names) {
-    const kept = (values) => Object.fromEntries(Object.entries(values).filter(([name]) => !names.includes(name)));
-    for (const refresh of queuedSettings(service.id)) refresh.target = { ...refresh.target, settings: kept(refresh.target.settings), secrets: kept(refresh.target.secrets) };
-  }
-
-  /** A link's settings given to or taken out of a service (serviceLinks.js linkSettings): a settings refresh. */
-  function linkSettings(service, { settings = {}, secrets = {}, remove: names = [] }) {
-    if (["deleting", "deleted"].includes(service.state)) return { refresh: null };
-    const ahead = settingsAhead(service);
-    const kept = (values) => Object.fromEntries(Object.entries(values).filter(([name]) => !names.includes(name)));
-    return changeOrRefresh(service, { kind: "settings", target: { settings: { ...kept(ahead.settings), ...settings }, secrets: { ...kept(ahead.secrets), ...secrets } } });
-  }
+  const { linkSettingsAhead, dropLinkSettings, linkSettingsRefusal, linkSettings } = standInLinkSettings({
+    refreshesOf, queuedSettings, settingsAhead, changeRefusal, changeOrRefresh, engine
+  });
 
   /** Whether a mobilynet project has a live service by that name. */
   function nameTaken(projectId, name) {
@@ -762,6 +816,7 @@ function createStandInServices(world, { releases, network }) {
     },
     linkConsumer,
     linkSettings,
+    linkSettingsRefusal,
     /** The releases the live App Services taking an app's secret of a name run or move to: their names are theirs (secrets.js). */
     declarationsTaking: (projectId, app, name) => [...services.values()]
       .filter((one) => one.projectId === projectId && secretsAppOf(one) === app && (one.appSecretNames ?? [name]).includes(name) && !["deleting", "deleted"].includes(one.state))

@@ -128,7 +128,8 @@ for (const viewport of [{ name: "desktop", width: 1280, height: 800 }, { name: "
         await expect(pill).toHaveText("Starting recording…");
         Object.assign(recordings.state.recording!, { state: "recording", tracers: [{ runtime: "nodejs", state: "ready", reason: "" }] });
         realtime.publish(recordings.state.recording!);
-        await expect(pill).toHaveText(/^Recording 1:0\d · 0 requests$/u);
+        // The time counts from the server's start, a minute before the POST, however long the steps since took.
+        await expect(pill).toHaveText(/^Recording 1:\d\d · 0 requests$/u);
         await expect(host.getByRole("button", { name: "Stop recording" })).toBeVisible();
         if (phone) {
           await expect(inHeader).toHaveCount(0);

@@ -50,3 +50,14 @@ it("a refused start says why and leaves the selection where it is", async () => 
   expect(await startClosedArchiveFix(options)).toEqual({ ok: false, error: "A session runs one AI task at a time." });
   expect(steps.map(([step]) => step)).toEqual(["request"]);
 });
+
+it("a fix the server started says it started, in the session it runs in, even when its window cannot open", async () => {
+  // Saying it could not start would send the person to Fix it with AI again, for work already running.
+  const { options, steps } = world([CLOSED, { sessionId: "open" }]);
+  options.openTask = async (taskId) => {
+    steps.push(["open", taskId]);
+    throw new Error("Navigation cancelled from \"/app\" to \"/app?aiTask=task-1\" with a new navigation.");
+  };
+  expect(await startClosedArchiveFix(options)).toEqual({ ok: true, sessionId: "open" });
+  expect(steps.map(([step]) => step)).toEqual(["request", "select", "open"]);
+});

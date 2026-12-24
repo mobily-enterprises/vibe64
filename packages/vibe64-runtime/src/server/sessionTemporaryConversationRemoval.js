@@ -6,6 +6,7 @@ import { isMissingPathError, isPlainObject } from "@local/vibe64-core/server/cor
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { assertValidVibe64SessionId, isValidVibe64SessionId } from "./sessionRecordRules.js";
 import {
+  assertChatRecordsInFormerPlace,
   metadataFilePath,
   readDirectoryEntries,
   readTextIfExists,
@@ -116,6 +117,7 @@ function createSessionTemporaryConversationRemoval({ storePaths, recordFiles, ar
       temporaryRoot,
       preparedRenewalsOnly: !allArchives,
       async inspectSession(sessionPaths, { checkedPath, inventory, readRegularText, archiveRecord }) {
+        assertChatRecordsInFormerPlace(sessionPaths, "Temporary conversation removal");
         await checkedPath(sessionPaths.sessionRoot, true);
         await checkedPath(sessionPaths.manifestPath);
         await recordFiles.readManifestFromPaths(sessionPaths);
@@ -218,6 +220,7 @@ function createSessionTemporaryConversationRemoval({ storePaths, recordFiles, ar
     const sessionId = assertValidVibe64SessionId(path.basename(archivePath, ".tar.gz"));
     await archiveRecords.validateSessionArchive(archivePath);
     return archiveAccess.withExtractedSessionArchive({ sessionId, archivePath }, async (sessionPaths) => {
+      assertChatRecordsInFormerPlace(sessionPaths, "Reading an archive copy's temporary conversations");
       const conversations = [];
       for (const entry of await readDirectoryEntries(sessionPaths.conversationsRoot)) {
         if (!entry.isDirectory()) continue;

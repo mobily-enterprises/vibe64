@@ -778,6 +778,67 @@ test("an update check counts both sides' versions with one Git command and asks 
   }
 });
 
+async function localBaseline(prefix) {
+  const root = await mkdtemp(path.join(os.tmpdir(), prefix));
+  const fixture = await createRemoteFixture(root);
+  const session = await sessionForRemote(root, fixture);
+  const project = { sourceRoot: fixture.seed, repository: { mode: "local_source", defaultBranch: "main" } };
+  return { fixture, project, root, session };
+}
+
+// The local baseline is the person's own folder: Save never reads it, let alone writes it, while it holds unsaved work.
+test("a local baseline with unsaved work is refused and left as it was", async () => {
+  const { fixture, project, root, session } = await localBaseline("vibe64-local-baseline-dirty-");
+  try {
+    const tracked = (await git(fixture.seed, ["ls-files"])).split("\n")[0];
+    const trackedText = await readFile(path.join(fixture.seed, tracked), "utf8");
+    for (const [change, undo] of [
+      [() => writeFile(path.join(fixture.seed, tracked), "the person's unsaved edit\n"), () => git(fixture.seed, ["checkout", "--", tracked])],
+      [() => writeFile(path.join(fixture.seed, "draft.txt"), "the person's new file\n"), () => rm(path.join(fixture.seed, "draft.txt"))]
+    ]) {
+      await change();
+      const status = await git(fixture.seed, ["status", "--porcelain", "--untracked-files=all"]);
+      await assert.rejects(checkSessionUpdatesDirect({ project, runCommand: commandRunner, session }), {
+        code: "vibe64_session_save_local_authority_dirty",
+        message: "The local project baseline has unsaved work. Save cannot overwrite it."
+      });
+      assert.equal(await git(fixture.seed, ["status", "--porcelain", "--untracked-files=all"]), status, "the folder is as it was");
+      await undo();
+    }
+    assert.equal(await readFile(path.join(fixture.seed, tracked), "utf8"), trackedText);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+// A baseline that moves between Save's check of it and its read is refused rather than read half-way.
+test("a local baseline that moves while it is read is refused and keeps what landed", async () => {
+  const { fixture, project, root, session } = await localBaseline("vibe64-local-baseline-moved-");
+  try {
+    const head = await git(fixture.seed, ["rev-parse", "HEAD"]);
+    // A commit lands in the folder after Save checked it and before it fetched from it.
+    let moved = "";
+    const moving = async (request) => {
+      if (!moved && request.args?.includes("fetch") && request.args.includes(fixture.seed)) {
+        await writeFile(path.join(fixture.seed, "landed.txt"), "landed meanwhile\n");
+        await git(fixture.seed, ["add", "landed.txt"]);
+        await git(fixture.seed, ["commit", "-m", "landed meanwhile"]);
+        moved = await git(fixture.seed, ["rev-parse", "HEAD"]);
+      }
+      return commandRunner(request);
+    };
+    await assert.rejects(checkSessionUpdatesDirect({ project, runCommand: moving, session }), {
+      code: "vibe64_session_save_authority_changed_during_read"
+    });
+    assert.notEqual(moved, "");
+    assert.notEqual(moved, head);
+    assert.equal(await git(fixture.seed, ["rev-parse", "HEAD"]), moved, "the folder keeps what landed");
+    assert.equal((await checkSessionUpdatesDirect({ project, runCommand: commandRunner, session })).canonicalCommit, moved);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test("canonical checks return project-configured source identity despite stale session metadata", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-canonical-source-"));
   try {
@@ -1935,23 +1996,71 @@ test("interrupted Update recovery applies the prepared result exactly once", asy
       session
     }), /simulated restart/u);
 
-    let invalidated = false;
-    const result = await recoverSessionWorkUpdate({
+    let invalidations = 0;
+    const recover = () => recoverSessionWorkUpdate({
       beforeSourceChange: async () => {
         assert.equal(await git(session.sourcePath, ["rev-parse", "HEAD"]), recovery.oldHead);
-        invalidated = true;
+        invalidations += 1;
       },
       project: githubProject(root, fixture.remote),
       recovery,
       runCommand: commandRunner,
       session
     });
+    const result = await recover();
     assert.equal(result.recovered, true);
-    assert.equal(invalidated, true);
+    assert.equal(invalidations, 1);
     assert.equal(result.status, "updated");
     assert.equal(await git(session.sourcePath, ["rev-parse", "HEAD"]), recovery.canonicalCommit);
     assert.equal(await readFile(path.join(session.sourcePath, "local.txt"), "utf8"), "local\n");
     assert.equal(await readFile(path.join(session.sourcePath, "remote.txt"), "utf8"), "remote\n");
+
+    // The same recovery again, as after a restart before its outcome was recorded, finds the result already applied:
+    // it changes nothing, so it neither applies it again nor invalidates the workspace preparation again.
+    const repeated = await recover();
+    assert.equal(repeated.status, "updated");
+    assert.equal(invalidations, 1);
+    assert.equal(await git(session.sourcePath, ["rev-parse", "HEAD"]), recovery.canonicalCommit);
+    assert.equal(await readFile(path.join(session.sourcePath, "local.txt"), "utf8"), "local\n");
+    assert.equal(await readFile(path.join(session.sourcePath, "remote.txt"), "utf8"), "remote\n");
+    assert.match(await git(session.sourcePath, ["status", "--porcelain"]), /local\.txt/u);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("interrupted Update recovery refuses, changing nothing, to replace a local file Git ignores", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-update-"));
+  try {
+    const { fixture, session } = await sessionBehindSavedWork(root);
+    let recovery = {};
+    await assert.rejects(updateSessionWork({
+      onProgress: async (progress) => {
+        recovery = { ...recovery, ...progress };
+        if (progress.stage === "mutating") throw new Error("simulated restart");
+      },
+      operationId: "recover-update-over-ignored-file",
+      project: githubProject(root, fixture.remote),
+      runCommand: commandRunner,
+      session
+    }), /simulated restart/u);
+    // A local file Git ignores, where the saved version now has one: the checkpoint never captured it.
+    await writeFile(path.join(session.sourcePath, ".git", "info", "exclude"), "remote.txt\n", "utf8");
+    await writeFile(path.join(session.sourcePath, "remote.txt"), "my own copy\n", "utf8");
+
+    await assert.rejects(recoverSessionWorkUpdate({
+      project: githubProject(root, fixture.remote),
+      recovery,
+      runCommand: commandRunner,
+      session
+    }), (error) => {
+      assert.equal(error.code, "vibe64_session_update_ignored_file");
+      assert.match(error.message, /remote\.txt/u);
+      return true;
+    });
+    assert.equal(await readFile(path.join(session.sourcePath, "remote.txt"), "utf8"), "my own copy\n");
+    assert.equal(await git(session.sourcePath, ["rev-parse", "HEAD"]), recovery.oldHead);
+    assert.equal(await readFile(path.join(session.sourcePath, "shared.txt"), "utf8"), "initial\n");
   } finally {
     await rm(root, { force: true, recursive: true });
   }
@@ -2592,10 +2701,12 @@ test("Save advances the session baseline while preserving work added during publ
     assert.equal(result.status, "saved");
     assert.equal(result.reconciled, true);
     assert.equal(await git(fixture.remote, ["rev-parse", "refs/heads/main"]), result.saveCommit);
+    // The published Save holds the work captured before publication, and not the file written during it.
+    assert.equal(await git(fixture.remote, ["show", "main:saved.txt"]), "saved");
+    await assert.rejects(git(fixture.remote, ["show", "main:late.txt"]));
     assert.equal(await git(session.sourcePath, ["rev-parse", "HEAD"]), result.saveCommit);
     assert.equal(await readFile(path.join(session.sourcePath, "late.txt"), "utf8"), "late\n");
     assert.match(await git(session.sourcePath, ["status", "--porcelain"]), /late\.txt/u);
-    await assert.rejects(readFile(path.join(fixture.seed, "late.txt"), "utf8"));
   } finally {
     await rm(root, { force: true, recursive: true });
   }
@@ -2858,22 +2969,34 @@ test("Save does not inspect sibling work before canonical publication", async ()
     const sibling = await sessionForRemote(root, fixture, "session-2");
     await writeFile(path.join(session.sourcePath, "shared.txt"), "current\n", "utf8");
     await writeFile(path.join(sibling.sourcePath, "shared.txt"), "sibling\n", "utf8");
-    let inspectedSibling = false;
+    const requests = [];
 
     const project = githubProject(root, fixture.remote);
     const result = await saveSessionWork({
       operationId: "save-without-sibling-scan",
       project,
-      runCommand: commandRunner,
-      session,
-      siblingWork: async () => {
-        inspectedSibling = true;
-        return [];
-      }
+      runCommand: async (request) => {
+        requests.push(request);
+        return commandRunner(request);
+      },
+      session
     });
 
     assert.equal(result.status, "saved");
-    assert.equal(inspectedSibling, false);
+    // No command Save starts runs in, may reach, names or is handed the sibling's source.
+    const siblingRoot = path.resolve(sibling.sourcePath);
+    const atOrBelowSibling = (candidate) => {
+      const relative = path.relative(siblingRoot, path.resolve(String(candidate || ".")));
+      return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+    };
+    assert.ok(requests.length > 0);
+    for (const request of requests) {
+      assert.equal(atOrBelowSibling(request.cwd), false, `cwd ${request.cwd}`);
+      assert.deepEqual((request.allowedRoots || []).filter(atOrBelowSibling), [], "allowedRoots");
+      assert.deepEqual((request.gitSafeDirectories || []).filter(atOrBelowSibling), [], "gitSafeDirectories");
+      assert.equal([...(request.args || []), String(request.input ?? "")].some((value) => String(value).includes(siblingRoot)), false,
+        `${request.command} ${(request.args || []).join(" ")}`);
+    }
     assert.equal(await git(fixture.remote, ["rev-parse", "refs/heads/main"]), result.saveCommit);
     assert.equal(await readFile(path.join(sibling.sourcePath, "shared.txt"), "utf8"), "sibling\n");
     assert.equal(
@@ -3477,6 +3600,84 @@ test("interrupted Save recovery verifies published authority and reconciles with
     );
     assert.equal(await git(session.sourcePath, ["rev-parse", "HEAD"]), publishedCommit);
     assert.equal(await readFile(path.join(session.sourcePath, "recovered.txt"), "utf8"), "recovered\n");
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("interrupted Save recovery records a published Save that newer saved work already builds on, without publishing again", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-save-"));
+  try {
+    const fixture = await createRemoteFixture(root);
+    const session = await sessionForRemote(root, fixture);
+    const project = githubProject(root, fixture.remote);
+    await writeFile(path.join(session.sourcePath, "recovered.txt"), "recovered\n", "utf8");
+    let recovery = {};
+    await assert.rejects(saveSessionWork({
+      operationId: "save-recover-built-on",
+      onProgress: async (progress) => {
+        recovery = { ...recovery, ...progress };
+        if (progress.stage === "published") {
+          throw new Error("simulated service restart");
+        }
+      },
+      project,
+      runCommand: commandRunner,
+      session
+    }), /simulated service restart/u);
+    const publishedCommit = await git(fixture.remote, ["rev-parse", "refs/heads/main"]);
+    assert.equal(publishedCommit, recovery.proposedCommit);
+    // Another session updates onto the published Save and saves on top of it before this recovery runs.
+    const other = path.join(root, "other-writer");
+    await git(root, ["clone", "--branch", "main", fixture.remote, other]);
+    await writeFile(path.join(other, "newer.txt"), "newer\n", "utf8");
+    await git(other, ["add", "newer.txt"]);
+    await git(other, ["commit", "-m", "Newer saved work"]);
+    await git(other, ["push", "origin", "main"]);
+    const newerCommit = await git(other, ["rev-parse", "HEAD"]);
+
+    const result = await recoverSessionWorkSave({ project, recovery: { operationId: "save-recover-built-on" }, runCommand: commandRunner, session });
+
+    assert.equal(result.recovered, true);
+    assert.equal(result.reconciled, true);
+    assert.equal(result.saveCommit, publishedCommit, "the Save is recorded as the commit it published");
+    assert.equal(result.authorityCommit, newerCommit);
+    assert.equal(result.cacheMaintenance.status, "current");
+    assert.equal(result.cacheMaintenance.mirrorCommit, newerCommit);
+    assert.equal(await git(fixture.remote, ["rev-parse", "refs/heads/main"]), newerCommit, "nothing was published again");
+    assert.equal(await git(session.sourcePath, ["rev-parse", "HEAD"]), publishedCommit, "the newer work is left to Update");
+    assert.equal(await readFile(path.join(session.sourcePath, "recovered.txt"), "utf8"), "recovered\n");
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("interrupted Save recovery refuses saved history that no longer holds its published commit", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-save-"));
+  try {
+    const fixture = await createRemoteFixture(root);
+    const session = await sessionForRemote(root, fixture);
+    const project = githubProject(root, fixture.remote);
+    await writeFile(path.join(session.sourcePath, "recovered.txt"), "recovered\n", "utf8");
+    await assert.rejects(saveSessionWork({
+      operationId: "save-recover-rewritten",
+      onProgress: async (progress) => {
+        if (progress.stage === "published") throw new Error("simulated service restart");
+      },
+      project,
+      runCommand: commandRunner,
+      session
+    }), /simulated service restart/u);
+    // Someone force-pushes other work over the published Save.
+    await writeFile(path.join(fixture.seed, "other.txt"), "other\n", "utf8");
+    await git(fixture.seed, ["add", "other.txt"]);
+    await git(fixture.seed, ["commit", "-m", "Other work"]);
+    await git(fixture.seed, ["push", "--force", "origin", "main"]);
+
+    await assert.rejects(
+      recoverSessionWorkSave({ project, recovery: { operationId: "save-recover-rewritten" }, runCommand: commandRunner, session }),
+      { code: "vibe64_session_save_recovery_history_advanced" }
+    );
   } finally {
     await rm(root, { force: true, recursive: true });
   }

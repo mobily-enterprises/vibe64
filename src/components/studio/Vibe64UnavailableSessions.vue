@@ -46,6 +46,7 @@ async function copyDetails(session) {
       sessionName: session.sessionName,
       code: session.unavailable.code,
       message: session.unavailable.message,
+      detail: session.unavailable.detail,
       sessionRoot: session.sessionRoot,
       archivePath: session.archivePath,
       sourcePath: session.sourcePath

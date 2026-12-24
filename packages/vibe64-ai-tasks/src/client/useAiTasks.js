@@ -28,6 +28,9 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
   const starting = ref(false);
   const viewerId = ref("");
   let readGeneration = 0;
+  // Counts the answers that changed the task outside a read (a start, an action, Close, a realtime notice): a read
+  // sent before one of them answers what the server held before it, so its task is never kept.
+  let answers = 0;
 
   const tasksPath = () => `${toValue(sessionsApiPath)}/${encodeURIComponent(toValue(sessionId))}/ai-tasks`;
   const taskPath = (suffix = "") => `${tasksPath()}/${encodeURIComponent(task.value.id)}${suffix}`;
@@ -41,16 +44,30 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
     task.value = next;
   }
 
+  /**
+   * An answer that is newer than every read still on its way: a task to keep, or null once it has gone.
+   * @param {AiTask | null} next
+   */
+  function answered(next) {
+    const held = task.value;
+    if (next) remember(next);
+    else task.value = null;
+    if (task.value !== held) answers += 1;
+  }
+
   async function load() {
     const generation = ++readGeneration;
+    const answersBefore = answers;
     if (!toValue(enabled) || !toValue(sessionId)) return;
     try {
       const { tasks, viewerId: viewer } = await request(tasksPath(), { method: "GET" });
       if (generation !== readGeneration) return;
       viewerId.value = viewer;
-      const [saved = null] = tasks;
-      if (saved) remember(saved);
-      else task.value = null;
+      if (answers === answersBefore) {
+        const [saved = null] = tasks;
+        if (saved) remember(saved);
+        else task.value = null;
+      }
       loaded.value = true;
     } catch {
       // The next realtime notice or reconnection reads it again; nothing here is lost.
@@ -60,17 +77,19 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
   /**
    * @param {string} kind
    * @param {object} input
+   * @param {{ quiet?: boolean }} [options] quiet: a refusal is never kept in `error`, which the task window shows (a
+   *   press of the open task's own button, whose window shows the task the refusal is about)
    * @returns {Promise<AiTask | null>}
    */
-  async function start(kind, input) {
-    error.value = "";
+  async function start(kind, input, { quiet = false } = {}) {
+    if (!quiet) error.value = "";
     starting.value = true;
     try {
       const answer = await request(tasksPath(), { method: "POST", body: { kind, input } });
-      remember(answer.task);
+      answered(answer.task);
       return answer.task;
     } catch (failure) {
-      error.value = failure.message || WORDS.requestFailed;
+      if (!quiet) error.value = failure.message || WORDS.requestFailed;
       return null;
     } finally {
       starting.value = false;
@@ -85,7 +104,7 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
     error.value = "";
     try {
       const answer = await request(taskPath(suffix), { method: "POST", body });
-      remember(answer.task);
+      answered(answer.task);
     } catch (failure) {
       error.value = failure.message || WORDS.requestFailed;
       void load();
@@ -110,7 +129,7 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
     closing.value = true;
     try {
       await request(taskPath(), { method: "DELETE" });
-      task.value = null;
+      answered(null);
     } catch {
       error.value = WORDS.closeFailed;
     } finally {
@@ -127,12 +146,12 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
     matches: ({ payload = {} } = {}) => matchesSession(payload),
     onEvent({ payload }) {
       if (payload.aiTask) {
-        remember(payload.aiTask);
+        answered(payload.aiTask);
         return;
       }
       if (payload.aiTaskClosed?.id !== task.value?.id) return;
       const closedHere = closing.value;
-      task.value = null;
+      answered(null);
       if (!closedHere) onClosed(payload.aiTaskClosed);
     }
   });

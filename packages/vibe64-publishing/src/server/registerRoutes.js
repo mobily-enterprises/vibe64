@@ -257,7 +257,8 @@ function registerRoutes(http, { localhostCheckBypassed, projectContext, publishi
   });
   routes.actionRoute("DELETE", "/publishing/share", {
     actionId: PUBLISHING_ACTIONS.SHARE_STOP,
-    summary: "Stop sharing the APK.",
+    buildInput: requestBody,
+    summary: "Stop sharing the APK, or only the share the body's shareId names.",
     bodyLimit: PUBLISHING_BODY_LIMIT,
     statusCode: publishingStatusCode
   });

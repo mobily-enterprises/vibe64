@@ -149,15 +149,22 @@ test("wrong actor, arbitrary input, stale or non-loopback App run cannot execute
   const f = await fixture(t);
   await assert.rejects(f.owner().runOrientationCheck({ ...f.input, actor: { uid: 43 } }), { code: "VIBE64_TRAINING_CHECK_ATTEMPT_STALE" });
   for (const extra of [{ origin: "http://127.0.0.1:1234" }, { checkId: "other" }, { argv: ["-e", "forged"] }, { outcome: "passed" }]) {
-    await assert.rejects(f.owner().runOrientationCheck({ ...f.input, ...extra }));
+    await assert.rejects(f.owner().runOrientationCheck({ ...f.input, ...extra }), error => {
+      assert.match(error.message, /Schema validation failed/u);
+      assert.deepEqual(Object.keys(error.fieldErrors), Object.keys(extra), "the extra field itself is refused");
+      return true;
+    });
   }
   const original = structuredClone(f.status);
-  for (const change of [value => { value.activeTerminal.id = randomUUID(); },
-    value => { value.activeTerminal.status = "closing"; }, value => { value.output.state = "preparing"; },
-    value => { value.activeTerminal.metadata.targetUrl = "https://proxy.example.invalid/app"; },
-    value => { value.activeTerminal.metadata.port += 1; }, value => { value.activeTerminal.metadata.sessionSourceRoot = "/wrong/source"; }]) {
+  for (const [change, code] of [[value => { value.activeTerminal.id = randomUUID(); }, "VIBE64_TRAINING_CHECK_RUN_STALE"],
+    [value => { value.activeTerminal.status = "closing"; }, "VIBE64_TRAINING_CHECK_RUN_STALE"],
+    [value => { value.output.state = "preparing"; }, "VIBE64_TRAINING_CHECK_RUN_STALE"],
+    [value => { value.activeTerminal.metadata.sessionSourceRoot = "/wrong/source"; }, "VIBE64_TRAINING_CHECK_RUN_STALE"],
+    [value => { value.activeTerminal.metadata.targetUrl = "https://proxy.example.invalid/app"; }, "VIBE64_TRAINING_CHECK_ORIGIN_INVALID"],
+    [value => { value.activeTerminal.metadata.port += 1; }, "VIBE64_TRAINING_CHECK_ORIGIN_INVALID"],
+    [value => { value.activeTerminal.metadata.runRoot = "/elsewhere/source"; }, "VIBE64_TRAINING_CHECK_RUN_SOURCE_CHANGED"]]) {
     f.status = structuredClone(original); change(f.status);
-    await assert.rejects(f.owner().runOrientationCheck(f.input));
+    await assert.rejects(f.owner().runOrientationCheck(f.input), { code }, code);
   }
   assert.equal(f.calls.length, 0);
 });
@@ -183,7 +190,7 @@ test("corrupt pinned check and artifact aliases fail before process dispatch", a
   const checkPath = path.join(f.snapshotRoot, "files/checks/orientation/response.mjs");
   const original = await readFile(checkPath);
   await writeFile(checkPath, "forged check");
-  await assert.rejects(f.owner().runOrientationCheck(f.input));
+  await assert.rejects(f.owner().runOrientationCheck(f.input), { code: "VIBE64_TRAINING_CONTENT_INVALID" });
   await writeFile(checkPath, original);
   const aliased = path.join(f.root, "alias-target"); await mkdir(aliased);
   await symlink(aliased, f.paths.artifactsRoot);
@@ -192,11 +199,26 @@ test("corrupt pinned check and artifact aliases fail before process dispatch", a
   assert.deepEqual(await readdir(aliased), []);
 });
 
-test("original capture enforces timeout, output bounds and strict one-row check result", async t => {
-  for (const script of ['setInterval(() => {}, 1000);', 'console.log("x".repeat(10000));',
-    'console.log("{}"); console.log("{}");', 'console.log(JSON.stringify({check:"orientation-response",outcome:"verified",forged:true}));']) {
+// The response check's 5 s bound is fixed (declaredCheck.js), so the timeout case waits it out in its own test.
+test("original capture refuses a check that outlives its bound or overruns its output, naming the capture's refusal", async t => {
+  for (const [script, code] of [['setInterval(() => {}, 1000);', "vibe64_command_capture_timed_out"],
+    ['console.log("x".repeat(10000));', "vibe64_command_capture_output_too_large"]]) {
     const f = await fixture(t, { script });
-    await assert.rejects(f.owner().runOrientationCheck(f.input));
+    await assert.rejects(f.owner().runOrientationCheck(f.input), error => {
+      assert.equal(error.code, code);
+      assert.match(error.message, /did not return a bounded successful execution result/u);
+      return true;
+    }, script);
+    assert.deepEqual(await readdir(f.paths.artifactsRoot), []);
+  }
+});
+
+test("original capture enforces a strict one-row check result", async t => {
+  // A malformed result, whatever its shape, is the coded check-result refusal, never an internal error.
+  for (const script of ['console.log("{}"); console.log("{}");', 'console.log("null");', 'console.log("not a result");', "// Prints nothing.\n",
+    'console.log(JSON.stringify({check:"orientation-response",outcome:"verified",forged:true}));']) {
+    const f = await fixture(t, { script });
+    await assert.rejects(f.owner().runOrientationCheck(f.input), { code: "VIBE64_TRAINING_CHECK_RESULT_INVALID" }, script);
     assert.deepEqual(await readdir(f.paths.artifactsRoot), []);
   }
 });
@@ -223,7 +245,11 @@ test("a step's declared response check runs through the bounded gateway only for
   await assert.rejects(f.owner().runOrientationCheck(withoutStep), /Schema validation failed/u, "a response check names its step");
   await assert.rejects(f.owner().runOrientationCheck({ ...f.input, stepId: "look-around" }), { code: "VIBE64_TRAINING_RESPONSE_CHECK_UNDECLARED" });
   await assert.rejects(f.owner().runOrientationCheck({ ...f.input, stepId: "missing-step" }), { code: "VIBE64_TRAINING_RESPONSE_CHECK_UNDECLARED" });
-  await assert.rejects(f.owner().runOrientationCheck({ ...f.input, stepId: "../escape" }));
+  await assert.rejects(f.owner().runOrientationCheck({ ...f.input, stepId: "../escape" }), error => {
+    assert.match(error.message, /Schema validation failed/u);
+    assert.deepEqual(Object.keys(error.fieldErrors), ["stepId"]);
+    return true;
+  });
   assert.equal(f.calls.length, 0);
   const before = await f.saved();
   assert.deepEqual(await f.owner().runOrientationCheck(f.input), { checkResult: {

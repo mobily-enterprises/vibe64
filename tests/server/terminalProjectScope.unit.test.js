@@ -1,6 +1,6 @@
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { after } from "node:test";
 import { createService } from "../../packages/vibe64-terminals/src/server/service.js";
 import { terminalsServiceCollaborators } from "../fixtures/terminalsServiceCollaborators.js";
 
@@ -16,11 +16,24 @@ import {
   globalCodexTerminalNamespace,
   outputTargetTerminalNamespace
 } from "../../packages/vibe64-terminals/src/server/terminalShared.js";
-import process from "node:process";
-import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { configureStudioProjectContext, getStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 
-// The server configures the Studio project context before any feature reads it.
-configureStudioProjectContext({ env: process.env });
+// The server configures the Studio project context before any feature reads it: here from this file's own home,
+// never the host's environment or the account's home.
+const home = mkdtempSync(path.join(os.tmpdir(), "vibe64-terminal-project-scope-"));
+after(() => rmSync(home, { recursive: true, force: true }));
+configureStudioProjectContext({ env: {}, home });
+
+test("the configured Studio project context takes its roots from this file's home, never the host's", () => {
+  const context = getStudioProjectContext();
+  for (const name of ["systemRoot", "serviceDataRoot", "managedSourceRoot", "projectsRoot", "slugProjectsRoot"]) {
+    assert.ok(context[name].startsWith(`${home}${path.sep}`), `${name} ${context[name]} is inside ${home}`);
+  }
+  assert.equal(context.targetRoot, "");
+});
 
 test("Vibe64 terminal namespaces include the active project scope", async () => {
   const globalNamespace = codexTerminalNamespace("session-1");
@@ -61,13 +74,13 @@ test("Vibe64 terminal roots prefer the selected session source path", () => {
       source_path_authority: SESSION_SOURCE_PATH_AUTHORITY_MANAGED
     },
     sessionId: "session-1",
-    targetRoot: "/srv/vibe64/merc/projects/demo"
+    targetRoot: "/srv/vibe64/kim/projects/demo"
   };
   assert.equal(sessionSourcePath(session), sourcePath);
 });
 
 test("Vibe64 terminal roots never fall back to the catalogue namespace", () => {
-  const hostedNamespace = "/srv/vibe64/merc/projects/demo";
+  const hostedNamespace = "/srv/vibe64/kim/projects/demo";
   const session = {
     sessionId: "session-without-source",
     targetRoot: hostedNamespace
@@ -108,7 +121,7 @@ test("opt-in browser opening timings retain failure boundaries without request o
       assert.equal(events.length, 0, "Unadmitted handles do not enter diagnostics");
       await assert.rejects(service.openBrowserConversation("session-1", {
         browserAuthority: { sessionId: "session-1", requestContext: { secret: "private request" } }
-      }), failSessionRead ? error => error === privateFailure : error => Boolean(error));
+      }), failSessionRead ? error => error === privateFailure : { code: "vibe64_assistant_selection_invalid" });
       assert.equal(events.length, enabled ? (failSessionRead ? 1 : 2) : 0);
       if (!enabled) continue;
       assert.equal(events.at(-1).phase, failSessionRead ? "session-read" : "native-open");

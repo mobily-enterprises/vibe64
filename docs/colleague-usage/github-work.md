@@ -56,8 +56,9 @@ fail once with a GitHub authentication error; retry it and it uses the new login
 
 In every main-chat mode, **Automatically save changes** (on by default under
 **Chat settings** in the chat mode menu) runs this same Save once a finished
-piece of work's last turn ends: for a plan, once the last pass in its Passes
-section is done (see [Passes](passes.md)).
+piece of work's last turn ends: for a plan, once it is Done, its **Review and
+Deslop** having completed it and its final check (or quick check) having passed
+(see [Chat settings](chat-settings.md)).
 Its progress, result and recovery are the ordinary Save's; when it cannot save,
 chat shows **Automatic save didn't run:** with the reason, and nothing changes.
 When Save needs newer saved work first, automatic save runs the ordinary **Update
@@ -126,9 +127,10 @@ all the work, and the old message is cleared. The AI refuses itself a generic su
 quotes (quoted words inside it are fine), a list mark or a trailing full stop, a
 subject longer than 72 characters, a body not set apart by a blank line or
 longer than 6000 characters, or a body with control characters other than line
-breaks: nothing is recorded, the refusal names the exact problem (such as **is
-81 characters; at most 72**), and it writes the message again. If a Save runs
-before it does, Save names the commit itself and says so: **Saved with a
+breaks: nothing is recorded, a message it recorded earlier is dropped (the
+refused one was its last word on the work), the refusal names the exact problem
+(such as **is 81 characters; at most 72**), and it writes the message again. If
+a Save runs before it does, Save names the commit itself and says so: **Saved with a
 generated name: the commit message recorded for this Save was refused: …**,
 never silently. Save does not keep the message of a commit the AI makes itself.
 
@@ -184,7 +186,8 @@ until that operation finishes.
 
 Use **Dismiss** to hide an inactive Save or Update notice. This browser remembers
 each dismissed operation in that project and session, including after reload or
-dismissing another notice. A new failed attempt still appears. Dismiss changes
+dismissing another notice: the latest 20 of each session, for the 50 sessions
+you used most recently. A new failed attempt still appears. Dismiss changes
 only the notice; it does not resolve a repository failure or stop active work.
 To see a dismissed failure again, choose **Show Update notice** or **Show Save
 notice** in the selected session tab's info.
@@ -217,7 +220,13 @@ branch with no session open). Search and **Load more branches** read on the
 server. Open a branch to see its commits that yours lacks and the files it
 changes; with a session open, a branch that is ahead offers **Bring <branch> into
 this session**. The page only reads: nothing changes until you bring a branch
-in.
+in. Once brought in, the page says **Brought <branch> into this session. Save
+takes the merge to <session's branch>.**, the branch the page compares with;
+when the session already has every commit of
+that branch, it says **This session already has <branch>: nothing was brought
+in.** If the session's Update does not finish on the page (you left the session
+first), the branch says **<branch> was not brought in: the session's Update did
+not finish here.**
 
 The session's AI does the same with `vibe64-helper session update --from main`.
 
@@ -323,6 +332,8 @@ records. Search or select the exact issue/PR before changing it or adding a comm
 External writes use the connected person's GitHub identity; missing sign-in or
 repository access cannot be bypassed by using another workspace account.
 On mobile, reveal the project and choose the corresponding **Dashboard section**.
+A link or attached image in an issue or comment opens in a new browser tab, like
+**View on GitHub**, so the open issue and an unsent comment stay where they were.
 
 On a host where each person has their own account, GitHub work that no
 signed-in person started (work the host runs on its own) is refused with
@@ -337,7 +348,14 @@ it repeats, the workspace owner checks that person's account.
 Creating a pull request saves the session's connected copies first, straight to
 their mains, exactly as Save does, then pushes this session's work to the pull
 request branch; see [Work in connected repositories](connected-repositories.md).
-A copy behind its main stops it with the same **Update first** refusal.
+A copy behind its main stops it with the same **Update first** refusal. A
+session whose only work is in its connected copies has nothing of its own to
+propose: before anything is pushed or the session is linked to a pull request,
+creating the pull request is refused with **This session has no work of its own
+to propose: its work is only in its connected repositories. Save it instead.**
+Use **Save**, which saves the copies to their mains as before. A session with no
+work at all is refused the same way, before anything is pushed or linked, with
+**This session has no work to save.**
 The dialog says it is creating while Vibe64 saves the work and asks GitHub, which
 can take minutes for a large change, and follows it to the end; a dropped
 connection never creates a second pull request. If Vibe64 restarted meanwhile,

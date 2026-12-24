@@ -41,8 +41,10 @@ const QUESTION_NOT_FOLLOWED = Object.freeze({
  * @param {SessionDatabase} dependencies.sessionDatabase
  * @param {SessionQueries} dependencies.sessionQueries
  * @param {TerminalsService} dependencies.terminals
+ * @param {number} [dependencies.answerMs] the page's held answer window (`createHeldRequests`), by default two seconds
  */
 function createDatabaseAssistantTasks({
+  answerMs,
   logger,
   project,
   sessionDatabase,
@@ -354,6 +356,7 @@ function createDatabaseAssistantTasks({
   }
 
   const heldQuestions = createHeldRequests({
+    answerMs,
     component: "vibe64.database_assistant",
     heldAs: "answering",
     logger,

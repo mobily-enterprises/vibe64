@@ -6,7 +6,6 @@ const base = repoName ? `/${repoName}/` : "/";
 const vibeNav = [
   { text: "Why Vibe64", link: "/" },
   { text: "Supported tech", link: "/supported-tech" },
-  { text: "Pricing", link: "/pricing" },
   { text: "Dev Site", link: "/dev/" },
   { text: "Start Building", link: "/start-building" }
 ];
@@ -15,7 +14,6 @@ const devNav = [
   { text: "Why Vibe64", link: "/dev/" },
   { text: "Supported tech", link: "/dev/supported-tech" },
   { text: "Technical reference", link: "/dev/technical-reference" },
-  { text: "Pricing", link: "/dev/pricing" },
   { text: "Vibe Site", link: "/" },
   { text: "Start Building", link: "/dev/start-building" }
 ];
@@ -24,6 +22,8 @@ export default defineConfig({
   title: "Vibe64",
   description: "AI coding without the usual mess.",
   base,
+  // Its colours are light only (theme/custom.css): a dark device gets the same light site.
+  appearance: false,
   cleanUrls: true,
   lastUpdated: true,
   head: [

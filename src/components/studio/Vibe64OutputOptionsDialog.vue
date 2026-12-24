@@ -65,10 +65,3 @@ const {
   submitOutputOptions
 } = props.surface;
 </script>
-
-<style scoped>
-.vibe64-launch-controls__options-card :deep(.v-card-text) {
-  display: grid;
-  gap: 1rem;
-}
-</style>

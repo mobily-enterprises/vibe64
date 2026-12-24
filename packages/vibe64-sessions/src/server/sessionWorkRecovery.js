@@ -8,6 +8,17 @@ import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 /** @typedef {import("./types.js").SessionWorkspaceSetup} SessionWorkspaceSetup */
 
 /**
+ * Whether a task record still holds the operation a recovery read: the same operation, in the same state. A later
+ * recovery's outcome, or a new Save or Update, is never overwritten by a recovery of the earlier one.
+ * @param {object | null} record
+ * @param {object} task
+ */
+function sameOperation(record, task) {
+  return normalizeText(record?.status) === normalizeText(task.status) &&
+    normalizeText(record?.operationId) === normalizeText(task.operationId);
+}
+
+/**
  * Save and Update records that outlived their operation: an interrupted one
  * recovered, a failed Update that a later Save or the session's own repository
  * resolved, and a recorded Save's prepared ref retired.
@@ -21,6 +32,34 @@ function createSessionWorkRecovery({
   workOperations,
   workspaceSetup
 }) {
+  // Per project, session and kind: the recovery running now. Several pages and the AI read a session's work at once
+  // after a restart, and each finds the same interrupted Save or Update.
+  const activeRecoveries = new Map();
+
+  /**
+   * Recovers `task` once: a caller that finds the same task while its recovery runs gets that recovery's outcome, and
+   * one that comes after it gets the task as it now stands, unless it is still the one it found.
+   * @param {"save" | "update"} kind
+   * @param {Vibe64SessionRuntime} runtime
+   * @param {string} sessionId
+   * @param {object} task
+   * @param {() => Promise<object>} recover
+   */
+  function recoverOnce(kind, runtime, sessionId, task, recover) {
+    const key = JSON.stringify([runtime.stateRoot, sessionId, kind]);
+    const active = activeRecoveries.get(key);
+    if (active) return active;
+    const taskId = kind === "save" ? SESSION_SAVE_TASK_ID : SESSION_UPDATE_TASK_ID;
+    const recovery = (async () => {
+      const current = await runtime.store.readBackgroundTask(sessionId, taskId);
+      return sameOperation(current, task) ? recover() : current;
+    })().finally(() => {
+      if (activeRecoveries.get(key) === recovery) activeRecoveries.delete(key);
+    });
+    activeRecoveries.set(key, recovery);
+    return recovery;
+  }
+
   /**
    * Once a Save's outcome is recorded, its prepared ref is no longer recovery
    * evidence. Retiring is best effort: a later recovery still reads the record.
@@ -52,6 +91,10 @@ function createSessionWorkRecovery({
     if (workOperations.operationId("save", session.sessionId) === normalizeText(task.operationId)) {
       return task;
     }
+    return recoverOnce("save", runtime, session.sessionId, task, () => recoverSave(runtime, session, task, failedPublication));
+  }
+
+  async function recoverSave(runtime, session, task, failedPublication) {
     try {
       const result = await terminals.recoverSessionWorkSave(session.sessionId, {
         recovery: task,
@@ -82,7 +125,8 @@ function createSessionWorkRecovery({
           code: "",
           error: "",
           status: "ready"
-        }
+        },
+        shouldWrite: ({ previous }) => sameOperation(previous, task)
       });
       if (result.saveCommit) await retireRecordedSave(session.sessionId, task.operationId, { runtime });
       return recorded;
@@ -103,7 +147,8 @@ function createSessionWorkRecovery({
           error: normalizeText(error?.message) || "Interrupted Save needs attention.",
           retryable: error?.retryable === true,
           status: "failed"
-        }
+        },
+        shouldWrite: ({ previous }) => sameOperation(previous, task)
       });
     }
   }
@@ -120,6 +165,11 @@ function createSessionWorkRecovery({
     if (workOperations.operationId("update", session.sessionId) === normalizeText(task.operationId)) {
       return task;
     }
+    return recoverOnce("update", runtime, session.sessionId, task, () => recoverUpdate(runtime, session, task));
+  }
+
+  async function recoverUpdate(runtime, session, task) {
+    let declined = false;
     try {
       const result = await terminals.recoverSessionWorkUpdate(session.sessionId, {
         recovery: task,
@@ -130,16 +180,20 @@ function createSessionWorkRecovery({
       if (result.reconciled === true) {
         await runtime.store.writeMetadataValue(session.sessionId, "base_commit", result.canonicalCommit);
       }
-      const recovered = await runtime.store.writeBackgroundTaskEvent(session.sessionId, SESSION_UPDATE_TASK_ID, {
+      const recorded = await runtime.store.writeBackgroundTaskEvent(session.sessionId, SESSION_UPDATE_TASK_ID, {
         event: {
           kind: "update-recovered",
           message: ["Interrupted session update recovered.", ...(result.connected || []).map(copy => copy.line)].join("\n"),
           status: "ready"
         },
-        patch: { ...result, connectedUpdate: null, status: "ready" }
+        patch: { ...result, connectedUpdate: null, status: "ready" },
+        shouldWrite: ({ previous }) => {
+          declined = !sameOperation(previous, task);
+          return !declined;
+        }
       });
-      await workspaceSetup.prepareUpdatedWorkspace(runtime, session.sessionId);
-      return recovered;
+      if (!declined) await workspaceSetup.prepareUpdatedWorkspace(runtime, session.sessionId);
+      return recorded;
     } catch (error) {
       return runtime.store.writeBackgroundTaskEvent(session.sessionId, SESSION_UPDATE_TASK_ID, {
         event: {
@@ -152,7 +206,8 @@ function createSessionWorkRecovery({
           error: normalizeText(error?.message) || "Interrupted session update needs attention.",
           retryable: error?.retryable === true,
           status: "failed"
-        }
+        },
+        shouldWrite: ({ previous }) => sameOperation(previous, task)
       });
     }
   }

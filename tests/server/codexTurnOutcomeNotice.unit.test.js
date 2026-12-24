@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   __testables,
+  codexAppServerResultDeliveryFailureMessage,
   CODEX_TURN_OUTCOME,
   writeCodexTurnOutcomeNotice
 } from "../../packages/vibe64-terminals/src/server/codexTurnOutcomeNotice.js";
@@ -42,6 +43,16 @@ test("Codex turn outcome notices distinguish terminal outcomes", () => {
     "Codex could not finish: You've hit your usage limit. Try again tomorrow. Saved file changes remain. " +
       "[View Codex usage & billing](https://chatgpt.com/codex/settings/usage)"
   );
+});
+
+// A provider's detail without end punctuation ran into the next sentence ("…: stream disconnected Saved file changes
+// remain."); it ends its own sentence, as the response-delivery failure's detail does.
+test("a provider failure's detail ends its own sentence before the saved-changes sentence", () => {
+  assert.equal(codexTurnOutcomeNoticeMessage(CODEX_TURN_OUTCOME.PROVIDER_FAILURE, "stream disconnected"),
+    "Codex could not finish: stream disconnected. Saved file changes remain.");
+  assert.equal(codexTurnOutcomeNoticeMessage("", "Rate limited!"), "Codex could not finish: Rate limited! Saved file changes remain.");
+  assert.equal(codexAppServerResultDeliveryFailureMessage({ error: "bad frame" }),
+    "Codex completed, but Vibe64 could not process its response: bad frame.");
 });
 
 test("Codex turn outcome notice ids are stable per provider thread and turn", () => {

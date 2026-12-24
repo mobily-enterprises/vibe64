@@ -29,6 +29,8 @@ host provide managed system values separately.
 - `packages/vibe64-terminals/src/server/openCodeHostPreparation.js`
 - `packages/vibe64-terminals/src/server/agentCommandEnvironment.js`
 - `packages/vibe64-terminals/src/server/agentEnvCommand.js`
+- `packages/vibe64-project/src/shared/contracts.js`
+- `packages/vibe64-execution/src/server/runtime/agentEnvWrapperSource.js`
 - `packages/vibe64-terminals/src/server/envScopes.js`
 - `packages/vibe64-terminals/src/server/agentEnvCommandText.js`
 - `packages/vibe64-terminals/src/server/agentStagingStatus.js`
@@ -257,7 +259,13 @@ checkout is still found through Git.
 
 Project agents receive the managed `vibe64-helper env` command. It reads configuration
 metadata without exposing values and delegates explicit development mutations
-to the project Env service. Its wrapper waits up to two minutes for the editor's
+to the project Env service. It is bound to the project that prepared it by that
+project and the session's id, since an id is unique only in its project (two
+projects' sessions started in the same second share one): a request through the
+session's control socket runs in the socket's project, and closing one
+project's session leaves another project's session of that id bound, its socket
+open (`agentCommandProjectBinding.js`); the database and pages commands are
+bound the same way. Its wrapper waits up to two minutes for the editor's
 answer (`AGENT_ENV_CONTROL_TIMEOUT_MS`), since a Production change reads the
 project's saved work from GitHub first; a wait that runs out says the outcome is
 unknown and to check `env status` (`vibe64_agent_control_timeout`), and only a

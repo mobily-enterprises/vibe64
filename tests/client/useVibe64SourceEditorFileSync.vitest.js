@@ -38,6 +38,27 @@ class FakeEventSource extends EventTarget {
   }
 }
 
+async function observeOneFile() {
+  const onError = vi.fn();
+  const { useVibe64SourceEditorFileSync } = await import(
+    "../../src/composables/useVibe64SourceEditorFileSync.js"
+  );
+  useVibe64SourceEditorFileSync({
+    active: ref(true),
+    onChange: vi.fn(),
+    onError,
+    onReady: vi.fn(),
+    path: ref("src/app.js"),
+    sessionId: ref("session-1"),
+    sessionsApiPath: ref("/api/app/vibe64/sessions")
+  });
+  expect(FakeEventSource.instances).toHaveLength(1);
+  return {
+    onError,
+    source: FakeEventSource.instances[0]
+  };
+}
+
 describe("useVibe64SourceEditorFileSync", () => {
   let originalEventSource;
 
@@ -113,6 +134,39 @@ describe("useVibe64SourceEditorFileSync", () => {
 
     active.value = false;
     await nextTick();
+    expect(FakeEventSource.instances).toHaveLength(1);
+  });
+
+  // The browser's EventSource reconnects by itself after a transport error, so the current stream stays open.
+  it("reports a transport error on the current stream as transient and keeps it open", async () => {
+    const { onError, source } = await observeOneFile();
+
+    source.onerror();
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith({
+      error: "Source file observation disconnected.",
+      transient: true
+    });
+    expect(source.closed).toBe(false);
+    expect(FakeEventSource.instances).toHaveLength(1);
+  });
+
+  // The server ends its stream after a non-fatal error, and the browser reconnects it: only a fatal error closes it here.
+  it("reports a non-fatal sync error and keeps the current stream open", async () => {
+    const { onError, source } = await observeOneFile();
+
+    source.emit("vibe64.source-editor.sync.error", {
+      error: "Source file observation failed.",
+      fatal: false
+    });
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith({
+      error: "Source file observation failed.",
+      fatal: false
+    });
+    expect(source.closed).toBe(false);
     expect(FakeEventSource.instances).toHaveLength(1);
   });
 

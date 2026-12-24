@@ -15,6 +15,7 @@ import {
 import { editorPrivateStateLines } from "./editorPrivateState.js";
 import { managedExecutionPayloadFolderLines } from "./helperPayload.js";
 import { canonicalPath, relativePathParts } from "./hostFiles.js";
+import { personWorkspaceName } from "./personRegistry.js";
 import { helperSystemdUnitRoot, RUNTIME_PACK_ROOT_ENV } from "./hostSettings.js";
 import { managedServicesLines, privateWorkspaceFolderLines, stagingWorkspaceAreaLines } from "./workspaceHiddenFolders.js";
 import { sessionSecretsLines } from "./sessionSecrets.js";
@@ -278,7 +279,7 @@ function managedServiceFolder(owner = {}, paths = [], root = canonicalPath(manag
 }
 
 function serviceResourceUnitLines(owner = {}) {
-  const workspace = workspaceFromDaemonUsername(safeUsername(owner.username));
+  const workspace = personWorkspaceName(workspaceFromDaemonUsername(safeUsername(owner.username)));
   return [
     `Slice=vibe64-${workspace}-work.slice`,
     "MemoryAccounting=yes",
@@ -419,10 +420,16 @@ function managedServiceUnit({
   ].join("\n");
 }
 
+// systemd expands % specifiers in every setting these values go into, and splits ReadWritePaths=, Environment= and an
+// unquoted ExecStart= at whitespace, so a value holding either would reach it as another value: it is refused, naming it.
 function systemdUnitSafeValue(value = "") {
   const text = String(value || "").trim();
   if (!text || /[\r\n]/u.test(text)) {
     throw new Error("Vibe64 exec helper rejected an unsafe systemd value.");
+  }
+  if (/[\s%]/u.test(text)) {
+    throw new Error(`Vibe64 exec helper rejected the systemd unit value ${JSON.stringify(text)}: a unit's paths and ` +
+      "settings may hold no whitespace or %. Rename the folder (a Deployment's Workdir, say) without them.");
   }
   return text.replaceAll("\\", "\\\\").replaceAll("\"", "\\\"");
 }

@@ -31,7 +31,9 @@ function usageTracersForRuntimes(runtimes = []) {
   return USAGE_TRACERS.filter((tracer) => declared.has(tracer.runtime));
 }
 
+/** Why a target with no tracer cannot be recorded: the runtimes it declares, or that it declares none. */
 function recordingUnavailableReason(runtimes = []) {
+  if (runtimes.length === 0) return "Recording not available: this Output target declares no runtime";
   return `Recording not available for ${runtimes.map((runtime) => `\`${runtime}\``).join(", ")}`;
 }
 

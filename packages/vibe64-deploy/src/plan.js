@@ -202,8 +202,10 @@ function planOf({ needs, record, observed, offer, shared = [], choices = {}, dec
     const atLeast = service.atLeast;
     const sizes = eligibleSizes(sizesOffered(offer, service), atLeast);
     if (sizes.length === 0) {
-      problems.push(problem("production_size_unavailable", `${offer.title} offers no size with at least ${atLeast.vcpus} vCPU and `
-        + `${atLeast.memoryGib} GiB right now, which ${service.id} needs.`, key));
+      // A service with no `- Needs at least` (atLeast null) meets every size: none is offered at all.
+      problems.push(problem("production_size_unavailable", atLeast
+        ? `${offer.title} offers no size with at least ${atLeast.vcpus} vCPU and ${atLeast.memoryGib} GiB right now, which ${service.id} needs.`
+        : `${offer.title} offers no size right now that ${service.id} can run on.`, key));
     }
     const drift = item && thing ? driftOf(item, thing, ["size"]) : [];
     const before = kept.services?.[service.id] ?? {};

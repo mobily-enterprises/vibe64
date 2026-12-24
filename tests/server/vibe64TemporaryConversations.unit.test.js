@@ -40,6 +40,7 @@ import { NO_ACTIONS } from "../fixtures/terminalsServiceCollaborators.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
+import { IO_COUNTED, bytesRead } from "./processIo.js";
 
 // The server configures the Studio project context before any feature reads it.
 configureStudioProjectContext({ env: process.env });
@@ -98,7 +99,7 @@ test("temporary conversation actions use durable conversation ownership", async 
   const actions = createTerminalActions({ terminals });
 
   await actionById(actions, ACTION_CREATE_TEMPORARY_CONVERSATION).execute({
-    agentSettings: { model: "gpt-test" },
+    presentation: { title: "Investigate" },
     sessionId: "session-1"
   });
   await actionById(actions, ACTION_READ_TEMPORARY_CONVERSATION).execute({
@@ -124,7 +125,7 @@ test("temporary conversation actions use durable conversation ownership", async 
   assert.equal(calls[0][0], "create");
   assert.equal(calls[0][1], "session-1");
   assert.deepEqual(calls[0][2], {
-    agentSettings: { model: "gpt-test" },
+    presentation: { title: "Investigate" },
     sessionId: "session-1"
   });
   assert.deepEqual(calls.slice(1).map((entry) => entry[0]), ["read", "start", "stop", "delete"]);
@@ -546,11 +547,7 @@ function longChatRecord(count) {
   return { turns, metadata: {}, rewound: [] };
 }
 
-async function processBytesRead() {
-  return Number(/^rchar: (\d+)$/mu.exec(await readFile("/proc/self/io", "utf8"))[1]);
-}
-
-test("a send to a long temporary chat, its turn's end and its screen's read read the same bounded bytes at 50 turns as at 12,000", async (context) => {
+test("a send to a long temporary chat, its turn's end and its screen's read read the same bounded bytes at 50 turns as at 12,000", IO_COUNTED, async (context) => {
   const results = {};
   const shown = {};
   // The 20-turn chat loads every module the operations use before anything is counted.
@@ -577,10 +574,10 @@ test("a send to a long temporary chat, its turn's end and its screen's read read
       const measure = async (operation) => {
         touched += 1;
         await utimes(transcriptFile, touched, touched);
-        const before = await processBytesRead();
+        const before = await bytesRead();
         const started = performance.now();
         const result = await operation();
-        return { result, bytes: await processBytesRead() - before, ms: performance.now() - started };
+        return { result, bytes: await bytesRead() - before, ms: performance.now() - started };
       };
       // The chat's first send binds its native conversation; its answer is saved when the turn ends.
       await f.service.startTemporaryConversationTurn("one", { conversationId: "chat", messageId: "first", message: "Begin" });
@@ -813,6 +810,22 @@ test("temporary chat numbers stay unique after a reload, including chats saved w
     assert.deepEqual((await labels()).map(([id, number]) => [id, number]),
       [["second", 1], ["repair", 2], ["new", 4], ["later", 5]]);
     assert.equal(Object.hasOwn(await store.readSessionConversation("one", "second"), "number"), false);
+  });
+});
+
+// An AI task's conversation is no temporary chat (its tab list leaves it out), so it takes none of their numbers: the
+// browser numbers a new tab from the chats it shows, and the server's number must agree with it.
+test("AI task conversations take no temporary chat number, so the chats run 1, 2 without gaps", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { service } = await conversationFixture(root);
+    const aiTask = { aiTask: () => ({ turn: { routing: "fix", structured: true } }) };
+    await service.createTemporaryConversation("one", { conversationId: "task-before" }, aiTask);
+    assert.equal((await service.createTemporaryConversation("one", { conversationId: "first" })).number, 1);
+    await service.createTemporaryConversation("one", { conversationId: "task-between" }, aiTask);
+    assert.equal((await service.createTemporaryConversation("one", { conversationId: "second" })).number, 2);
+    assert.deepEqual((await service.listTemporaryConversations("one")).conversations
+      .map(({ conversationId, number }) => [conversationId, number]), [["first", 1], ["second", 2]]);
+    await service.close();
   });
 });
 
@@ -1116,7 +1129,7 @@ test("temporary conversations survive a new service, stream and reconcile withou
     await store.writeConversationUserMessage("one", { text: "Main question", messageId: "main" });
     const main = await store.readConversationLog("one");
     const created = await service.createTemporaryConversation("one", {
-      conversationId: "chat", presentation: { title: "Investigate", draft: "Edit this file" }, agentSettings: { model: "chosen" }
+      conversationId: "chat", presentation: { title: "Investigate", draft: "Edit this file" }
     });
     assert.equal(created.conversationId, "chat");
     await service.startTemporaryConversationTurn("one", { conversationId: "chat", messageId: "input", message: "hidden context", displayMessage: "Edit this file" });
@@ -1124,7 +1137,7 @@ test("temporary conversations survive a new service, stream and reconcile withou
     const restored = (await restart().listTemporaryConversations("one")).conversations[0];
     assert.equal(restored.title, "Investigate");
     assert.equal(restored.status, "inProgress");
-    assert.equal(restored.agentSettings.model, "main-model", "a new Plan chat uses its configured role, not copied parent model settings");
+    assert.equal(restored.agentSettings.model, "main-model", "a new chat runs on its mode's model");
     assert.deepEqual(restored.messages.map((message) => message.text), ["Edit this file", "Editing"]);
     native.messages[0] = { id: "answer", role: "assistant", text: "Edited.", complete: true };
     native.status = "completed";
@@ -1590,6 +1603,25 @@ test("team members' temporary chats and every repair chat use Fix it with AI", a
   });
 });
 
+test("a temporary chat created on a Custom model is refused a model its creator can't use, as changing to it is, and nothing is written", async () => {
+  await withTemporaryRoot(async (root) => {
+    const f = await temporaryChangeoverFixture(root, { role: "member", username: "member" });
+    // The owner's personal OpenAI connection, which a member can't use.
+    const custom = { mode: "custom", override: f.senior };
+    let refusal;
+    await assert.rejects(f.service.updateTemporaryConversation("one", { conversationId: "chat", assistantRouting: custom }, f.options),
+      (error) => { refusal = error; return true; });
+    assert.equal(refusal.code, "vibe64_assistant_owner_required");
+    await assert.rejects(f.service.createTemporaryConversation("one", { conversationId: "custom", assistantRouting: custom }, f.options),
+      { statusCode: refusal.statusCode, code: refusal.code, message: refusal.message });
+    assert.equal(await f.store.readSessionConversation("one", "custom"), null);
+    // A model they can use is taken, resolved as changing to it resolves it.
+    const allowed = await f.service.createTemporaryConversation("one", { conversationId: "allowed",
+      assistantRouting: { mode: "custom", override: f.junior } }, f.options);
+    assert.equal(JSON.parse(allowed.routingMetadata.assistant_routing).override.modelId, "deepseek-flash");
+  });
+});
+
 test("a temporary personal turn restricts steering without blocking the member's next shared mode", async () => {
   await withTemporaryRoot(async (root) => {
     const f = await temporaryChangeoverFixture(root);
@@ -2006,9 +2038,14 @@ for (const pinned of [false, true]) {
   });
 }
 
-test("ordinary temporary chats start in Senior with no pass after a plan and retain their parent's workflow", async () => {
+test("ordinary temporary chats start in Senior with no pass after a plan and never take their parent's finishing step", async () => {
   await withTemporaryRoot(async (root) => {
     const f = await conversationFixture(root);
+    await f.store.writeMetadataValue("one", "assistant_routing",
+      JSON.stringify({ mode: "senior", autoSave: true, workInParallel: false, fullTestSuite: false }));
+    await f.service.createTemporaryConversation("one", { conversationId: "saving-parent" });
+    assert.deepEqual(JSON.parse((await f.store.readSessionConversation("one", "saving-parent")).routingMetadata.assistant_routing),
+      { mode: "senior", ...noFinishing }, "Main's automatic save and finishing choices stay with Main");
     await f.store.writeMetadataValue("one", "assistant_routing", JSON.stringify({ mode: "auto" }));
     await f.service.createTemporaryConversation("one", { conversationId: "plan-chat" });
     const record = await f.store.readSessionConversation("one", "plan-chat");
@@ -2401,10 +2438,11 @@ test("Cancel of an unconfirmed temporary message answers while a sibling chat ho
     const startup = f.store.runSessionExclusive("one", "agent-write-mode", async () => { entered.resolve(); await release.promise; },
       { operation: "claude-startup", waitMs: 1000 });
     await entered.promise;
+    let deadline;
     try {
       const result = await Promise.race([
         f.service.cancelTemporaryConversationMessage("one", { conversationId: "chat", messageId: "lost" }, f.options),
-        new Promise((_resolve, reject) => setTimeout(() => reject(new Error("Cancel waited for the write lock.")), 2000))
+        new Promise((_resolve, reject) => { deadline = setTimeout(() => reject(new Error("Cancel waited for the write lock.")), 2000); })
       ]);
       assert.deepEqual(result, { ok: true, cancelled: true, messageId: "lost", interrupted: true });
       assert.equal(f.calls.stops.length, 1, "the turn this message may have started is stopped at once");
@@ -2416,6 +2454,7 @@ test("Cancel of an unconfirmed temporary message answers while a sibling chat ho
       assert.deepEqual(await f.service.inspectTemporaryConversationDelivery("one", { conversationId: "chat", messageId: "lost" }, f.options),
         { status: "cancelled", messageId: "lost" });
     } finally {
+      clearTimeout(deadline);
       release.resolve();
       await startup;
     }

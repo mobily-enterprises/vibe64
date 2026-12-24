@@ -137,10 +137,9 @@ test("every converted value reads back at runtime once the later upgrades have r
     (error) => error.code === "vibe64_assistant_workflow_upgrade_required", "version 6 waits for 20261123-passes-in-plans");
   const reviewed = planReviewOnly.reviewOnlyRequest(passesInPlans.passesInPlansRequest(raw));
   // A version 8 request left waiting is refused until 20261211-requests-never-wait ends it.
-  if (JSON.parse(reviewed).status === "waiting") {
-    assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: reviewed }, () => true),
-      (error) => error.code === "vibe64_assistant_workflow_invalid", "a waiting request waits for 20261211-requests-never-wait");
-  }
+  assert.equal(JSON.parse(reviewed).status, "waiting", "an implementation request is still waiting after 20261123 and 20261205");
+  assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: reviewed }, () => true),
+    (error) => error.code === "vibe64_assistant_workflow_invalid", "a waiting request waits for 20261211-requests-never-wait");
   const current = requestsNeverWait.endedRequest(reviewed);
   assert.equal(assistantRoutingRequestForMessage({ assistant_routing_request: current }, (id) => id === "m1").messageId, "m1");
   assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: request({}) }, () => true),

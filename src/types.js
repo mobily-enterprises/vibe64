@@ -3,7 +3,6 @@
 
 /** @typedef {ReturnType<typeof import("./composables/useAiTaskConversation.js").useAiTaskConversation>} AiTaskConversation */
 /** @typedef {ReturnType<typeof import("./composables/useAiTaskConversationSaves.js").useAiTaskConversationSaves>} AiTaskConversationSaves */
-/** @typedef {ReturnType<typeof import("./composables/useCodexTerminalOutput.js").useCodexTerminalOutput>} CodexTerminalOutput */
 /** @typedef {ReturnType<typeof import("./composables/useVibe64CodexCommands.js").useVibe64CodexCommands>} Vibe64CodexCommands */
 /** @typedef {NonNullable<ReturnType<typeof import("./composables/useVibe64ConversationRuntime.js").useVibe64ConversationRuntime>["value"]>} Vibe64ConversationRuntime */
 /** @typedef {ReturnType<typeof import("./composables/useVibe64FileAreaBrowser.js").useVibe64FileAreaBrowser>} Vibe64FileAreaBrowser */

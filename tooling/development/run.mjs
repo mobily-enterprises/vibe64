@@ -20,13 +20,23 @@ export async function runSourceDevelopment({ publicRoot, command, args, watch = 
   let debounce;
   let stopTimer;
   let watcher;
+  let watchedRoots = "";
   let watcherError;
+  // A source changed while the app is composed may have missed the copy: the composition runs again before the app
+  // starts. Watching never pauses for a composition, so no change is lost between two.
+  let composing = false;
+  let changedWhileComposing = false;
   const stop = () => {
     stopping = true;
     child?.kill("SIGTERM");
   };
   const changed = (event, file) => {
     if (stopping) return;
+    if (composing) {
+      if (!changedWhileComposing) console.log(`[vibe64] Development source ${event} while composing: ${file}. Composing again.`);
+      changedWhileComposing = true;
+      return;
+    }
     clearTimeout(debounce);
     debounce = setTimeout(() => {
       console.log(`[vibe64] Development source ${event}: ${file}. Restarting.`);
@@ -46,12 +56,16 @@ export async function runSourceDevelopment({ publicRoot, command, args, watch = 
   try {
     do {
       clearTimeout(debounce);
-      await watcher?.close();
       restart = false;
+      composing = true;
+      changedWhileComposing = false;
       await rm(appRoot, { recursive: true, force: true });
       const composition = await composePublicDevelopment({ publicRoot, appRoot, env, includeTests: !watch });
-      if (watch) {
-        watcher = watchFiles(composition.sourceRoots, {
+      // The last composition's watcher stays when the roots are the same, and otherwise keeps watching until the new
+      // roots' watcher is ready.
+      if (watch && JSON.stringify(composition.sourceRoots) !== watchedRoots) {
+        const previous = watcher;
+        const next = watchFiles(composition.sourceRoots, {
           ignoreInitial: true,
           followSymlinks: false,
           ignored: (file) => file.split(path.sep).some((part) =>
@@ -60,12 +74,23 @@ export async function runSourceDevelopment({ publicRoot, command, args, watch = 
           watcherError = error;
           stop();
         });
+        watcher = next;
         await new Promise((resolve, reject) => {
-          watcher.once("error", reject);
-          watcher.once("ready", () => { watcher.off("error", reject); resolve(); });
+          next.once("error", reject);
+          next.once("ready", () => { next.off("error", reject); resolve(); });
+        }).catch(async (error) => {
+          await previous?.close();
+          throw error;
         });
         // Initial symlink discovery can emit add even with ignoreInitial.
-        watcher.on("all", changed);
+        next.on("all", changed);
+        watchedRoots = JSON.stringify(composition.sourceRoots);
+        await previous?.close();
+      }
+      composing = false;
+      if (changedWhileComposing && !stopping) {
+        restart = true;
+        continue;
       }
       for (const root of composition.sourceRoots) console.log(`[vibe64] Development source: ${root}`);
       console.log(`[vibe64] Source packages: ${composition.localPackages.map((entry) => entry.packageId).join(", ")}`);

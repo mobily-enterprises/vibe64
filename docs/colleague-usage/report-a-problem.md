@@ -67,9 +67,10 @@ included.
 ## Download and Copy
 
 - **Download** saves the report as `vibe64-problem-report-<date>T<time>.json`.
-- **Copy** copies the same JSON. The button says **Copied** once it worked. If
-  the browser refuses, use Download, or open **Show the whole report** and
-  select its text.
+- **Copy** copies the same JSON. The button says **Copied** once it worked,
+  and **Copy** again once you change **What went wrong**, since the copied text
+  no longer has it. If the browser refuses, use Download, or open **Show the
+  whole report** and select its text.
 
 Read it once more before you share it: masking hides what Vibe64 recognises, and
 your own words or a chat can still hold something private.
@@ -79,7 +80,9 @@ your own words or a chat can still hold something private.
 An editor run by a hosting service may also show its own **Send** button, with
 its own choices (such as letting its team look at your project). Once sent, the
 dialog shows the reference the host gave, its message, and **Follow this
-problem** when the host gives a link to follow it (it opens in a new tab). The
+problem** when the host gives a link to follow it (it opens in a new tab). If
+you close the dialog before a send answers, the answer is not shown when you
+open it again: that opening gathers a fresh report. The
 host may also ask you a question about it on a card in the session's chat (see
 [Problems the AI raises](raised-problems.md)). Without a host, nothing is sent,
 and the server refuses a send with "This editor sends problem reports nowhere:

@@ -12,8 +12,10 @@ import {
 import { waitForPreviewReady } from "./agentPreviewStatusText.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
+import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { commandFailure } from "./commandFailure.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import { testRunKey } from "./agentPreviewCommandState.js";
 
 // Why Preview still shows the test target after a run (outputTargetPreviewTests.js), in the run's own output.
 const PREVIEW_RESTORE_PENDING_NOTE = "\nVibe64 keeps the test target in Preview for your next run. The previous Preview " +
@@ -25,11 +27,15 @@ const PREVIEW_RESTORE_PENDING_NOTE = "\nVibe64 keeps the test target in Preview 
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
 /** @typedef {typeof import("@local/vibe64-execution/server").vibe64ManagedExecutionProvider} Vibe64ManagedExecutionProvider */
 /** @typedef {import("./types.js").StopVibe64Execution} StopVibe64Execution */
+/** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 
 /**
  * A session's browser tests: the one run a session may have at a time, its
  * status and cancellation, and the wait for resources a test asks the person
- * to approve before it runs.
+ * to approve before it runs. A session's id is unique only in its project, so
+ * each run is its project's (testRunKey): a command through a session's
+ * control names the project it was prepared in (`projectSlug`), any other the
+ * request's.
  * @param {object} dependencies
  * @param {AgentPreviewCommandState} dependencies.state
  * @param {AgentPreviewWorkerRegistry} dependencies.workerRegistry
@@ -37,6 +43,7 @@ const PREVIEW_RESTORE_PENDING_NOTE = "\nVibe64 keeps the test target in Preview 
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  * @param {Vibe64ManagedExecutionProvider} dependencies.resourceProvider
  * @param {StopVibe64Execution} dependencies.stopManagedExecution
+ * @param {RuntimeLogger} dependencies.logger told when a run's own directory could not be removed
  * @param {(projectRoot: string) => Promise<object>} [dependencies.readBrowserSuites] the session source's Stack-declared
  *   browser suites; Genesis's inspection of them when absent
  */
@@ -47,15 +54,64 @@ function createAgentPreviewBrowserTests({
   publishSessionChanged,
   resourceProvider,
   stopManagedExecution,
+  logger,
   readBrowserSuites
 }) {
-  function testApprovalStatus(sessionId) {
-    const pending = state.browserTestRuns.get(sessionId);
+  /** The session's browser test run, of the project named, the request's, or the session's registered one. */
+  function sessionTestRun(sessionId, projectSlug = "") {
+    return state.browserTestRuns.get(testRunKey(workerRegistry.sessionProjectSlug(sessionId, projectSlug), sessionId));
+  }
+
+  /** The waiting run a test approval names, by its project, session and admission. */
+  function approvalRun({ projectSlug, sessionId, admissionId }) {
+    return [...state.browserTestRuns.values()].find((run) => run.sessionId === sessionId && run.projectSlug === projectSlug &&
+      run.admissionId === admissionId) || null;
+  }
+
+  /** Forgets the run, unless another took its place meanwhile, and tells the session's pages. */
+  async function forgetRun(pending) {
+    if (state.browserTestRuns.get(pending.key) !== pending) return;
+    state.browserTestRuns.delete(pending.key);
+    await publishSessionChanged(pending.sessionId, { projectSlug: pending.projectSlug });
+  }
+
+  /**
+   * A listed run's end, however it ended: its own directory removed, its result given to whoever waits for it (a cancel
+   * among them), and the run forgotten unless Preview still needs its cleanup. A directory that can't be removed is only
+   * logged and left in the temporary folder: it never keeps the run listed, which would refuse the session's every later
+   * browser test as busy and leave a cancel waiting until a restart.
+   * @param {object | null} pending the listed run; null for a test command a run's suite started
+   * @param {{ resolve: (result: object) => void }} completion
+   * @param {object} result
+   */
+  async function endRun(pending, completion, result) {
+    if (pending?.stateDirectory) {
+      try {
+        await removeTree(pending.stateDirectory);
+      } catch (error) {
+        logOperationalEvent(logger, "warn", {
+          component: "vibe64.agent_preview",
+          event: "vibe64.agent_preview.browser_test_directory_kept",
+          code: String(error?.code || ""),
+          error: String(error?.message || error),
+          sessionId: pending.sessionId,
+          projectSlug: pending.projectSlug,
+          runId: pending.id,
+          directory: pending.stateDirectory
+        }, "A browser test's own directory could not be removed; the run ended all the same.");
+      }
+    }
+    completion.resolve(result);
+    if (pending && !result?.previewRecoveryRequired) await forgetRun(pending);
+  }
+
+  function testApprovalStatus(sessionId, projectSlug = "") {
+    const pending = sessionTestRun(sessionId, projectSlug);
     return pending?.admissionId ? { admissionId: pending.admissionId, state: pending.state, expiresAt: pending.expiresAt } : null;
   }
 
-  function playwrightStatus(sessionId) {
-    const pending = state.browserTestRuns.get(sessionId);
+  function playwrightStatus(sessionId, projectSlug = "") {
+    const pending = sessionTestRun(sessionId, projectSlug);
     return {
       ok: true,
       run: pending ? {
@@ -68,8 +124,8 @@ function createAgentPreviewBrowserTests({
     };
   }
 
-  async function cancelPlaywrightRun(sessionId, runId) {
-    const pending = state.browserTestRuns.get(sessionId);
+  async function cancelPlaywrightRun(sessionId, runId, projectSlug = "") {
+    const pending = sessionTestRun(sessionId, projectSlug);
     if (!pending || pending.id !== runId) return commandFailure("That browser test is no longer active. Check playwright status before cancelling another run.", "vibe64_test_run_unavailable");
     pending.cancelling ||= finishCancellation(sessionId, pending).finally(() => {
       pending.cancelling = null;
@@ -88,18 +144,15 @@ function createAgentPreviewBrowserTests({
         await drainBrowserTestExecutions(pending.cleanupExecutionIds, stopManagedExecution);
         result = { ...result, previewRecoveryRequired: pending.cleanupExecutionIds.size > 0 };
       }
-      if (!result.previewRecoveryRequired && state.browserTestRuns.get(sessionId) === pending) {
-        state.browserTestRuns.delete(sessionId);
-        await publishSessionChanged(sessionId, { projectSlug: pending.projectSlug });
-      }
+      if (!result.previewRecoveryRequired) await forgetRun(pending);
     }
     if (result?.previewRecoveryRequired) return result;
     return { ok: true, cancelled: true, runId: pending.id, message: "Browser test finished and Preview cleanup completed." };
   }
 
   function cancelTestApproval({ projectSlug, sessionId, admissionId }, reason = "cancelled") {
-    const pending = state.browserTestRuns.get(sessionId);
-    if (!pending || pending.projectSlug !== projectSlug || pending.admissionId !== admissionId || pending.state !== "waiting") {
+    const pending = approvalRun({ projectSlug, sessionId, admissionId });
+    if (!pending || pending.state !== "waiting") {
       return commandFailure("This test request is no longer waiting for approval.", "vibe64_test_approval_unavailable");
     }
     pending.cancel(reason);
@@ -112,8 +165,8 @@ function createAgentPreviewBrowserTests({
    * @param {(start: object) => Promise<object>} authorizeStart
    */
   async function resumeTestApproval({ projectSlug, sessionId, admissionId }, authorizeStart) {
-    const pending = state.browserTestRuns.get(sessionId);
-    if (!pending || pending.projectSlug !== projectSlug || pending.admissionId !== admissionId) {
+    const pending = approvalRun({ projectSlug, sessionId, admissionId });
+    if (!pending) {
       return commandFailure("The original test request has ended. Run the test command again.", "vibe64_test_approval_request_ended");
     }
     if (["resuming", "running"].includes(pending.state)) return { ok: true, accepted: true, replayed: true, sessionId };
@@ -127,11 +180,11 @@ function createAgentPreviewBrowserTests({
     return { ok: true, accepted: true, sessionId };
   }
 
-  async function withTestApproval(sessionId, input, options, targetId, operation, validate) {
+  async function withTestApproval(key, sessionId, input, options, targetId, operation, validate) {
     // A browser test's progress text has nowhere to go when its caller streams none.
     const { onOutput = doNothing } = options;
     const run = (startTarget) => launchTarget.withPreviewTarget(sessionId, targetId, async (token, { testData = false } = {}) => {
-      const pending = state.browserTestRuns.get(sessionId);
+      const pending = state.browserTestRuns.get(key);
       if (pending) {
         // A Stack-declared suite's target is the Stack's, which status shows as any run's.
         pending.targetId ||= targetId;
@@ -158,7 +211,7 @@ function createAgentPreviewBrowserTests({
       signal: options.signal,
       workers: Number.isSafeInteger(input.workers) && input.workers > 0 ? input.workers : 0,
       onState: (targetState) => {
-        const pending = state.browserTestRuns.get(sessionId);
+        const pending = state.browserTestRuns.get(key);
         if (pending) pending.state = targetState;
       },
       waitUntilReady: async (terminal, { restoring = false } = {}) => {
@@ -187,7 +240,7 @@ function createAgentPreviewBrowserTests({
     });
     let outcome = "interrupted";
     let timer;
-    const pending = state.browserTestRuns.get(sessionId);
+    const pending = state.browserTestRuns.get(key);
     Object.assign(pending, identity, { state: "waiting", expiresAt: wait.expiresAt });
     const decision = new Promise((resolve) => {
       pending.cancel = (reason) => {
@@ -237,9 +290,17 @@ function createAgentPreviewBrowserTests({
     }
   }
 
+  /**
+   * @param {string} sessionId
+   * @param {object} input
+   * @param {{ projectSlug?: string, signal?: AbortSignal, onOutput?: (chunk: string) => void }} [options] projectSlug:
+   *   the project the session's control was prepared in
+   */
   async function playwrightRun(sessionId, input, options = {}) {
     input = structuredClone(input);
-    if (state.browserTestRuns.has(sessionId) && !input.testRunToken) {
+    const projectSlug = workerRegistry.sessionProjectSlug(sessionId, options.projectSlug);
+    const key = testRunKey(projectSlug, sessionId);
+    if (state.browserTestRuns.has(key) && !input.testRunToken) {
       return commandFailure(
         "A browser test still owns this session. Use vibe64-helper playwright status, then cancel its run ID or wait for completion.",
         "vibe64_test_approval_busy"
@@ -247,12 +308,14 @@ function createAgentPreviewBrowserTests({
     }
     const admission = launchTarget.previewTestRunAdmission(sessionId, normalizeText(input.testRunToken));
     if (admission) return admission;
-    const parent = input.testRunToken ? state.browserTestRuns.get(sessionId) : null;
+    const parent = input.testRunToken ? state.browserTestRuns.get(key) : null;
     const cancellation = new AbortController();
     const completion = Promise.withResolvers();
     const pending = !input.testRunToken ? {
       id: crypto.randomUUID(),
-      projectSlug: workerRegistry.sessionProjectSlug(sessionId),
+      key,
+      projectSlug,
+      sessionId,
       targetId: input.targetId || "",
       state: "starting",
       startedAt: new Date().toISOString(),
@@ -261,7 +324,7 @@ function createAgentPreviewBrowserTests({
       interrupt: () => cancellation.abort()
     } : null;
     if (pending) {
-      state.browserTestRuns.set(sessionId, pending);
+      state.browserTestRuns.set(key, pending);
     }
     let result;
     try {
@@ -273,8 +336,11 @@ function createAgentPreviewBrowserTests({
         await chmod(pending.stateDirectory, 0o770);
       }
     } catch (error) {
-      state.browserTestRuns.delete(sessionId);
-      return commandFailure(`Vibe64 could not make the browser test's own directory: ${error.message}`, "vibe64_managed_playwright_run_failed");
+      result = commandFailure(`Vibe64 could not make the browser test's own directory: ${error.message}`, "vibe64_managed_playwright_run_failed");
+      // The run was already listed (status showed it, a cancel may be waiting for it): it ends like any other run,
+      // its directory removed when it was made and only its mode failed.
+      await endRun(pending, completion, result);
+      return result;
     }
     options = {
       ...options,
@@ -312,7 +378,7 @@ function createAgentPreviewBrowserTests({
         // A declared suite's run asks for its own worker count: one app server unless --workers asks for more.
         withTarget: (targetId, operation, validate, overrides = {}) => {
           const runInput = { ...input, ...overrides };
-          return withTestApproval(sessionId, runInput, options, targetId, operation, validate);
+          return withTestApproval(key, sessionId, runInput, options, targetId, operation, validate);
         }
       });
       if (browserTestNeedsCleanup(result)) {
@@ -326,12 +392,7 @@ function createAgentPreviewBrowserTests({
       return result;
     } finally {
       options.signal.removeEventListener("abort", stopping);
-      if (pending?.stateDirectory) await removeTree(pending.stateDirectory);
-      completion.resolve(result);
-      if (pending && !result?.previewRecoveryRequired && state.browserTestRuns.get(sessionId) === pending) {
-        state.browserTestRuns.delete(sessionId);
-        await publishSessionChanged(sessionId, { projectSlug: pending.projectSlug });
-      }
+      await endRun(pending, completion, result);
     }
   }
 

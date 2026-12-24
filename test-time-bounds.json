@@ -29,6 +29,10 @@
     "tests/server/crashRecordsServer.integration.test.js": 45000,
     "tests/server/deepRunCountsRefreshing.unit.test.js": { "ms": 21000, "reason": "Measured 8.4 s on a 2-CPU test machine on 23 Dec 2026 (10.2 s before its fixture's start commit became one fast-import), about 10.4 s on office: one deep run of 150 parts over 5,550 files with 1,350 uncommitted changes in real Git, planned, counted, snapshotted for its Review and counted again, with views that answer after the 2 s they wait for a count." },
     "tests/server/deepRunIncrementalGate.unit.test.js": { "ms": 22000, "reason": "Measured 8.7 s on a 2-CPU test machine on 23 Dec 2026 (10.4 s before its fixture's start commit became one fast-import), about 10.8 s on office: deep runs of 15 and 150 parts (5,550 files, 1,350 uncommitted changes) in real Git, each planned, counted, snapshotted for its Review, counted again and ticked six times." },
+    "tests/server/deployMobilynetPythonNativeLibs.integration.test.js": {
+      "ms": 310000,
+      "reason": "a venv, an offline pip install of numpy, pandas and scipy from pinned wheels, patchelf over their native modules and a copy of the venv, under the test's own 600 s limit; it runs only in a single-file run on a host with mobilynet's packages where VIBE64_LANGUAGE_RUNTIME_TEST_ROOT names those wheels, which no configured run sets, so it has no measured time yet and skips in milliseconds everywhere else. Twice this bound, 620 s, lets the test's own limit fire first, naming it"
+    },
     "tests/server/developmentExample.integration.test.js": 65000,
     "tests/server/editorSecurityHeaders.unit.test.js": 85000,
     "tests/server/gitTurnCheckpoint.unit.test.js": 30000,
@@ -63,6 +67,7 @@
     "tests/server/vibe64AgentMessageHeld.unit.test.js": 35000,
     "tests/server/vibe64CaptureCommand.unit.test.js": 20000,
     "tests/server/vibe64Colleague.unit.test.js": 220000,
+    "tests/server/vibe64ConnectedAdapterProofs.unit.test.js": { "ms": 900000, "reason": "the toolchain proof run (npm run test:connected-proofs, VIBE64_CONNECTED_TOOLCHAIN_PROOFS=1) runs ten example proofs one after another with real toolchains; measured 288 s on a test machine on 23 Dec 2026 (gradle 199 s, maven 62 s with its cache filled online, cargo and nuget skipped for old toolchains); every suite run skips them in milliseconds" },
     "tests/server/vibe64ConnectedCopies.unit.test.js": 75000,
     "tests/server/vibe64ConnectedNodeConsumption.unit.test.js": 70000,
     "tests/server/vibe64ConnectedNpmAdapter.unit.test.js": 170000,

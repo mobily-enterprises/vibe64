@@ -17,7 +17,7 @@ const OPENINGS = ["open", "opendir", "readFile", "readdir"];
  * aside to `aside` and puts a link to `target` in its place, then lets the
  * opening go on. `folder` and `aside` may be functions of the path being
  * opened, for a folder known only then. Returns a function telling whether the
- * swap happened.
+ * swap happened: true only once the link is in place, never for a swap that failed.
  * @param {import("node:test").TestContext} t
  * @param {{ name: string, folder: string | ((file: string) => string), target: string,
  *   aside: string | ((file: string) => string) }} swap
@@ -26,14 +26,17 @@ function swapFolderBeforeOpening(t, { name, folder, target, aside }) {
   const originals = Object.fromEntries(OPENINGS.map((method) => [method, fs.promises[method]]));
   const listing = fs.readdir;
   const named = (value, file) => (typeof value === "function" ? value(file) : value);
+  let tried = false;
   let swapped = false;
   const swapIfNamed = (opened) => {
     const file = Buffer.isBuffer(opened) ? opened.toString() : opened;
-    if (swapped || typeof file !== "string" || path.basename(file) !== name) return;
-    swapped = true;
+    if (tried || typeof file !== "string" || path.basename(file) !== name) return;
+    tried = true;
     const swappedFolder = named(folder, file);
     fs.renameSync(swappedFolder, named(aside, file));
     fs.symlinkSync(target, swappedFolder);
+    // Counted only once the link is in place: a swap that failed must not let its test pass with no link ever made.
+    swapped = true;
   };
   for (const method of OPENINGS) {
     fs.promises[method] = async function swapThenOpen(file, ...rest) {
@@ -64,15 +67,17 @@ function swapFolderBeforeOpening(t, { name, folder, target, aside }) {
  */
 function swapFolderAfterLookup(t, { lookup, folder, target, aside }) {
   const original = fs.promises.lstat;
+  let tried = false;
   let swapped = false;
   fs.promises.lstat = async function lstatThenSwap(file, ...rest) {
     try {
       return await Reflect.apply(original, this, [file, ...rest]);
     } finally {
-      if (!swapped && typeof file === "string" && path.resolve(file) === path.resolve(lookup)) {
-        swapped = true;
+      if (!tried && typeof file === "string" && path.resolve(file) === path.resolve(lookup)) {
+        tried = true;
         fs.renameSync(folder, aside);
         fs.symlinkSync(target, folder);
+        swapped = true;
       }
     }
   };

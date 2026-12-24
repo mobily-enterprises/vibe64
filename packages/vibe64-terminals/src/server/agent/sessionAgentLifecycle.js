@@ -89,7 +89,7 @@ function createSessionAgentLifecycle({
     const result = agentOperationResult(provider, id, await operation.call(provider, context));
     recordEngineSessionClosed(id, options, result);
     if (result.ok !== false) {
-      sessionBindings.forgetBinding(id);
+      sessionBindings.forgetSession(id);
       for (const [terminalId, terminal] of state.terminalBindings) {
         if (terminal.sessionId === id && terminal.providerId === provider.id) state.terminalBindings.delete(terminalId);
       }

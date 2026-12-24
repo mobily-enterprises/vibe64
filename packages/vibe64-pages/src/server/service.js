@@ -5,6 +5,7 @@
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 
+import { PAGE_LIMITS } from "../shared/pageLimits.js";
 import { pageAppPath } from "../shared/pageLinks.js";
 import { checkedTitle, decodedPageFiles, htmlTitle } from "./pageFiles.js";
 import { createPageRefreshRecords } from "./pageRefreshRecords.js";
@@ -26,7 +27,6 @@ import { createPageDesignGuide, createPageFont } from "./pageStylesheet.js";
 const SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u;
 const SCRIPT_MAX_BYTES = 256 * 1024;
 const PROMPT_MAX_LENGTH = 4000;
-const DATA_MAX_BYTES = 5 * 1024 * 1024;
 
 function refreshRefusal(message, code = "vibe64_pages_refresh_invalid") {
   return vibe64Error(message, code, { status: 400 });
@@ -308,7 +308,7 @@ function createPagesService({ now, clock, project, logger, publishPagesChanged, 
   async function updatePageData({ pageId, data, by, sessionId }) {
     const { pagesRoot, slug } = currentProjectPages();
     const content = Buffer.from(String(data || ""), "base64");
-    if (content.length > DATA_MAX_BYTES) throw refreshRefusal("A page's data.json holds at most 5 MiB.");
+    if (content.length > PAGE_LIMITS.maxDataBytes) throw refreshRefusal("A page's data.json holds at most 5 MiB.");
     try {
       JSON.parse(content.toString("utf8"));
     } catch (error) {

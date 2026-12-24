@@ -92,7 +92,7 @@ function useAiKeyEditor({
       ? "Authorized workspace members may use this connection."
       : "Only the Vibe64 owner may use this connection; members can suggest main-chat messages for approval.";
     const replacement = existingEditorConnection.value
-        ? " Saving a replacement restarts active assistant runtimes with the new key."
+        ? " Saving a replacement stops nothing that is running: a reply already being written finishes on the earlier key, and the next message uses the new one."
         : "";
     const routeNote = String(policy.routeNote || "").trim();
     return `${policy.billingLabel}. ${routeNote ? `${routeNote} ` : ""}${access}${replacement}`;

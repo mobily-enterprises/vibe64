@@ -41,3 +41,16 @@ test("an installation without projects has nothing to change, and a damaged proj
   await f.save("broken", "not json");
   await assert.rejects(f.run(false), /Project record is invalid: projects\/broken\/project\.json/u);
 });
+
+test("a record that is JSON but not an object stops check and apply, and nothing changes", async t => {
+  for (const contents of ["null", "[]", "\"x\"", "42"]) {
+    const f = await fixture(t);
+    await f.save("old-app", { bootstrap: { mode: "new" }, developmentDatabaseScope: "project" });
+    const before = await f.read("old-app");
+    await f.save("broken", contents);
+    for (const apply of [false, true]) {
+      await assert.rejects(f.run(apply), /Project record is invalid: projects\/broken\/project\.json/u, contents);
+    }
+    assert.equal(await f.read("old-app"), before, `${contents}: the valid record keeps its field`);
+  }
+});

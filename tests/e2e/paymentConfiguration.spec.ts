@@ -62,7 +62,7 @@ async function paymentWorld(page: Page, { seed = null as object | null, implemen
     service, source, errors: [] as string[], historyRequests: [] as unknown[], publications: 0, recoveries: 0,
     implemented, historyFails: false, readinessFails: false, pendingRecovery: false,
     readSaved: async () => JSON.parse(await readFile(path.join(source, "integrations.json"), "utf8")),
-    close: async () => { service.close(); await rm(root, { recursive: true, force: true }); }
+    close: async () => { await service.close(); await rm(root, { recursive: true, force: true }); }
   };
   try {
     if (seed) {

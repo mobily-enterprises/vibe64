@@ -564,8 +564,9 @@ function createPublishingService({
     return publishingResult(async () => ({ share: await lanShare.start(await signedApk(input)) }));
   }
 
-  function stopShare() {
-    return publishingResult(async () => ({ share: await lanShare.stop() }));
+  /** Stops the phone share, or only the share `shareId` names when given. */
+  function stopShare(input = {}) {
+    return publishingResult(async () => ({ share: await lanShare.stop({ id: input.shareId || "" }) }));
   }
 
   return Object.freeze({

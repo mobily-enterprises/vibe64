@@ -30,8 +30,8 @@ import { connectPreviewSocket } from "../../packages/vibe64-terminals/src/server
 // blocks them and Chromium can: a browser that blocks them still keeps partitioned ones.
 
 const execFileAsync = promisify(execFile);
-const EDITOR_HOST = "merc.studio.test";
-const PREVIEW_HOST = "v64preview-abcdef123456.merc.app.test";
+const EDITOR_HOST = "kim.studio.test";
+const PREVIEW_HOST = "v64preview-abcdef123456.kim.app.test";
 const OTHER_SITE_HOST = "pages.other.test";
 const IDENTITY_PROVIDER_HOST = "login.idp.test";
 const WINDOW_REFUSED = "This Preview window's ticket is missing, used, expired or not this page's.";

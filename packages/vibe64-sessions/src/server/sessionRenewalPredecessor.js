@@ -87,7 +87,16 @@ function createRenewalPredecessorSession({
     return predecessor;
   }
 
-  async function returnToRenewalReview(runtime, state, basis) {
+  /**
+   * Returns a renewal whose basis changed to review, only while it is still at
+   * the status and stage `state` read: a Cancel accepted meanwhile wins, and
+   * the caller is refused with `withdrawn`.
+   * @param {object} runtime
+   * @param {object} state
+   * @param {object} basis
+   * @param {{ code: string, message: string }} withdrawn
+   */
+  async function returnToRenewalReview(runtime, state, basis, withdrawn) {
     const savedDraft = state.approved || state.draft;
     let text = savedDraft.text;
     if (!sourceEnvelopesMatch(basis.source, state.basis?.source)) {
@@ -105,20 +114,29 @@ function createRenewalPredecessorSession({
       revision: Math.max(savedDraft.revision, state.draft?.revision || 0) + 1
     });
     validateReviewedHandover({ ...state, basis }, draft);
-    return mutateSessionRenewalState(runtime, state.sessionId, (latest) => statePatch(latest, {
-      approved: null,
-      basis,
-      confirmedBy: null,
-      draft,
-      error: {
-        code: "vibe64_session_renewal_review_stale",
-        message: "This session changed. Your saved handover has been kept with current source details. Review it before continuing; no new AI handover was requested.",
-        retryable: true
-      },
-      stage: SESSION_RENEWAL_STAGE.DRAFT_READY,
-      status: SESSION_RENEWAL_STATUS.REVIEW,
-      successor: null
-    }));
+    return mutateSessionRenewalState(runtime, state.sessionId, (latest) => {
+      if (
+        latest?.renewalId !== state.renewalId ||
+        latest.status !== state.status ||
+        latest.stage !== state.stage
+      ) {
+        throw renewalError(withdrawn.message, withdrawn.code);
+      }
+      return statePatch(latest, {
+        approved: null,
+        basis,
+        confirmedBy: null,
+        draft,
+        error: {
+          code: "vibe64_session_renewal_review_stale",
+          message: "This session changed. Your saved handover has been kept with current source details. Review it before continuing; no new AI handover was requested.",
+          retryable: true
+        },
+        stage: SESSION_RENEWAL_STAGE.DRAFT_READY,
+        status: SESSION_RENEWAL_STATUS.REVIEW,
+        successor: null
+      });
+    });
   }
 
   function validateReviewedHandover(state = {}, draft = {}) {

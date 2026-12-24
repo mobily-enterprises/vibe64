@@ -372,24 +372,73 @@ test("terminal websocket close during original project authority read never atta
     } });
     let handler;
     let subscriptions = 0;
+    let writes = 0;
     registerTerminalWebSocketRoute({ get(_path, _options, callback) { handler = callback; } }, {
       localhostCheckBypassed: false, projectContext: delayedProject, routePath: "/terminal/ws", service: {},
-      subscribe() { subscriptions += 1; return { unsubscribe() {} }; }, write() {}
+      subscribe() { subscriptions += 1; return { unsubscribe() {} }; }, write() { writes += 1; }
     });
     const socket = testSocket();
     handler(socket, { protocol: "https", headers: { host: "example.com", origin: "https://example.com" },
       ip: "10.0.0.8", params: { slug, sessionId: "session-1", terminalSessionId: "terminal-1" },
       vibe64User: { email: "owner@example.com" } });
     await entered;
+    const queued = socket.handlers.message?.(Buffer.from(JSON.stringify({ type: "input", data: "early" })));
     socket.handlers.close(); release();
     await blocked;
     await releasedRead;
+    await queued;
     // The route goes from the read's answer to attaching its observer in promise turns only; one turn of the event loop
     // drains them, so a route that ignored the close would have attached by now.
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(subscriptions, 0);
+    assert.equal(writes, 0, "input queued before a close is never written");
     assert.deepEqual(socket.sent, []);
-    assert.equal(socket.handlers.message, undefined);
+  });
+});
+
+// The browser sends its first size and any queued input as soon as the socket opens, while the route may still be
+// reading the project's record. A socket emits each frame once, to the listeners it has then, so the route listens from
+// its first turn and holds the frames until it knows the project, in the order they came.
+test("terminal websocket keeps resize and input sent while the project authority is still being read", async () => {
+  await withProjectRequestContext(async ({ projectContext, slug }) => {
+    let enter;
+    let release;
+    const entered = new Promise(resolve => { enter = resolve; });
+    const blocked = new Promise(resolve => { release = resolve; });
+    const delayedProject = Object.create(projectContext);
+    Object.defineProperty(delayedProject, "readWorkspaceProject", { value: async (...args) => {
+      enter(); await blocked;
+      return projectContext.readWorkspaceProject(...args);
+    } });
+    let handler;
+    const calls = [];
+    registerTerminalWebSocketRoute({ get(_path, _options, callback) { handler = callback; } }, {
+      localhostCheckBypassed: false, projectContext: delayedProject, routePath: "/terminal/ws", service: {},
+      subscribe() { return { unsubscribe() {} }; },
+      async resize(_service, { cols, rows }) {
+        calls.push(["resize", cols, rows, currentProjectScopeKey()]);
+        return { ok: true };
+      },
+      async write(_service, { data }) {
+        calls.push(["input", data, currentProjectScopeKey()]);
+        return { ok: true };
+      }
+    });
+    const socket = testSocket();
+    handler(socket, { protocol: "https", headers: { host: "example.com", origin: "https://example.com" },
+      ip: "10.0.0.8", params: { slug, sessionId: "session-1", terminalSessionId: "terminal-1" },
+      vibe64User: { email: "owner@example.com" } });
+    await entered;
+    // As a socket does, a frame with no listener is dropped.
+    const frame = message => socket.handlers.message?.(Buffer.from(JSON.stringify(message)));
+    const queued = [frame({ type: "resize", cols: 120, rows: 40 }), frame({ type: "input", data: "ls\r" })];
+    assert.deepEqual(calls, [], "nothing runs before the project is known");
+    release();
+    await Promise.all(queued);
+    assert.equal(calls.length, 2, "both early frames reach the terminal");
+    assert.deepEqual(calls, [["resize", 120, 40, `project:${slug}`], ["input", "ls\r", `project:${slug}`]],
+      "in the order they came, each inside the project's request context");
+    socket.handlers.close();
   });
 });
 
@@ -486,4 +535,43 @@ test("global Codex terminal stream and resize refuse a member without Codex acce
     { code: "vibe64_assistant_owner_required" }
   );
   assert.equal(codexCalls.length, 2, "a member cannot resize the owner's terminal");
+});
+
+// Reading the global Codex terminal gives its whole output, as watching does, and closing it ends it: both need the
+// Codex access that opening, watching, writing and resizing it need.
+test("reading and closing the global Codex terminal refuse a member without Codex access", async () => {
+  const owner = { email: "owner@example.com", role: "owner" };
+  const member = { email: "member@example.com", role: "member" };
+  const codexCalls = [];
+  const terminals = createServiceSessionTerminals({
+    codex: { terminals: {
+      readGlobalTerminal(terminalSessionId) {
+        codexCalls.push(["read", terminalSessionId]);
+        return { ok: true, output: "owner's output" };
+      },
+      closeGlobalTerminal(terminalSessionId) {
+        codexCalls.push(["close", terminalSessionId]);
+        return { ok: true };
+      }
+    } },
+    sessionAgent: {
+      async requireAssistantAccessForEngine(engineId, options) {
+        assert.equal(engineId, "codex");
+        if (options.vibe64User?.role !== "owner") {
+          throw Object.assign(new Error("Only the workspace owner can use this personal AI connection."), {
+            code: "vibe64_assistant_owner_required"
+          });
+        }
+      }
+    }
+  });
+  for (const operation of ["readGlobalCodexTerminal", "closeGlobalCodexTerminal"]) {
+    await assert.rejects(async () => terminals[operation]("terminal-1", { vibe64User: member }), { code: "vibe64_assistant_owner_required" },
+      operation);
+    await assert.rejects(async () => terminals[operation]("terminal-1"), { code: "vibe64_assistant_owner_required" }, operation);
+  }
+  assert.deepEqual(codexCalls, [], "a member never reads or closes the owner's terminal");
+  assert.deepEqual(await terminals.readGlobalCodexTerminal("terminal-1", { vibe64User: owner }), { ok: true, output: "owner's output" });
+  assert.deepEqual(await terminals.closeGlobalCodexTerminal("terminal-1", { vibe64User: owner }), { ok: true });
+  assert.deepEqual(codexCalls, [["read", "terminal-1"], ["close", "terminal-1"]]);
 });

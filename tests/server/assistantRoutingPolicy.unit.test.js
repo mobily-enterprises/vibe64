@@ -138,6 +138,16 @@ test("Codex recommendations prefer native OpenAI for every role when DeepSeek an
   }
 });
 
+// The owner, 22 Dec 2026: Senior implements as Junior does, so neither is recommended a model that cannot call tools.
+test("a model without tool calls is never recommended for Senior, as for Junior", () => {
+  assert.equal(recommend(catalog(["openai"])).senior.modelId, "gpt-6-astra", "with tool calls it is Senior's first choice");
+  const codex = catalog(["openai"]);
+  codex.modelProviders[0].models.find(({ id }) => id === "gpt-6-astra").capabilities = { toolcall: false };
+  const roles = recommend(codex);
+  assert.notEqual(roles.senior.modelId, "gpt-6-astra");
+  assert.notEqual(roles.junior.modelId, "gpt-6-astra");
+});
+
 test("every role ranks Claude above every other provider, and DeepSeek above both GLM connections", () => {
   const scores = (role, providers) => routingScores.models.filter(row => providers.includes(row.modelProviderId)).map(row => routingModelScore(row, role));
   for (const role of SCORED_ROLES) {
@@ -974,6 +984,20 @@ test("a deleted connection identity or an unavailable model is an error, never a
   assert.match(f.resolve("senior", owner).message, /no longer recognised/);
 });
 
+test("a signed-out account is refused naming it and AI Accounts, never as an unrecognised connection", () => {
+  const f = routingFixture();
+  const owner = { actor: { role: "owner" } };
+  // A signed-out account's reader reports no identity, as Claude's and Codex's readers do.
+  Object.assign(f.input.connectionAccess[0],
+    { available: false, connectionIdentity: "", missingAccountLabel: "Codex (OpenAI)" });
+  assert.deepEqual(Object.entries(f.resolve("senior", owner)).filter(([key]) => ["available", "reasonCode", "message"].includes(key)),
+    [["available", false], ["reasonCode", "vibe64_assistant_connection_unavailable"],
+      ["message", "Codex (OpenAI) isn't connected. Reconnect it in AI Accounts or choose another model."]]);
+  // A reader that cannot name the account keeps the generic refusal.
+  f.input.connectionAccess[0].missingAccountLabel = "";
+  assert.equal(f.resolve("senior", owner).message, "The selected AI connection is unavailable.");
+});
+
 test("capability requirements are checked on effective models without changing destinations", () => {
   const f = routingFixture();
   const owner = { actor: { role: "owner" } };
@@ -1131,9 +1155,12 @@ test("a restored automatic follow-up turn is recognised as the routed request's 
 
 // Item 15 (8 Dec 2026): the texts that promise a final check after the plan follow the chat's "Run full test suite
 // after plan" switch. On, each is exactly what it was; off, none promises the check and each says the plan is Done
-// once its Review and Deslop completes it. The rule that no step of a plan runs the whole suite stays in both.
+// once its Review and Deslop completes it, or once the host's quick check passes where it has one (the quick check runs
+// before Save then: assistantRoutingPlanChecks.js). The rule that no step of a plan runs the whole suite stays in both.
 test("the AI's plan texts promise the final check only while the chat runs the full test suite after the plan", () => {
-  const done = "This chat runs no full test suite after the plan: once the plan's Review and Deslop completes it, the plan is Done.";
+  const done = "This chat runs no full test suite after the plan: once the plan's Review and Deslop completes it, the plan is " +
+    "Done, or, where this host has a quick check (such as jskit check, seconds), Vibe64 runs only that before saving and the " +
+    "plan is Done once it passes; a failing quick check gets one automatic fix and runs once more, then waits for the person.";
   const promises = /final check|Vibe64 runs (?:them|it) once|runs once, at the plan's end|runs the whole suite once after this review/u;
   // Auto's workflow words no longer say it (the owner, 22 Dec 2026: Auto's own workflow is gone); the plan guidance
   // every level hears does.

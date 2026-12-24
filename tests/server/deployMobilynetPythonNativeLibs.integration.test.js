@@ -21,7 +21,9 @@ import { DAY, settle, world } from "./vibe64DeployStandInHelpers.js";
 // there with the declared packages' programs. The packages are the real ones at /nix/var/mobilynet/packages, which only
 // a host with mobilynet's packages has; the wheels come from a folder of pinned, hash-checked wheels
 // (tests/fixtures/python-native-wheels.txt says how it is made), never from PyPI. Without both the test skips, saying
-// why; a whole run on a host that has them runs it.
+// why. No configured run sets VIBE64_LANGUAGE_RUNTIME_TEST_ROOT: a host that has both runs it as its own file
+// (`npm test -- tests/server/deployMobilynetPythonNativeLibs.integration.test.js` with the variable set), whose bound
+// in test-time-bounds.json lets the test's own 600 s limit fire first; every other run skips it.
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const REQUIREMENTS = path.join(ROOT, "tests/fixtures/python-native-wheels.txt");

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { vibe64Host } from "./hostProfile.js";
 import { removeTree } from "./removeTree.js";
+import { commandFailureStatus } from "./result.js";
 
 /**
  * The runner every git step goes through, which the caller passes: the daemon's
@@ -158,8 +159,20 @@ function checkpointJobValue(result = {}) {
   if (response?.ok === false && response.error) {
     throw checkpointError(response.error.message, response.error.code || "vibe64_checkpoint_failed");
   }
-  throw checkpointError(
-    String(result.stderr || result.error || result.output || "").trim() || "Git checkpoint command failed.",
+  throw failedCheckpointCommand(result, ["stderr", "error", "output"]);
+}
+
+/**
+ * A failed checkpoint command's error: what it said (the first of `fields` it filled), after how it ended when its
+ * time limit or a signal stopped it, which what it printed by then never says.
+ * @param {object} result runCommand's result
+ * @param {string[]} fields
+ */
+function failedCheckpointCommand(result, fields) {
+  const said = fields.map((field) => String(result[field] || "").trim()).find(Boolean) || "";
+  const stopped = result.timedOut === true || String(result.signal || "").trim() ? commandFailureStatus(result) : "";
+  return checkpointError(
+    stopped ? `Git checkpoint command failed (${stopped})${said ? `: ${said}` : "."}` : said || "Git checkpoint command failed.",
     result.code || "vibe64_checkpoint_git_failed"
   );
 }
@@ -470,6 +483,8 @@ async function assertCheckpointDiskBudget({
   worktreePath = ""
 } = {}) {
   const pathspec = paths.length > 0 ? paths : ["."];
+  // Literal, as the tree adds them: a selected path is a filename, never a Git pathspec matching other files.
+  const literal = { env: { GIT_LITERAL_PATHSPECS: "1" }, project };
   const [trackedText, untrackedText, filesystem] = await Promise.all([
     requiredGitOutput(runCommand, worktreePath, [
       "diff",
@@ -478,7 +493,7 @@ async function assertCheckpointDiskBudget({
       "HEAD",
       "--",
       ...pathspec
-    ], { project }),
+    ], literal),
     requiredGitOutput(runCommand, worktreePath, [
       "ls-files",
       "--others",
@@ -486,7 +501,7 @@ async function assertCheckpointDiskBudget({
       "-z",
       "--",
       ...pathspec
-    ], { project }),
+    ], literal),
     statfs(gitDirectory)
   ]);
   const untrackedPaths = nullSeparatedPaths(untrackedText);
@@ -722,12 +737,7 @@ async function optionalGitOutput(runCommand, worktreePath, args, options = {}) {
 
 async function requiredGitOutput(runCommand, worktreePath, args, options = {}) {
   const result = await gitCommand(runCommand, worktreePath, args, options);
-  if (result.ok !== true) {
-    throw checkpointError(
-      String(result.stderr || result.stdout || result.output || result.error || "Git checkpoint command failed.").trim(),
-      result.code || "vibe64_checkpoint_git_failed"
-    );
-  }
+  if (result.ok !== true) throw failedCheckpointCommand(result, ["stderr", "stdout", "output", "error"]);
   return String(result.stdout || "").trim();
 }
 

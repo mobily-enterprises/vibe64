@@ -4,8 +4,9 @@ import { questionsIn } from "./mcpTools.js";
 
 // Colleague's watches, through its MCP door: what a connection asked to be told about, read by Colleague's own watch
 // reading (watchReading.js) under the person's current access, and reported as MCP notifications on the
-// connection's open stream. Nothing polls: the application's own change events (a session's, or a watch source's
-// entity's) make a watch read again, after a short debounce. A watch reports only; it never acts.
+// connection's open stream. The application's own change events (a session's, or a watch source's entity's) make a
+// watch read again, after a short debounce; a state source with no entity publishes none, so its watch reads again on
+// Colleague's own poll, as Colleague's worker reads it. A watch reports only; it never acts.
 
 const MAX_WATCHES_PER_CONNECTION = 32;
 const MAX_QUEUED_EVENTS = 100;
@@ -31,9 +32,10 @@ const refusal = (message, statusCode = 422) => new AppError(statusCode, message,
  * @param {import("@jskit-ai/kernel/server/types").RuntimeEvents} dependencies.events
  * @param {(access: object) => Promise<object>} dependencies.personContext
  * @param {number} [dependencies.debounceMs]
+ * @param {number} [dependencies.pollMs] how often a watch that no change event wakes reads again (Colleague's watchPollMs)
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
  */
-function createMcpWatches({ watchReading, watchSources, events, personContext, debounceMs = 250, logger }) {
+function createMcpWatches({ watchReading, watchSources, events, personContext, debounceMs = 250, pollMs = 30000, logger }) {
   /** @type {Map<string, object>} every live watch, by its ID */
   const watches = new Map();
   let closed = false;
@@ -49,14 +51,26 @@ function createMcpWatches({ watchReading, watchSources, events, personContext, d
     }
   });
 
-  function schedule(watch) {
+  function schedule(watch, delayMs = debounceMs) {
     clearTimeout(watch.timer);
     watch.timer = setTimeout(() => {
       watch.timer = null;
-      watch.reading = watch.reading.then(() => observe(watch)).catch(error => end(watch, error));
-    }, debounceMs);
+      read(watch).catch(error => end(watch, error));
+    }, delayMs);
     watch.timer.unref();
   }
+
+  /** The watch's next reading, after the one before it: readings never overlap, the first one included. */
+  function read(watch) {
+    watch.reading = watch.reading.then(() => observe(watch));
+    return watch.reading;
+  }
+
+  /** A state source with no entity: no change event ever concerns its watch. */
+  const polled = watch => {
+    const source = watchReading.watchSource(watch);
+    return source?.kind === "state" && !source.entity;
+  };
 
   /** One reading under the person's access now; a refusal ends the watch and says why. */
   async function observe(watch) {
@@ -67,6 +81,7 @@ function createMcpWatches({ watchReading, watchSources, events, personContext, d
     const { cursor, reason } = watchReading.update(watch, observation);
     const first = !watch.cursor;
     watch.cursor = cursor;
+    if (!watch.timer && polled(watch)) schedule(watch, pollMs);
     const chat = CHAT_CONDITIONS[watch.mcpCondition];
     // A chat reports nothing on its first reading: the watch asks about what happens next. A state source's
     // condition reports at once when it already holds, as Colleague's does.
@@ -76,7 +91,7 @@ function createMcpWatches({ watchReading, watchSources, events, personContext, d
       watchId: watch.watchId,
       condition: watch.mcpCondition,
       reason,
-      projectSlug: watch.projectSlug,
+      ...(watch.projectSlug ? { projectSlug: watch.projectSlug } : {}),
       ...(watch.sessionId ? { sessionId: watch.sessionId } : {}),
       ...(watch.source ? { source: watch.source } : {}),
       ...(observation.status ? { status: observation.status } : {}),
@@ -130,9 +145,12 @@ function createMcpWatches({ watchReading, watchSources, events, personContext, d
     const projectSlug = String(args.projectSlug || "").trim();
     const condition = String(args.condition || "").trim();
     const sessionId = String(args.sessionId || "").trim();
+    // A studio source names no project; everything else does, and a project source takes it as its input's projectSlug.
+    const studio = Boolean(args.source) && watchSources.list().some(source => source.source === args.source && source.scope === "studio");
+    if (!studio && !projectSlug) throw refusal("Name the watch's project (projectSlug); only a studio watch source has none.");
     let request;
     if (args.source) {
-      request = { source: String(args.source), input: { ...args.input, projectSlug }, condition };
+      request = { source: String(args.source), input: { ...args.input, ...(studio ? {} : { projectSlug }) }, condition };
     } else if (condition === "save") {
       if (!sessionId) throw refusal("A save watch names its session (sessionId).");
       request = { source: "session-save", input: { projectSlug, sessionId }, condition: "changed" };
@@ -159,7 +177,7 @@ function createMcpWatches({ watchReading, watchSources, events, personContext, d
     watches.set(watch.watchId, watch);
     connection.watchIds.add(watch.watchId);
     try {
-      await observe(watch);
+      await read(watch);
     } catch (error) {
       remove(watch);
       throw error;
@@ -171,7 +189,7 @@ function createMcpWatches({ watchReading, watchSources, events, personContext, d
     return {
       watchId: watch.watchId,
       condition: watch.mcpCondition,
-      projectSlug: watch.projectSlug,
+      ...(watch.projectSlug ? { projectSlug: watch.projectSlug } : {}),
       ...(watch.sessionId ? { sessionId: watch.sessionId } : {}),
       ...(watch.source ? { source: watch.source, input: watch.input } : {}),
       once: watch.once,
@@ -196,7 +214,8 @@ function createMcpWatches({ watchReading, watchSources, events, personContext, d
    * @param {{ timeoutMs: number, signal?: AbortSignal }} options
    */
   async function next(connection, { timeoutMs, signal }) {
-    if (!connection.events.length) {
+    // A call cancelled already fires no abort event: it waits for nothing.
+    if (!connection.events.length && !signal?.aborted) {
       await new Promise(resolve => {
         const timer = setTimeout(done, timeoutMs);
         timer.unref();

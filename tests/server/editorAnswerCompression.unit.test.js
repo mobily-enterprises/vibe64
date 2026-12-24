@@ -25,18 +25,19 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><title>
 }</head><body><div id="app"></div></body></html>`;
 // The tag JSKIT's kernel writes into every HTML page the server sends (registerAppEnvironmentPage), naming APP_ENV.
 const APP_ENVIRONMENT_META = /<meta name="jskit-app-environment" content="[a-z]+">/u;
-// Each editor's folder, which its test's end removes whole.
-const editorRoots = [];
 
 /** The editor's server on an app root of its own, with routes standing for each kind of answer. */
 async function startEditor(t) {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-answer-compression-"));
-  editorRoots.push(root);
   let app = null;
-  // One hook, in this order: the editor writes its run's record below its folder until it has stopped.
+  // One hook, in this order: the editor writes its run's record below its folder as it starts and again as it stops,
+  // so removing the folder before it stopped raced those writes (ENOTEMPTY on a busy host) and left the folder behind.
   t.after(async () => {
     await app?.close();
     await rm(root, { force: true, recursive: true });
+    // A write the stopped editor still had queued would land after the removal: none does, a turn later.
+    await new Promise((resolve) => setImmediate(resolve));
+    await assert.rejects(stat(root), { code: "ENOENT" }, `the editor's folder ${root} is gone once it has stopped`);
   });
   const appRoot = path.join(root, "app");
   await mkdir(appRoot);
@@ -108,11 +109,4 @@ test("a page the editor sends a browser that accepts gzip decodes whole, with th
   assert.match(html, APP_ENVIRONMENT_META, "the page names the app's environment");
   assert.equal(html.replace(APP_ENVIRONMENT_META, ""), PAGE, "the page is the build's, with only that tag added");
   assert.equal(Number(page.headers["content-length"]), page.rawPayload.length);
-});
-
-// The editor writes its run's record below its folder as it starts and again as it stops, so a test that removed the
-// folder before the editor stopped raced those writes (ENOTEMPTY on a busy host) and left the folder behind.
-test("each editor's folder is gone once its test has ended", async () => {
-  assert.ok(editorRoots.length > 0);
-  for (const root of editorRoots) await assert.rejects(stat(root), { code: "ENOENT" }, root);
 });

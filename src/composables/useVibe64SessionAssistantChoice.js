@@ -76,9 +76,9 @@ function useVibe64SessionAssistantChoice({ menuOpen, props }) {
   const selectedModel = computed(() => modelRows.value.find((model) => (
     model.key === modelKey.value
   )) || null);
-  // Primary agents that can run the given model of the selected provider.
-  function agentsForModel(targetModelId = "") {
-    return (currentModelEngine.value?.agents || []).filter((agent) => (
+  // Primary agents of an engine (the one being viewed unless named) that can run the given model of the selected provider.
+  function agentsForModel(targetModelId = "", engineOverview = currentModelEngine.value) {
+    return (engineOverview?.agents || []).filter((agent) => (
       ["all", "primary"].includes(agent.mode) &&
       (!agent.modelProviderId || agent.modelProviderId === modelProviderId.value) &&
       (!agent.modelId || agent.modelId === targetModelId)
@@ -147,24 +147,36 @@ function useVibe64SessionAssistantChoice({ menuOpen, props }) {
     variantId.value = String(value || "");
   }
 
-  function selectionForModel(model = null) {
-    if (!model || model.status !== "available" || !selectionRevision.value) {
+  /**
+   * The choice that runs the given model of the selected provider on an engine, by default the one
+   * being viewed, from that engine's warmed catalogue; null when that engine does not offer the model
+   * or no primary agent there can run it.
+   * @param {Record<string, any> | null} model
+   * @param {{ engine?: string }} [options]
+   */
+  function selectionForModel(model = null, { engine = engineId.value } = {}) {
+    const engineOverview = catalogs[engine]?.selectedOverviewEngine.value || null;
+    const revision = String(engineOverview?.revision || "");
+    const engineModel = (engineOverview?.modelProviders || [])
+      .find((provider) => provider.connected && provider.id === modelProviderId.value)?.models
+      ?.find((candidate) => candidate.id === model?.id && candidate.status === "available");
+    if (!engineModel || !revision) {
       return null;
     }
-    const agents = agentsForModel(model.id);
+    const agents = agentsForModel(engineModel.id, engineOverview);
     const agent = agents.find((candidate) => (
-      candidate.id === selectedOverviewEngine.value?.defaults?.agentId
+      candidate.id === engineOverview.defaults?.agentId
     )) || agents[0] || null;
     if (!agent) {
       return null;
     }
     const requestedVariantId = String(agent.variantId || "");
-    const variants = Array.isArray(model.variants) ? model.variants : [];
+    const variants = Array.isArray(engineModel.variants) ? engineModel.variants : [];
     return {
       agentId: agent.id,
-      catalogRevision: selectionRevision.value,
-      engineId: engineId.value,
-      modelId: model.id,
+      catalogRevision: revision,
+      engineId: engine,
+      modelId: engineModel.id,
       modelProviderId: modelProviderId.value,
       variantId: variants.some((variant) => variant.id === requestedVariantId)
         ? requestedVariantId

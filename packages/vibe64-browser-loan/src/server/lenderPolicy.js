@@ -8,6 +8,8 @@ import { currentActorUser } from "@local/vibe64-execution/server";
 import { UNTIL_STOPPED } from "../shared/browserExtension.js";
 
 const BROWSER_LOAN_LENDER_POLICY_TOKEN = "vibe64.browser-loan.lender-policy";
+// The longest loan with an end: its timer's delay must fit a timer (2^31 - 1 ms), or the loan would end at once.
+const LONGEST_LOAN_MINUTES = Math.floor((2 ** 31 - 1) / 60_000);
 
 /**
  * The host's rule for who lends. admit answers the lender, or throws an AppError that says why not; the loan, its Stop,
@@ -21,17 +23,18 @@ const BROWSER_LOAN_LENDER_POLICY_TOKEN = "vibe64.browser-loan.lender-policy";
  */
 
 /**
- * Refuses a host policy without admit or without lengths to offer. A missing one is null.
+ * Refuses a host policy without admit or without lengths to offer, or with one longer than a timer can wait. A
+ * missing one is null.
  * @param {BrowserLenderPolicy | null} policy
  */
 function assertLenderPolicy(policy) {
   if (!policy) return;
   const durations = Array.isArray(policy.durations) ? policy.durations : [];
-  const valid = durations.length > 0 &&
-    durations.every((duration) => duration === UNTIL_STOPPED || (Number.isInteger(duration) && duration > 0));
+  const valid = durations.length > 0 && durations.every((duration) =>
+    duration === UNTIL_STOPPED || (Number.isInteger(duration) && duration > 0 && duration <= LONGEST_LOAN_MINUTES));
   // readable-check: allow method-probe - input validation: a host's lender policy must have admit()
   if (typeof policy.admit !== "function" || !valid) {
-    throw new TypeError("Vibe64 browser lender policy must have admit() and durations of whole minutes or \"until-stopped\".");
+    throw new TypeError(`Vibe64 browser lender policy must have admit() and durations of whole minutes, at most ${LONGEST_LOAN_MINUTES}, or "until-stopped".`);
   }
 }
 

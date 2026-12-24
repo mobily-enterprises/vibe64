@@ -4,7 +4,7 @@ import { labelsProblem } from "./platform.js";
 
 // The stand-in's Cloud Storage JSON API: buckets (made, read, listed by project, deleted only when empty), their
 // policies (uniform bucket-level access), objects (media uploads with ifGenerationMatch, reads with alt=media, listings,
-// deletes) and HMAC keys of service accounts (deleted only once inactive). `takeName(name)` makes a bucket name another
+// deletes) and HMAC keys of service accounts (listed by account, the deleted ones left out; deleted only once inactive). `takeName(name)` makes a bucket name another
 // Google Cloud customer's: making it answers 409 conflict, reading it 403.
 
 const BUCKET_NAME = /^[a-z0-9][a-z0-9_.-]{1,61}[a-z0-9]$/u;
@@ -124,6 +124,11 @@ function createStandInStorage(world) {
   function hmacRequest({ method, path, query, body }) {
     const match = /^storage\/v1\/projects\/([^/]+)\/hmacKeys(?:\/([^/]+))?$/u.exec(path);
     if (!match || !world.isProject(match[1])) return null;
+    if (!match[2] && method === "GET") {
+      const email = query.get("serviceAccountEmail");
+      const listed = [...keys.values()].filter((key) => (!email || key.serviceAccountEmail === email) && (query.get("showDeletedKeys") === "true" || key.state !== "DELETED"));
+      return page(listed, query, "items", "storage#hmacKeysMetadata");
+    }
     if (!match[2] && method === "POST") {
       const email = query.get("serviceAccountEmail");
       if (!email || !world.platform.accountExists(email)) return legacy(400, "invalid", `Service Account '${email}' not found.`);

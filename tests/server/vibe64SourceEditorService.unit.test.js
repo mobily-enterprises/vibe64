@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import { watch } from "node:fs";
 import { chmod, lstat, mkdtemp, mkdir, open, readFile, readdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,6 +11,7 @@ import { test } from "node:test";
 import { __testables } from "../../packages/vibe64-source-editor/src/server/filePolicy.js";
 import { createService } from "../../packages/vibe64-source-editor/src/server/service.js";
 import { indexedSymbolSelection } from "../../packages/vibe64-source-editor/src/server/explanations.js";
+import { sourceEditorExplanationPromptCode } from "../../packages/vibe64-source-editor/src/server/explanationText.js";
 import { sourceEditorLanguageForPath } from "../../packages/vibe64-source-editor/src/server/sourceEditorLanguage.js";
 import { readSourceInterpretations } from "../../packages/vibe64-source-editor/src/server/sourceInterpretations.js";
 import {
@@ -18,6 +20,7 @@ import {
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import {
   VIBE64_SOURCE_EDITOR_FILE_CHANGED_EVENT,
+  VIBE64_SOURCE_EDITOR_SYNC_ERROR_EVENT,
   VIBE64_SOURCE_EDITOR_SYNC_READY_EVENT
 } from "@local/vibe64-core/server/sourceEditorRealtimeEvents";
 
@@ -93,6 +96,9 @@ function explainSource(service, input) {
 function followUpSource(service, input) {
   return streamResult((stream) => service.streamExplanationFollowup(input, stream));
 }
+
+// What a fixture generator's answer may hold: the fields the fixture's Helper turn reads.
+const FIXTURE_HELPER_ANSWER_FIELDS = new Set(["agentThreadId", "agentTurnId", "body", "executionProfile"]);
 
 function sourceMetadata(sourceRoot) {
   return {
@@ -183,16 +189,23 @@ async function createSourceEditorFixture({
     ...(terminals || {})
   };
   // Shorthand for cache, admission and identity tests: answer each Helper turn
-  // from a generator returning { body, executionProfile }. Follow-up turns
-  // continue an existing conversation and use the follow-up generator.
+  // from a generator given the turn input (its prompt holds the code and the
+  // question) and returning its answer text, or { body, executionProfile,
+  // agentThreadId, agentTurnId }. Follow-up turns continue an existing
+  // conversation and use the follow-up generator.
   if (!fixtureTerminalService.runEphemeralAgentChatTurn && (explanationGenerator || explanationFollowupGenerator)) {
     fixtureTerminalService.runEphemeralAgentChatTurn = async (_scope, input, options) => {
       const generator = input.threadId ? explanationFollowupGenerator : explanationGenerator;
       const answer = await generator(input, options);
+      if (answer && typeof answer === "object") {
+        // A field the Helper turn never carries would only look checked.
+        assert.deepEqual(Object.keys(answer).filter((key) => !FIXTURE_HELPER_ANSWER_FIELDS.has(key)), [],
+          "a fixture generator returns only what a Helper turn carries");
+      }
       return {
         ok: true,
         executionProfile: answer?.executionProfile || resolvedSourceExplanationProfile(),
-        text: structuredExplanation(answer?.body ?? answer?.answer ?? answer),
+        text: structuredExplanation(answer?.body ?? answer),
         threadId: answer?.agentThreadId || "",
         turnId: answer?.agentTurnId || ""
       };
@@ -387,6 +400,107 @@ test("symbol explanations use the server-indexed declaration, ignore forged brow
   assert.equal(stale.statusCode, 409);
   assert.equal(stale.errors[0].code, "vibe64_source_explanation_symbol_changed");
   assert.equal(generated.length, 1);
+});
+
+test("symbol explanations read an unchanged analysis once, however many are asked, and again once it changes", async t => {
+  const fixture = await createSourceEditorFixture({
+    explanationGenerator: () => ({ body: "Returns one.", executionProfile: resolvedSourceExplanationProfile() })
+  });
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  await writeCallableAnalysis(fixture);
+  const artifact = path.join(fixture.sourceRoot, ".genesis/machine-city.json");
+  const analysis = await readFile(artifact, "utf8");
+  // Parsing the analysis is the cost that grows with the project: count each time its text is parsed.
+  const parse = JSON.parse;
+  let parsed = 0;
+  t.mock.method(JSON, "parse", function countAnalysisParses(text, ...rest) {
+    if (typeof text === "string" && text.includes('"genesis.architecture.v1"')) parsed += 1;
+    return parse.call(this, text, ...rest);
+  });
+  const input = { sessionId: "session-1", path: "src/app.js", scope: "selection", presentation: "steps", symbolId: "symbol:app", startLine: 1, endLine: 1 };
+  assert.equal((await explainSource(fixture.service, input)).ok, true);
+  assert.equal(parsed, 1);
+  for (let asked = 0; asked < 3; asked += 1) {
+    assert.equal((await explainSource(fixture.service, { ...input, explanationId: `exp_again_${asked}` })).explanation.engine, "agent-cache");
+  }
+  assert.equal(parsed, 1, "explanations of an unchanged analysis reuse its one reading");
+  await writeFile(artifact, analysis.replace("function-cache", "function-cache-2"));
+  assert.equal((await explainSource(fixture.service, input)).ok, true);
+  assert.equal(parsed, 2, "a changed analysis is read again");
+});
+
+// Each parsed analysis (up to 128 MiB of JSON, several times that once parsed) used to stay held for the editor's
+// lifetime, one per version of the file, so one busy session's re-scans pushed out every other session's.
+test("a symbol analysis is kept once per session's analysis file, and released once nobody explains from it for a while", async t => {
+  const fixtures = [];
+  for (let index = 0; index < 2; index += 1) {
+    const fixture = await createSourceEditorFixture({
+      explanationGenerator: () => ({ body: "Returns one.", executionProfile: resolvedSourceExplanationProfile() })
+    });
+    t.after(() => rm(fixture.root, { recursive: true, force: true }));
+    await writeCallableAnalysis(fixture);
+    fixtures.push(fixture);
+  }
+  const [quiet, busy] = fixtures;
+  const parse = JSON.parse;
+  let parsed = 0;
+  t.mock.method(JSON, "parse", function countAnalysisParses(text, ...rest) {
+    if (typeof text === "string" && text.includes('"genesis.architecture.v1"')) parsed += 1;
+    return parse.call(this, text, ...rest);
+  });
+  const input = { sessionId: "session-1", path: "src/app.js", scope: "selection", presentation: "steps", symbolId: "symbol:app", startLine: 1, endLine: 1 };
+  let asked = 0;
+  const explain = async (fixture) => assert.equal((await explainSource(fixture.service, { ...input, explanationId: `exp_kept_${asked += 1}` })).ok, true);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  await explain(quiet);
+  assert.equal(parsed, 1);
+  const artifact = path.join(busy.sourceRoot, ".genesis/machine-city.json");
+  const analysis = await readFile(artifact, "utf8");
+  await explain(busy);
+  for (let scan = 1; scan <= 4; scan += 1) {
+    await writeFile(artifact, analysis.replace("function-cache", `function-cache-${"x".repeat(scan)}`));
+    await explain(busy);
+  }
+  assert.equal(parsed, 6, "each new version of the busy session's analysis is read once");
+  await explain(quiet);
+  assert.equal(parsed, 6, "the busy session's re-scans replace its own analysis, never the quiet session's");
+  t.mock.timers.tick(60 * 1000);
+  await explain(quiet);
+  assert.equal(parsed, 6, "a minute later it is still kept");
+  t.mock.timers.tick(10 * 60 * 1000);
+  await explain(quiet);
+  assert.equal(parsed, 7, "once nobody explained from it for a while, it was released and is read again");
+});
+
+test("symbol explanations keep the four analyses read last and read an older one again", async t => {
+  const fixtures = [];
+  t.after(() => Promise.all(fixtures.map(({ root }) => rm(root, { recursive: true, force: true }))));
+  for (let project = 0; project < 5; project += 1) {
+    const fixture = await createSourceEditorFixture({
+      explanationGenerator: () => ({ body: "Returns one.", executionProfile: resolvedSourceExplanationProfile() })
+    });
+    fixtures.push(fixture);
+    await writeCallableAnalysis(fixture);
+  }
+  const parse = JSON.parse;
+  let parsed = 0;
+  t.mock.method(JSON, "parse", function countAnalysisParses(text, ...rest) {
+    if (typeof text === "string" && text.includes('"genesis.architecture.v1"')) parsed += 1;
+    return parse.call(this, text, ...rest);
+  });
+  const input = { sessionId: "session-1", path: "src/app.js", scope: "selection", presentation: "steps", symbolId: "symbol:app", startLine: 1, endLine: 1 };
+  // How many analysis readings explaining a symbol of each project, in turn, adds.
+  const readingsFor = async (...projects) => {
+    const before = parsed;
+    for (const project of projects) assert.equal((await explainSource(fixtures[project].service, input)).ok, true);
+    return parsed - before;
+  };
+  assert.equal(await readingsFor(0, 1, 2, 3, 4), 5);
+  assert.equal(await readingsFor(4, 3, 2, 1), 0, "the four analyses read last are kept");
+  assert.equal(await readingsFor(0), 1, "an older analysis is read again");
+  // Project 4's analysis was the least recently used of the four, so reading project 0's again dropped it.
+  assert.equal(await readingsFor(1), 0, "a recently used analysis is kept");
+  assert.equal(await readingsFor(4), 1, "the least recently used analysis was dropped");
 });
 
 test("symbol explanations reject missing, malformed, impossible, symlinked and oversized analysis without running the generator", async t => {
@@ -611,6 +725,34 @@ test("concurrent stars do not lose updates and reject excluded paths and symlink
   assert.equal((await service.setStarredFile({ ...input, path: "src/app.js", starred: "yes" })).ok, false);
 });
 
+test("starred files keep the order they were starred in", async (t) => {
+  const { root, service } = await createSourceEditorFixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = { sessionId: "session-1", vibe64User: { username: "ada" }, starred: true };
+  for (const filePath of ["src/pages-index.jsx", "src/app.js", "src/pages/dashboard.jsx", "src/pages-index.jsx"]) {
+    assert.equal((await service.setStarredFile({ ...input, path: filePath })).ok, true, filePath);
+  }
+  assert.deepEqual((await service.readStarredFiles(input)).files.map((file) => file.path),
+    ["src/pages-index.jsx", "src/app.js", "src/pages/dashboard.jsx"], "starring a starred file again keeps its place");
+});
+
+test("a starred file the policy excludes stays listed as unavailable until unstarred", async (t) => {
+  const { root, service } = await createSourceEditorFixture({ extraFiles: [{ path: ".git/config", text: "[core]\n" }] });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = { sessionId: "session-1", vibe64User: { username: "ada" } };
+  // A star saved before the policy excluded its path.
+  const stars = path.join(root, "state/source-editor/stars");
+  await mkdir(stars, { recursive: true });
+  await writeFile(path.join(stars, `${crypto.createHash("sha256").update("ada").digest("hex")}.json`),
+    JSON.stringify({ paths: [".git/config", "src/app.js"] }));
+  assert.deepEqual((await service.readStarredFiles(input)).files, [
+    { path: ".git/config", available: false, reason: "Unavailable in this session" },
+    { path: "src/app.js", available: true }
+  ]);
+  assert.deepEqual((await service.setStarredFile({ ...input, path: ".git/config", starred: false })).paths, ["src/app.js"]);
+  assert.deepEqual((await service.readStarredFiles(input)).files, [{ path: "src/app.js", available: true }]);
+});
+
 test("a star beyond the per-project limit is a coded refusal that keeps the saved stars", async (t) => {
   const { root, service } = await createSourceEditorFixture();
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -770,7 +912,84 @@ test("source editor observes only an explicitly opened, policy-approved file", a
       }), /excluded from source editing/u);
     }
   } finally {
-    fixture.service.close();
+    await fixture.service.close();
+    await rm(fixture.root, {
+      force: true,
+      recursive: true
+    });
+  }
+});
+
+test("source editor reports a failed file watch to the editor and ends its stream", async () => {
+  let observerListener = null;
+  let unsubscribeCount = 0;
+  let markObserverSubscribed;
+  const observerSubscribed = new Promise((resolve) => {
+    markObserverSubscribed = resolve;
+  });
+  const sourceFileObserver = {
+    close() {},
+    subscribe(_options, listener) {
+      observerListener = listener;
+      markObserverSubscribed();
+      return () => {
+        unsubscribeCount += 1;
+      };
+    }
+  };
+  const fixture = await createSourceEditorFixture({
+    sourceFileObserver
+  });
+  try {
+    const emitted = [];
+    const streaming = fixture.service.streamFileChanges({
+      path: "src/app.js",
+      sessionId: "session-1"
+    }, {
+      emit(event, payload) {
+        emitted.push({
+          event,
+          payload
+        });
+      },
+      isClosed: () => false,
+      onClose() {}
+    });
+    await observerSubscribed;
+
+    observerListener({
+      kind: "ready"
+    });
+    observerListener({
+      error: "gone",
+      kind: "error"
+    });
+    const streamState = await Promise.race([
+      streaming.then(() => "ended"),
+      new Promise((resolve) => {
+        setImmediate(() => resolve("still open"));
+      })
+    ]);
+
+    assert.equal(streamState, "ended");
+    assert.deepEqual(emitted.at(-1), {
+      event: VIBE64_SOURCE_EDITOR_SYNC_ERROR_EVENT,
+      payload: {
+        error: "gone",
+        fatal: false,
+        path: "src/app.js",
+        sessionId: "session-1"
+      }
+    });
+    assert.equal(unsubscribeCount, 1);
+
+    observerListener({
+      kind: "change",
+      updatedAt: "2026-08-13T00:00:00.000Z"
+    });
+    assert.equal(emitted.length, 2);
+  } finally {
+    await fixture.service.close();
     await rm(fixture.root, {
       force: true,
       recursive: true
@@ -850,7 +1069,7 @@ test("source editor root pages preserve neutral metadata for query-style inputs"
     assert.equal(acceptedPath.tree.path, "src");
     assert.deepEqual(acceptedPath.tree.children.map((child) => child.path), ["src/index", "src/pages"]);
   } finally {
-    fixture.service.close();
+    await fixture.service.close();
     await rm(fixture.root, {
       force: true,
       recursive: true
@@ -899,6 +1118,68 @@ test("source editor tree reads one directory page at a time", async () => {
   }
 });
 
+test("a source tree page leaves out a file removed while the page is read, and the next page skips no file", async (t) => {
+  const fixture = await createSourceEditorFixture();
+  t.after(() => rm(fixture.root, { force: true, recursive: true }));
+  const busy = path.join(fixture.sourceRoot, "busy");
+  await mkdir(busy);
+  for (const name of ["a.txt", "b.txt", "c.txt", "d.txt"]) await writeFile(path.join(busy, name), name);
+  // A build or an agent turn removes busy/b.txt right after the folder is listed, before the page reads its size:
+  // node:fs/promises's readdir, which the listing imports, removes it as it returns that listing.
+  const fsPromises = createRequire(import.meta.url)("node:fs/promises");
+  const realReaddir = fsPromises.readdir;
+  let removedAfterListing = 0;
+  fsPromises.readdir = async (...args) => {
+    const entries = await realReaddir(...args);
+    if (!removedAfterListing && entries.some((entry) => (entry.name ?? entry) === "b.txt")) {
+      removedAfterListing += 1;
+      await rm(path.join(busy, "b.txt"));
+    }
+    return entries;
+  };
+  syncBuiltinESMExports();
+  let page;
+  try {
+    page = await fixture.service.readTree({ limit: 2, path: "busy", sessionId: "session-1" });
+  } finally {
+    fsPromises.readdir = realReaddir;
+    syncBuiltinESMExports();
+  }
+  assert.equal(removedAfterListing, 1, "the file was removed between listing and reading");
+  assert.equal(page.ok, true, page.errors?.[0]?.code || page.error);
+  const paging = ({ tree }) => ({
+    children: tree.children.map((entry) => entry.name),
+    hasMore: tree.hasMore,
+    nextOffset: tree.nextOffset,
+    total: tree.total
+  });
+  // The folder now holds a.txt, c.txt and d.txt: the next page starts after the one file this page showed.
+  assert.deepEqual(paging(page), { children: ["a.txt"], hasMore: true, nextOffset: 1, total: 3 });
+  const nextPage = await fixture.service.readTree({ limit: 2, offset: page.tree.nextOffset, path: "busy", sessionId: "session-1" });
+  assert.equal(nextPage.ok, true, nextPage.errors?.[0]?.code || nextPage.error);
+  assert.deepEqual(paging(nextPage), { children: ["c.txt", "d.txt"], hasMore: false, nextOffset: 3, total: 3 });
+});
+
+test("the file finder keeps every readable file when ripgrep cannot read part of the source", async (t) => {
+  if (!RIPGREP_AVAILABLE) return t.skip("ripgrep is not installed in this test environment");
+  if (process.getuid?.() === 0) return t.skip("root reads a folder whatever its permissions");
+  const fixture = await createSourceEditorFixture({ extraFiles: [{ path: "tests/ENOENT.test.js", text: "named like an error\n" }] });
+  const locked = path.join(fixture.sourceRoot, "volume");
+  await mkdir(locked);
+  await writeFile(path.join(locked, "inside.txt"), "x");
+  await chmod(locked, 0o000);
+  t.after(async () => {
+    await chmod(locked, 0o755);
+    await rm(fixture.root, { force: true, recursive: true });
+  });
+  const found = await fixture.service.listFiles({ query: "", sessionId: "session-1" });
+  assert.equal(found.ok, true, JSON.stringify(found).slice(0, 400));
+  const listed = found.files.map((file) => file.path);
+  assert.ok(listed.includes("tests/ENOENT.test.js"), listed.join(", "));
+  assert.ok(listed.includes("src/app.js"), listed.join(", "));
+  assert.ok(!listed.some((file) => file.startsWith("volume/")), listed.join(", "));
+});
+
 test("source editor reads and saves files with hash conflict protection", async () => {
   const fixture = await createSourceEditorFixture();
   try {
@@ -925,7 +1206,7 @@ test("source editor reads and saves files with hash conflict protection", async 
       baseHash: readResponse.file.hash,
       originId: "tab-1",
       path: "src/app.js",
-      projectSlug: "beepollen",
+      projectSlug: "shop",
       sessionId: "session-1",
       text: "console.log('two');\n"
     });
@@ -933,7 +1214,7 @@ test("source editor reads and saves files with hash conflict protection", async 
     assert.equal(saveResponse.fileChange.hash, saveResponse.file.hash);
     assert.equal(saveResponse.fileChange.originId, "tab-1");
     assert.equal(saveResponse.fileChange.path, "src/app.js");
-    assert.equal(saveResponse.fileChange.projectSlug, "beepollen");
+    assert.equal(saveResponse.fileChange.projectSlug, "shop");
     assert.equal(saveResponse.fileChange.sessionId, "session-1");
     assert.equal(saveResponse.fileChange.size, saveResponse.file.size);
     assert.match(saveResponse.fileChange.updatedAt, /^\d{4}-\d{2}-\d{2}T/u);
@@ -1041,7 +1322,7 @@ test("source editor creates new files without overwriting existing or excluded p
     const createResponse = await fixture.service.createFile({
       originId: "tab-1",
       path: "src/features/new-view.ts",
-      projectSlug: "beepollen",
+      projectSlug: "shop",
       sessionId: "session-1"
     });
     assert.equal(createResponse.ok, true);
@@ -1050,7 +1331,7 @@ test("source editor creates new files without overwriting existing or excluded p
     assert.equal(createResponse.fileChange.hash, createResponse.file.hash);
     assert.equal(createResponse.fileChange.originId, "tab-1");
     assert.equal(createResponse.fileChange.path, "src/features/new-view.ts");
-    assert.equal(createResponse.fileChange.projectSlug, "beepollen");
+    assert.equal(createResponse.fileChange.projectSlug, "shop");
     assert.equal(createResponse.fileChange.sessionId, "session-1");
     assert.equal(createResponse.revealTree.children[0].path, "src");
     assert.equal(createResponse.revealTree.children[0].children[0].path, "src/features");
@@ -1374,7 +1655,7 @@ test("explanations overlap source work and exclude only a second turn in the sam
   });
   t.after(async () => {
     finish.resolve();
-    fixture.service.close();
+    await fixture.service.close();
     await rm(fixture.root, { force: true, recursive: true });
   });
   store = createVibe64SessionStore({
@@ -1482,8 +1763,10 @@ test("source editor does not resolve import targets into VCS internals", async (
 test("source editor runs temporary explanation chats, follow-ups, stale state, and cleanup", async () => {
   const generatorCalls = [];
   const deletedThreads = [];
+  const followupPrompts = [];
   const fixture = await createSourceEditorFixture({
     explanationFollowupGenerator(input) {
+      followupPrompts.push(input.prompt);
       const message = input.prompt.split("User follow-up:\n").at(-1);
       const file = input.prompt.match(/^File: (.*)$/mu)[1];
       const line = input.prompt.match(/^Target: lines (\d+)/mu)[1];
@@ -1563,6 +1846,10 @@ test("source editor runs temporary explanation chats, follow-ups, stale state, a
       "assistant"
     ]);
     assert.match(followupResponse.explanation.followups[1].text, /Answered why\?/u);
+    // A follow-up's answer joins the chat; the explanation it asks about stays the explanation.
+    assert.equal(followupResponse.explanation.body, createResponse.explanation.body);
+    assert.equal(followupResponse.explanation.summary, createResponse.explanation.summary);
+    assert.match(followupResponse.explanation.messages.at(-1).text, /Answered why\?/u);
 
     await writeFile(path.join(fixture.sourceRoot, "src", "app.js"), "console.log('changed');\n");
     const staleResponse = await followUpSource(fixture.service, {
@@ -1573,6 +1860,8 @@ test("source editor runs temporary explanation chats, follow-ups, stale state, a
     assert.equal(staleResponse.ok, true);
     assert.equal(staleResponse.explanation.stale, true);
     assert.match(staleResponse.explanation.staleReason, /changed/u);
+    const explained = followupPrompts.at(-1).split("Current explanation body:\n")[1].split("\n\nUser follow-up:")[0];
+    assert.equal(explained, createResponse.explanation.body, "the next follow-up asks about the explanation, not the last answer");
 
     const deleteResponse = await fixture.service.deleteExplanation({
       explanationId: createResponse.explanation.id,
@@ -1592,16 +1881,30 @@ test("source editor runs temporary explanation chats, follow-ups, stale state, a
     assert.equal(deletedFollowupResponse.ok, false);
     assert.equal(deletedFollowupResponse.code, "vibe64_source_explanation_not_found");
 
-    await assert.rejects(
-      lstat(path.join(fixture.root, "sessions", "active", "session-1", "source-explanations")),
-      { code: "ENOENT" }
-    );
+    // The helper ledger keeps the explanations still open and forgets the deleted one.
+    const ledger = JSON.parse(await readFile(path.join(fixture.sourceEditorTempRoot, "source-editor-explanation-cleanup.json"), "utf8"));
+    const ledgerIds = ledger.records.map((record) => record.id);
+    assert.ok(ledgerIds.includes(partialResponse.explanation.id), "an explanation still open stays in the ledger");
+    assert.equal(ledgerIds.includes(createResponse.explanation.id), false, "a deleted explanation leaves no ledger record");
   } finally {
     await rm(fixture.root, {
       force: true,
       recursive: true
     });
   }
+});
+
+// A selection past the prompt's size was once described to the model as "the whole file", with the selection's own
+// line and character counts.
+test("an over-long selection is described as an excerpt of the selection, and a long file as one of the file", () => {
+  const selectedText = Array.from({ length: 4_000 }, (_, index) => `const value${index} = ${index};`).join("\n");
+  const selection = sourceEditorExplanationPromptCode({ range: { scope: "selection" }, selectedText });
+  assert.equal(selection.label, "Selected code excerpt");
+  assert.doesNotMatch(selection.note, /file/u);
+  assert.match(selection.note, /The whole selection has 4000 lines/u);
+  const file = sourceEditorExplanationPromptCode({ range: { scope: "file" }, selectedText });
+  assert.equal(file.label, "File excerpt");
+  assert.match(file.note, /The whole file has 4000 lines/u);
 });
 
 test("source editor streams explanation chat events through the agent service", async () => {
@@ -2551,12 +2854,7 @@ test("source editor cache identity follows the resolved helper profile revision 
         agentThreadId: `agent-thread-profile-cache-${agentCalls}`,
         agentTurnId: `agent-turn-profile-cache-${agentCalls}`,
         body: `Profile cache answer ${agentCalls}.`,
-        engine: "agent-chat",
-        executionProfile: resolvedProfile,
-        messages: [],
-        model: resolvedProfile.model,
-        summary: `Profile cache answer ${agentCalls}.`,
-        title: "Profile cache explanation"
+        executionProfile: resolvedProfile
       };
     },
     terminals: {
@@ -2626,12 +2924,7 @@ test("source explanation access denial precedes provider inspection, cache reuse
         agentThreadId: `thread-restricted-${generationCalls}`,
         agentTurnId: `turn-restricted-${generationCalls}`,
         body: "Authorized explanation.",
-        engine: "agent-chat",
-        executionProfile: input.executionProfile,
-        messages: [],
-        model: input.executionProfile.model,
-        summary: "Authorized explanation.",
-        title: "Authorized explanation"
+        executionProfile: input.executionProfile
       };
     },
     terminals: {
@@ -2750,12 +3043,7 @@ test("source editor never coalesces an in-flight explanation across resolved pro
         agentThreadId: `agent-thread-profile-flight-${call}`,
         agentTurnId: `agent-turn-profile-flight-${call}`,
         body: `Profile flight answer ${call}.`,
-        engine: "agent-chat",
-        executionProfile: resolvedProfile,
-        messages: [],
-        model: resolvedProfile.model,
-        summary: `Profile flight answer ${call}.`,
-        title: "Profile flight explanation"
+        executionProfile: resolvedProfile
       };
     },
     terminals: {
@@ -2960,18 +3248,13 @@ test("source editor explanation cache expires entries using its bounded TTL", as
   let nowMs = 10_000;
   const fixture = await createSourceEditorFixture({
     explanationCacheNow: () => nowMs,
-    explanationGenerator(input = {}) {
+    explanationGenerator() {
       agentCalls += 1;
       return {
         agentThreadId: `agent-thread-ttl-${agentCalls}`,
         agentTurnId: `agent-turn-ttl-${agentCalls}`,
         body: `TTL answer ${agentCalls}.`,
-        engine: "agent-chat",
-        executionProfile: resolvedSourceExplanationProfile(),
-        messages: [],
-        model: resolvedSourceExplanationProfile().model,
-        summary: `TTL answer ${agentCalls}.`,
-        title: `TTL explanation for ${input.file?.path || "source"}`
+        executionProfile: resolvedSourceExplanationProfile()
       };
     }
   });
@@ -3015,12 +3298,7 @@ test("source editor never reuses a completed explanation without an authoritativ
         agentThreadId: `agent-thread-unsigned-${agentCalls}`,
         agentTurnId: `agent-turn-unsigned-${agentCalls}`,
         body: `Unsigned answer ${agentCalls}.`,
-        engine: "agent-chat",
-        executionProfile: resolvedSourceExplanationProfile(),
-        messages: [],
-        model: resolvedSourceExplanationProfile().model,
-        summary: `Unsigned answer ${agentCalls}.`,
-        title: "Unsigned explanation"
+        executionProfile: resolvedSourceExplanationProfile()
       };
     }
   });
@@ -3192,16 +3470,23 @@ test("source editor explanation cache evicts its least-recently-used entry at th
     startColumn: 1,
     startLine: 1
   });
+  const engineOf = async (index) => {
+    const response = await explainFile(index);
+    assert.equal(response.ok, true);
+    return response.explanation.engine;
+  };
   try {
-    for (let index = 0; index < cacheFileCount; index += 1) {
-      const response = await explainFile(index);
-      assert.equal(response.ok, true);
+    // The bound holds 64 answers: entries 0-63 fill it, and each is still cached.
+    for (let index = 0; index < cacheFileCount - 1; index += 1) {
+      assert.equal(await engineOf(index), "agent-chat");
     }
+    assert.equal(await engineOf(0), "agent-cache", "a full cache still holds its oldest entry");
+    // Reading entry 0 made entry 1 the least recently used, so the 65th answer evicts entry 1, not entry 0.
+    assert.equal(await engineOf(cacheFileCount - 1), "agent-chat");
     assert.equal(agentCalls, cacheFileCount);
-
-    const evicted = await explainFile(0);
-    assert.equal(evicted.ok, true);
-    assert.equal(evicted.explanation.engine, "agent-chat");
+    assert.equal(await engineOf(0), "agent-cache", "a recently read entry outlives older ones");
+    assert.equal(await engineOf(cacheFileCount - 1), "agent-cache");
+    assert.equal(await engineOf(1), "agent-chat", "the least recently used entry was evicted");
     assert.equal(agentCalls, cacheFileCount + 1);
   } finally {
     await rm(fixture.root, {
@@ -4095,7 +4380,8 @@ for (const stopBoundary of [
         assert.equal(stopped.ok, true);
         assert.equal(stopped.explanation.status, "stopped");
         assert.equal(stopped.explanation.agentTurnId, "agent-turn-a");
-        assert.equal(stopped.explanation.body, "Answer a.");
+        // A follow-up's answer joins the chat; the explanation itself stays the initial one.
+        assert.equal(stopped.explanation.body, "Answer initial.");
         assert.equal(stopped.explanation.messages.at(-1).id, "msg_a_assistant");
         assert.equal(stopped.explanation.messages.at(-1).text, "Answer a.");
         return;
@@ -4119,7 +4405,7 @@ for (const stopBoundary of [
       const finished = secondEvents.findLast((event) => event.type === "source-explanation.finished");
       assert.equal(finished.explanation.agentTurnId, "agent-turn-b");
       assert.equal(finished.explanation.status, "ready");
-      assert.equal(finished.explanation.body, "Answer b.");
+      assert.equal(finished.explanation.body, "Answer initial.");
       assert.equal(finished.explanation.messages.find((message) => message.id === "msg_b_user")?.text, "Question B");
       assert.equal(finished.explanation.messages.at(-1).id, "msg_b_assistant");
       assert.equal(finished.explanation.messages.at(-1).text, "Answer b.");
@@ -4190,14 +4476,13 @@ test("source editor allows whole-file explanations for files larger than selecte
 test("source editor keeps temporary explanation chat retryable when agent cleanup fails", async () => {
   let cleanupAttempts = 0;
   const fixture = await createSourceEditorFixture({
-    explanationFollowupGenerator(_explanation, message) {
-      return `Still available for ${message}.`;
+    explanationFollowupGenerator(input) {
+      return `Still available for ${input.prompt.split("User follow-up:\n").at(-1)}.`;
     },
     explanationGenerator(input) {
       return {
         agentThreadId: "thread-cleanup-retry",
-        body: `Generated explanation for:\n${input.selectedText}`,
-        title: "Generated app.js explanation"
+        body: `Generated explanation for:\n${promptCode(input.prompt)}`
       };
     },
     terminals: {
@@ -4230,6 +4515,7 @@ test("source editor keeps temporary explanation chat retryable when agent cleanu
       startLine: 1
     });
     assert.equal(createResponse.ok, true);
+    assert.match(createResponse.explanation.body, /Generated explanation for:\nconsole\.log\('one'\);/u);
 
     const failedDeleteResponse = await fixture.service.deleteExplanation({
       explanationId: createResponse.explanation.id,
@@ -4244,7 +4530,8 @@ test("source editor keeps temporary explanation chat retryable when agent cleanu
       sessionId: "session-1"
     });
     assert.equal(followupResponse.ok, true);
-    assert.match(followupResponse.explanation.body, /Still available/u);
+    assert.match(followupResponse.explanation.messages.at(-1).text, /Still available for cleanup retry\./u);
+    assert.equal(followupResponse.explanation.body, createResponse.explanation.body);
 
     const retryDeleteResponse = await fixture.service.deleteExplanation({
       explanationId: createResponse.explanation.id,
@@ -4267,8 +4554,7 @@ test("source editor keeps temporary explanation chat retryable when cleanup is n
     explanationGenerator(input) {
       return {
         agentThreadId: "thread-cleanup-unconfirmed",
-        body: `Generated explanation for:\n${input.selectedText}`,
-        title: "Generated app.js explanation"
+        body: `Generated explanation for:\n${promptCode(input.prompt)}`
       };
     },
     terminals: {
@@ -4294,6 +4580,7 @@ test("source editor keeps temporary explanation chat retryable when cleanup is n
       startLine: 1
     });
     assert.equal(createResponse.ok, true);
+    assert.match(createResponse.explanation.body, /Generated explanation for:\nconsole\.log\('one'\);/u);
 
     const failedDeleteResponse = await fixture.service.deleteExplanation({
       explanationId: createResponse.explanation.id,
@@ -4351,7 +4638,7 @@ test("source editor filename index discovers editor creates and explicit tree re
     extraFiles: [{ path: ".gitignore", text: "dist/\n" }]
   });
   t.after(async () => {
-    fixture.service.close();
+    await fixture.service.close();
     await rm(fixture.root, { force: true, recursive: true });
   });
   const search = () => fixture.service.listFiles({ query: "indexed-check", sessionId: "session-1" });
@@ -4439,17 +4726,18 @@ test("source editor content index includes ignored files and excludes VCS intern
       text: "source editor contract needle\n"
     }]
   });
+  let reopened = null;
   try {
-    let response;
-    const deadline = Date.now() + 10000;
-    do {
-      response = await fixture.service.search({ query: "source editor", sessionId: "session-1" });
-      assert.equal(response.ok, true);
-      assert.notEqual(response.index.state, "error", response.index.error);
-      if (response.index.state === "ready") break;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    } while (Date.now() < deadline);
-    assert.equal(response.index.state, "ready");
+    const building = await fixture.service.search({ query: "source editor", sessionId: "session-1" });
+    assert.equal(building.ok, true);
+    assert.equal(building.index.state, "building");
+    // Closing the service waits for the refresh that search started, and a service opened next searches the index
+    // it wrote.
+    await fixture.service.close();
+    reopened = fixture.restartService();
+    const response = await reopened.search({ query: "source editor", sessionId: "session-1" });
+    assert.equal(response.ok, true);
+    assert.equal(response.index.state, "ready", response.index.error);
     assert.equal(response.ok, true);
     assert.equal(response.truncated, false);
     assert.deepEqual(response.results.map((result) => result.path), [
@@ -4463,7 +4751,7 @@ test("source editor content index includes ignored files and excludes VCS intern
     assert.equal(sourceResult?.line, 1);
     assert.match(sourceResult?.preview || "", /visible needle/u);
   } finally {
-    await fixture.service.close();
+    await (reopened || fixture.service).close();
     await rm(fixture.root, {
       force: true,
       recursive: true
@@ -4486,7 +4774,7 @@ test("source editor reports unavailable when its source root is missing or not a
     assert.equal(notDirectory.statusCode, 409);
     assert.equal(notDirectory.errors[0].code, "vibe64_source_editor_source_unavailable");
   } finally {
-    fixture.service.close();
+    await fixture.service.close();
     await rm(fixture.root, {
       force: true,
       recursive: true
@@ -4523,7 +4811,7 @@ test("source editor rejects a symbolic link as the session source root", async (
       assert.equal(result.results, undefined);
     });
   } finally {
-    fixture.service.close();
+    await fixture.service.close();
     await rm(fixture.root, {
       force: true,
       recursive: true
@@ -4619,7 +4907,7 @@ test("source editor rejects symbolic links in ancestor directories", async (t) =
       });
     }
   } finally {
-    fixture.service.close();
+    await fixture.service.close();
     await rm(fixture.root, {
       force: true,
       recursive: true

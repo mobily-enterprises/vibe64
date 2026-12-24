@@ -171,7 +171,7 @@ async function renewCodexAttachments(executionRoot, sessionId, attachmentIds, op
       relativeDirectory,
       async ({ at }) => {
         const entries = (await readdir(at(), { withFileTypes: true }))
-          .filter((entry) => entry.name !== ATTACHMENT_LEASE_LOCK_FILE);
+          .filter((entry) => entry.name !== ATTACHMENT_LEASE_LOCK_FILE && !isSuggestionPin(entry));
         const storedFiles = entries.filter((entry) => entry.isFile() && !entry.name.startsWith(".uploading-"));
         if (storedFiles.length !== 1 || entries.length !== 1) {
           return false;
@@ -267,7 +267,7 @@ async function withUploadedAgentAttachment(executionRoot, sessionId, attachmentI
     throw Object.assign(attachmentUploadValidationError(
       result.busy ? "vibe64_agent_attachment_busy" : "vibe64_agent_attachment_missing",
       result.busy ? "The attachment is busy. Try again."
-        : "This attachment is no longer available. Remove the missing screenshot(s) and attach them again, then Retry.",
+        : "This attachment is no longer available. Remove it and attach it again, then Retry.",
       result.busy ? 409 : 404
     ), { delivery: "not-sent" });
   }

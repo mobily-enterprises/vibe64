@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import {
   VIBE64_AGENT_EXECUTION_PROFILE_IDS,
   VIBE64_AGENT_EXECUTION_WORKLOAD_IDS,
@@ -16,8 +18,12 @@ const MAX_COMMIT_BODY_LENGTH = 6000;
 // The session metadata value holding the commit message its AI recorded for the next Save, with each repository's
 // work (`trees`, by its earlier name: the checkpoint's `sessionWork`, what the session changes from its saved version).
 const SESSION_SAVE_MESSAGE_METADATA = "session_save_message";
-// Why the AI's last recorded message was refused, until a Save says so or a message is recorded after it.
+// Why the AI's last recorded message was refused, until a Save says so or a message is recorded after it: its fault, as
+// plain text, which every release reads; a record `{ fault, id }` is read as its fault too (refusedFault), so a later
+// release may write it (docs/state-upgrades.md: a format changes over two releases).
 const SESSION_SAVE_MESSAGE_REFUSED_METADATA = "session_save_message_refused";
+// Each refusal's own id, beside it, since faults are a few fixed sentences: a Save spends only the refusal it read.
+const SESSION_SAVE_MESSAGE_REFUSED_ID_METADATA = "session_save_message_refused_id";
 // The session's own repository among the trees a message was recorded on; each connected copy is there by its name.
 const OWN_REPOSITORY_TREE = "";
 const MAX_PROMPT_FILES = 40;
@@ -200,10 +206,24 @@ function savedRecord(stored) {
 }
 
 /**
+ * The fault a stored refusal names: the whole value, plain text as refusals are written, or its record's.
+ * @param {string} stored
+ */
+function refusedFault(stored) {
+  try {
+    const record = JSON.parse(stored);
+    if (typeof record?.fault === "string") return record.fault;
+  } catch {
+    // Plain text: the fault itself.
+  }
+  return stored;
+}
+
+/**
  * Records the commit message for the session's next Save (`vibe64-helper session save-message`), checked by
  * `sessionSaveStory` before anything is captured, with the session's work Save would commit in each repository
  * now: the session's own (`OWN_REPOSITORY_TREE`) and each connected copy's, by its name. Resolves to the message.
- * @param {{ writeMetadataValue: Function }} store the session's store
+ * @param {{ writeMetadataValue: Function, deleteMetadataValue: Function }} store the session's store
  * @param {string} sessionId
  * @param {unknown} value the message as the AI wrote it
  * @param {() => Promise<Record<string, string>>} captureTrees
@@ -214,12 +234,17 @@ async function recordSessionSaveMessage(store, sessionId, value, captureTrees) {
     message = sessionSaveStory(value);
   } catch (error) {
     // A refused message is never lost silently: the next Save that names its commit itself says why (sessionSaveMessage).
+    // It replaces any message recorded before it, which is no longer the AI's last word on the work. Its id tells it
+    // from an earlier refusal in the same words, which a Save that read that one spends.
+    await store.writeMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_ID_METADATA, randomUUID());
     await store.writeMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_METADATA, error.fault || error.message);
+    await store.deleteMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA);
     throw error;
   }
   const trees = await captureTrees();
   await store.writeMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA, JSON.stringify({ message, trees }));
   await store.deleteMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_METADATA);
+  await store.deleteMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_ID_METADATA);
   return message;
 }
 
@@ -239,7 +264,7 @@ async function recordedSessionSaveMessage(store, sessionId) {
  * had then, which an Update bringing in other sessions' work leaves as it was, and once one differs, or the record has
  * no trees or other repositories, the message is not used and `older` says so. `spend` passes Save's result through
  * once it saved, marked `recordedMessageOlder` then, deleting the record unless the AI recorded a newer one while Save
- * ran.
+ * ran, and the refusal it read unless the AI's message was refused again meanwhile, in the same words or not.
  * @param {{ readMetadataValue: Function, deleteMetadataValue: Function }} store the session's store
  * @param {string} sessionId
  * @param {string} callerMessage
@@ -247,7 +272,9 @@ async function recordedSessionSaveMessage(store, sessionId) {
  */
 async function sessionSaveMessage(store, sessionId, callerMessage, repositories) {
   const stored = callerMessage ? "" : await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA);
-  const refused = await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_METADATA) || "";
+  const refusal = await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_METADATA) || "";
+  const refusalId = refusal ? await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_ID_METADATA) || "" : "";
+  const refused = refusal ? refusedFault(refusal) : "";
   const record = stored ? savedRecord(stored) : null;
   const sameRepositories = record &&
     JSON.stringify(Object.keys(record.trees).sort()) === JSON.stringify([...repositories].sort());
@@ -271,7 +298,13 @@ async function sessionSaveMessage(store, sessionId, callerMessage, repositories)
       if (stored && await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA) === stored) {
         await store.deleteMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA);
       }
-      if (refused) await store.deleteMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_METADATA);
+      // A refusal written while Save ran is about the work after it, and stays for the next Save, even in the same words:
+      // its id is its own.
+      if (refusal && await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_METADATA) === refusal &&
+          (await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_ID_METADATA) || "") === refusalId) {
+        await store.deleteMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_METADATA);
+        await store.deleteMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_ID_METADATA);
+      }
       // The AI's last message was refused and Save named its commit itself: it says why (21 Dec 2026).
       const named = !callerMessage && !(record && !older);
       return {

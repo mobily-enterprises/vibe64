@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, readdirSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -15,7 +15,7 @@ import {
 } from "../../packages/vibe64-execution/src/host/commandEnvironment.js";
 import { executionReceiptLines, openManagedExecutionReceipts } from "../../packages/vibe64-execution/src/host/executionReceipts.js";
 import { sessionSecretsFolder, sessionSecretsLines } from "../../packages/vibe64-execution/src/host/sessionSecrets.js";
-import { ensureOwnedFolders } from "../../packages/vibe64-execution/src/host/hostFiles.js";
+import { ensureOwnedFolders, openHandedOverDirectory } from "../../packages/vibe64-execution/src/host/hostFiles.js";
 import {
   managedExecutionOomBoundary,
   managedExecutionState,
@@ -27,7 +27,7 @@ import {
   stopManagedExecution,
   stopManagedExecutions
 } from "../../packages/vibe64-execution/src/host/executionState.js";
-import { sessionTempUnitLines } from "../../packages/vibe64-execution/src/host/managedExecution.js";
+import { sessionTempUnitLines, startManagedExecutionUnit } from "../../packages/vibe64-execution/src/host/managedExecution.js";
 import { consumeManagedExecutionRequestPayload, INPUT_LIMIT_BYTES } from "../../packages/vibe64-execution/src/host/helperPayload.js";
 import {
   STAGING_ACCOUNT_USERNAME_PREFIX,
@@ -191,7 +191,7 @@ test("execution helper waits for a delayed nonblocking stdin payload", async () 
     stderr += String(chunk || "");
   });
 
-  // jskit-test: fixed-wait - the latency of the late payload writer this test simulates, which leaves the helper's nonblocking stdin empty at first: the helper process (helperPayload.js readStdin) gives no sign that its first readSync found stdin empty (EAGAIN) and it is waiting with Atomics.wait, so nothing tells the test when to write; a line on stderr, or a file the test names, on that first empty read would
+  // jskit-test: fixed-wait - the latency of the late payload writer this test simulates, which leaves the helper's nonblocking stdin empty at first: the helper process (helperPayload.js readStdin) gives no sign that its first readSync found stdin empty (EAGAIN) and it is waiting with Atomics.wait, so nothing tells the test when to write; a line on stderr, or a file the test names, on that first empty read would let the test write then instead
   await new Promise((resolve) => setTimeout(resolve, 100));
   child.stdin.end("{}\n");
   const exitCode = await new Promise((resolve) => child.once("close", resolve));
@@ -256,7 +256,7 @@ test("execution Stop lets systemd run service cleanup before signalling the cgro
 // run there is kept.
 test("finite captures keep systemd's routine unit lines out of the journal", async () => {
   const source = await helperSource();
-  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf("const started = startManagedExecutionUnit("));
   assert.match(args, /\.\.\.\(mode === "capture" \? \["--property=LogLevelMax=notice", "--wait", "--pipe"\] : \[\]\)/u);
   assert.match(args, /\.\.\.\(mode === "pty" \? \["--wait", "--pty"\] : \[\]\)/u);
   assert.equal(args.match(/LogLevelMax/gu).length, 1);
@@ -268,7 +268,7 @@ test("finite captures keep systemd's routine unit lines out of the journal", asy
 // privileges, set by setpriv itself so that no systemd drop-in can switch it off.
 test("no managed execution can ever gain privileges, the daemon's own included", async () => {
   const source = await helperSource();
-  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf("const started = startManagedExecutionUnit("));
   assert.match(args, /\n {4}\.\.\.NO_NEW_PRIVILEGES_COMMAND,\n {4}helperPath,\n {4}"run-managed",/u);
   assert.doesNotMatch(args, /no-new-privs|targetUser\.username !== owner\.username \?/u, "no execution starts without it");
   const target = source.slice(source.indexOf("function managedExecutionTargetUser("), source.indexOf("function managedExecutionId("));
@@ -343,11 +343,58 @@ test("a service's private directory lives in its receipt and is named to the uni
   assert.deepEqual([created.isDirectory(), created.mode & 0o777, created.uid], [true, 0o700, targetUser.uid]);
   assert.deepEqual((await runnerCommand(finite)).env, { LANG: "C" });
   assert.deepEqual(await readdir(path.join(directory, finite)), ["command.json"]);
-  assert.match(await helperSource(), /\}, \{ privateDirectory: mode === "detached" \}\);/u,
-    "only detached executions, the services, get one");
+  const helper = await helperSource();
+  assert.match(helper, /detached: mode === "detached",/u, "only detached executions, the services, get one");
+  assert.match(helper, /receipts\.create\(executionId, targetUser, runnerCommand, \{ privateDirectory: detached \}\);/u);
 
   receipts.remove(service);
   assert.equal(existsSync(privateDirectory), false, "removing the receipt removes its private directory");
+});
+
+// A receipt's command.json holds the command's whole environment, which no other execution may read: a start that fails
+// leaves none behind for the editor's next start to sweep.
+test("a receipt that can't be made whole, or whose execution fails to start, is removed with the command it holds", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-exec-unmade-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const targetUser = { gid: process.getgid(), uid: process.getuid() };
+  const directory = path.join(root, "executions");
+  const receipts = openManagedExecutionReceipts(directory, { ...targetUser, create: true, legacyUid: targetUser.uid });
+  t.after(() => receipts.close());
+  const executionId = executionIdOf("f");
+  // A target user with no group: its private directory is made, then refused its owner.
+  assert.throws(() => receipts.create(executionId, { uid: targetUser.uid }, {
+    args: [], command: "/bin/true", cwd: "/", env: { LANG: "C" }, executionId
+  }, { privateDirectory: true }));
+  assert.deepEqual(await readdir(directory), [], "no partial receipt is left");
+  // A start makes its receipt and runs systemd-run at once (startManagedExecutionUnit): the receipt is there while
+  // systemd-run runs, and stays only for a detached execution it started.
+  const runnerCommand = { args: [], command: "/bin/true", cwd: "/", env: { LANG: "C" }, executionId };
+  const start = (detached, answer) => startManagedExecutionUnit(receipts, {
+    detached, executionId, runnerCommand, systemdArgs: ["--quiet"], targetUser
+  }, {
+    run: (command, args) => {
+      assert.deepEqual([command, args], ["systemd-run", ["--quiet"]]);
+      assert.deepEqual(readdirSync(directory), [executionId], "the receipt is made before systemd-run");
+      return answer();
+    }
+  });
+  for (const [label, detached, answer] of [
+    ["a refused systemd-run", true, () => ({ status: 1 })],
+    ["a systemd-run that could not start", true, () => ({ error: new Error("spawnSync systemd-run ENOENT"), status: null })],
+    ["a finite execution that ended", false, () => ({ status: 0 })]
+  ]) {
+    start(detached, answer);
+    assert.deepEqual(await readdir(directory), [], `${label} leaves no receipt`);
+  }
+  assert.throws(() => start(true, () => { throw new Error("spawn failed"); }), /spawn failed/u);
+  assert.deepEqual(await readdir(directory), [], "a start that threw leaves no receipt");
+  assert.equal(start(true, () => ({ status: 0 })).status, 0);
+  assert.deepEqual(await readdir(directory), [executionId], "a started detached execution keeps its receipt");
+  // The start makes receipts and runs systemd-run only through it.
+  const source = await readFile(new URL("../../packages/vibe64-execution/src/host/managedExecution.js", import.meta.url), "utf8");
+  assert.equal(source.match(/receipts\.create\(/gu)?.length, 1);
+  assert.equal(source.match(/"systemd-run"/gu)?.length, 1);
+  assert.ok(source.indexOf("receipts.create(") > source.indexOf("function startManagedExecutionUnit("));
 });
 
 // A server that stops gives all its running executions one helper call: every unit's stop is queued at once and
@@ -617,7 +664,8 @@ test("execution helper reports bounded staging service diagnostics", async () =>
   assert.match(source, /action === "inspect"/u);
   assert.match(source, /function inspectStagingUnit/u);
   assert.match(source, /ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,NRestarts/u);
-  assert.match(source, /runRootCommandAllowFailure\("journalctl"/u);
+  assert.match(source, /runRootAllowFailure = runRootCommandAllowFailure\n\} = \{\}\) \{\n {2}const state = runRoot\("systemctl"/u);
+  assert.match(source, /runRootAllowFailure\("journalctl", \[\n {4}"--unit"/u);
   // 80 lines unless the reader names how many, never more than 5000, from a start time journalctl reads as a
   // single --since argument (no option can hide in it).
   assert.match(source, /const STAGING_JOURNAL_DEFAULT_LINES = 80;/u);
@@ -743,6 +791,40 @@ test("a managed service never gains privileges", () => {
 test("managed service Restart reports systemd's refusal", () => {
   const host = managedServiceHost({ restartStatus: 1, restartError: "Job for db.service failed." });
   assert.throws(() => restartManagedServiceUnit("db.service", host), /Job for db\.service failed\./u);
+});
+
+// A failed read of the unit's state answered "absent" with nothing done, so the owner's restart of a hung service
+// reported success.
+test("managed service Restart refuses when systemd's state of the unit cannot be read", () => {
+  const host = managedServiceHost();
+  const query = host.query;
+  host.query = (command, args) => {
+    if (args[0] !== "show" || args[2] !== "--property=LoadState") return query(command, args);
+    host.commands.push(args.join(" "));
+    return { status: 1, stdout: "", stderr: "Failed to connect to bus: No such file or directory" };
+  };
+  assert.throws(() => restartManagedServiceUnit("db.service", host),
+    /could not read whether db\.service is installed: Failed to connect to bus/u);
+  assert.deepEqual(host.commands, ["show db.service --property=LoadState --value"]);
+});
+
+// systemd expands % specifiers in every one of these settings, and splits ReadWritePaths=, Environment= and an
+// unquoted ExecStart= at whitespace: a Workdir such as `100%done` or a path with a space reached it as another path.
+test("a unit value systemd would read as another (a % specifier, or whitespace it splits at) is refused", () => {
+  const staging = (workingDirectory) => stagingUnitFile({
+    environmentFile: "/area/handover/r1/environment", helperPath: "/helper/vibe64-exec-helper", loopbackPort: 4100,
+    owner: { username: daemonUser("test") }, requiredUnits: [], servicePath: "/usr/bin",
+    startScript: "/area/handover/r1/start.sh", unitName: "vibe64-staging-test-shop-0123456789ab.service",
+    user: { stagingAccount: { appRoot: "/area/app", databaseRoot: "/area/database" }, username: `${STAGING_ACCOUNT_USERNAME_PREFIX}0123456789ab` },
+    workingDirectory
+  });
+  const managed = (startScript) => managedServiceUnit({ owner: { home: "/home/daemon", username: "daemon" },
+    servicePath: "/usr/bin", startScript, unitName: "vibe64-acme-db.service", workingDirectory: "/home/daemon/services/db" });
+  assert.match(staging("/area/app/releases/r1/workspace/site"), /^WorkingDirectory=\/area\/app\/releases\/r1\/workspace\/site$/mu);
+  for (const workingDirectory of ["/area/app/releases/r1/workspace/100%done", "/area/app/releases/r1/workspace/my site"]) {
+    assert.throws(() => staging(workingDirectory), /systemd unit value .*whitespace or %/u, workingDirectory);
+  }
+  assert.throws(() => managed("/home/daemon/services/db/start here"), /systemd unit value .*whitespace or %/u);
 });
 
 test("managed services have no boot target; install-start does not enable them", async () => {
@@ -1420,7 +1502,7 @@ test("every unit pins the folders above the daemon's private state, so no sessio
   for (const pin of pins) assert.ok(unit.includes(pin), `${pin}\n${unit.join("\n")}`);
   assert.ok(unit.includes("InaccessiblePaths=-/home/daemon/.local/state/vibe64/editor-private"), unit.join("\n"));
   const source = await helperSource();
-  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf("const started = startManagedExecutionUnit("));
   // A job unit sees its publishing toolchains alone of it, read-only (editorPrivateStateUnitLines,
   // editorPrivateToolchains.unit.test.js).
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : editorPrivateStateUnitLines\(owner, \{ job: kind === "job" \}\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
@@ -1457,6 +1539,50 @@ test("root makes the folders a unit pins and hides, never through a link, below 
   }
 });
 
+// Root makes a folder 0700 and only then gives it its owner and mode: a run cut off in between left root's 0700 folder,
+// which every later run kept as it was (or, owned by root, refused as not the daemon's).
+test("a folder an interrupted run made and never handed over is handed over by the next run", async (t) => {
+  const uid = process.getuid();
+  const gid = process.getgid();
+  const top = await mkdtemp(path.join(os.tmpdir(), "vibe64-unfinished-folders-"));
+  t.after(() => rm(top, { force: true, recursive: true }));
+  const home = path.join(top, "home");
+  await mkdir(path.join(home, ".local", "state", "shared"), { mode: 0o700, recursive: true });
+  await chmod(path.join(home, ".local", "state", "shared"), 0o700);
+  ensureOwnedFolders(home, [".local", "state", "shared"], { gid, modes: [0o700, 0o700, 0o2770], parentUid: uid, uid });
+  assert.equal((await stat(path.join(home, ".local", "state", "shared"))).mode & 0o7777, 0o2770);
+});
+
+// 23 Dec 2026 review: any folder of root's at mode 0700 was handed over, whatever it held, so one with contents moved
+// onto the path (the daemon can rename entries in the folders it owns) would have been given to the daemon. Root hands
+// over a folder before it makes anything in it, so an interrupted run's is empty: one that holds something is handed
+// over only below a folder only root can change. Here the folder above is writable by others, as the daemon's own
+// folder is to the daemon.
+test("a folder of root's that already holds something is never handed over below a folder another can change", async (t) => {
+  const uid = process.getuid();
+  const gid = process.getgid();
+  const top = await mkdtemp(path.join(os.tmpdir(), "vibe64-held-folders-"));
+  t.after(() => rm(top, { force: true, recursive: true }));
+  const home = path.join(top, "home");
+  const state = path.join(home, ".local", "state");
+  const shared = path.join(state, "shared");
+  await mkdir(shared, { mode: 0o700, recursive: true });
+  await chmod(shared, 0o700);
+  await writeFile(path.join(shared, "private.key"), "secret", { mode: 0o600 });
+  await chmod(state, 0o777);
+  const held = openHandedOverDirectory(shared, { gid, mode: 0o2770, uid });
+  closeSync(held.descriptor);
+  assert.equal(held.handedOver, false);
+  ensureOwnedFolders(home, [".local", "state", "shared"], { gid, modes: [0o700, 0o700, 0o2770], parentUid: uid, uid });
+  assert.equal((await stat(shared)).mode & 0o7777, 0o700);
+  // Below a folder only root can change, it can only be root's own unfinished folder, and is handed over.
+  await chmod(state, 0o700);
+  const unfinished = openHandedOverDirectory(shared, { gid, mode: 0o2770, uid });
+  closeSync(unfinished.descriptor);
+  assert.equal(unfinished.handedOver, true);
+  assert.equal((await stat(shared)).mode & 0o7777, 0o2770);
+});
+
 // Root reads a PTY's request from the workspace's payload folder, which the daemon owns, so every session (the daemon
 // too) must never reach it: every unit hides it, and pins the workspace's tmp above it, which the daemon could rename.
 // tests/server/sessionEscapesHost.unit.test.js makes the read and the swap on a real systemd.
@@ -1469,7 +1595,7 @@ test("every unit hides the editor's payload folder and pins the folder above it"
     `InaccessiblePaths=-${MANAGED_ROOT}/acme/tmp/managed-execution-payloads`
   ]) assert.ok(unit.includes(line), `${line}\n${unit.join("\n")}`);
   const source = await helperSource();
-  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf("const started = startManagedExecutionUnit("));
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedExecutionPayloadFolderLines\(owner\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
@@ -1517,7 +1643,7 @@ test("no unit sees the workspace's Staging area, and of its services each sees o
   // A host without a Staging area has nothing of one to hide.
   assert.deepEqual(stagingWorkspaceAreaLines(owner, {}), []);
   const source = await helperSource();
-  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf("const started = startManagedExecutionUnit("));
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : stagingWorkspaceAreaLines\(owner, settings\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedServicesLines\(owner, \{ serviceFolder, sessionFolders \}\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
@@ -1538,7 +1664,7 @@ test("no unit sees the workspace's private folders the host's settings name", as
     workingDirectory: `${services}/postgresql` }).split("\n");
   assert.ok(unit.includes(`InaccessiblePaths=-${MANAGED_ROOT}/acme/resource-state`));
   const source = await helperSource();
-  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf("const started = startManagedExecutionUnit("));
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : privateWorkspaceFolderLines\(owner, settings\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
@@ -1559,10 +1685,12 @@ test("every execution sees only its own receipt and every session's given values
   const session = path.join(MANAGED_ROOT, "acme", "tmp", "v64s-0123456789ab");
   assert.equal(sessionSecretsFolder(session), path.join(values, "v64s-0123456789ab"));
   assert.deepEqual(sessionSecretsLines(owner), [`TemporaryFileSystem=${values}:ro`]);
-  assert.deepEqual(sessionSecretsLines(owner, session),
-    [`TemporaryFileSystem=${values}:ro`, `BindReadOnlyPaths=${values}/v64s-0123456789ab`]);
+  // The service's unit hides every session's values, a session's own included: no line of it binds one session's folder
+  // back, since whoever sees one session's values sees them all.
+  assert.deepEqual(unit.filter((line) => line.includes("v64-session-secrets")), [`TemporaryFileSystem=${values}:ro`],
+    unit.join("\n"));
   for (const notASession of ["relative/v64s-0123456789ab", `${MANAGED_ROOT}/acme/tmp`, `${MANAGED_ROOT}/acme/tmp/v64s-x`]) {
-    assert.throws(() => sessionSecretsLines(owner, notASession), /session's own temporary folder/u, notASession);
+    assert.throws(() => sessionSecretsFolder(notASession), /session's own temporary folder/u, notASession);
   }
   const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
   const executions = path.join(managedExecutionRuntimeBase(owner), "executions");
@@ -1573,7 +1701,7 @@ test("every execution sees only its own receipt and every session's given values
     assert.throws(() => executionReceiptLines(owner, notItsOwn), /receipt|execution id/u, notItsOwn);
   }
   const source = await helperSource();
-  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf("const started = startManagedExecutionUnit("));
   assert.doesNotMatch(args, /sessionSecretsLines/u);
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : executionReceiptLines\(owner, receiptRoot\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
@@ -1587,7 +1715,7 @@ test("a session's unit sees its own temporary folder as /tmp; a staging account'
   assert.deepEqual(sessionTempUnitLines(session), [`BindPaths=${session}:/tmp`]);
   assert.deepEqual(sessionTempUnitLines(""), []);
   const source = await helperSource();
-  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf("const started = startManagedExecutionUnit("));
   assert.match(args, /\.\.\.sessionTempUnitLines\(sessionTemp\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
   assert.equal(args.match(/BindPaths=[^`"]*:\/tmp|sessionTempUnitLines/gu).length, 1);
   // The unit's folder is the one root checked as the command's TMPDIR (sessionTempDirectory), and a staging account's

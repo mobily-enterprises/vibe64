@@ -218,6 +218,88 @@ test("Zen checks models sequentially in the background and enables only confirme
   ]);
   assert.equal((await store.assistantAccess("opencode", { modelId: "working-model" })).available, true);
   assert.equal((await store.assistantAccess("opencode", { modelId: "rejected-model" })).available, false);
+
+  // A Cancel that arrives once the check has finished (a stale tab, a click just after the last model) changes nothing.
+  const afterCancel = await store.updateModelAccess("opencode", { operation: "cancel-check" });
+  assert.deepEqual([afterCancel.modelAccess.check.status, afterCancel.modelAccess.check.message],
+    ["complete", connection.modelAccess.check.message]);
+  assert.equal(afterCancel.modelAccess.check.finishedAt, connection.modelAccess.check.finishedAt);
+});
+
+// A Cancel clicked while the check's end is being saved, just after its last model: the check is still registered as
+// it is clicked, and its end is saved before the Cancel's own change runs. A whole run's load once lined them up so.
+test("a Cancel that arrives while a finished Zen check's end is saved leaves its outcome alone", { timeout: 30_000 }, async (t) => {
+  const fsPromises = process.getBuiltinModule("node:fs/promises");
+  const rename = fsPromises.rename;
+  let endSaving = () => {};
+  const saving = new Promise((resolve) => { endSaving = resolve; });
+  let saveEnd = () => {};
+  const endSaved = new Promise((resolve) => { saveEnd = resolve; });
+  // The store's atomic write renames its temporary file into place: the write that saves the check's end waits there.
+  t.mock.method(fsPromises, "rename", async (from, to) => {
+    const written = JSON.parse(await readFile(from, "utf8"));
+    if (written.connections?.opencode?.zenModelCheck?.status === "complete") {
+      endSaving();
+      await endSaved;
+    }
+    return rename(from, to);
+  });
+  const { store } = await fixture(t, { readModelIds: async () => ["working-model"], zenModelCheckDelayMs: 0 });
+  await store.upsertConnection({ apiKey: "real-zen-key", modelProviderId: "opencode", providerRevision: revisionA }, {
+    provider: provider("opencode", { defaultModelId: "big-pickle", label: "OpenCode Zen" })
+  });
+  await store.updateModelAccess("opencode", { operation: "check-available" });
+  await saving;
+  const cancelled = store.updateModelAccess("opencode", { operation: "cancel-check" });
+  saveEnd();
+  const afterCancel = await cancelled;
+  assert.deepEqual([afterCancel.modelAccess.check.status, afterCancel.modelAccess.check.enabled], ["complete", 1]);
+  assert.equal((await zenConnectionAfterCheck(store)).modelAccess.check.status, "complete");
+});
+
+test("a Zen check whose start or end could not be saved leaves no check running, so the next one starts", { timeout: 30_000 }, async (t) => {
+  const fsPromises = process.getBuiltinModule("node:fs/promises");
+  const rename = fsPromises.rename;
+  let refuseWrites = false;
+  let refused = () => {};
+  // The store's atomic write renames its temporary file into place; a full disk refuses that rename.
+  t.mock.method(fsPromises, "rename", async (from, to) => {
+    if (!refuseWrites) return rename(from, to);
+    refused();
+    throw Object.assign(new Error("ENOSPC: no space left on device, rename"), { code: "ENOSPC" });
+  });
+  let catalogueReads = 0;
+  let catalogueDown = false;
+  const { store } = await fixture(t, {
+    async readModelIds() {
+      catalogueReads += 1;
+      if (!catalogueDown) return ["working-model"];
+      refuseWrites = true;
+      throw new Error("The Zen catalogue is unavailable.");
+    },
+    zenModelCheckDelayMs: 0
+  });
+  await store.upsertConnection({ apiKey: "real-zen-key", modelProviderId: "opencode", providerRevision: revisionA }, {
+    provider: provider("opencode", { defaultModelId: "big-pickle", label: "OpenCode Zen" })
+  });
+
+  refuseWrites = true;
+  await assert.rejects(store.updateModelAccess("opencode", { operation: "check-available" }), { code: "ENOSPC" });
+  refuseWrites = false;
+  const started = await store.updateModelAccess("opencode", { operation: "check-available" });
+  assert.equal(catalogueReads, 1, "a check whose start was never saved does not block the next one");
+  assert.equal(started.modelAccess.check?.status, "starting");
+  assert.equal((await zenConnectionAfterCheck(store)).modelAccess.check.status, "complete");
+
+  catalogueDown = true;
+  const endRefused = new Promise((resolve) => { refused = resolve; });
+  await store.updateModelAccess("opencode", { operation: "check-available" });
+  await endRefused;
+  refuseWrites = false;
+  catalogueDown = false;
+  await store.updateModelAccess("opencode", { operation: "check-available" });
+  assert.equal(catalogueReads, 3, "a check whose end was never saved does not block the next one");
+  assert.equal((await zenConnectionAfterCheck(store)).modelAccess.check.status, "complete");
 });
 
 test("a running Zen model check reports restart interruption and can cancel before the next model", { timeout: 30_000 }, async (t) => {

@@ -423,10 +423,27 @@ const ENGINE_LABELS = Object.freeze({ codex: "Codex", claude: "Claude Code", ope
 
 /**
  * One optional row per saved custom model endpoint: whether its server
- * answers now. A stopped server warns; it never blocks a project.
+ * answers now. A stopped server warns; it never blocks a project. Saved
+ * endpoints that cannot be read (a damaged or unreadable file) warn in one
+ * optional row of their own, never failing the rest of Health.
  */
 async function inspectCustomEndpoints({ connections }) {
-  const endpoints = await connections.checkCustomEndpoints();
+  let endpoints;
+  try {
+    endpoints = await connections.checkCustomEndpoints();
+  } catch (error) {
+    return [{
+      ...failedCheck({
+        id: "custom-endpoints",
+        label: "Custom endpoints",
+        group: "Credentials",
+        expected: "Vibe64 can read the custom model endpoints saved in AI Accounts.",
+        observed: `Vibe64 could not read the saved custom endpoints: ${error?.message || error}`,
+        explanation: "Until it can, Health cannot say whether their model servers answer. Nothing else depends on this row."
+      }),
+      need: "optional"
+    }];
+  }
   return endpoints.map(({ engineId, baseUrl, model, answers }) => {
     const check = {
       id: `custom-endpoint-${engineId}`,

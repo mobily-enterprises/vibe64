@@ -15,6 +15,12 @@ import { createProjectWatchActions } from "../../packages/vibe64-sessions/src/se
 import { createRepositoryUpdates } from "../../packages/vibe64-sessions/src/server/repositoryUpdates.js";
 import { registerProjectWatch } from "../../packages/vibe64-sessions/src/server/projectWatch.js";
 import { createRepositoryUpdateProbe } from "../../packages/vibe64-sessions/src/server/repositoryUpdateProbe.js";
+import {
+  SESSION_RENEWAL_STAGE,
+  SESSION_RENEWAL_STATUS,
+  createSessionRenewalDraft,
+  createSessionRenewalState
+} from "../../packages/vibe64-sessions/src/server/sessionRenewalState.js";
 import { createSessionsService as createService } from "./vibe64SessionsTestHelpers.js";
 import { Vibe64RepositoryUpdatesFeature } from "../../packages/vibe64-sessions/src/server/Vibe64SessionsFeature.js";
 import { PROJECT_WATCH, PROJECT_WATCH_RELEASE } from "../../packages/vibe64-sessions/src/shared/projectWatch.js";
@@ -114,7 +120,7 @@ function harness(t, projects = { alpha: 3 }, { connected = null } = {}) {
     getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     getSessionChange(sessionId) { return this.getSession(sessionId); },
     store: {
-      async readSessionRenewalStateRecord() { return ""; },
+      async readSessionRenewalStateRecord(sessionId) { return current().sessions.get(sessionId)?.renewal || ""; },
       async mutateSession(sessionId, operation) { return operation(); },
       async readMetadataValue(sessionId, name) { return current().sessions.get(sessionId).metadata[name] || ""; },
       async writeMetadataValue(sessionId, name, value) {
@@ -199,6 +205,40 @@ test("a session is fetched and rechecked only when its authority head moved", as
     .map((event) => event.sessionId).sort(), ["alpha-1", "alpha-2", "alpha-3"]);
   await h.clock.advance(90_000);
   assert.equal(alpha.lsRemote, 5);
+  assert.equal(alpha.fetches, 3);
+});
+
+test("a session being renewed is not checked while the head moves, and is checked once its renewal ends", async (t) => {
+  const h = harness(t);
+  const alpha = h.state.get("alpha");
+  const [running, restoring] = [alpha.sessions.get("alpha-1"), alpha.sessions.get("alpha-2")];
+  running.renewal = JSON.stringify(createSessionRenewalState({ operationKey: "renewal:running", sessionId: "alpha-1" }));
+  // A renewal whose failure restoration failed: FAILED, still restoring the old session.
+  restoring.renewal = JSON.stringify({
+    ...createSessionRenewalState({ operationKey: "renewal:restoring", sessionId: "alpha-2" }),
+    approved: createSessionRenewalDraft("Continue the saved work.\n"),
+    failure: { error: { code: "vibe64_session_renewal_turn_failed", message: "Seeding failed." }, stage: SESSION_RENEWAL_STAGE.SUCCESSOR_SEEDING },
+    stage: SESSION_RENEWAL_STAGE.FAILURE_RESTORING,
+    status: SESSION_RENEWAL_STATUS.FAILED
+  });
+  const checks = [running, restoring].map((session) => session.metadata.repository_update_check);
+  const checked = () => h.publications.filter((event) => event.reason === "session-repository-checked")
+    .map((event) => event.sessionId).sort();
+  h.probe.watch("alpha");
+  await h.clock.advance(0);
+  alpha.branches.main = H1;
+  await h.clock.advance(30_000);
+  assert.deepEqual(checked(), ["alpha-3"], "only the session that is not being renewed is checked");
+  assert.equal(alpha.fetches, 1);
+  assert.deepEqual([running, restoring].map((session) => session.metadata.repository_update_check), checks,
+    "a renewing session's saved check is left alone");
+  await h.clock.advance(30_000);
+  assert.equal(alpha.fetches, 1, "the next tick skips them again");
+  assert.deepEqual(h.publications.filter((event) => event.reason === "session-repository-check-failed"), []);
+  running.renewal = "";
+  restoring.renewal = "";
+  await h.clock.advance(30_000);
+  assert.deepEqual(checked(), ["alpha-1", "alpha-2", "alpha-3"], "once renewal ends the moved head is checked");
   assert.equal(alpha.fetches, 3);
 });
 

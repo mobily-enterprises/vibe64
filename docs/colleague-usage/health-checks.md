@@ -25,7 +25,9 @@ saved [custom model endpoint](custom-model-endpoints.md).
 That row asks the server for its model list once per Health read, which loads no
 model; nothing checks it in the background. A stopped server is a warning, even
 where every other check is needed: **Nothing answers at …**, with "Start your model
-server, then refresh Health. Vibe64 never starts it." **Your name in Git** comes first when it needs you; an extra that
+server, then refresh Health. Vibe64 never starts it." When Vibe64 cannot read the
+saved endpoints themselves (a damaged or unreadable file), one optional **Custom
+endpoints** row warns, saying why, and every other row still shows. **Your name in Git** comes first when it needs you; an extra that
 simply isn't installed folds to one line, "Not installed", with **How to install**
 to open its install command.
 

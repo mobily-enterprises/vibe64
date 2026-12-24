@@ -66,6 +66,8 @@ function useVibe64TerminalDisplay({
   let terminalOutputVersion = 0;
   let terminalSetupPromise = null;
   let terminalMountedHost = null;
+  // Counts disposals: a setup that a dispose overtook while it loaded xterm mounts nothing.
+  let terminalDisposals = 0;
 
   function currentOutputVersion() {
     return terminalOutputVersion;
@@ -128,7 +130,9 @@ function useVibe64TerminalDisplay({
       return terminalSetupPromise;
     }
 
-    terminalSetupPromise = (async () => {
+    // A setup from before a dispose may settle after a newer one began: it mounts nothing and clears only its own guard.
+    const disposalsAtSetup = terminalDisposals;
+    const setup = (async () => {
       await nextTick();
       if (terminalInstance) {
         fitTerminalUi();
@@ -149,7 +153,7 @@ function useVibe64TerminalDisplay({
         });
         return false;
       }
-      if (!terminalHost.value || terminalHost.value !== host) {
+      if (disposalsAtSetup !== terminalDisposals || !terminalHost.value || terminalHost.value !== host) {
         return false;
       }
       host.replaceChildren();
@@ -206,15 +210,17 @@ function useVibe64TerminalDisplay({
       writeTerminalOutput(terminalLatestOutput);
       return true;
     })();
+    terminalSetupPromise = setup;
 
     try {
-      return await terminalSetupPromise;
+      return await setup;
     } finally {
-      terminalSetupPromise = null;
+      if (terminalSetupPromise === setup) terminalSetupPromise = null;
     }
   }
 
   function disposeTerminalDisplay() {
+    terminalDisposals += 1;
     terminalDataDisposable?.dispose();
     terminalDataDisposable = null;
     terminalSelectionDisposable?.dispose();

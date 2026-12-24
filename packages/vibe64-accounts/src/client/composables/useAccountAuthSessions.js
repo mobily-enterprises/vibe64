@@ -95,6 +95,14 @@ function useAccountAuthSessions(
     },
     async onEvent({ payload } = {}) {
       const sessionId = authSessionIdFromRealtimePayload(payload);
+      // A sign-in cancelled in another view is over: forget it rather than read a session that is gone.
+      if (payload?.status === "cancelled") {
+        const cancelled = Object.values(activeSessions).find((session) => session?.id === sessionId);
+        if (cancelled) forgetSession(cancelled);
+        await refreshStatus();
+        stopPollingIfIdle();
+        return;
+      }
       const session = await accounts.readAuthSession(sessionId);
       if (!isRecord(session) || !session.id) {
         return;

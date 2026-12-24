@@ -8,6 +8,7 @@ import { currentOsUser } from "@local/vibe64-core/server/osUserIdentity";
 import { configurePlannedRestart, plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { PLANNED_RESTART_REFUSAL_CODE } from "@local/vibe64-core/server/plannedRestartNotice";
 import { VIBE64_RUNTIME_NAMESPACE_ENV } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
+import { GIT_READ_ONLY_OPERATIONS, gitCommandIsLocal } from "../../packages/vibe64-terminals/src/server/codexGitCommandOperations.js";
 import { withTemporaryRoot } from "./vibe64TestHelpers.js";
 import {
   githubSession,
@@ -130,7 +131,7 @@ test("a local Git command reads only its session's source and actor metadata, ne
   });
 });
 
-test("a local Git command reads its session's metadata under one readability check, afresh on each call", async () => {
+test("a local Git command reads its session's metadata in two store reads, afresh on each call", async () => {
   await withTemporaryRoot(async (root) => {
     const session = githubSession(root, "one-check");
     await mkdir(session.metadata.source_path, { recursive: true });
@@ -272,6 +273,81 @@ test("a session remembers the newest 100 people its commits named", async () => 
     assert.equal(people.length, 100);
     assert.equal(people[0].name, "Person 1");
     assert.deepEqual(people.at(-1), { email: "ana@example.test", name: "Ana Diaz" });
+  });
+});
+
+// Review, 23 Dec 2026: a person already recorded stayed where they first came, so the one still speaking was the first
+// to go once 100 others were named; and once gone, this process never wrote them back, so a push of their own new
+// commits was refused until the editor restarted.
+test("a person the session's commits name again becomes its newest, and one dropped is recorded again", async () => {
+  await withTemporaryRoot(async (root) => {
+    const session = githubSession(root, "people-recency");
+    await mkdir(session.metadata.source_path, { recursive: true });
+    const ana = { email: "ana@example.test", name: "Ana Diaz" };
+    const bo = { email: "bo@example.test", name: "Bo Lind" };
+    session.metadata.session_git_identities = JSON.stringify([ana, ...Array.from({ length: 99 }, (_, index) => ({
+      email: `person-${index}@example.test`, name: `Person ${index}`
+    }))]);
+    let speaker = ana;
+    let clock = 1_000_000;
+    const service = serviceForSession(session, {
+      now: () => clock,
+      runGatewayCommand: async (request) => request.actor === "owner-user"
+        ? { exitCode: 0, ok: true, stdout: `user.name ${speaker.name}\nuser.email ${speaker.email}\n` }
+        : { exitCode: 0, ok: true, stdout: "" }
+    });
+    const commit = async () => {
+      const result = await service.run({ args: ["commit", "-m", "x"], command: "git", runsLocally: true, sessionId: session.sessionId });
+      assert.equal(result.ok, true, result.error);
+      return JSON.parse(session.metadata.session_git_identities);
+    };
+
+    assert.deepEqual((await commit()).at(-1), ana, "named again, Ana is the newest");
+    clock += 31_000;
+    speaker = bo;
+    const afterBo = await commit();
+    assert.deepEqual(afterBo.slice(-2), [ana, bo]);
+    assert.equal(afterBo.length, 100);
+    // Dropped by others in between, Ana is recorded again when her commits name her.
+    session.metadata.session_git_identities = JSON.stringify(Array.from({ length: 100 }, (_, index) => ({
+      email: `other-${index}@example.test`, name: `Other ${index}`
+    })));
+    clock += 31_000;
+    speaker = ana;
+    const people = await commit();
+    assert.equal(people.length, 100);
+    assert.deepEqual(people.at(-1), ana);
+  });
+});
+
+// Review, 23 Dec 2026: a copy ran only the commands a list named, so `git revert`, `shortlog`, `count-objects` and the
+// like were refused there as reaching the copy's GitHub, though they run in the source and reach nothing.
+test("in a connected copy Git's local commands run as in the source, read-only ones and a bare git --version included", async () => {
+  for (const operation of GIT_READ_ONLY_OPERATIONS) {
+    assert.equal(gitCommandIsLocal([operation]), true, `${operation} only reads its repository`);
+  }
+  // An archive of the repository itself is local; one of another repository's (--remote, or a prefix Git expands to it)
+  // is not, and neither is one whose --remote follows a lone -- only as a path.
+  assert.equal(gitCommandIsLocal(["archive", "--format=tar", "HEAD"]), true);
+  for (const remote of [["--remote=origin"], ["--remote", "origin"], ["--rem=origin"], ["--r", "origin"]]) {
+    assert.equal(gitCommandIsLocal(["archive", ...remote, "HEAD"]), false, remote.join(" "));
+  }
+  assert.equal(gitCommandIsLocal(["archive", "HEAD", "--", "--remote"]), true);
+  await withTemporaryRoot(async (root) => {
+    const session = githubSession(root, "copy-local");
+    const copyPath = path.join(path.dirname(session.metadata.source_path), "connected", "library");
+    const commit = "a".repeat(40);
+    session.metadata.connected_copies = JSON.stringify({
+      library: { repository: "acme/library", branch: "main", path: copyPath, baseCommit: commit, canonicalCommit: commit }
+    });
+    await mkdir(copyPath, { recursive: true });
+    const service = serviceForSession(session, { runGatewayCommand: identityGateway([]) });
+    for (const args of [["revert", "--no-edit", "HEAD"], ["shortlog", "-s"], ["count-objects", "-v"], ["--version"],
+      ["symbolic-ref", "HEAD"], ["range-diff", "main...HEAD"], ["rerere", "status"], ["pack-refs", "--all"]]) {
+      const result = await service.run({ args, command: "git", cwd: copyPath, runsLocally: true, sessionId: session.sessionId });
+      assert.equal(result.ok, true, `git ${args.join(" ")}: ${result.code} ${result.error}`);
+      assert.ok(result.local.git, args.join(" "));
+    }
   });
 });
 

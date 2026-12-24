@@ -24,19 +24,22 @@ reports a Playwright call left without `await` (`@typescript-eslint/no-floating-
 which it makes once and reuses while the app's sources and installed JSKIT packages are unchanged, so
 the pages load bundled client code that matches the installed packages. It starts one app server per
 worker through the single-server harness `tests/e2e/support/start-web-server.mjs`: worker N tests
-against its own server on port `PLAYWRIGHT_PORT + N` (`PLAYWRIGHT_PORT` defaults to `4173`), so no two
-tests running at once share a server, and concurrent checkouts choose different `PLAYWRIGHT_PORT`s.
+against its own server on port `PLAYWRIGHT_PORT + N`. Without `PLAYWRIGHT_PORT`, a local run takes
+free consecutive ports (from 20000 up) and gives them to its workers in `PLAYWRIGHT_PORT`, so no two
+tests running at once share a server and concurrent checkouts never take the same ports.
 Each server's output is in `test-results/browser-test-servers/worker-N.log`. With
 `PLAYWRIGHT_BASE_URL`, the tests use that running target instead, one worker at a time, with the login
 state its host supplies in `PLAYWRIGHT_STORAGE_STATE`; `VIBE64_E2E_EXISTING_SERVER=1` makes a Vibe64 server you
-started on `PLAYWRIGHT_PORT` that target.
+started on `PLAYWRIGHT_PORT` (`4173` when it is unset) that target.
 
 Tests run in parallel, spread across the workers one test at a time (`fullyParallel`): no test
 depends on another's order or state. The worker count is `--workers` (or `-j`) when given, else
 `PLAYWRIGHT_WORKERS`, else one worker for every two threads of the machine's test budget
 (`V64_TEST_CONCURRENCY`, else half the CPUs), at least one, because each worker's test process,
-browser and app server keep about two threads busy. A test has 60 s, an action 15 s and a navigation
-30 s, and the whole run stops at the browser suite's wall-clock bound in
+browser and app server keep about two threads busy. Each test has its budget in `test-time-bounds.json`
+(`browser.testMs`, 30 s unless the file says otherwise, or the test's own measured exception), and the
+harness's reporter fails by name a test that went past it; Playwright stops a test that hangs at the
+largest of those budgets. An action has 15 s and a navigation 30 s, and the whole run stops at the browser suite's wall-clock bound in
 `tooling/test-time-budgets.json`. A trace is kept only for a failed test, with a DOM snapshot of every
 action and no screencast, whose frames cost about a quarter of the suite's CPU. Every run ends with
 its 10 slowest tests, then its slowest files against their time budgets.

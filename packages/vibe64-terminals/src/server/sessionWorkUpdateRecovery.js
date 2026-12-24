@@ -19,6 +19,7 @@ import {
   saveError,
   scopedSessionWorkCommand
 } from "./sessionWorkGit.js";
+import { switchSessionWorktree } from "./sessionWorktreeSwitch.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
@@ -93,9 +94,12 @@ async function recoverSessionWorkUpdate({
         "vibe64_session_update_recovery_changed"
       );
     }
-    await beforeSourceChange();
+    // A recovery that finds HEAD and the files already at the prepared result (the same recovery run again, after a
+    // restart before its outcome was recorded) replaces no source, so it leaves the workspace preparation as it is.
+    if (treeIsCheckpoint || headIsOld) await beforeSourceChange();
     if (treeIsCheckpoint) {
-      await git(runCommand, context, ["read-tree", "--reset", "-u", recovery.mergedCommit], {
+      // Update's own switch, which refuses to replace a file Git ignores: the checkpoint never captured one.
+      await switchSessionWorktree(runCommand, context, recovery.checkpointCommit, recovery.mergedCommit, {
         commandOptions,
         project
       });

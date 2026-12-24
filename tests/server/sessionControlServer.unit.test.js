@@ -21,6 +21,7 @@ import {
   vibe64ExecutionServesSession
 } from "../../packages/vibe64-execution/src/server/managedExecution.js";
 import { executionOfCgroup } from "../../packages/vibe64-execution/src/server/sessionPeer.js";
+import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import { prepareCodexGitCommand, removeCodexGitCommandSession } from "../../packages/vibe64-terminals/src/server/codexGitCommand.js";
 import {
   createSessionCommandServers,
@@ -156,14 +157,18 @@ test("a control answers its notFound payload with 404 to a method other than POS
   assert.deepEqual(ran, []);
 });
 
-// The read rejects with the 413 refusal and destroys the request at once: the destroy resets the connection before
-// the refusal could be written, so a caller sees the reset, never a 413.
-test("a request body over the control's limit resets the connection without running the route", async (t) => {
+// Each control declares its own refusal for a request too large to read, and the caller gets it: a body just over the
+// limit, and one many times the limit that arrives in many chunks, so the refusal is still owed while the caller sends.
+test("a request body over the control's limit is refused with the control's 413 without running the route", async (t) => {
   const { credentials, ran, socketPath } = await controlFixture(t);
-  await assert.rejects(
-    requestUnixJsonCommand({ socketPath, path: "/proof/run", body: { ...credentials, pad: "x".repeat(CONTROL.maxBytes) } }),
-    (error) => error.code === "ECONNRESET"
-  );
+  for (const padding of [CONTROL.maxBytes, 4 * 1024 * 1024]) {
+    const answer = await requestUnixJsonCommand({
+      socketPath, path: "/proof/run", body: { ...credentials, pad: "x".repeat(padding) }, timeoutMs: 30_000
+    });
+    assert.equal(answer.statusCode, 413, `${padding}: ${answer.text}`);
+    assert.equal(answer.payload.code, CONTROL.tooLargeError.code);
+    assert.equal(answer.payload.error, CONTROL.tooLargeError.message);
+  }
   assert.deepEqual(ran, []);
 });
 
@@ -533,4 +538,34 @@ test("a control does not hold its process up: a process with only a control list
   } finally {
     await rm(root, { force: true, recursive: true });
   }
+});
+
+// 23 Dec 2026: a session command whose preparation named no project (the session and Preview commands) recorded none, so
+// closing one project's session closed every server of that id, another project's session of the same id included.
+test("a control prepared in a project's request is that project's, and a close in a project's request closes only its own", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-ctl-projects-"));
+  const servers = createSessionCommandServers({ ...CONTROL, routes: {} });
+  const commandService = { logger: recordingLogger().logger };
+  const inProject = (slug, operation) => runWithProjectRequestContext({ slug }, operation);
+  t.after(async () => {
+    await servers.closeForSession("same-second");
+    await rm(root, { force: true, recursive: true });
+  });
+  // Two projects' sessions started in the same second share an id; each has its own socket.
+  const prepare = (slug) => inProject(slug, () => servers.ensure({ commandService, sessionId: "same-second",
+    socketPath: path.join(root, `${slug}.sock`) }));
+  const shop = await prepare("shop");
+  const blog = await prepare("blog");
+  const unnamed = await servers.ensure({ commandService, sessionId: "same-second", socketPath: path.join(root, "unnamed.sock") });
+  assert.deepEqual([shop.projectSlug, blog.projectSlug, unnamed.projectSlug], ["shop", "blog", ""]);
+  // Prepared again where it knows no project, a session keeps the server its project made: its agent's credentials hold.
+  assert.equal(await servers.ensure({ commandService, sessionId: "same-second", socketPath: shop.socketPath }), shop);
+
+  // Shop's close closes shop's server and the one no project prepared, never blog's.
+  assert.equal(await inProject("shop", () => servers.closeForSession("same-second")), 2);
+  const health = await requestUnixJsonCommand({ socketPath: blog.socketPath, path: "/proof/health",
+    body: { generationId: blog.generationId, sessionId: "same-second", token: blog.token } });
+  assert.equal(health.statusCode, 200, health.text);
+  await assert.rejects(requestUnixJsonCommand({ socketPath: shop.socketPath, path: "/proof/health", body: {} }),
+    { code: "ENOENT" });
 });

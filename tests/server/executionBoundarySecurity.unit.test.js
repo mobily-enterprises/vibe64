@@ -12,7 +12,7 @@ import {
   resolveAllowedUserHomePath,
   runUserCommand
 } from "../../packages/vibe64-execution/src/host/commandEnvironment.js";
-import { assertExpectedId } from "../../packages/vibe64-execution/src/host/hostAccounts.js";
+import { assertExpectedId, workspaceTempRoot } from "../../packages/vibe64-execution/src/host/hostAccounts.js";
 import { canonicalPath } from "../../packages/vibe64-execution/src/host/hostFiles.js";
 import { runVibe64Command } from "../../packages/vibe64-execution/src/server/runVibe64Command.js";
 
@@ -277,6 +277,51 @@ test("the daemon's generic commands no longer admit retired Learning session age
   for (const refused of [native, users, session, nested, mismatched, malformedLearner, otherNamespace, escaping]) {
     assert.throws(() => resolveAllowedCwd(refused, owner.username, options), undefined, refused);
   }
+});
+
+test("account, account status and GitHub API commands run only inside the target user's home", async (t) => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "v64-home-only-security-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = path.join(root, "home");
+  const repository = path.join(home, "repository");
+  const outside = path.join(root, "outside");
+  const prefixed = path.join(root, "home-other");
+  for (const directory of [repository, outside, prefixed]) await mkdir(directory, { recursive: true });
+  await symlink(outside, path.join(home, "escape"));
+  await symlink(repository, path.join(home, "inside"));
+  const person = { home, username: "v64u_kim" };
+  for (const operation of ["account-auth-terminal", "account-status", "github-api-command"]) {
+    const options = { operation, targetUser: person };
+    assert.equal(resolveAllowedCwd(home, "v64d_workspace", options), home, operation);
+    assert.equal(resolveAllowedCwd(repository, "v64d_workspace", options), repository, operation);
+    assert.equal(resolveAllowedCwd(path.join(home, "inside"), "v64d_workspace", options), repository, operation);
+    for (const refused of [outside, prefixed, root, path.join(home, "escape")]) {
+      assert.throws(() => resolveAllowedCwd(refused, "v64d_workspace", options), /outside the target user home/u, `${operation} ${refused}`);
+    }
+  }
+});
+
+test("platform health checks always run from the workspace temp root, whatever folder is asked for", async (t) => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "v64-health-cwd-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const owner = { home: root, username: "v64d_workspace" };
+  for (const cwd of ["", root, "/etc", path.join(root, "missing")]) {
+    assert.equal(resolveAllowedCwd(cwd, owner.username, { operation: "health-status", targetUser: owner }),
+      workspaceTempRoot(owner.username), cwd);
+  }
+});
+
+test("the owner's catalogue project state admits only the daemon's own generic commands", async (t) => {
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "v64-project-state-security-")));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const project = path.join(home, ".local/state/vibe64/projects/shop");
+  await mkdir(project, { recursive: true });
+  const owner = { home, username: "v64d_workspace" };
+  assert.equal(resolveAllowedCwd(project, owner.username, { operation: "vibe64-command", targetUser: owner }), project);
+  // A person's command, even one whose home holds the same folder, never reaches the daemon's project state.
+  const person = { home, username: "v64u_kim" };
+  assert.throws(() => resolveAllowedCwd(project, owner.username, { operation: "vibe64-command", targetUser: person }));
+  assert.throws(() => resolveAllowedCwd(project, owner.username, { operation: "github-workflow-command", targetUser: owner }));
 });
 
 test("workspace cache jobs use an exact daemon scratch directory without opening other private state", async (t) => {

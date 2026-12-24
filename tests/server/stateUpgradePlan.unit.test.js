@@ -15,6 +15,7 @@ import { upgradeChatHistoryRevisions, upgradeChatHistorySegments, upgradeChatTra
 import { upgradeAgentRunHistory } from "@local/vibe64-runtime/server/agentRunHistoryUpgrade";
 import { installVibe64ManagedExecutionProvider } from "@local/vibe64-execution/server";
 import { archiveLimitMs } from "@local/vibe64-execution/server/archiveProgress";
+import { IO_COUNTED, bytesRead } from "./processIo.js";
 
 const chatUpgradeId = "20261124-chat-transcript-log";
 const movedNote = '{"version":2,"movedTo":"transcript.jsonl"}\n';
@@ -92,12 +93,6 @@ async function workspace(t, { active, archived, turns = 40 }) {
   };
 }
 
-// The bytes this process has read from files (Linux's rchar), whatever page cache served them.
-async function bytesRead() {
-  const io = await readFile("/proc/self/io", "utf8");
-  return Number(/^rchar: (\d+)$/mu.exec(io)[1]);
-}
-
 // os.tmpdir() for the length of a test: where the upgrade stages what it prepares, which must be empty after it.
 async function ownTemporaryFolder(t) {
   const folder = await mkdtemp(path.join(os.tmpdir(), "vibe64-upgrade-plan-tmp-"));
@@ -116,7 +111,7 @@ async function staged(folder) {
   return (await readdir(folder)).filter((name) => name.startsWith("vibe64-state-upgrade-"));
 }
 
-test("an apply reads every chat once, at either size, and a start after it reads the same at both", async t => {
+test("an apply reads every chat once, at either size, and a start after it reads the same at both", IO_COUNTED, async t => {
   const measured = [];
   const temporary = await ownTemporaryFolder(t);
   for (const size of [{ active: 2, archived: 2 }, { active: 8, archived: 8 }]) {

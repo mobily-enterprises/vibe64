@@ -84,3 +84,28 @@ test("a session behind main is told how many newer saved versions, when, from wh
     "Update this session to take them in (any unsaved work stays) before saving. Setup is checked again against the updated session.");
   assert.equal(unknown.incomingVersions.some(entry => Object.hasOwn(entry, "savedBy")), false);
 });
+
+test("a session whose only newer saved work is in a connected copy is told which repository, how far behind and where to look", () => {
+  const copyMain = "e".repeat(40);
+  const state = sessionUpdateFirst({ updateCheck: {
+    behind: 0,
+    branch: "main",
+    canonicalCommit: saved,
+    checkedAt: "2026-11-03T12:00:00.000Z",
+    connected: [{ name: "current-lib", behind: 0, canonicalCommit: "f".repeat(40) }, { name: "lib", behind: 2, canonicalCommit: copyMain }]
+  } });
+  assert.equal(state.reason, "behind");
+  assert.equal(state.repository, "lib");
+  assert.equal(state.behind, 2);
+  assert.equal(state.canonicalCommit, copyMain);
+  assert.match(state.message, /^In connected repository lib, main has 2 newer saved versions\./);
+  const brief = sessionUpdateFirstRepairBrief(state);
+  assert.match(brief, /^\[Vibe64 saved version\]\nThis session's copy of connected repository lib is 2 versions behind main \(eeeeeeee\)\.\n/);
+  assert.doesNotMatch(brief, /This session is \S+ versions? behind/);
+  assert.match(brief, /already contains that change, in this session's copy of lib \(its sourceRoot in \.development\/connected\.json\) \(`git log HEAD\.\.eeeeeeeeeeee`/);
+  assert.doesNotMatch(brief, /aaaaaaaa/);
+  // The session's own repository, when it is behind too, comes first.
+  const own = sessionUpdateFirst({ updateCheck: { ...behindCheck, connected: [{ name: "lib", behind: 2, canonicalCommit: copyMain }] } });
+  assert.equal(own.behind, 7);
+  assert.equal(Object.hasOwn(own, "repository"), false);
+});

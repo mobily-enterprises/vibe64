@@ -6,6 +6,7 @@ import { conversationAttribution } from "@/lib/vibe64ConversationAttribution.js"
 import { turnInterruptionPresentation, turnStopPresentation } from "@/lib/vibe64ConversationPresentation.js";
 import { thinkingMessagesPresentation, usesCommentaryForThinking } from "@/lib/vibe64ThinkingPresentation.js";
 import { turnsWithSteerReplies } from "@/lib/vibe64SteerReplies.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 /**
  * The refusal an AI task request answered with, as an error carrying its code.
@@ -33,7 +34,7 @@ async function aiTaskRequest(path, options) {
 }
 
 function aiTaskMessageId() {
-  return `message_${crypto.randomUUID()}`;
+  return `message_${pageRandomUUID()}`;
 }
 
 /** @param {string} status a turn status the server reported */

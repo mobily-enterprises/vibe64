@@ -55,6 +55,23 @@ async function runGithubStatusProbe(runHostToolCommand, commandArgs = [], option
   return result;
 }
 
+/**
+ * The scopes `gh auth status` lists for the active account's token, by name: `public_repo` is not `repo`, and a login
+ * or a line that merely contains a scope's name is not that scope. gh prints one block per account; the active one
+ * says so, and a single account's block may not.
+ * @param {string} statusOutput
+ * @returns {Set<string>}
+ */
+function githubTokenScopes(statusOutput = "") {
+  const blocks = String(statusOutput || "").split(/^(?=.*\bLogged in to\b)/mu);
+  const block = blocks.find((candidate) => /Active account:\s*true/u.test(candidate)) ||
+    blocks.find((candidate) => /Token scopes:/u.test(candidate)) || "";
+  const listed = block.match(/Token scopes:([^\n]*)/u)?.[1] || "";
+  return new Set(listed.split(",")
+    .map((scope) => scope.trim().replace(/\.$/u, "").replace(/^['"]|['"]$/gu, ""))
+    .filter(Boolean));
+}
+
 function parseGithubHosts(hostsText = "") {
   const hasGithubHost = /^\s*github\.com\s*:/mu.test(hostsText);
   return {
@@ -242,8 +259,9 @@ async function readGithubStatus({
   const transientFailure = [statusResult, userResult, gitCredentialResult, gitNameResult, gitEmailResult]
     .find((result) => hostCommandResultTransientFailure(result));
   const canInspectAuthenticatedUser = statusResult.ok && userResult.ok && userResult.stdout;
+  const tokenScopes = githubTokenScopes(statusResult.output);
   const missingScopes = canInspectAuthenticatedUser
-    ? REQUIRED_GITHUB_SCOPES.filter((scope) => !output.includes(scope))
+    ? REQUIRED_GITHUB_SCOPES.filter((scope) => !tokenScopes.has(scope))
     : [];
   const credentialHelperOutput = [gitCredentialResult.stdout, gitCredentialResult.output].filter(Boolean).join("\n");
   const missingGitIdentity = !gitNameResult.ok || !gitNameResult.stdout || !gitEmailResult.ok || !gitEmailResult.stdout;

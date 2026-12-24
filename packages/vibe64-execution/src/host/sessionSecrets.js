@@ -4,7 +4,7 @@
 // temporary folder (sessionSecretsFolder), which root makes, where it is missing, before it starts a unit
 // (ensureSessionSecretsFolders). A workspace is one trust domain and its sessions one another's (the owner's principle,
 // 1 Dec 2026), so every execution of the daemon or a person sees every session's values; a managed service, which
-// needs none, sees the sessions' secrets folder as an empty, read-only folder (sessionSecretsLines, with no session).
+// needs none, sees the sessions' secrets folder as an empty, read-only folder (sessionSecretsLines).
 
 import path from "node:path";
 
@@ -40,25 +40,21 @@ function sessionSecretsFolder(sessionTempPath = "") {
 }
 
 /**
- * The unit lines that keep every session's given values from what a unit runs: the sessions' secrets folder in the
- * workspace's temporary folder an empty, read-only folder, with the folder of the session whose temporary folder is
- * `sessionTempFolder` (the unit's own TMPDIR, checked) bound back read-only, when it is a session's.
+ * The unit lines that keep every session's given values from what a managed service runs: the sessions' secrets folder
+ * in the workspace's temporary folder an empty, read-only folder. An execution of the daemon or a person gets none, and
+ * so sees every session's values.
  * @param {{ username?: string }} owner the workspace daemon's account
- * @param {string} [sessionTempFolder]
  */
-function sessionSecretsLines(owner = {}, sessionTempFolder = "") {
-  const root = path.join(workspaceRoot(owner), "tmp", SESSION_SECRETS_FOLDER);
-  return [
-    `TemporaryFileSystem=${root}:ro`,
-    ...(sessionTempFolder ? [`BindReadOnlyPaths=${path.join(root, sessionName(sessionTempFolder))}`] : [])
-  ];
+function sessionSecretsLines(owner = {}) {
+  return [`TemporaryFileSystem=${path.join(workspaceRoot(owner), "tmp", SESSION_SECRETS_FOLDER)}:ro`];
 }
 
 /**
  * Makes the workspace's temporary folder (the shared group's, 2770), the sessions' secrets folder in it and, for a unit
  * of a session, that session's folder there, each of the last two the daemon's alone (0700), where they are missing,
- * never through a link, and refuses any as another account's. Root runs it before it starts each unit for the daemon or
- * a person, which hides the one and binds the other back.
+ * never through a link, and refuses any as another account's. Root runs it before it starts each unit: an execution's,
+ * with the session whose temporary folder is its TMPDIR, so that session's values have their folder, and a managed
+ * service's, whose unit hides the sessions' secrets folder, which must be there to be hidden.
  * @param {{ username?: string, uid: number }} owner the workspace daemon's account
  * @param {number} gid the shared group
  * @param {string} [sessionTempFolder]

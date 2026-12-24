@@ -143,7 +143,7 @@ function without(params, names) {
 const CDP_PARAMS = Object.freeze({
   "Page.reload": (params) => ({ ignoreCache: params.ignoreCache === true }),
   "Runtime.evaluate": (params) => without(params, ["contextId", "uniqueContextId"]),
-  "Runtime.callFunctionOn": (params) => without(params, ["executionContextId"]),
+  "Runtime.callFunctionOn": (params) => without(params, ["executionContextId", "uniqueContextId"]),
   "Runtime.compileScript": (params) => without(params, ["executionContextId"]),
   "Runtime.runScript": (params) => without(params, ["executionContextId"]),
   "DOM.resolveNode": (params) => without(params, ["executionContextId"])
@@ -302,8 +302,9 @@ export function createExtension({ chrome, WebSocket, clock = globalThis }) {
   let pairingError = null;
   // Results of commands the workspace cancelled: never sent.
   const dropped = new WeakSet();
-  // What listen() starts: letting go of a loan a previous run of this worker stored. A pairing waits for it.
-  let startup = Promise.resolve();
+  // Letting go of earlier loans: the one a previous run of this worker stored (listen() starts that), and each loan
+  // that is stopping. A pairing waits for it before it opens its socket, so that cleanup never reaches the new loan.
+  let lettingGo = Promise.resolve();
   const permissions = createPermissions({ chrome, clock, onAsking: (message) => send(message) });
   const editors = editorPatterns(chrome.runtime.getManifest().externally_connectable?.matches);
 
@@ -321,6 +322,8 @@ export function createExtension({ chrome, WebSocket, clock = globalThis }) {
       workspace: "",
       readyTimer: null,
       keepalive: null,
+      // startLoan's run once the workspace is ready, which a stop waits for.
+      starting: null,
       attached: new Set(),
       attaching: new Map(),
       // tabId -> { document, contextId }: the probes' isolated world of the document the tab shows.
@@ -357,9 +360,9 @@ export function createExtension({ chrome, WebSocket, clock = globalThis }) {
   }
 
   // The loan as a restarted worker finds it: its group to mark ended and its tabs to detach.
-  async function saveLoan() {
-    if (!loan || loan.ended) return;
-    await storage.set({ [LOAN_KEY]: { endsAt: loan.endsAt, groupId: loan.groupId, attached: [...loan.attached] } });
+  async function saveLoan(current = loan) {
+    if (!current || current.ended) return;
+    await storage.set({ [LOAN_KEY]: { endsAt: current.endsAt, groupId: current.groupId, attached: [...current.attached] } });
   }
 
   // Puts a tab in the loan's group, making a new group when the old one is gone.
@@ -399,7 +402,7 @@ export function createExtension({ chrome, WebSocket, clock = globalThis }) {
             throw new CommandError("not-in-group");
           }
           current.attached.add(tabId);
-          await saveLoan();
+          await saveLoan(current);
         })
         .finally(() => current.attaching.delete(tabId));
       current.attaching.set(tabId, attaching);
@@ -407,10 +410,11 @@ export function createExtension({ chrome, WebSocket, clock = globalThis }) {
     await current.attaching.get(tabId);
   }
 
-  async function detach(tabId) {
-    if (!loan?.attached.delete(tabId)) return;
+  // Lets go of one of a loan's tabs: the current loan's, or the one a stop is ending.
+  async function detach(tabId, current = loan) {
+    if (!current?.attached.delete(tabId)) return;
     await chrome.debugger.detach({ tabId }).catch(() => {});
-    await saveLoan();
+    await saveLoan(current);
   }
 
   // Asks before the AI acts on a site: the person's answer, or the owner's lists, may refuse.
@@ -529,25 +533,49 @@ export function createExtension({ chrome, WebSocket, clock = globalThis }) {
     return true;
   }
 
+  // The web pages a tab shows and is loading, without their hash: the page a navigation still loads is the one the
+  // command may land on.
+  function tabPages(tab) {
+    return [...new Set([tab.url, tab.pendingUrl].filter((url) => webUrl(url)).map(withoutHash))];
+  }
+
+  // Whether a tab is loading another page than the one it shows: the field a command types into is not known yet.
+  function loadingAnotherPage(tab) {
+    return Boolean(webUrl(tab.pendingUrl)) && withoutHash(tab.pendingUrl) !== withoutHash(tab.url);
+  }
+
   // Steps the person confirms even on a site they allowed: acting on an authorization page, and typing into a
-  // password or payment field.
+  // password or payment field. Both read every page the tab shows or is loading, so a navigation still in flight (right
+  // after open or navigate) is judged by where it goes; typing into a tab that is loading another page asks, as its
+  // field cannot be probed yet.
   async function confirmSensitive(tab, method, params, command) {
-    const origin = webUrl(tab.url)?.origin;
-    if (!origin) return;
-    if (isAuthorizationPage(tab.url) && actsOnPage(command, method)) await confirmStep("authorization", origin, command);
+    const pages = tabPages(tab);
+    if (pages.length === 0) return;
+    const authorization = pages.find((page) => isAuthorizationPage(page));
+    if (authorization && actsOnPage(command, method)) await confirmStep("authorization", webUrl(authorization).origin, command);
     const target = typingTarget(command, method, params);
-    if (target && await sensitiveTarget(tab.id, target)) await confirmStep("sensitive-field", origin, command);
+    if (!target) return;
+    const loading = loadingAnotherPage(tab);
+    const origin = webUrl(loading ? tab.pendingUrl : pages[0]).origin;
+    if (loading || await sensitiveTarget(tab.id, target)) await confirmStep("sensitive-field", origin, command);
   }
 
   async function debuggerCommand(tabId, method, params, command, { blank = false } = {}) {
     const tab = await permitTab(tabId, command, { method: command.op === "cdp" ? method : undefined, blank });
     await attach(tabId);
     stillWanted(command);
-    await confirmSensitive(tab, method, command.op === "eval" ? command.params : params, command);
+    const given = command.op === "eval" ? command.params : params;
+    await confirmSensitive(tab, method, given, command);
     // What was permitted, and confirmed, is the page the tab showed then: it must show it still as the command runs,
-    // after however long the debugger took to attach or the person took to answer.
-    if (!sameSites(tabSites(tab), tabSites(await lentTab(tabId)))) {
-      throw new CommandError("refused-url", "The tab changed sites before the command ran; send the command again.");
+    // after however long the debugger took to attach or the person took to answer. A command that acts on the page or
+    // types may land only on a page the tab showed or was loading then, so one that reached another page of the same
+    // site (its authorization page) is never driven unconfirmed.
+    const now = await lentTab(tabId);
+    const confirmed = tabPages(tab);
+    const landsElsewhere = (actsOnPage(command, method) || typingTarget(command, method, given))
+      && tabPages(now).some((page) => !confirmed.includes(page));
+    if (!sameSites(tabSites(tab), tabSites(now)) || landsElsewhere) {
+      throw new CommandError("refused-url", "The tab changed pages before the command ran; send the command again.");
     }
     stillWanted(command);
     return debug(tabId, method, params);
@@ -675,29 +703,28 @@ export function createExtension({ chrome, WebSocket, clock = globalThis }) {
     permissions.cancel(id);
   }
 
+  // Makes the loan's group and starts its alarms and keepalive. A loan stopped while its group was being made starts
+  // none of them: its stop waits for this (current.starting), then marks the group ended.
   async function startLoan(current, endsAt) {
     const tab = await chrome.tabs.create({ url: BLANK, active: true });
     current.groupId = await chrome.tabs.group({ tabIds: [tab.id] });
     await chrome.tabGroups.update(current.groupId, { title: GROUP_TITLE, color: GROUP_COLOR });
+    if (current.ended) return;
     current.endsAt = endsAt;
     current.ready = true;
-    await saveLoan();
+    await saveLoan(current);
     await chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
     if (endsAt !== null) await chrome.alarms.create(END_ALARM, { when: endsAt });
     current.keepalive = clock.setInterval(() => send({ type: MESSAGE_TYPES.keepalive }), KEEPALIVE_MS);
   }
 
-  async function stop(reason = "stopped") {
-    if (!loan || loan.ended) return;
-    const ending = loan;
-    ending.ended = true;
-    clock.clearTimeout(ending.readyTimer);
+  // Everything a stop does after it tells the workspace, on the loan it ends, whatever loan a pairing begun meanwhile
+  // made current.
+  async function letGo(ending) {
+    await ending.starting?.catch(() => {});
     clock.clearInterval(ending.keepalive);
-    permissions.declineAll();
-    permissions.setSiteLists({});
-    send({ type: MESSAGE_TYPES.stop, reason });
     await Promise.all([...ending.attaching.values()].map((attaching) => attaching.catch(() => {})));
-    await Promise.all([...ending.attached].map((tabId) => detach(tabId)));
+    await Promise.all([...ending.attached].map((tabId) => detach(tabId, ending)));
     try {
       ending.socket?.close();
     } catch {
@@ -709,6 +736,20 @@ export function createExtension({ chrome, WebSocket, clock = globalThis }) {
     await chrome.alarms.clear(KEEPALIVE_ALARM).catch(() => {});
     await chrome.alarms.clear(END_ALARM).catch(() => {});
     if (await groupExists(ending.groupId)) await chrome.tabGroups.update(ending.groupId, { title: ENDED_TITLE }).catch(() => {});
+  }
+
+  async function stop(reason = "stopped") {
+    if (!loan || loan.ended) return;
+    const ending = loan;
+    ending.ended = true;
+    clock.clearTimeout(ending.readyTimer);
+    clock.clearInterval(ending.keepalive);
+    permissions.declineAll();
+    permissions.setSiteLists({});
+    send({ type: MESSAGE_TYPES.stop, reason });
+    const done = letGo(ending);
+    lettingGo = Promise.all([lettingGo, done.catch(() => {})]);
+    await done;
   }
 
   // A pairing that did not happen ends, and the popup shows why.
@@ -745,7 +786,8 @@ export function createExtension({ chrome, WebSocket, clock = globalThis }) {
     if (typeof message.workspace === "string") current.workspace = message.workspace;
     // The owner's lists hold from the first command, before any later site-lists message.
     permissions.setSiteLists(message.siteLists ?? {});
-    await startLoan(current, endsAt);
+    current.starting = startLoan(current, endsAt);
+    await current.starting;
   }
 
   async function onSocketMessage(current, event) {
@@ -778,8 +820,9 @@ export function createExtension({ chrome, WebSocket, clock = globalThis }) {
       await failPairing(current, "declined");
       return;
     }
-    // A restarted worker first lets go of the loan its previous run stored, so that cleanup never ends this one.
-    await startup;
+    // A restarted worker first lets go of the loan its previous run stored, and a stop of the loan before this one
+    // finishes, so neither cleanup ends this one.
+    await lettingGo;
     if (loan !== current || current.ended) return;
     const socket = new WebSocket(url.href);
     current.socket = socket;
@@ -871,7 +914,7 @@ export function createExtension({ chrome, WebSocket, clock = globalThis }) {
   }
 
   // A worker that restarts has lost its socket: a loan it stored has ended, and its tabs are let go.
-  // A pairing begun meanwhile waits for this (connect awaits startup), so nothing stored is its own.
+  // A pairing begun meanwhile waits for this (connect awaits lettingGo), so nothing stored is its own.
   async function endStaleLoan() {
     const stored = (await storage.get(LOAN_KEY))?.[LOAN_KEY];
     if (!stored || loan?.ready) return;
@@ -899,7 +942,7 @@ export function createExtension({ chrome, WebSocket, clock = globalThis }) {
     chrome.windows.onRemoved.addListener((windowId) => permissions.onWindowRemoved(windowId));
     chrome.downloads?.onDeterminingFilename?.addListener(onDeterminingFilename);
     chrome.alarms.onAlarm.addListener((alarm) => quietly(onAlarm(alarm)));
-    startup = endStaleLoan().catch(() => {});
+    lettingGo = endStaleLoan().catch(() => {});
   }
 
   return {

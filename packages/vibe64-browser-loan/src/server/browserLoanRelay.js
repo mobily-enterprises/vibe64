@@ -221,8 +221,8 @@ function createBrowserLoanRelay({
     }, command.timeoutMs);
   }
 
-  // The socket server refuses a frame over 1 MiB (server.js's maxPayload), which closes the socket and so ends the
-  // loan; a frame that is not JSON is ignored.
+  // The socket server refuses a frame over 1 MiB (the editor's EDITOR_WEBSOCKET_OPTIONS, server/lib/editorSockets.js),
+  // which closes the socket and so ends the loan; a frame that is not JSON is ignored.
   function parse(data) {
     try {
       const message = JSON.parse(String(messageText(data)));

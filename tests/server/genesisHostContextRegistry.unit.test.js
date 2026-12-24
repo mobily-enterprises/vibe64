@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { access, chmod, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { access, chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
@@ -56,7 +57,7 @@ test("a chat agent answers a message sent while it works in visible text, not on
 // (managedPages, 2026-11-06). It counts every capability the driver takes, optional ones included, with the largest
 // host guidance, against the bound the installed Genesis exports, and keeps 2 KiB of it spare, so the next addition
 // fails here rather than being cut in production. genesis-compiler 1.10.27 and before export no bound (theirs was
-// 24 KiB, which this guidance passes): the platform release pins the Genesis that does, and its CI gate runs this.
+// 24 KiB, which this guidance passes): a host's release pins the Genesis that does, and its release check runs this.
 // It also keeps 4 KiB of room for the next rules. On 27 and 30 Nov 2026 rules moved out of the always-loaded guidance
 // into on-demand specs only to keep that room under a 32 KiB bound (278 bytes were left on 27 Nov); on 30 Nov 2026 the
 // owner chose richer guidance over squeezing it, so they are back, under the 40 KiB Genesis exports since. A rule that
@@ -65,7 +66,7 @@ const GENESIS_SESSION_BOUND = genesisCompiler.HOST_CONTEXT_MAX_BYTES?.session;
 
 test("every session capability combination stays 2 KiB under Genesis's host contribution bound, with 4 KiB of room for new rules", {
   skip: Number.isInteger(GENESIS_SESSION_BOUND) ? false
-    : "the installed genesis-compiler exports no HOST_CONTEXT_MAX_BYTES; the platform release pins one that does"
+    : "the installed genesis-compiler exports no HOST_CONTEXT_MAX_BYTES; a host's release pins one that does"
 }, () => {
   const bound = GENESIS_SESSION_BOUND;
   const SPARE = 2 * 1024;
@@ -168,4 +169,75 @@ test("Genesis context survives a controller restart at the same native runtime p
     data: { registryPath: next.registryPath }, scope: "session", providerSessionId: "native-main"
   }), context("main"));
   assert.equal(JSON.parse(await readFile(next.registryPath, "utf8")).sessions[0].workdir, "/workspace/source");
+});
+
+const savedIds = async (registryPath) => JSON.parse(await readFile(registryPath, "utf8")).sessions
+  .map(({ upstreamSessionId }) => upstreamSessionId);
+
+test("a saved binding this release cannot read, or a damaged registry, never stops new conversations", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-genesis-registry-stale-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const registryPath = path.join(root, "sessions.json");
+  const valid = { upstreamSessionId: "kept", workdir: "/workspace/source", promptContext: context("main") };
+  const retired = context("main");
+  retired.session.retiredCapability = true; // a capability an earlier release had
+  const missing = context("temporary");
+  delete missing.session.managedGit; // a capability this release requires that an earlier one lacked
+  await writeFile(registryPath, JSON.stringify({ sessions: [
+    valid,
+    { upstreamSessionId: "retired", workdir: "/workspace/source", promptContext: retired },
+    { upstreamSessionId: "missing", workdir: "/workspace/source", promptContext: missing },
+    { upstreamSessionId: "no-context", workdir: "/workspace/source", promptContext: null },
+    { promptContext: context("main") },
+    "not an entry"
+  ] }));
+  const registry = await createVibe64HostContextRegistry(root);
+  assert.deepEqual(registry.get("kept"), valid);
+  assert.equal(registry.get("retired"), undefined);
+  await registry.register("new", context("temporary"), "/workspace/source");
+  assert.deepEqual(await savedIds(registryPath), ["kept", "new"]);
+  await registry.close();
+
+  for (const damaged of ["{", "null", JSON.stringify({ sessions: { kept: valid } })]) {
+    await writeFile(registryPath, damaged);
+    const next = await createVibe64HostContextRegistry(root);
+    await next.register("after-damage", context("main"), "/workspace/source");
+    assert.deepEqual(await savedIds(registryPath), ["after-damage"], damaged);
+    await next.close();
+  }
+});
+
+// The bound VIBE64_HOST_CONTEXT_MAX_SESSIONS: every conversation start and resume registers again, so only bindings of
+// conversations that have not started for this many others go.
+const MAX_SESSIONS = 256;
+
+test("the registry keeps the most recently registered conversations, so its file stays the same size however many have run", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-genesis-registry-bound-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const registry = await createVibe64HostContextRegistry(root);
+  t.after(() => registry.close());
+  await registry.register("resumed", context("main"), "/workspace/source");
+  const counts = [];
+  for (let index = 0; index < 2 * MAX_SESSIONS; index++) {
+    await registry.register(`conversation-${index}`, context("temporary"), "/workspace/source");
+    // A conversation resumed with an unchanged binding is recent again, without a write of its own.
+    if (index % 64 === 0) await registry.register("resumed", context("main"), "/workspace/source");
+    if (index === MAX_SESSIONS || index === 2 * MAX_SESSIONS - 1) counts.push((await savedIds(registry.registryPath)).length);
+  }
+  assert.deepEqual(counts, [MAX_SESSIONS, MAX_SESSIONS], "the file holds as many bindings at twice the conversations");
+  const ids = await savedIds(registry.registryPath);
+  assert.equal(ids.at(-1), `conversation-${2 * MAX_SESSIONS - 1}`);
+  assert.equal(ids.includes("resumed"), true, "a conversation resumed recently keeps its binding");
+  assert.equal(ids.includes("conversation-0"), false, "the oldest binding goes");
+  assert.equal(registry.get("conversation-0"), undefined);
+
+  // A registry an earlier release let grow loads only its most recent bindings.
+  await writeFile(registry.registryPath, JSON.stringify({ sessions: Array.from({ length: MAX_SESSIONS + 10 }, (_, index) => ({
+    upstreamSessionId: `earlier-${index}`, workdir: "/workspace/source", promptContext: context("main")
+  })) }));
+  const restarted = await createVibe64HostContextRegistry(root);
+  t.after(() => restarted.close());
+  const loaded = await savedIds(restarted.registryPath);
+  assert.equal(loaded.length, MAX_SESSIONS);
+  assert.equal(loaded[0], "earlier-10");
 });

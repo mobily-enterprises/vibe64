@@ -121,8 +121,14 @@ async function runOrFail(argv, { cwd, env, label, signal, timeout, runCommand = 
 /**
  * Extracts a (non-zip64) zip into `directory`, keeping Unix file modes and
  * relative symlinks. Entries that would land outside `directory` are refused.
+ * Paths are checked as text, which holds only while none goes through a link:
+ * `directory` starts empty, so the only links are the ones this unpack made, and
+ * no entry, nor any link's target, may pass through one of them. Once every
+ * entry is written, each link is judged again against all of them and against
+ * `kept`, the folder of `directory` that is installed (all of it when not given),
+ * so no link leads out of what is kept, whatever order the archive lists them in.
  */
-async function extractZip(archiveFile, directory) {
+async function extractZip(archiveFile, directory, { kept = directory } = {}) {
   const zip = await readFile(archiveFile);
   const name = path.basename(archiveFile);
   const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
@@ -130,7 +136,26 @@ async function extractZip(archiveFile, directory) {
   const count = zip.readUInt16LE(end + 10);
   let offset = zip.readUInt32LE(end + 16);
   const root = path.resolve(directory);
-  const inside = (target) => target === root || target.startsWith(`${root}${path.sep}`);
+  const insideOf = (base) => (target) => target === base || target.startsWith(`${base}${path.sep}`);
+  const inside = insideOf(root);
+  // Each link this unpack made, by where it is, with its target.
+  const links = new Map();
+  // Whether the path is, or goes through, a link this unpack made.
+  const throughLink = (target) => {
+    for (let at = target; at !== root && inside(at); at = path.dirname(at)) if (links.has(at)) return true;
+    return false;
+  };
+  // Whether a link at `target` would lead out of the folder `within`: its target is followed step by step from the
+  // link's folder, and a step out of the folder, or past another link this unpack made, is refused.
+  const linkLeaves = (target, link, within = inside) => {
+    let at = path.dirname(target);
+    for (const segment of link.split("/")) {
+      if (links.has(at)) return true;
+      at = path.resolve(at, segment);
+      if (!within(at)) return true;
+    }
+    return false;
+  };
   for (let index = 0; index < count; index += 1) {
     if (zip.readUInt32LE(offset) !== 0x02014b50) {
       throw publishError("VIBE64_PUBLISH_TOOLCHAIN_ZIP_DAMAGED", `${name} has a damaged central directory.`);
@@ -149,6 +174,12 @@ async function extractZip(archiveFile, directory) {
     if (path.isAbsolute(entryName) || !inside(target)) {
       throw publishError("VIBE64_PUBLISH_TOOLCHAIN_ENTRY_OUTSIDE", `${name} has an entry outside its folder: ${entryName}`);
     }
+    if (throughLink(target)) {
+      throw publishError(
+        "VIBE64_PUBLISH_TOOLCHAIN_ENTRY_OUTSIDE",
+        `${name} has an entry through one of its links, which could lead outside its folder: ${entryName}`
+      );
+    }
     if (entryName.endsWith("/")) {
       await mkdir(target, { recursive: true });
       continue;
@@ -162,14 +193,22 @@ async function extractZip(archiveFile, directory) {
     await mkdir(path.dirname(target), { recursive: true });
     if ((mode & 0o170000) === 0o120000) {
       const link = bytes.toString("utf8");
-      if (path.isAbsolute(link) || !inside(path.resolve(path.dirname(target), link))) {
+      if (path.isAbsolute(link) || linkLeaves(target, link)) {
         throw publishError("VIBE64_PUBLISH_TOOLCHAIN_LINK_OUTSIDE", `${name} has a link outside its folder: ${entryName}`);
       }
       await symlink(link, target);
+      links.set(target, link);
       continue;
     }
     await writeFile(target, bytes);
     if (mode & 0o777) await chmod(target, mode & 0o777);
+  }
+  const keptInside = insideOf(path.resolve(kept));
+  for (const [target, link] of links) {
+    // A link outside the kept folder is removed with the unpacking folder.
+    if (keptInside(target) && linkLeaves(target, link, keptInside)) {
+      throw publishError("VIBE64_PUBLISH_TOOLCHAIN_LINK_OUTSIDE", `${name} has a link outside its folder: ${path.relative(root, target)}`);
+    }
   }
 }
 
@@ -188,7 +227,7 @@ async function unpackInto(archiveFile, destination, options) {
   await mkdir(unpacking, { recursive: true });
   try {
     if (kind === "zip") {
-      await extractZip(archiveFile, unpacking);
+      await extractZip(archiveFile, unpacking, { kept: path.join(unpacking, inner) });
     } else {
       const env = toolchainEnvironment(baseEnvironment, { HOME: unpacking });
       await runOrFail(["tar", "-xzf", archiveFile, "-C", unpacking, "--no-same-owner"], {

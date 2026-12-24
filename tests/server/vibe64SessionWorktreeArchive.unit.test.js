@@ -159,8 +159,11 @@ test("a link in place of the recovery's untracked list is not written through", 
     const { artifactsRoot, outside, runtime, sessionId } = await dirtySessionClone(targetRoot, "list_link");
     await mkdir(path.join(artifactsRoot, "recovery"), { recursive: true });
     await symlink(path.join(outside, "editor.key"), path.join(artifactsRoot, "recovery", "untracked-files.list"));
-    await runtime.archiveSessionSource(await runtime.getSession(sessionId), { reason: "archived" }).catch(() => null);
+    // The list is written in the link's place (the link is replaced), so the archive goes on to its end.
+    const archived = await runtime.archiveSessionSource(await runtime.getSession(sessionId), { reason: "archived" });
+    assert.equal(archived.removed, true);
     assert.equal(await readFile(path.join(outside, "editor.key"), "utf8"), "SECRET");
+    assert.equal(await pathExists(path.join(artifactsRoot, "recovery", "untracked-files.tar.gz")), true);
   });
 });
 
@@ -169,7 +172,11 @@ test("a link in place of the recovery folder takes none of the recovery's files 
     const { artifactsRoot, outside, runtime, sessionId } = await dirtySessionClone(targetRoot, "folder_link");
     await mkdir(artifactsRoot, { recursive: true });
     await symlink(outside, path.join(artifactsRoot, "recovery"));
-    await runtime.archiveSessionSource(await runtime.getSession(sessionId), { reason: "archived" }).catch(() => null);
+    // The recovery folder is opened as itself, so the archive is refused at the link, before any recovery file is written.
+    await assert.rejects(
+      runtime.archiveSessionSource(await runtime.getSession(sessionId), { reason: "archived" }),
+      (error) => error?.code === "vibe64_path_link"
+    );
     assert.deepEqual(await readdir(outside), ["editor.key"]);
   });
 });
@@ -627,6 +634,34 @@ test("a failure in the record-keeping after the source is removed keeps the sess
   }));
 });
 
+test("a Retry after the source is removed keeps the first save's record that the archive holds unsaved work", {
+  skip: RUNS_AS_ROOT && "root writes in any folder"
+}, async () => {
+  await withTemporaryRoot(async (targetRoot) => withOwnTmpdir(targetRoot, async () => {
+    const sessionId = "dirty_retry";
+    const { runtime, worktreePath } = await sessionWithTemporaryFolder(targetRoot, sessionId);
+    await writeProjectFile(worktreePath, "app.txt", "changed\n");
+    await writeProjectFile(worktreePath, "notes.md", "unsaved work\n");
+    const store = runtime.store;
+    runtime.store = { ...store, async writeStatus() { throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" }); } };
+    await assert.rejects(runtime.archiveSession(sessionId), { code: "ENOSPC" });
+    assert.equal(await pathExists(worktreePath), false, "the source went before the record-keeping");
+    const saved = (await runtime.getSessionWithoutSource(sessionId)).metadata;
+    assert.equal(saved.source_recovery_dirty, "yes");
+
+    // The Retry saves the recovery record again without the source, and stops at the same place.
+    await assert.rejects(runtime.archiveSession(sessionId), { code: "ENOSPC" });
+    const recorded = (await runtime.getSessionWithoutSource(sessionId)).metadata;
+    for (const name of [
+      "source_recovery_dirty", "source_recovery_patch_artifact", "source_recovery_untracked_artifact",
+      "source_recovery_untracked_count", "source_recovery_saved_at"
+    ]) assert.equal(recorded[name], saved[name], name);
+
+    runtime.store = store;
+    assert.equal((await runtime.archiveSession(sessionId)).status, "archived");
+  }));
+});
+
 test("archiving a session whose source creation failed removes its emptied folder", async () => {
   await withTemporaryRoot(async (targetRoot) => {
     const sessionId = "failed_creation";
@@ -808,6 +843,7 @@ test("archive backs up turn checkpoints to Project Backups with only their own o
 
 test("a checkpoint restore folder swapped for a link after Git made it does not carry the editor's write outside the artifacts", async () => {
   let outside = "";
+  let tried = false;
   let swapped = false;
   const seen = [];
   const releaseManagedExecution = installVibe64ManagedExecutionProvider({
@@ -816,12 +852,13 @@ test("a checkpoint restore folder swapped for a link after Git made it does not 
       const args = request.args || [];
       seen.push(args.join(" "));
       const bare = args.indexOf("--bare");
-      if (!swapped && args.includes("init") && bare >= 0) {
+      if (!tried && args.includes("init") && bare >= 0) {
         // The session swaps the new repository's objects/info for a link the moment Git has made it.
-        swapped = true;
+        tried = true;
         const info = path.join(args[bare + 1], "objects", "info");
         await rename(info, `${info}-aside`);
         await symlink(outside, info);
+        swapped = true;
       }
       return result;
     },

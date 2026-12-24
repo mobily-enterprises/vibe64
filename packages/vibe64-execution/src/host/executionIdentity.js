@@ -12,7 +12,7 @@ import {
   VIBE64_GROUP,
   workspaceFromDaemonUsername
 } from "./hostAccounts.js";
-import { assertActablePerson } from "./personRegistry.js";
+import { assertActablePerson, personWorkspaceName } from "./personRegistry.js";
 
 const MANAGED_EXECUTION_ID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu;
 const MANAGED_EXECUTION_KINDS = new Set([
@@ -96,8 +96,10 @@ function managedExecutionUnitName(executionId = "", owner = {}) {
   return `vibe64-exec-${workspace}-${managedExecutionId(executionId).replaceAll("-", "")}.service`;
 }
 
+// A "-" in a slice's name is a level of systemd's hierarchy, so the workspace part takes the helper's one workspace
+// rule (a letter, then letters and digits): a-work's slice would otherwise sit inside a's and count against its limits.
 function managedExecutionSliceName(owner = {}) {
-  const workspace = workspaceFromDaemonUsername(safeUsername(owner.username));
+  const workspace = personWorkspaceName(workspaceFromDaemonUsername(safeUsername(owner.username)));
   return `vibe64-${workspace}-work.slice`;
 }
 

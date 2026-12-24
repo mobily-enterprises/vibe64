@@ -520,7 +520,7 @@ test("managed database defaults persist an explicit shared scope and provider-ow
   });
 });
 
-test("managed development database scope is project state and changes only without open sessions", async () => {
+test("managed development database scope is project state: a shared database switches to one per session while sessions are open, and back to shared only once they are closed", async () => {
   await withTemporaryRoot(async (temporaryRoot) => {
     const projectsRoot = path.join(temporaryRoot, "projects");
     const projectContext = createStudioProjectContext({
@@ -539,7 +539,7 @@ test("managed development database scope is project state and changes only witho
         developmentDatabaseNameForProject(input) {
           nameRequests += 1;
           nameRequestInputs.push(input);
-          return "merc_shared_catalogue";
+          return "kim_shared_catalogue";
         },
         async environmentForResources() {
           return { environment: {} };
@@ -574,7 +574,7 @@ test("managed development database scope is project state and changes only witho
     }]);
     assert.equal(
       (await service.listProjects()).currentProject.developmentDatabaseName,
-      "merc_shared_catalogue"
+      "kim_shared_catalogue"
     );
 
     const store = await service.createSessionStore();
@@ -663,7 +663,7 @@ test("managed development database scope is project state and changes only witho
     assert.equal(perSession.openSessionCount, 2);
     assert.equal(perSession.canChange, false);
     assert.match(perSession.disabledReason, /open-session, Second task/u);
-    assert.equal((await service.listProjects()).currentProject.developmentDatabaseName, "merc_shared_catalogue");
+    assert.equal((await service.listProjects()).currentProject.developmentDatabaseName, "kim_shared_catalogue");
     const blocked = await service.saveDevelopmentDatabaseScope({ scope: "project" });
     assert.equal(blocked.ok, false);
     assert.equal(blocked.errors[0].code, "vibe64_development_database_scope_busy");
@@ -1474,6 +1474,11 @@ test("Env is user-owned and reaches Genesis sessions without an adapter", async 
       ok: true,
       value: "secret-value"
     });
+    // A direct caller is held to the owner rule the action applies, as Download is.
+    const memberReveal = await service.revealEnvSecret({ environment: "dev", key: "BOOKS_API_KEY", vibe64User: { role: "member" } });
+    assert.equal(memberReveal.ok, false);
+    assert.equal(memberReveal.code, "vibe64_owner_required");
+    assert.equal(JSON.stringify(memberReveal).includes("secret-value"), false);
     const publicValueReveal = await service.revealEnvSecret({
       environment: "dev",
       key: "BOOKS_ORIGIN"
@@ -2764,7 +2769,7 @@ test("an invalid managed app identity still reads: the valid ones, and each inva
     const service = project(targetRoot);
     await writeStoredPreviewIdentities(targetRoot, {
       identities: [
-        { name: "you", type: "login", value: "merc" },
+        { name: "you", type: "login", value: "kim" },
         { name: "admin", type: "email", value: "admin@example.test" },
         { name: "member", type: "login", value: "member" }
       ],
@@ -2784,7 +2789,7 @@ test("an invalid managed app identity still reads: the valid ones, and each inva
       position: 1,
       reason: "The name \"you\" is reserved by Vibe64 (default, guest and you are). Choose another, such as admin or user.",
       type: "login",
-      value: "merc"
+      value: "kim"
     }]);
     assert.equal(read.fileProblem, undefined);
   });
@@ -2823,7 +2828,7 @@ test("a save refuses an invalid managed app identity, naming it and the reason, 
     const response = await service.savePreviewApplicationIdentities({
       identities: [
         { name: "admin", type: "email", value: "admin@example.test" },
-        { name: "you", type: "login", value: "merc" }
+        { name: "you", type: "login", value: "kim" }
       ]
     });
 

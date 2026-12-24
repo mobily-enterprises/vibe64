@@ -87,6 +87,7 @@ function createSessionConversations({
     chatRecords,
     chatTurns,
     conversationRuntime,
+    sessionAgent,
     readSessionContext,
     publishSessionChanged,
     temporaryCompletionAttempts,

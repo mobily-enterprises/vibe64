@@ -153,8 +153,9 @@ deployment, uses the published packages.
   `requirements.txt` with the connected `==` pins left out). On **Save** it
   edits the `==` pin once `pip download` finds the version.
 - **bundler**: Vibe64 writes `Gemfile.connected` (the tracked Gemfile with
-  `path:` gems) and its lock, selects it with `bundle config set --local
-  gemfile`, and installs. Launch through `bundle exec`. On **Save** it runs
+  `path:` gems; a connected gem the app takes only through another gem is added
+  with `require: false`, so `Bundler.require` loads no more than before) and its
+  lock, selects it with `bundle config set --local gemfile`, and installs. Launch through `bundle exec`. On **Save** it runs
   `bundle lock --update <gem>` on the tracked Gemfile once the version is
   published.
 - **gomod**: Vibe64 writes an untracked `go.work` (`use . <copy>`). On **Save**
@@ -171,8 +172,11 @@ deployment, uses the published packages.
   `.development/maven-connected-repository`, chained in front of your own Maven
   repository (Maven 3.9.3 or later), and an untracked `.mvn/maven.config`
   selects it for every `mvn` in the session. On **Save** it changes the
-  dependency's `<version>` (or the one property that holds it) in `pom.xml` once
-  the project's repositories publish the version; a `-SNAPSHOT` never moves.
+  dependency's `<version>` (or the one property that holds it) in `pom.xml`, and
+  in each module's `pom.xml` that names it, once the project's repositories
+  publish the version; a `-SNAPSHOT` never moves. A module that writes a
+  property its parent `pom.xml` sets (`${library.version}`) moves that property
+  in the parent.
 - **gradle**: the session gets its own Gradle user home,
   `.development/gradle-home` (untracked), whose `init.d` holds Vibe64's init
   script that includes each copy as a composite build. Vibe64 gives every
@@ -187,7 +191,7 @@ deployment, uses the published packages.
   cache, since every session reads it: such a session downloads what it lacks. A terminal opened before **Prepare workspace** keeps its old
   environment: open a new one. On **Save** it changes the dependency's version
   in the build scripts once the build's repositories publish it, and rewrites
-  `gradle.lockfile` when the build locks.
+  every project's `gradle.lockfile` (subprojects included) when the build locks.
 
 Every type except npm reads the session's copy in place, so a save takes effect
 at the next build or run; Maven installs a jar, so Vibe64 installs it again on
@@ -263,7 +267,9 @@ the project's own files and toolchain:
 - **npm**: no tree installs any of the repository's packages;
 - **composer**: no `composer.json`, or neither it nor `composer.lock` names the
   package;
-- **bundler**: no `Gemfile`, or `Gemfile.lock` does not lock the gem;
+- **bundler**: no `Gemfile`, or `Gemfile.lock` does not lock the gem; without a
+  `Gemfile.lock`, the `Gemfile` does not declare the gem itself (run `bundle
+  install` once to lock it, so a gem the app takes through another one counts);
 - **gomod**: the session source has no `go.mod`, or its `go.mod` does not
   require the module. A module `go.mod` requires stays in effect, even when no
   package of this host's build or tests imports it (another platform's build may);
@@ -333,7 +339,8 @@ CMake connection). Each typed proof runs Vibe64's own adapter through
 `examples/connected-development/vibe64-adapter.mjs`, leaves tracked files
 unchanged and shows the check failing once the connection is undone;
 `examples/connected-development/run-all.sh` runs every proof whose toolchain is
-installed.
+installed, and `npm run test:connected-proofs` runs them as the toolchain proof
+run, by hand on a host with the toolchains: no suite run gives it.
 
 The `Sources file` is JSON with schema `vibe64.connected-sources.v2`:
 
@@ -400,7 +407,7 @@ the project's manifest and lock name, and Save moves them to a newer published
 version when the connected copy declares one (never to an unpublished commit).
 
 For anything else a project must record when it saves, declare **Save** entries
-after the Prepare and Verify entries (they need the `Sources file`):
+last, after every other entry (they need the `Sources file`):
 
 ```markdown
 - Save `Record release state` with `nodejs`: `node` `tooling/record-release.mjs` `.development/connected.json`

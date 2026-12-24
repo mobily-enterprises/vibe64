@@ -5,6 +5,10 @@ layout: doc
 aside: false
 ---
 
+<script setup>
+import { withBase } from "vitepress";
+</script>
+
 <main class="vibe-marketing vibe-supported">
 <section class="vibe-integrations-hero">
 <h1>Bring the stack your project needs</h1>
@@ -28,43 +32,43 @@ credentials, runtimes, processes, ports, previews, and browser binaries.
 <article class="vibe-adapter-card">
 <div class="vibe-adapter-card__top"><div class="vibe-adapter-icon">∅</div><span>ANY STACK</span></div>
 <h3>Blank Genesis project</h3>
-<p>Start with Git, a Blueprint, an engineering profile, Program space, workflow skills, and Codex/OpenCode session guidance. No language, framework, package manager, or database is assumed.</p>
-<a href="/start-building">Start blank</a>
+<p>Start with Git, a Blueprint, an engineering profile, Program space, workflow skills, and Codex, Claude Code and OpenCode session guidance. No language, framework, package manager, or database is assumed.</p>
+<a :href="withBase('/start-building')">Start blank</a>
 </article>
 
 <article class="vibe-adapter-card">
 <div class="vibe-adapter-card__top"><div class="vibe-adapter-icon">↳</div><span>EXISTING CODE</span></div>
 <h3>Adopt a codebase</h3>
 <p>Keep the implementation and ask Genesis to prepare a description prompt for its non-technical Blueprint and explanatory Program.</p>
-<a href="/start-building">Open a project</a>
+<a :href="withBase('/start-building')">Open a project</a>
 </article>
 
 <article class="vibe-adapter-card">
 <div class="vibe-adapter-card__top"><div class="vibe-adapter-icon">{ }</div><span>INDEXED</span></div>
 <h3>Common languages</h3>
 <p>Built-in structural indexers cover JavaScript and TypeScript, Python, Java, C#, C and C++, PHP, Go, Rust, Ruby, Kotlin, and Shell.</p>
-<a href="/start-building">Choose in Stack</a>
+<a :href="withBase('/start-building')">Choose in Stack</a>
 </article>
 
 <article class="vibe-adapter-card">
 <div class="vibe-adapter-card__top"><div class="vibe-adapter-icon">JS</div><span>STACK</span></div>
 <h3>JSKIT</h3>
 <p>The JSKIT component links its authoritative framework documentation and supplies focused guidance, adoption and cleanup rules, plus initial project-contract proposals. It does not install a substitute generic JSKIT skill.</p>
-<a href="/start-building">Choose in Stack</a>
+<a :href="withBase('/start-building')">Choose in Stack</a>
 </article>
 
 <article class="vibe-adapter-card">
 <div class="vibe-adapter-card__top"><div class="vibe-adapter-icon">DB</div><span>STACK</span></div>
 <h3>MySQL and PostgreSQL</h3>
 <p>Database requirements belong to Stack components. Genesis declares the required resource kind and environment names; Vibe64 or another host supplies the values without embedding one database policy in Genesis.</p>
-<a href="/start-building">Choose in Stack</a>
+<a :href="withBase('/start-building')">Choose in Stack</a>
 </article>
 
 <article class="vibe-adapter-card">
 <div class="vibe-adapter-card__top"><div class="vibe-adapter-icon">+</div><span>COMPOSABLE</span></div>
 <h3>Several technologies</h3>
 <p>A real application may combine language, framework, database, and platform components. Genesis composes compatible declarations and reports conflicts instead of guessing.</p>
-<a href="/start-building">Build your Stack</a>
+<a :href="withBase('/start-building')">Build your Stack</a>
 </article>
 </div>
 </section>

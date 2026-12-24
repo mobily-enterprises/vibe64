@@ -109,7 +109,8 @@ test("output tools share HTTP ownership and bounded state without grants, paths 
       }
       assert.equal(calls.length, count);
     }
-    for (const id of ["preview-identity.select", "output-result.read", "agent-terminal.start", "global-terminal.start"])
+    // output-target.open hands the person the Preview link, which no tool result may carry.
+    for (const id of ["output-target.open", "preview-identity.select", "output-result.read", "agent-terminal.start", "global-terminal.start"])
       assert.equal(toolSet.tools.some(tool => tool.actionId === `vibe64.terminals.${id}`), false, id);
   });
 });

@@ -41,7 +41,7 @@ import {
   sessionRenewalSeedPrompt
 } from "../../packages/vibe64-terminals/src/server/sessionRenewalHandover.js";
 
-import { agents, controllerHarness, providerDefinition } from "../fixtures/opencodeController.js";
+import { agents, closeControllerHarness, controllerHarness, providerDefinition } from "../fixtures/opencodeController.js";
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
 import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
@@ -81,7 +81,7 @@ test("OpenCode conversation events retain exact text snapshots and deltas for li
       partID: "part-1", messageID: "message-1", field: "text", delta: "world "
     } } }
   ] });
-  t.after(async () => { await harness.controller.closeAllForProject(); await rm(harness.root, { recursive: true, force: true }); });
+  t.after(async () => { await closeControllerHarness(harness); });
   const events = [];
   const options = { runtime: harness.runtime, session: harness.session, onEvent: (event) => events.push(event) };
   const { conversationId } = await harness.controller.createConversation("session-1", {}, options);
@@ -92,7 +92,14 @@ test("OpenCode conversation events retain exact text snapshots and deltas for li
 });
 
 test("OpenCode shutdown waits for the completed turn's checkpoint persistence", async (t) => {
-  const harness = await controllerHarness();
+  // Shutdown's last step stops the shared OpenCode server: how many checkpoints were saved each time it did.
+  const checkpointsAtServerStop = [];
+  const serverStopped = Promise.withResolvers();
+  const harness = await controllerHarness({ async stop() {
+    checkpointsAtServerStop.push(harness.checkpoints.length);
+    serverStopped.resolve();
+    return { exited: true, signal: "SIGTERM" };
+  } });
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
   const write = harness.runtime.store.writeBackgroundTaskEvent;
@@ -103,8 +110,7 @@ test("OpenCode shutdown waits for the completed turn's checkpoint persistence", 
   };
   t.after(async () => {
     release.resolve();
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { recursive: true, force: true });
+    await closeControllerHarness(harness);
   });
   await harness.controller.sendMessage("session-1", { message: "Finish", messageId: "checkpoint-before-close" });
   await entered.promise;
@@ -113,19 +119,22 @@ test("OpenCode shutdown waits for the completed turn's checkpoint persistence", 
     closed = true;
     return result;
   });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(closed, false);
+  let windowTimer;
+  // jskit-test: fixed-wait - the window in which shutdown, the checkpoint write held, must not stop the server or return: a shutdown that did not wait would release the session (closing its terminals and writing the session-environment registry to disk) and then stop the server, and the race ends as soon as it does; a shutdown that waits reports nothing while it waits, so only the window's end can say it has not stopped
+  await Promise.race([serverStopped.promise, closing, new Promise((resolve) => { windowTimer = setTimeout(resolve, 50); })]);
+  clearTimeout(windowTimer);
+  assert.deepEqual([closed, checkpointsAtServerStop], [false, []], "shutdown went on while the checkpoint write was held");
   release.resolve();
   assert.equal((await closing).ok, true);
   assert.equal(harness.checkpoints.length, 1);
+  assert.equal(checkpointsAtServerStop[0], 1, "shutdown stopped the server before the checkpoint was saved");
 });
 
 test("OpenCode retains its generated conversation ID across restarts and engine changeover", async (t) => {
   const harness = await controllerHarness();
   let controller = harness.controller;
   t.after(async () => {
-    await controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness, [controller]);
   });
 
   const first = await controller.ensureSession("session-1");
@@ -151,8 +160,7 @@ test("OpenCode retains its generated conversation ID across restarts and engine 
 test("OpenCode starts fresh when only an old caller-supplied conversation ID exists", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   const oldId = "ses_vibe64_previous";
@@ -179,8 +187,7 @@ test("OpenCode starts fresh when only an old caller-supplied conversation ID exi
 test("OpenCode changeover delivers one combined prompt, retains authored text, and reuses native history", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const sent = [];
   const send = (id, message, displayMessage) => harness.controller.sendMessage("session-1", {
@@ -207,9 +214,12 @@ test("OpenCode changeover delivers one combined prompt, retains authored text, a
 // The event connection takes 5.1 seconds on the clock the test controls.
 test("OpenCode waits for a cold event connection before submitting a prompt", { timeout: 10_000 }, async (t) => {
   let ready = false;
+  // Whether the event connection was ready when each prompt reached OpenCode: the order this test proves.
+  const readyAtPrompt = [];
   const connecting = Promise.withResolvers();
   const connected = Promise.withResolvers();
   const harness = await controllerHarness({
+    beforePrompt() { readyAtPrompt.push(ready); },
     async *events(_id, { onReady, signal }) {
       connecting.resolve();
       // It connects once the test has moved its clock through the 5.1 s the connection takes.
@@ -221,10 +231,9 @@ test("OpenCode waits for a cold event connection before submitting a prompt", { 
       await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
     }
   });
-  t.after(async () => { await harness.controller.closeAllForProject(); await rm(harness.root, { force: true, recursive: true }); });
+  t.after(async () => { await closeControllerHarness(harness); });
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const pending = harness.controller.sendMessage("session-1", { message: "Hello", messageId: "cold-events" });
-  assert.equal(harness.promptCalls.length, 0);
   await connecting.promise;
   t.mock.timers.tick(5_100);
   connected.resolve();
@@ -232,7 +241,7 @@ test("OpenCode waits for a cold event connection before submitting a prompt", { 
   const result = await pending;
   assert.equal(ready, true);
   assert.equal(result.delivered, true, JSON.stringify(result));
-  assert.equal(harness.promptCalls.length, 1);
+  assert.deepEqual(readyAtPrompt, [true], "the prompt went out before the event connection was ready");
   await harness.controller.waitForTurn("session-1");
 });
 
@@ -254,7 +263,7 @@ test("OpenCode resend records its provider failure separately from an earlier co
       await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
     }
   });
-  t.after(async () => { await harness.controller.closeAllForProject(); await rm(harness.root, { force: true, recursive: true }); });
+  t.after(async () => { await closeControllerHarness(harness); });
   const input = { message: "Hello! My name is Tony", messageId: "same-message-on-resend" };
   const first = await harness.controller.sendMessage("session-1", input);
   assert.equal(first.delivered, false);
@@ -312,8 +321,7 @@ test("OpenCode streams partial snapshots before saving the final answer and clea
     }
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   await harness.controller.sendMessage("session-1", { message: "Answer", messageId: "stream-input" });
   const first = await waiting;
@@ -344,8 +352,7 @@ test("OpenCode compaction phase follows the live native summary and clears on St
     }
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   await harness.controller.sendMessage("session-1", { message: "Work", messageId: "compact-work" });
   while ((await changed.promise).phase !== "compacting") changed = Promise.withResolvers();
@@ -379,8 +386,7 @@ for (const replay of [false, true]) {
       }
     });
     t.after(async () => {
-      await harness.controller.closeAllForProject();
-      await rm(harness.root, { force: true, recursive: true });
+      await closeControllerHarness(harness);
     });
     const sent = await harness.controller.sendMessage("session-1", { message: "Finish the work", messageId: "compact-continuation" });
     async function remainsActive() {
@@ -455,9 +461,7 @@ test("OpenCode steers Main chat's afterCompaction text into the same running tur
   harness.controllerOptions.afterCompaction = async (details) => { asked.push(details); return answers.shift(); };
   const controller = harness.createController();
   t.after(async () => {
-    await controller.closeAllForProject();
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness, [controller, harness.controller]);
   });
   const until = async (done, what) => {
     for (const deadline = Date.now() + 5000; !done();) {
@@ -495,16 +499,18 @@ test("OpenCode steers Main chat's afterCompaction text into the same running tur
 test("OpenCode Stop settles a stalled turn after native abort without waiting for a final answer", async (t) => {
   const harness = await controllerHarness({ assistantResponses: [{ pending: true, text: "" }] });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   await harness.controller.sendMessage("session-1", { message: "Answer briefly.", messageId: "stalled-turn" });
   const result = await harness.controller.interruptTurn("session-1");
   assert.equal(result.ok, true);
+  // The stalled turn never answers, so a turn that waited for its final answer would never settle: any bound well
+  // under the test timeout proves it. 2 s leaves room for a loaded runner, as in the in-flight history read test below.
+  let timer;
   const settled = await Promise.race([
     harness.controller.waitForTurn("session-1").then(() => true),
-    new Promise((resolve) => setTimeout(() => resolve(false), 750))
-  ]);
+    new Promise((resolve) => { timer = setTimeout(() => resolve(false), 2_000); })
+  ]).finally(() => clearTimeout(timer));
   assert.equal(settled, true, "Stop acknowledged, but the turn still waits for an assistant final answer");
   assert.equal((await harness.controller.sessionState("session-1")).turn.active, false);
   assert.equal(result.turn.state, "interrupted");
@@ -523,8 +529,7 @@ test("OpenCode surfaces an event-only provider failure without waiting for an as
     } }]
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   await harness.controller.sendMessage("session-1", { message: "Read image.", messageId: "image-error" });
   const result = await harness.controller.waitForTurn("session-1");
@@ -550,8 +555,7 @@ test("OpenCode bounds an unresponsive abort and permits a second Stop attempt", 
     }
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   await harness.controller.sendMessage("session-1", { message: "Answer", messageId: "abort-timeout" });
   const started = Date.now();
@@ -568,8 +572,7 @@ test("OpenCode bounds an unresponsive abort and permits a second Stop attempt", 
 test("OpenCode cold catalog discovery never loads configured credentials", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   await harness.controller.capabilities({ engineId: "opencode" });
@@ -594,8 +597,7 @@ test("OpenCode Stop cancels an in-flight history read without waiting for its re
     }
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   await harness.controller.sendMessage("session-1", { message: "Answer", messageId: "pending-read" });
   await reading.promise;
@@ -618,8 +620,7 @@ test("OpenCode carries an early error forward but keeps Stop available until nat
     sessionStatus: async () => { readStatus.resolve(); return { type: busy ? "busy" : "idle" }; }
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   await harness.controller.sendMessage("session-1", { message: "Read file", messageId: "busy-error" });
   await readStatus.promise;
@@ -639,8 +640,7 @@ test("OpenCode ignores another conversation's error and Stop leaves its active t
     } } }]
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const secondSession = {
     ...harness.session,
@@ -668,8 +668,7 @@ test("OpenCode does not release a turn when the native abort is unconfirmed", as
     interrupt: async () => ++attempts > 1
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   await harness.controller.sendMessage("session-1", { message: "Answer", messageId: "unconfirmed" });
   await assert.rejects(harness.controller.interruptTurn("session-1"), { code: "vibe64_opencode_interrupt_unconfirmed" });
@@ -680,8 +679,7 @@ test("OpenCode does not release a turn when the native abort is unconfirmed", as
 test("configured OpenCode choices never read or start OpenCode", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   const result = await harness.controller.capabilities({ configuredOnly: "true" }, {
@@ -698,8 +696,7 @@ test("configured OpenCode choices never read or start OpenCode", async (t) => {
 test("OpenCode runtime invalidation preserves its credential-free catalog snapshot", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   await harness.controller.capabilities({ engineId: "opencode" });
@@ -715,8 +712,7 @@ test("OpenCode runtime invalidation preserves its credential-free catalog snapsh
 test("OpenCode refreshes the same clean catalogue after a managed process starts", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const before = await harness.controller.capabilities({ engineId: "opencode" });
   await harness.controller.ensureSession("session-1");
@@ -733,8 +729,7 @@ test("OpenCode refreshes the same clean catalogue after a managed process starts
 test("OpenCode exposes a finite connection verifier through its controller", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   const result = await harness.controller.verifyConnection({
@@ -795,8 +790,7 @@ test("OpenCode verifies Zen's live ids and rejects models removed from its curre
     zenModelIds: ["big-pickle", "new-live-model"]
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   await assert.rejects(
@@ -825,8 +819,7 @@ test("OpenCode connections use native provider routing when no URL override exis
   harness.connection.canonicalUrl = "";
   harness.connection.endpointCode = "";
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   await harness.controller.sendMessage("session-1", {
@@ -857,8 +850,7 @@ test("OpenCode leaves starting state when Git identity admission fails", async (
     }
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   const result = await harness.controller.sendMessage("session-1", {
@@ -882,8 +874,7 @@ test("OpenCode leaves starting state when Git identity admission fails", async (
 test("OpenCode capability discovery does not start an app server", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   const result = await harness.controller.capabilities({}, {
@@ -897,8 +888,7 @@ test("OpenCode capability discovery does not start an app server", async (t) => 
 test("OpenCode gives one cold start the full default readiness window", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   const result = await harness.controller.ensureSession("session-1", {
@@ -934,8 +924,7 @@ test("an immediate first message joins the selected view's cold start", async (t
   });
   t.after(async () => {
     releaseServerStart();
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const options = {
     runtime: harness.runtime,
@@ -977,8 +966,7 @@ test("OpenCode returns a readable failed-message result after a cold start times
     serverStartErrors: [startupTimeout()]
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   const result = await harness.controller.sendMessage("session-1", {
@@ -1008,8 +996,7 @@ test("OpenCode returns a readable failed-message result after a cold start times
 test("OpenCode preserves application failure results for extracted transport errors", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   harness.failPrompt(Object.assign(new Error("OpenCode rejected the request."), {
     code: "assistant_opencode_server_request_failed", statusCode: 503
@@ -1031,9 +1018,7 @@ test("OpenCode reports local persistence failure after upstream admission withou
     if (historyUnavailable) throw new Error("Injected provider history outage");
   } });
   t.after(async () => {
-    await restarted?.closeAllForProject();
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness, [restarted, harness.controller]);
   });
   harness.runtime.store.writeConversationUserMessage = async () => {
     throw new Error("Injected conversation persistence failure");
@@ -1090,9 +1075,7 @@ test("OpenCode proves a lost prompt never arrived once the server that could hav
   let restarted = null;
   const harness = await controllerHarness();
   t.after(async () => {
-    await restarted?.closeAllForProject();
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness, [restarted, harness.controller]);
   });
   const options = { runtime: harness.runtime, session: harness.session, vibe64User: { username: "ada" } };
   harness.failPrompt();
@@ -1117,8 +1100,7 @@ test("OpenCode proves a lost prompt never arrived once the server that could hav
 test("an OpenCode turn a request with Work in parallel starts ends with its line once; with the switch off it has none", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const options = { runtime: harness.runtime, session: harness.session, vibe64User: { preferredName: "Ada", username: "ada" } };
   const delivered = await harness.controller.sendMessage("session-1", { message: "Start", messageId: "parallel-1", workInParallel: true }, options);
@@ -1134,8 +1116,7 @@ test("an OpenCode turn a request with Work in parallel starts ends with its line
 test("OpenCode persists a user message and its display attachments only after upstream admission", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   harness.failPrompt();
@@ -1261,8 +1242,7 @@ for (const throughCommonMain of [false, true]) {
     ? await boundMainOpenCodeFixture(t, fixtureOptions)
     : await controllerHarness(fixtureOptions);
   if (!throughCommonMain) t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const sendMessage = throughCommonMain
     ? (sessionId, input, options) => harness.manager.sendMessage(sessionId, input, { ...harness.context, ...options, sessionId })
@@ -1306,8 +1286,7 @@ test("OpenCode renders explicit Deslop through Genesis and leaves later follow-u
     assistantResponses: ["First turn", "Deslop turn", "Follow-up turn"]
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const options = {
     runtime: harness.runtime,
@@ -1343,8 +1322,7 @@ test("OpenCode renders an explicit UI pass through Genesis with its scope as the
     assistantResponses: ["First turn", "UI pass turn"]
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const options = {
     runtime: harness.runtime,
@@ -1383,8 +1361,7 @@ test("OpenCode verification observes a ready session without write admission or 
   });
   t.after(async () => {
     release.resolve();
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const first = await harness.controller.ensureSession("session-1");
   const preparations = harness.commandEnvironmentCalls.length;
@@ -1418,8 +1395,7 @@ test("OpenCode discards a late verification response after session closure", { t
   });
   t.after(async () => {
     release.resolve();
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   await harness.controller.ensureSession("session-1");
   checking = true;
@@ -1436,8 +1412,7 @@ test("OpenCode discards a late verification response after session closure", { t
 test("OpenCode recovery waits for write admission before replacing an unhealthy server", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   await harness.controller.ensureSession("session-1");
   const attempts = [];
@@ -1456,8 +1431,7 @@ test("OpenCode recovery waits for write admission before replacing an unhealthy 
 test("OpenCode rechecks its native session after recovering an unhealthy server", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const options = {
     runtime: harness.runtime,
@@ -1492,8 +1466,7 @@ test("OpenCode recovers a reasoning-only completion into a final answer", async 
     }]
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   await harness.controller.sendMessage("session-1", {
@@ -1542,8 +1515,7 @@ test("OpenCode fails explicitly after two reasoning-only completions", async (t)
     ]
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   await harness.controller.sendMessage("session-1", {
@@ -1585,8 +1557,7 @@ test("OpenCode close waits for the main turn's final durable write", { timeout: 
   };
   t.after(async () => {
     release.resolve();
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   await harness.controller.sendMessage("session-1", { messageId: "close-during-code", message: "Implement this." });
   let closed = false;
@@ -1624,8 +1595,7 @@ test("OpenCode shares one lazy server across open sessions and stops it after th
     sessionRoot: secondSessionRoot
   };
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   const reconciled = await harness.controller.reconcileSessions([
@@ -1708,8 +1678,7 @@ test("a pending OpenCode session start retains the shared server while another s
   };
   t.after(async () => {
     releaseSecondStart();
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const options = {
     runtime: harness.runtime,
@@ -1784,8 +1753,7 @@ test("OpenCode publishes current provider reasoning while its turn is active", a
     ]
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   await harness.controller.sendMessage("session-1", {
@@ -1870,8 +1838,7 @@ test("OpenCode presents long provider reasoning as compact progress and omits to
     ]
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   await harness.controller.sendMessage("session-1", {
@@ -1907,8 +1874,7 @@ test("OpenCode preserves structured provider errors as readable turn failures", 
     }
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   await harness.controller.sendMessage("session-1", {
@@ -1945,8 +1911,7 @@ test("OpenCode makes structured provider API failures actionable", async (t) => 
     }
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   await harness.controller.sendMessage("session-1", {
@@ -1982,8 +1947,7 @@ test("OpenCode does not misclassify model token limits as credential failures", 
     }
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   await harness.controller.sendMessage("session-1", {
@@ -2014,8 +1978,7 @@ test("OpenCode turns make revoked provider keys actionable without exposing raw 
     }
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   await harness.controller.sendMessage("session-1", {
@@ -2050,8 +2013,7 @@ test("OpenCode tells the person to reconnect a provider whose connection is gone
     assistantError: { data: { message: "Model not found: zai/glm-4.6. Did you mean: glm-4.6?" }, name: "UnknownError" }
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const options = { runtime: harness.runtime, session: harness.session, vibe64User: { username: "ada" } };
   await harness.controller.sendMessage("session-1", { message: "Reply exactly OK", messageId: "client-message-disconnected" }, options);
@@ -2067,8 +2029,7 @@ test("OpenCode tells the person to reconnect a provider whose connection is gone
 test("OpenCode takes a replaced key in place, keeping its server, database and native session id", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const options = {
     runtime: harness.runtime,
@@ -2125,8 +2086,7 @@ test("OpenCode switches connected providers while preserving its database and na
   }).modelProviders.find(({ id }) => id === zaiProvider.id).definitionRevision;
   const harness = await controllerHarness({ catalogProviders });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const options = {
     runtime: harness.runtime,
@@ -2185,8 +2145,7 @@ test("OpenCode helper turns use the hidden deny-all agent and bounded structured
   });
   const events = [];
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const executionProfile = resolveOpenCodeHelperExecutionProfile({
     assistantSelection: {
@@ -2299,8 +2258,7 @@ test("non-project ephemeral conversations use OpenCode's guarded host agent with
   });
   harness.controller = throughCommonScopedConversation(harness.controller);
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const workdir = path.join(harness.root, "system-repair-workdir");
   const runtimeRoot = path.join(harness.root, "system-repair-runtime");
@@ -2370,7 +2328,7 @@ test("scoped OpenCode helpers retain bounded policy and cleanup without rebindin
   const limit = VIBE64_AGENT_HELPER_WORKLOAD_LIMITS.request_routing.maxOutputCharacters;
   const harness = await controllerHarness({ helperResponse: "x".repeat(limit + 1) });
   harness.controller = throughCommonScopedConversation(harness.controller);
-  t.after(async () => { await harness.controller.closeAllForProject(); await rm(harness.root, { force: true, recursive: true }); });
+  t.after(async () => { await closeControllerHarness(harness); });
   await harness.controller.ensureSession("session-1");
   const before = structuredClone(harness.session);
   const assistantScope = { id: "router_scope", environment: {}, workdir: harness.root,
@@ -2411,7 +2369,7 @@ test("sequential scoped OpenCode helpers reuse the service after removing their 
   const deleted = [];
   const harness = await controllerHarness({ helperResponse: "Plan", beforeDeleteSession: id => deleted.push(id) });
   harness.controller = throughCommonScopedConversation(harness.controller);
-  t.after(async () => { await harness.controller.closeAllForProject(); await rm(harness.root, { force: true, recursive: true }); });
+  t.after(async () => { await closeControllerHarness(harness); });
   for (const id of ["router_first", "router_second"]) {
     const assistantScope = { id, environment: {}, workdir: path.join(harness.root, id),
       runtimeRoot: path.join(harness.root, id, "runtime"), stableContext: "Classify supplied text." };
@@ -2444,8 +2402,7 @@ test("OpenCode receives the same complete session command boundary as Codex", as
     return { REFERENCE_SECRET: "dummy-project-secret" };
   };
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   await harness.controller.ensureSession("session-1", {
@@ -2534,8 +2491,7 @@ test("OpenCode main and temporary chats are told to run every check on a test ma
   for (const [label, checkRunner, told] of [["a test machine takes checks", runner(true), true], ["none does", runner(false), false]]) {
     const harness = await controllerHarness({ withCommandBoundary: true, checkRunner });
     t.after(async () => {
-      await harness.controller.closeAllForProject();
-      await rm(harness.root, { force: true, recursive: true });
+      await closeControllerHarness(harness);
     });
     const options = { runtime: harness.runtime, session: harness.session };
     await harness.controller.ensureSession("session-1", { ...options, vibe64User: { username: "ada" } });
@@ -2556,8 +2512,7 @@ test("OpenCode distinguishes an admitted renewal handover from a failed model re
     assistantError: "Authentication failed"
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const handover = renewalHandover();
   const handoverHash = sessionRenewalHandoverHash(handover);
@@ -2595,8 +2550,7 @@ test("OpenCode preserves handover admission when waiting for the model fails", a
     messagesErrorAfterPrompt: new Error("Timed out waiting for OpenCode")
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const handover = renewalHandover();
   const handoverHash = sessionRenewalHandoverHash(handover);
@@ -2630,8 +2584,7 @@ test("OpenCode does not claim handover delivery when the fresh history cannot be
     messagesErrorAfterPromptCount: 2
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const handover = renewalHandover();
   let failure = null;
@@ -2661,8 +2614,7 @@ test("OpenCode does not claim handover delivery when the fresh history cannot be
 test("OpenCode leaves the first visible message raw after a delivered renewal handover", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   harness.session.metadata.renewal_handover_delivered_at =
     "2026-09-04T01:00:00.000Z";
@@ -2690,8 +2642,7 @@ test("OpenCode leaves the first visible message raw after a delivered renewal ha
 test("OpenCode starts its interactive terminal by attaching to the session's native history", async (t) => {
   const harness = await controllerHarness({ withCommandBoundary: true });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
 
   const terminal = await harness.controller.startTerminal("session-1", {}, {
@@ -2722,8 +2673,7 @@ test("OpenCode reuses its terminal without creating prompt actor state", async (
     withCommandBoundary: true
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const options = {
     runtime: harness.runtime,
@@ -2781,8 +2731,7 @@ test("OpenCode grants retained file access to the attached conversation before w
     }
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const options = { runtime: harness.runtime, session: harness.session };
   const terminal = await harness.controller.startTerminal("session-1", {}, options);
@@ -2818,7 +2767,7 @@ for (const fallback of [false, true]) {
         ]);
       }
     });
-    t.after(async () => { await harness.controller.closeAllForProject(); await rm(harness.root, { force: true, recursive: true }); });
+    t.after(async () => { await closeControllerHarness(harness); });
     await harness.controller.sendMessage("session-1", { message: "Work", messageId: "before-loss" });
     loss.resolve();
     const stopped = await harness.controller.waitForTurn("session-1");
@@ -2847,7 +2796,7 @@ test("OpenCode keeps Stop available and refuses new work when process exit is un
       await Promise.race([loss.promise, new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))]);
     }
   });
-  t.after(async () => { stopped = true; await harness.controller.closeAllForProject(); await rm(harness.root, { force: true, recursive: true }); });
+  t.after(async () => { stopped = true; await closeControllerHarness(harness); });
   await harness.controller.sendMessage("session-1", { message: "Work", messageId: "unknown-stop" });
   loss.resolve();
   const state = await harness.controller.waitForTurn("session-1");
@@ -2864,7 +2813,7 @@ test("OpenCode keeps Stop available and refuses new work when process exit is un
 test("OpenCode stops native work when saving its transcript fails", async (t) => {
   let interrupts = 0;
   const harness = await controllerHarness({ interrupt: async () => { interrupts += 1; return true; } });
-  t.after(async () => { await harness.controller.closeAllForProject(); await rm(harness.root, { force: true, recursive: true }); });
+  t.after(async () => { await closeControllerHarness(harness); });
   harness.runtime.store.writeConversationAssistantMessage = async () => { throw new Error("Transcript storage unavailable"); };
   await harness.controller.sendMessage("session-1", { message: "Work", messageId: "storage-failure" });
   const state = await harness.controller.waitForTurn("session-1");
@@ -2879,8 +2828,7 @@ for (const condition of ["idle", "missing turn identity", "busy", "unknown", "re
     let statusRead = async () => ({ type: "idle" });
     const harness = await controllerHarness({ sessionStatus: (...args) => statusRead(...args) });
     t.after(async () => {
-      await harness.controller.closeAllForProject();
-      await rm(harness.root, { force: true, recursive: true });
+      await closeControllerHarness(harness);
     });
     const ready = await harness.controller.ensureSession("session-1");
     const savedRun = {
@@ -2939,9 +2887,7 @@ test("OpenCode startup retries an unverified observation stop without restarting
   let restarted;
   t.after(async () => {
     exited = true;
-    await restarted?.closeAllForProject();
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness, [restarted, harness.controller]);
   });
   await harness.controller.sendMessage("session-1", { message: "Work", messageId: "restart-unverified" });
   loss.resolve();
@@ -2971,8 +2917,7 @@ for (const [label, failure, expected] of [
   test(`OpenCode reports a Genesis hook ${label} without a raw runtime stack or credential advice`, async (t) => {
     const harness = await controllerHarness({ assistantError: { name: "UnknownError", data: { message: `Error: ${failure}\n at Plugin.trigger (/$bunfs/root/chunk.js:1:5)` } } });
     t.after(async () => {
-      await harness.controller.closeAllForProject();
-      await rm(harness.root, { recursive: true, force: true });
+      await closeControllerHarness(harness);
     });
     await harness.controller.sendMessage("session-1", { message: "Continue", messageId: `hook-${label}` });
     const result = await harness.controller.waitForTurn("session-1");
@@ -3033,8 +2978,8 @@ async function boundMainOpenCodeFixture(t, options = {}) {
       connectionIdentity: harness.connection.fingerprint, endpointCode: harness.connection.endpointCode })
   });
   t.after(async () => {
-    try { await conversations.close(); await harness.controller.closeAllForProject(); }
-    finally { await rm(harness.root, { force: true, recursive: true }); }
+    try { await conversations.close(); }
+    finally { await closeControllerHarness(harness); }
   });
   return { ...harness, store, conversations, provider, manager, context,
     open: (representation = "canonical") => conversations.open({ id: context.sessionId, context, representation }) };
@@ -3237,10 +3182,12 @@ test("main OpenCode preserves immediate native duplicates and ownership conflict
   const original = await f.controller.sendMessage("session-1", request, f.context);
   assert.equal(original.delivered, true);
   const context = { ...f.context, turnOwnership: { threadId: original.thread.id, turnId: original.turn.id, reusable: false } };
+  // The monitor never finishes (its answer stays pending), so a result that waited for it would never come: 2 s,
+  // well under the test timeout, proves it and leaves room for a loaded runner.
   const promptly = async operation => {
     let timer;
     try { return await Promise.race([operation, new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Original immediate result waited for an unrelated native monitor.")), 750);
+      timer = setTimeout(() => reject(new Error("Original immediate result waited for an unrelated native monitor.")), 2_000);
     })]); } finally { clearTimeout(timer); }
   };
   const conflict = await promptly(f.manager.sendMessage(context.sessionId, { message: "Another user's instruction", messageId: "wrong-owner" }, context));
@@ -3492,8 +3439,7 @@ test("OpenCode renewal preserves ACK-write and stop failure ordering while retry
     releaseMetadata.resolve();
     allowStop = true;
     harness.runtime.store.writeMetadataValue = writeMetadata;
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const input = { handover, handoverHash, oldThreadId: "predecessor-thread",
     operationKey: "renewal:ordered-seed", source: renewalSource };
@@ -3545,8 +3491,7 @@ test("OpenCode renewal rejects changed and unrelated native histories before dis
     assistantResponses: [handover], beforeMessages() { historyReads += 1; }
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const options = { runtime: harness.runtime, session: harness.session };
   const { thread: { id: threadId } } = await harness.controller.ensureSession("session-1", options);
@@ -3597,8 +3542,7 @@ test("OpenCode renewal leaves an accepted seed available when ACK validation fai
   const handover = renewalHandover();
   const harness = await controllerHarness({ assistantResponses: ["{}"] });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const input = { handover, handoverHash: sessionRenewalHandoverHash(handover),
     operationId: "renewal:invalid-ack", oldThreadId: "predecessor-thread", source: renewalSource };
@@ -3650,8 +3594,7 @@ test("R19 completed tool-call rows retain native ownership until the actual idle
   });
   t.after(async () => {
     phase = "final";
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   await harness.controller.sendMessage("session-1", { message: "Use the tool and answer.", messageId: "r19-tool-input" });
   await busyPolls.promise;
@@ -3720,8 +3663,7 @@ test("R19 steering during awaited projection or status cannot complete the prede
       t.after(async () => {
         finishLatest = true;
         release.resolve();
-        await harness.controller.closeAllForProject();
-        await rm(harness.root, { force: true, recursive: true });
+        await closeControllerHarness(harness);
       });
       const first = await harness.controller.sendMessage("session-1", { message: "First input", messageId: `r19-${boundary}-first` });
       const completion = harness.controller.waitForTurn("session-1");
@@ -3769,8 +3711,7 @@ test("R19 completed errors wait for idle and a failed status observation retains
     });
     t.after(async () => {
       busy = false;
-      await harness.controller.closeAllForProject();
-      await rm(harness.root, { force: true, recursive: true });
+      await closeControllerHarness(harness);
     });
     await harness.controller.sendMessage("session-1", { message: "Answer", messageId: "r19-completed-error" });
     await busyPolls.promise;
@@ -3803,8 +3744,7 @@ test("R19 completed errors wait for idle and a failed status observation retains
     });
     t.after(async () => {
       failStatus = false;
-      await harness.controller.closeAllForProject();
-      await rm(harness.root, { force: true, recursive: true });
+      await closeControllerHarness(harness);
     });
     const delivered = await harness.controller.sendMessage("session-1", { message: "Answer", messageId: "r19-status-read-failure" });
     const failed = await harness.controller.waitForTurn("session-1");
@@ -3870,8 +3810,7 @@ test("R19 native-admitted steering cannot retire its monitor while the authored-
     releaseRead.resolve();
     releaseCommit.resolve();
     await steering?.catch(() => {});
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const first = await harness.controller.sendMessage("session-1", { message: "First input", messageId: "r19-held-commit-first" });
   const completion = harness.controller.waitForTurn("session-1");
@@ -3945,8 +3884,7 @@ test("R19 two completed native B polls still await its original authored-row com
   t.after(async () => {
     releaseCommit.resolve();
     await steering?.catch(() => {});
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { recursive: true, force: true });
+    await closeControllerHarness(harness);
   });
   const first = await harness.controller.sendMessage("session-1", { message: "A", messageId: "r19-two-polls-first" });
   const completion = harness.controller.waitForTurn("session-1");
@@ -3990,8 +3928,7 @@ test("R19 rejected Main B restores A observation without stopping or replaying",
   });
   t.after(async () => {
     finishA = true;
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { recursive: true, force: true });
+    await closeControllerHarness(harness);
   });
   const first = await harness.controller.sendMessage("session-1", { message: "A", messageId: "r19-rejected-first" });
   const completion = harness.controller.waitForTurn("session-1");
@@ -4053,8 +3990,7 @@ test("R19 unknown Main B stays uncertain on its own while A goes on, and its rec
     stop: async () => ({ exited: true })
   });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { recursive: true, force: true });
+    await closeControllerHarness(harness);
   });
   const first = await harness.controller.sendMessage("session-1", { message: "A", messageId: "r19-unknown-first" });
   const result = await harness.controller.sendMessage("session-1", { message: "B", messageId: "r19-unknown-latest" });
@@ -4101,8 +4037,7 @@ test("R19 admitted Main B commit failure keeps native identity and never replays
     return writeUser(...args);
   };
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { recursive: true, force: true });
+    await closeControllerHarness(harness);
   });
   const first = await harness.controller.sendMessage("session-1", { message: "A", messageId: "r19-failed-commit-first" });
   await assert.rejects(harness.controller.sendMessage("session-1", {
@@ -4140,8 +4075,7 @@ test("R19 Main B fences an awaited final A projection before checkpoint", { time
   t.after(async () => {
     releaseProjection.resolve();
     await steering?.catch(() => {});
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { recursive: true, force: true });
+    await closeControllerHarness(harness);
   });
   const first = await harness.controller.sendMessage("session-1", { message: "A", messageId: "r19-final-projection-first" });
   const completion = harness.controller.waitForTurn("session-1");
@@ -4185,8 +4119,7 @@ test("R19 Main B joins claimed A terminal cleanup before its own original monito
     holdCheckpoint = false;
     releaseCheckpoint.resolve();
     await next?.catch(() => {});
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { recursive: true, force: true });
+    await closeControllerHarness(harness);
   });
   const first = await harness.controller.sendMessage("session-1", { message: "A", messageId: "r19-cleanup-first" });
   const firstCompletion = harness.controller.waitForTurn("session-1");
@@ -4220,8 +4153,7 @@ test("R20 reasoning-only recovery retains the exact native ID and selected setti
     { text: "", content: [{ id: "r20-recovery-reasoning", type: "reasoning", text: "The result is still 42." }] }
   ] });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { recursive: true, force: true });
+    await closeControllerHarness(harness);
   });
   const submitted = await harness.controller.sendMessage("session-1", {
     messageId: "r20-exact-recovery", message: "Tell me the saved result."
@@ -4271,8 +4203,7 @@ test("R20 confirmed Stop at the completed-empty recovery projection never submit
   t.after(async () => {
     releaseProjection.resolve();
     await stopping?.catch(() => {});
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { recursive: true, force: true });
+    await closeControllerHarness(harness);
   });
   const submitted = await harness.controller.sendMessage("session-1", {
     messageId: "r20-stop-empty", message: "Finish this command."
@@ -4300,8 +4231,7 @@ test("R20 confirmed Stop at the completed-empty recovery projection never submit
 test("R20 accepted completed-empty renewal seed retries preserve native history without resending or cleanup", { timeout: 15000 }, async (t) => {
   const harness = await controllerHarness({ assistantResponses: [{ text: "" }] });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { recursive: true, force: true });
+    await closeControllerHarness(harness);
   });
   const handover = renewalHandover();
   const input = { handover, handoverHash: sessionRenewalHandoverHash(handover),
@@ -4405,8 +4335,7 @@ test("R19 a late recovery ACK cannot replace admitted B or bypass its authored-r
     releaseRecoveryAck.resolve();
     releaseCommit.resolve();
     await steering?.catch(() => {});
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { recursive: true, force: true });
+    await closeControllerHarness(harness);
   });
   const first = await harness.controller.sendMessage("session-1", { message: "A", messageId: firstMessageId });
   const completion = harness.controller.waitForTurn("session-1");
@@ -4459,8 +4388,7 @@ test("R19 a late recovery ACK cannot replace admitted B or bypass its authored-r
 test("a credential publication keeps the OpenCode server and its conversations, and gives the server the saved key", async (t) => {
   const harness = await controllerHarness();
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const options = { runtime: harness.runtime, session: harness.session, vibe64User: { username: "ada" } };
   const first = await harness.controller.ensureSession("session-1", options);
@@ -4534,8 +4462,7 @@ for (const order of ["later", "safe-tie", "unsafe-tie"]) {
     t.after(async () => {
       await harness.controller.interruptTurn("session-1").catch(() => {});
       await steering?.catch(() => {});
-      await harness.controller.closeAllForProject();
-      await rm(harness.root, { recursive: true, force: true });
+      await closeControllerHarness(harness);
     });
     const first = await harness.controller.sendMessage("session-1", { message: "A", messageId: firstMessageId });
     const completion = harness.controller.waitForTurn("session-1");
@@ -4638,8 +4565,7 @@ for (const stopAt of ["R", "B"]) {
     t.after(async () => {
       await harness.controller.interruptTurn("session-1").catch(() => {});
       await steering?.catch(() => {});
-      await harness.controller.closeAllForProject();
-      await rm(harness.root, { recursive: true, force: true });
+      await closeControllerHarness(harness);
     });
     const first = await harness.controller.sendMessage("session-1", { message: "A", messageId: firstMessageId });
     const completion = harness.controller.waitForTurn("session-1");
@@ -4734,8 +4660,7 @@ for (const failureAt of ["R", "B"]) {
       emitFailure.resolve();
       await harness.controller.interruptTurn("session-1").catch(() => {});
       await steering?.catch(() => {});
-      await harness.controller.closeAllForProject();
-      await rm(harness.root, { recursive: true, force: true });
+      await closeControllerHarness(harness);
     });
     const first = await harness.controller.sendMessage("session-1", { message: "A", messageId: firstMessageId });
     const completion = harness.controller.waitForTurn("session-1");
@@ -4969,8 +4894,7 @@ test("R20 OpenCode renewal requests its exact existing JSON acknowledgement cont
       assert.deepEqual(schema.properties.message, { maxLength: 500, minLength: 1, type: "string" });
     }, stop: async () => ({ exited: true, signal: "SIGTERM" }) });
   t.after(async () => {
-    await harness.controller.closeAllForProject();
-    await rm(harness.root, { force: true, recursive: true });
+    await closeControllerHarness(harness);
   });
   const operationId = "renewal:r20-explicit-json-schema";
   const result = await harness.controller.seedSessionRenewalHandover("session-1", {

@@ -1,6 +1,7 @@
 // A deep run's plan, as Vibe64 reads it: the run its `Deep run:` line names, and its parts, the checklist items with an
 // indented `Files:` line. Each part names files of the run's inventory: a path, a folder ending in `/` for every
-// inventory file below it, or a glob (`*`, `**` or `?`, Node's path.matchesGlob) for every inventory file it matches, so
+// inventory file below it, or a glob (`*`, `**` or `?`, Node's path.matchesGlob, dot names too: globMatches) for every
+// inventory file it matches, so
 // a plan for thousands of files names folders and globs (a hosted Master pass, 23 Dec 2026: 3,112 listed paths made a
 // 152,000-character plan, refused for size). A file belongs to the part that names it most specifically: a path, then a
 // glob (the deeper its literal folder, then the more literal characters), then a folder (the deeper), so a big file can
@@ -66,6 +67,26 @@ function partKey(part) {
 /** Whether a `Files:` entry is a glob. @param {string} name */
 const isGlob = (name) => /[*?]/u.test(name);
 
+// A name's leading dot, in each of its segments, and what stands for it while a glob is matched (a private-use
+// character no path or glob holds).
+const LEADING_DOT = /(^|\/)\./gu;
+const DOT_STAND_IN = "";
+
+/**
+ * Whether `glob` matches `file`, a name starting with a dot included. Node's path.matchesGlob takes no options and never
+ * matches one (`public/**` skips `public/.github/ci.yml`), but a part's glob covers every inventory file it matches, as
+ * Git's `:(glob)` pathspecs do: a whole app's plan that splits its tree by globs means its `.github/` and `.eslintrc.js`
+ * too, and each one missed refused the plan a round at a time. So a file the glob misses is matched again with every
+ * leading dot, in the file and in the glob alike, read as an ordinary character.
+ * @param {string} file
+ * @param {string} glob
+ */
+function globMatches(file, glob) {
+  if (path.posix.matchesGlob(file, glob)) return true;
+  const plain = (name) => name.replace(LEADING_DOT, `$1${DOT_STAND_IN}`);
+  return plain(file) !== file && path.posix.matchesGlob(plain(file), plain(glob));
+}
+
 /**
  * A glob's rank among globs, and the folder every file it matches is below: its literal folder (the segments before the
  * first one with a wildcard) and its count of literal characters.
@@ -114,7 +135,7 @@ function assignPartFiles(parts, inventory, { allowed = () => false } = {}) {
     for (const name of part.names) {
       if (isGlob(name)) {
         const { prefix, depth, literal } = globRank(name);
-        const matched = inventory.filter((file) => file.startsWith(prefix) && path.posix.matchesGlob(file, name));
+        const matched = inventory.filter((file) => file.startsWith(prefix) && globMatches(file, name));
         if (!matched.length) invented.push(name);
         for (const file of matched) claim(file, part, name, [2, depth, literal]);
       } else if (name.endsWith("/")) {
@@ -143,4 +164,4 @@ function assignPartFiles(parts, inventory, { allowed = () => false } = {}) {
   };
 }
 
-export { assignPartFiles, isGlob, parseDeepRunPlan, partKey };
+export { assignPartFiles, globMatches, isGlob, parseDeepRunPlan, partKey };

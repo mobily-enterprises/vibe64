@@ -26,10 +26,16 @@ import {
   previewTokenHash
 } from "../../packages/vibe64-terminals/src/server/launchPreviewHeaders.js";
 import { createOutputTargetTerminalController } from "../../packages/vibe64-terminals/src/server/outputTargetTerminal.js";
+import { previewStartedBefore } from "../../packages/vibe64-terminals/src/server/outputTargetLaunchStart.js";
+import { createServiceSessionTerminals } from "../../packages/vibe64-terminals/src/server/serviceSessionTerminals.js";
 import {
   __testables as launchRestartTestables,
   createLaunchRestartBaseline
 } from "../../packages/vibe64-terminals/src/server/launchRestart.js";
+import {
+  launchReadinessMarkerLineSeen,
+  repairLaunchReadinessFromOutput
+} from "../../packages/vibe64-terminals/src/server/launchPreviewReadiness.js";
 import { outputTargetExecutionDescriptor } from "../../packages/vibe64-terminals/src/server/outputTargetLaunchTerminals.js";
 import { previewIdentityCommandRunnerForLaunchTerminal } from "../../packages/vibe64-terminals/src/server/launchPreviewAuth.js";
 import {
@@ -61,6 +67,7 @@ import {
   launchRestartRulesMatcher
 } from "../../packages/vibe64-core/src/server/launchRestartRules.js";
 import { processRuns } from "../fixtures/processGroupMembers.js";
+import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
 const { launchRestartState } = launchRestartTestables;
 const { commandWithHttpReadiness, httpReadinessProbeCommand } = launchTargetTerminalTestables;
@@ -816,7 +823,7 @@ test("launch start awaits preparation, publishes proxied ingress, and cannot ret
         VIBE64_PREVIEW_PROXY_SOCKET_DIR: previewSocketDir,
         VIBE64_PUBLIC_PROTOCOL: "https",
         VIBE64_PUBLIC_USER_DOMAIN: "studio.example",
-        VIBE64_WORKSPACE: "merc"
+        VIBE64_WORKSPACE: "kim"
       },
       async ensureWorkspacePrepared() {
         events.push("prepare-started");
@@ -920,7 +927,7 @@ test("launch start awaits preparation, publishes proxied ingress, and cannot ret
       outputTargetId: "app"
     });
     const previewPublicOrigin = readyTerminal.metadata.previewPublicOrigin;
-    assert.match(previewPublicOrigin, /^https:\/\/v64preview-[a-z0-9]{12}\.merc\.studio\.example$/u);
+    assert.match(previewPublicOrigin, /^https:\/\/v64preview-[a-z0-9]{12}\.kim\.studio\.example$/u);
     assert.equal(existsSync(previewPublicSocketPath(previewPublicOrigin, {
       VIBE64_PREVIEW_PROXY_SOCKET_DIR: previewSocketDir
     })), true);
@@ -1411,13 +1418,13 @@ test("without a browser origin the editor origin comes from the editor's own req
 test("preview public origin nests the Preview under its editor host", () => {
   const publicOrigin = previewPublicOriginForLaunch({
     env: {},
-    publicHost: "massimo.studio.example",
+    publicHost: "kim.studio.example",
     sessionId: "2026-06-19_14-44-21",
     targetHref: "http://127.0.0.1:4100/home",
     terminalSessionId: "38a93bff-7956-47f7-a2df-fd2906498869"
   });
 
-  assert.match(publicOrigin, /^https:\/\/v64preview-[a-z0-9]{12}\.massimo\.studio\.example$/u);
+  assert.match(publicOrigin, /^https:\/\/v64preview-[a-z0-9]{12}\.kim\.studio\.example$/u);
 });
 
 test("preview public origin follows the Studio HTTPS protocol by default", () => {
@@ -1486,19 +1493,19 @@ test("preview public origin follows the configured public protocol", () => {
       VIBE64_PUBLIC_PROTOCOL: "https",
       VIBE64_PUBLIC_USER_DOMAIN: "studio.example"
     },
-    publicHost: "massimo.studio.example",
+    publicHost: "kim.studio.example",
     sessionId: "2026-06-19_14-44-21",
     targetHref: "http://127.0.0.1:4100/home",
     terminalSessionId: "38a93bff-7956-47f7-a2df-fd2906498869"
   });
 
-  assert.match(publicOrigin, /^https:\/\/v64preview-[a-z0-9]{12}\.massimo\.studio\.example$/u);
+  assert.match(publicOrigin, /^https:\/\/v64preview-[a-z0-9]{12}\.kim\.studio\.example$/u);
 });
 
 test("preview public origin stays stable across terminal restarts", () => {
   const input = {
     env: {},
-    publicHost: "massimo.studio.example",
+    publicHost: "kim.studio.example",
     sessionId: "2026-06-19_14-44-21"
   };
 
@@ -1520,7 +1527,7 @@ test("preview public origin supports explicit localhost proxy routing config", (
   const publicOrigin = previewPublicOriginForLaunch({
     env: {},
     previewPublicDomain: "users.localhost:3000",
-    publicHost: "merc.users.localhost:3000",
+    publicHost: "kim.users.localhost:3000",
     publicProtocol: "http",
     publicUserDomain: "users.localhost:3000",
     sessionId: "2026-07-07_12-20-30",
@@ -1528,7 +1535,7 @@ test("preview public origin supports explicit localhost proxy routing config", (
     terminalSessionId: "38a93bff-7956-47f7-a2df-fd2906498869"
   });
 
-  assert.match(publicOrigin, /^http:\/\/v64preview-[a-z0-9]{12}\.merc\.users\.localhost:3000$/u);
+  assert.match(publicOrigin, /^http:\/\/v64preview-[a-z0-9]{12}\.kim\.users\.localhost:3000$/u);
 });
 
 test("preview public origin supports env-driven localhost proxy routing config", () => {
@@ -1537,13 +1544,13 @@ test("preview public origin supports env-driven localhost proxy routing config",
       VIBE64_PUBLIC_PROTOCOL: "http",
       VIBE64_PUBLIC_USER_DOMAIN: "users.localhost:3000"
     },
-    publicHost: "merc.users.localhost:3000",
+    publicHost: "kim.users.localhost:3000",
     sessionId: "2026-07-07_12-21-30",
     targetHref: "http://127.0.0.1:4100/home",
     terminalSessionId: "38a93bff-7956-47f7-a2df-fd2906498869"
   });
 
-  assert.match(publicOrigin, /^http:\/\/v64preview-[a-z0-9]{12}\.merc\.users\.localhost:3000$/u);
+  assert.match(publicOrigin, /^http:\/\/v64preview-[a-z0-9]{12}\.kim\.users\.localhost:3000$/u);
 });
 
 test("preview public origin isolates localhost instances by public port", () => {
@@ -1556,16 +1563,16 @@ test("preview public origin isolates localhost instances by public port", () => 
   };
   const port3000Origin = previewPublicOriginForLaunch({
     ...input,
-    publicHost: "merc.users.localhost:3000"
+    publicHost: "kim.users.localhost:3000"
   });
   const port3001Origin = previewPublicOriginForLaunch({
     ...input,
-    publicHost: "merc.users.localhost:3001"
+    publicHost: "kim.users.localhost:3001"
   });
 
   assert.notEqual(new URL(port3000Origin).hostname, new URL(port3001Origin).hostname);
-  assert.match(port3000Origin, /^http:\/\/v64preview-[a-z0-9]{12}\.merc\.users\.localhost:3000$/u);
-  assert.match(port3001Origin, /^http:\/\/v64preview-[a-z0-9]{12}\.merc\.users\.localhost:3001$/u);
+  assert.match(port3000Origin, /^http:\/\/v64preview-[a-z0-9]{12}\.kim\.users\.localhost:3000$/u);
+  assert.match(port3001Origin, /^http:\/\/v64preview-[a-z0-9]{12}\.kim\.users\.localhost:3001$/u);
 });
 
 test("web launch target port allocation reserves ports during concurrent spec creation", async () => {
@@ -1820,6 +1827,144 @@ test("launch restart state detects first commits that change launch-time server 
   }
 });
 
+async function launchRestartRepository(t, name) {
+  const root = await mkdtemp(path.join(os.tmpdir(), `vibe64-launch-restart-${name}-`));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  await runGit(root, ["init", "--initial-branch=main"]);
+  await runGit(root, ["config", "user.email", "vibe64@example.test"]);
+  await runGit(root, ["config", "user.name", "Vibe64 Test"]);
+  await mkdir(path.join(root, "server"), { recursive: true });
+  return root;
+}
+
+function serverRestartBaseline(root) {
+  return createLaunchRestartBaseline({
+    restartOnChange: { include: ["server/**"], label: "server files" },
+    worktreePath: root
+  });
+}
+
+test("launch restart state marks a server file stale when the content it launched with is reverted or deleted", async (t) => {
+  const root = await launchRestartRepository(t, "reverted");
+  await writeFile(path.join(root, "server", "app.js"), "export const value = 1;\n");
+  await runGit(root, ["add", "."]);
+  await runGit(root, ["commit", "-m", "Initial app"]);
+  // The Preview starts with an edited app.js and a new, untracked helper.js.
+  await writeFile(path.join(root, "server", "app.js"), "export const value = 2;\n");
+  await writeFile(path.join(root, "server", "helper.js"), "export const helper = true;\n");
+  const baseline = await serverRestartBaseline(root);
+
+  await runGit(root, ["checkout", "--", "server/app.js"]);
+  const reverted = await launchRestartState({ baseline, worktreePath: root });
+  assert.equal(reverted.stale, true, "the server still runs the edit that was reverted");
+  assert.deepEqual(reverted.changedFiles, ["server/app.js"]);
+
+  await rm(path.join(root, "server", "helper.js"));
+  const deleted = await launchRestartState({ baseline, worktreePath: root });
+  assert.equal(deleted.stale, true);
+  assert.deepEqual(deleted.changedFiles, ["server/app.js", "server/helper.js"]);
+});
+
+test("launch restart state names only the server files that changed since launch, not every dirty one", async (t) => {
+  const root = await launchRestartRepository(t, "named");
+  await writeFile(path.join(root, "server", "a.js"), "export const a = 1;\n");
+  await writeFile(path.join(root, "server", "b.js"), "export const b = 1;\n");
+  await runGit(root, ["add", "."]);
+  await runGit(root, ["commit", "-m", "Initial app"]);
+  await writeFile(path.join(root, "server", "a.js"), "export const a = 2;\n");
+  const baseline = await serverRestartBaseline(root);
+
+  await writeFile(path.join(root, "server", "b.js"), "export const b = 2;\n");
+  const state = await launchRestartState({ baseline, worktreePath: root });
+  assert.equal(state.stale, true);
+  assert.deepEqual(state.changedFiles, ["server/b.js"], "a.js is dirty, but as it was when the Preview started");
+});
+
+test("a repeated launch restart read reads no server file again while nothing changed, whatever the source's size", async (t) => {
+  // A launch started before the first commit compares every tracked server file with what it launched with.
+  async function repeatedReads(size) {
+    const root = await launchRestartRepository(t, `size-${size}`);
+    for (let index = 0; index < size; index += 1) {
+      await writeFile(path.join(root, "server", `file-${index}.js`), `export const value = ${index};\n`);
+    }
+    const baseline = await serverRestartBaseline(root);
+    await runGit(root, ["add", "."]);
+    await runGit(root, ["commit", "-m", "Commit launch-time content"]);
+    let reads = 0;
+    const readFile = (...args) => {
+      reads += 1;
+      return readFileBeneath(...args);
+    };
+    assert.equal((await launchRestartState({ baseline, worktreePath: root }, { readFile })).stale, false);
+    // The counter counts: the first read hashes each launched server file once, through the readFile given.
+    assert.equal(reads, size, "the first read reads each server file once");
+    reads = 0;
+    assert.equal((await launchRestartState({ baseline, worktreePath: root }, { readFile })).stale, false);
+    return reads;
+  }
+  const small = await repeatedReads(3);
+  const large = await repeatedReads(30);
+  assert.deepEqual({ small, large }, { small: 0, large: 0 });
+});
+
+test("a launch's readiness marker counts only on a line of its own, whatever spinner and colour surround it", () => {
+  const marker = "__VIBE64_LAUNCH_READY__shop_3000";
+  assert.equal(launchReadinessMarkerLineSeen(`starting\r\n\u001b[32m⠴ ${marker} ⠦\u001b[0m\r\nlistening\n`, marker), true);
+  assert.equal(launchReadinessMarkerLineSeen(`starting\rwaiting\r${marker}\r`, marker), true);
+  assert.equal(launchReadinessMarkerLineSeen(`echo "${marker}"\n`, marker), false, "a command that names the marker is not the marker");
+  assert.equal(launchReadinessMarkerLineSeen(`${marker}\n`, ""), false);
+});
+
+test("a status read repairs a running launch's readiness from its output, and not one that exited", async () => {
+  const marker = "__VIBE64_LAUNCH_READY__shop_3000";
+  const launch = (patch = {}) => ({
+    id: "terminal-1",
+    metadata: { readinessMarker: marker },
+    output: `building\n⠴ ${marker}\n`,
+    status: "running",
+    ...patch
+  });
+  const calls = [];
+  const markReady = (answer) => async (input) => {
+    calls.push(input);
+    return answer;
+  };
+  const readyTerminal = { id: "terminal-1", status: "running" };
+
+  assert.equal(await repairLaunchReadinessFromOutput({
+    markReady: markReady({ ready: true, terminal: readyTerminal }),
+    sessionId: "session-1",
+    terminal: launch()
+  }), readyTerminal);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].source, "marker-repair");
+  assert.equal(calls[0].terminalSession.id, "terminal-1");
+
+  // The launch exited while it was being marked ready: it is not ready.
+  calls.length = 0;
+  assert.equal(await repairLaunchReadinessFromOutput({
+    markReady: markReady({ ready: false, terminal: { ...readyTerminal, status: "exited" } }),
+    sessionId: "session-1",
+    terminal: launch()
+  }), null);
+  assert.equal(calls.length, 1);
+
+  // Nothing to repair: exited, already ready, or the marker not on a line of its own.
+  calls.length = 0;
+  for (const terminal of [
+    launch({ status: "exited" }),
+    launch({ metadata: { launchReady: true, readinessMarker: marker } }),
+    launch({ output: `echo ${marker}\n` })
+  ]) {
+    assert.equal(await repairLaunchReadinessFromOutput({
+      markReady: markReady({ ready: true, terminal: readyTerminal }),
+      sessionId: "session-1",
+      terminal
+    }), null);
+  }
+  assert.equal(calls.length, 0);
+});
+
 test("launch restart baseline is unavailable outside git worktrees", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-launch-no-git-"));
   try {
@@ -1840,6 +1985,99 @@ test("launch restart baseline is unavailable outside git worktrees", async () =>
       recursive: true
     });
   }
+});
+
+/** A process in a new session's Preview namespace, as a launch starts one, closed when the test ends. */
+function launchRun(t, metadata) {
+  const sessionId = `started-before-${crypto.randomUUID()}`;
+  const namespace = outputTargetTerminalNamespace(sessionId);
+  const run = startTerminalSession({
+    args: ["-e", "setInterval(() => {}, 1000)"],
+    command: process.execPath,
+    commandPreview: "preview app",
+    metadata,
+    namespace
+  });
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    await closeTerminalSession(run.id, { namespace });
+  };
+  t.after(close);
+  assert.ok(run.createdAt, "a launch run has its start time");
+  return { close, sessionId, at: (offset) => new Date(Date.parse(run.createdAt) + offset).toISOString() };
+}
+
+// A managed Preview counts as running old code (Update's answer, the restart after a workspace preparation) only when
+// its process started before the time asked: one started at or after it, a stopped one and an output that is no web
+// Preview never do.
+test("a Preview counts as started before a time only when its running web process started earlier", async (t) => {
+  const web = launchRun(t, { outputPresentationKind: "web" });
+  assert.equal(previewStartedBefore(web.sessionId, web.at(1)), true, "started a moment before");
+  assert.equal(previewStartedBefore(web.sessionId, web.at(0)), false, "started at that time");
+  assert.equal(previewStartedBefore(web.sessionId, web.at(-1)), false, "started after it");
+  assert.equal(previewStartedBefore(web.sessionId, ""), false, "no time asked");
+  const other = launchRun(t, { outputPresentationKind: "terminal" });
+  assert.equal(previewStartedBefore(other.sessionId, other.at(1)), false, "an output that is no web Preview");
+  const stopped = launchRun(t, { outputPresentationKind: "web" });
+  await stopped.close();
+  assert.equal(previewStartedBefore(stopped.sessionId, stopped.at(1)), false, "a stopped Preview");
+  assert.equal(previewStartedBefore(`started-before-${crypto.randomUUID()}`, new Date().toISOString()), false, "no Preview");
+});
+
+test("the restart after a workspace preparation leaves a Preview started after it finished, and a session with none, unprepared", async (t) => {
+  let prepared = 0;
+  const controller = createOutputTargetTerminalController({ env: process.env, stopPreviewBrowsers: async () => ({ ok: true }), ensureProjectServices: async () => {}, openProjectForStart: async () => ({ ok: true }), publishSessionChanged: async () => null, sessionAdmissionFailure: () => null,
+    ensureWorkspacePrepared() {
+      prepared += 1;
+      return { ok: false, error: "This test starts no app." };
+    },
+    project: { currentProjectSlug: () => "", async createRuntime() { return {
+      store: {},
+      async getSession(sessionId) { return { sessionId, metadata: {} }; },
+      getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
+    }; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } }
+  });
+  t.after(() => controller.close());
+  const web = launchRun(t, { outputPresentationKind: "web" });
+  assert.deepEqual(await controller.restartPreviewAfterWorkspaceSetup(web.sessionId, { finishedAt: web.at(-1) }), { ok: true, restarted: false });
+  assert.deepEqual(await controller.restartPreviewAfterWorkspaceSetup(`started-before-${crypto.randomUUID()}`, { finishedAt: new Date().toISOString() }),
+    { ok: true, restarted: false });
+  assert.equal(prepared, 0, "neither asks for a preparation or a start");
+});
+
+// After a check's workspace preparation (a plan's check, Fix it with AI's add-service check), the check reads whether
+// Preview runs on what it prepared: a Stop leaves it not running, any other refusal says why, and a running web
+// Preview is waited for until it is ready or reported when it exits first.
+test("the restart after a check's preparation answers running, not running, or why Preview is not ready", async () => {
+  const finishedAt = "2026-12-23T08:05:00.000Z";
+  const run = { id: "run-1", createdAt: "2026-12-23T08:00:00.000Z", status: "running", metadata: { outputPresentationKind: "web", outputTargetId: "app" } };
+  const answer = async (restarted, statuses) => {
+    const asked = [];
+    const terminals = createServiceSessionTerminals({ outputTarget: {
+      async restartPreviewAfterWorkspaceSetup(sessionId, setup) {
+        asked.push([sessionId, setup]);
+        return restarted;
+      },
+      async launchStatus() { return statuses.length > 1 ? statuses.shift() : statuses[0]; }
+    } });
+    const result = await terminals.restartPreviewAfterSetup("session-1", { finishedAt });
+    assert.deepEqual(asked, [["session-1", { finishedAt }]]);
+    return result;
+  };
+  const ready = { ok: true, activeTerminal: run, previewTarget: { href: "https://preview.example/" } };
+  const starting = { ok: true, activeTerminal: run, previewTarget: { href: "" } };
+  const exited = { ok: true, activeTerminal: { ...run, status: "exited" }, preview: { message: "The app exited with code 1." } };
+  assert.deepEqual(await answer({ ok: false, code: "vibe64_preview_stopped", error: "Preview was stopped explicitly." }, [ready]),
+    { ok: true, running: false }, "a stopped Preview stays stopped, and nothing is wrong");
+  assert.deepEqual(await answer({ ok: false, error: "Workspace preparation failed." }, [ready]),
+    { ok: false, code: "vibe64_preview_not_ready", error: "Workspace preparation failed." });
+  assert.deepEqual(await answer({ ok: true, restarted: false }, [{ ok: true, activeTerminal: null }]), { ok: true, running: false });
+  assert.deepEqual(await answer({ ok: true, restarted: false }, [{ ok: true, activeTerminal: { ...run, metadata: { outputPresentationKind: "terminal" } } }]),
+    { ok: true, running: false }, "an output that is no web Preview is not waited for");
+  assert.deepEqual(await answer({ ok: true, restarted: false }, [ready]), { ok: true, running: true });
+  assert.deepEqual(await answer(run, [starting, exited]), { ok: false, code: "vibe64_preview_not_ready", error: "The app exited with code 1." });
 });
 
 test("HTTP launch readiness of a test target with several app servers waits for every one, and names the one that never answered", async () => {

@@ -54,7 +54,11 @@ host's Production provider's `savePersonSecret` (`{ actor, key, projectSlug,
 value }`: the host's own Production card's write and permission, never a
 session agent's), or through secret questions' `give`; a destination's refusal of the person (a
 host's owner-only Env) ends the request as `refused`, any other failure leaves
-it pending and tells the person. States: `pending`, `set`, `declined`,
+it pending and tells the person. An answer being written holds its request's
+expiry back; one that fails after the request's time ran out ends it `expired`
+at once. A decline of a session's secret ends the request `declined` even when
+that session no longer takes answers (closed, archived or gone), since a
+decline writes nothing. States: `pending`, `set`, `declined`,
 `refused`, `expired`; `outcome` is one line for the asker.
 
 Colleague asks with `vibe64.secure-requests.secret.request`, reads one with

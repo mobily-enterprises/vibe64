@@ -60,6 +60,8 @@ const VIBE64_AGENT_PREVIEW_COMMAND_CONTRACT_VERSION_ENV = "VIBE64_AGENT_PREVIEW_
 const VIBE64_AGENT_PREVIEW_COMMAND_GENERATION_ENV = "VIBE64_AGENT_PREVIEW_COMMAND_GENERATION";
 const VIBE64_PREVIEW_BROWSER_WORKER_TOKEN_ENV = "VIBE64_PREVIEW_BROWSER_WORKER_TOKEN";
 
+// Each route acts in the project its session's control was prepared in (`projectSlug`): a session's id is unique only in
+// its project, so two projects' sessions of one id each keep their own Preview state, identities and browser test.
 const commandServers = createSessionCommandServers({
   routePrefix: "/agent-preview-command",
   routes: {
@@ -69,10 +71,11 @@ const commandServers = createSessionCommandServers({
       status: vibe64StatusCode
     },
     "/agent-preview-command/playwright-status": {
-      handle: ({ commandService, sessionId }) => commandService.playwrightStatus(sessionId)
+      handle: ({ commandService, projectSlug, sessionId }) => commandService.playwrightStatus(sessionId, projectSlug)
     },
     "/agent-preview-command/playwright-cancel": {
-      handle: ({ commandService, input, sessionId }) => commandService.cancelPlaywrightRun(sessionId, normalizeText(input.runId)),
+      handle: ({ commandService, input, projectSlug, sessionId }) =>
+        commandService.cancelPlaywrightRun(sessionId, normalizeText(input.runId), projectSlug),
       status: vibe64StatusCode
     },
     "/agent-preview-command/browser-start": {
@@ -84,7 +87,7 @@ const commandServers = createSessionCommandServers({
       status: vibe64StatusCode
     },
     "/agent-preview-command/playwright-run": { handle: streamPlaywrightRun },
-    "/agent-preview-command/run": { handle: ({ commandService, input }) => commandService.run(input) }
+    "/agent-preview-command/run": { handle: ({ commandService, input, projectSlug }) => commandService.run(input, { projectSlug }) }
   },
   label: "preview",
   maxBytes: AGENT_PREVIEW_COMMAND_REQUEST_MAX_BYTES,
@@ -198,6 +201,7 @@ function createAgentPreviewCommandService({
     publishSessionChanged,
     resourceProvider,
     stopManagedExecution,
+    logger,
     readBrowserSuites
   });
   const commandLine = createAgentPreviewCommandLine({
@@ -318,8 +322,10 @@ async function prepareAgentPreviewCommand({
     }),
     wrapperHostDir: normalizedWrapperHostDir
   });
+  // A session's id is unique only in its project: its control is that project's, so another project's close keeps it.
   const server = await commandServers.ensure({
     commandService,
+    projectSlug: isRecord(project) ? normalizeText(project.slug || project.name) : "",
     sessionId: normalizedSessionId,
     socketPath: controlSocketPath
   });

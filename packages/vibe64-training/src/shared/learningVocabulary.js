@@ -248,19 +248,22 @@ function createLearningVocabulary({
   const factSet = new Set();
   const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 
+  // Each name is checked against everything registered before it, this registration's earlier names included; a
+  // refused registration keeps none of its names.
   function register({ places: newPlaces = [], activities: newActivities = [], facts: newFacts = [] } = {}) {
-    const placed = newPlaces.map(definePlace);
-    const acted = newActivities.map(defineActivity);
-    for (const value of [...placed, ...acted]) {
-      if (placeMap.has(value.id) && !same(placeMap.get(value.id), value) ||
-          activityMap.has(value.id) && !same(activityMap.get(value.id), value) ||
-          placed.includes(value) && activityMap.has(value.id) || acted.includes(value) && placeMap.has(value.id)) {
+    const places = new Map(placeMap);
+    const activities = new Map(activityMap);
+    const add = (value, own, other) => {
+      if (other.has(value.id) || own.has(value.id) && !same(own.get(value.id), value)) {
         throw vocabularyFailure(`${value.id} is already registered with another meaning.`);
       }
-    }
+      own.set(value.id, value);
+    };
+    for (const value of newPlaces.map(definePlace)) add(value, places, activities);
+    for (const value of newActivities.map(defineActivity)) add(value, activities, places);
     for (const fact of newFacts) if (!ID.test(fact || "")) throw vocabularyFailure("A fact needs a lowercase id.");
-    for (const value of placed) placeMap.set(value.id, value);
-    for (const value of acted) activityMap.set(value.id, value);
+    for (const [id, value] of places) placeMap.set(id, value);
+    for (const [id, value] of activities) activityMap.set(id, value);
     for (const fact of newFacts) factSet.add(fact);
   }
   register({ places: initialPlaces, activities: initialActivities, facts: initialFacts });

@@ -3,8 +3,8 @@ import test from "node:test";
 import { vibe64Driver } from "../../packages/vibe64-genesis/src/server/promptContext.js";
 
 // What the AI is told about its session's temporary folder (TMPDIR) is a host fact: Vibe64 removes what goes unused
-// there for a day and empties it on archive, so nothing a later turn or a long run reads again belongs there (matt's
-// Master pass, release 60: its briefs, findings and locks lived in /tmp/mp). /tmp is that same folder in a session's
+// there for a day and empties it on archive, so nothing a later turn or a long run reads again belongs there (a
+// workspace's Master pass, release 60: its briefs, findings and locks lived in /tmp/mp). /tmp is that same folder in a session's
 // own units, and the computer's shared one elsewhere.
 test("the session's temporary folder guidance says what Vibe64 removes there, what never goes there, and what /tmp is", () => {
   const guidance = vibe64Driver({ conversationKind: "main", scope: "session", session: { managedDatabaseRefresh: true, managedEnvironment: true, managedGit: true, managedPreview: true } });

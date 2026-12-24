@@ -40,6 +40,27 @@ test("a host extends the built-in vocabulary by registration; a name keeps one m
   ]) assert.throws(() => createLearningVocabulary().register({ places: [place] }), /Place manage-projects|Place deploy/u, JSON.stringify(place));
 });
 
+test("a name keeps one meaning within one registration too, which then registers nothing", () => {
+  const [place] = host.places;
+  for (const conflicting of [
+    { places: [place], activities: [{ id: place.id, event: "projects-opened" }] },
+    { places: [place, { ...place, label: "Other" }] },
+    { activities: [{ id: "report-sent", event: "report-sent" }, { id: "report-sent", event: "report-filed" }] }
+  ]) {
+    const vocabulary = createLearningVocabulary({ facts: [] });
+    assert.throws(() => vocabulary.register(conflicting), { code: "VIBE64_TRAINING_VOCABULARY_INVALID", message: /already registered with another meaning/u },
+      JSON.stringify(conflicting));
+    assert.equal(vocabulary.place(place.id), null, "nothing of a refused registration is kept");
+    assert.equal(vocabulary.activity("report-sent"), null);
+  }
+  assert.throws(() => createLearningVocabulary({ places: [place], activities: [{ id: place.id, event: "projects-opened" }], facts: [] }),
+    { code: "VIBE64_TRAINING_VOCABULARY_INVALID" }, "the initial lists keep the same rule");
+  // The same name with the same meaning twice is one registration.
+  const vocabulary = createLearningVocabulary({ facts: [] });
+  vocabulary.register({ places: [place, { ...place }] });
+  assert.equal(vocabulary.place(place.id).label, "Projects");
+});
+
 test("navigation.guide opens studio places by route, project places in the project, and refuses unknown ones", () => {
   const vocabulary = createLearningVocabulary({ facts: [] });
   vocabulary.register(host);

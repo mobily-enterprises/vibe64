@@ -8,6 +8,7 @@ import { createSaveKind } from "./kinds/save.js";
 import { createSessionArchiveKind } from "./kinds/sessionArchive.js";
 import { createUpdateKind } from "./kinds/update.js";
 import { createWorkspaceSetupKind } from "./kinds/workspaceSetup.js";
+import { AI_TASK_CHECKERS } from "../shared/aiTaskPhases.js";
 
 /** @typedef {import("./types.js").AiTaskKind} AiTaskKind */
 /** @typedef {import("@local/vibe64-database-tools/server/types").DatabaseToolsService} DatabaseToolsService */
@@ -18,7 +19,8 @@ import { createWorkspaceSetupKind } from "./kinds/workspaceSetup.js";
 
 /**
  * Every kind of AI task. A check calls its owner directly: this package sits above them all. A host adds
- * its own kinds, whose checks call the host's owners (server/hostKinds.js).
+ * its own kinds, whose checks call the host's owners (server/hostKinds.js). Every kind is proved by Vibe64's check or
+ * finished by a person: none ends Done on the AI's word alone.
  * @param {object} dependencies
  * @param {DatabaseToolsService} dependencies.databaseTools
  * @param {readonly AiTaskKind[]} dependencies.hostKinds
@@ -42,9 +44,13 @@ function createAiTaskKinds({ databaseTools, hostKinds, pages, project, sessions,
     ...createRequestKinds(),
     ...hostKinds
   ];
-  const byId = {};
+  // No prototype: a kind a caller names ("constructor", "__proto__") is one of these or none.
+  const byId = Object.create(null);
   for (const kind of kinds) {
     if (Object.hasOwn(byId, kind.id)) throw new Error(`AI task kind ${kind.id} is defined twice.`);
+    if (!Object.values(AI_TASK_CHECKERS).includes(kind.check?.by)) {
+      throw new Error(`AI task kind ${kind.id} must be checked by Vibe64 or a person.`);
+    }
     byId[kind.id] = kind;
   }
   return Object.freeze(byId);

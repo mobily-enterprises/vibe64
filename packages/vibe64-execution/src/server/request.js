@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   envRecord,
   normalizeAbsolutePath,
+  normalizeInteger,
   normalizeText,
   recordValue,
   uniqueStrings
@@ -187,15 +188,11 @@ function normalizeCredentialHome(value = {}) {
     cacheRoot: normalizeAbsolutePath(credentialHome.cacheRoot),
     configRoot: normalizeAbsolutePath(credentialHome.configRoot),
     dataRoot: normalizeAbsolutePath(credentialHome.dataRoot),
-    gid: Number.isSafeInteger(Number(credentialHome.gid ?? credentialHome.hostGid))
-      ? Number(credentialHome.gid ?? credentialHome.hostGid)
-      : null,
+    gid: normalizeInteger(credentialHome.gid ?? credentialHome.hostGid),
     home,
     scope: normalizeText(credentialHome.scope),
     stateRoot: normalizeAbsolutePath(credentialHome.stateRoot),
-    uid: Number.isSafeInteger(Number(credentialHome.uid ?? credentialHome.hostUid))
-      ? Number(credentialHome.uid ?? credentialHome.hostUid)
-      : null,
+    uid: normalizeInteger(credentialHome.uid ?? credentialHome.hostUid),
     username: normalizeText(credentialHome.username || credentialHome.ownerUserKey || credentialHome.userKey)
   };
 }

@@ -54,8 +54,10 @@ list of passes, and no pass runs after it: run passes from
   check](full-test-suite.md)). While it runs, the session is waiting on
   background commands, and says so wherever its state shows. With **Run full
   test suite after plan** off in [Chat settings](chat-settings.md#run-full-test-suite-after-plan),
-  there is no Checking: the plan is Done as soon as its Review and Deslop
-  completes it.
+  Checking runs only the project's quick check (such as `jskit check`) before
+  saving, where the host has one, and the plan is Done once it passes; where
+  the host has none, there is no Checking: the plan is Done as soon as its
+  Review and Deslop completes it.
 - **Done**: the final check passed (or was off for this chat). Vibe64 archives the plan and saves the work
   when **Automatically save changes** is on; nothing asks you anything more.
   A plan that was a pass's run finishes the pass as it is archived: Genesis
@@ -96,7 +98,8 @@ list of passes, and no pass runs after it: run passes from
 While the plan is Checking, Waiting for you or Paused, nothing saves its work
 by itself (see [What the chat shows](chat-settings.md#what-the-chat-shows)).
 The first failure of a final check gets one fix by itself, and the check then
-runs again by itself: that fix never waits. When the failure wasn't the
+runs again by itself: that fix never waits (not in a **Custom** chat, which
+gets no fix at all: there your message runs the same check again). When the failure wasn't the
 change's (the test machine's load, a flaky test), the AI changes nothing and
 says why in the chat. When the check fails again or couldn't run on the host,
 the AI explains it in a turn of its own (**What failed in the final check?**
@@ -119,10 +122,12 @@ cut line and shows it too. On a phone or tablet, press and hold the line: the
 whole of it shows until a moment after you lift your finger. A tap does
 nothing. Screen readers read the whole line.
 
+When the request has an error, **Report a problem** is a button on the row.
 **More** opens the rest of what the card says: its supporting line, why an
-action waits and its **Details** (the request's status and error, with
-**Report a problem** when the request has an error). On a phone it also holds
-**View plan**; **Stop** always stays on the row. The card closes again
+action waits and its **Details** (the request's status and error). On a phone,
+or when the card is too narrow for its row (a narrowed chat column on a
+computer, say), **More** also holds **View plan** and **Report a problem**;
+**Stop** and **Pause** always stay on the row. The card closes again
 whenever the step changes. An action's error stays in view on the row, cut to
 one line, and **More** shows the whole of it.
 
@@ -190,8 +195,8 @@ the plan's next step:
 - otherwise the AI goes on building, your message first.
 
 The chat shows your message as you wrote it. Where the step can't go on (a
-**Custom** chat's model only reads a plan, say) your message is refused,
-unsent, saying why.
+plan's building in a **Custom** chat, where Vibe64 starts no building turn,
+say) your message is refused, unsent, saying why.
 
 **Pause** and **Resume** keep their place and say **Pausing…** or
 **Resuming…** until Vibe64 takes them; refused (there's no plan to pause any

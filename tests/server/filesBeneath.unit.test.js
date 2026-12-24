@@ -74,6 +74,24 @@ for (const platform of ["linux", "darwin"]) {
     });
   });
 
+  test(`${platform}: a link to "." or "..", or a path ending in "..", names the folder it leads to, never the root`, async () => {
+    await withRoot(async ({ root }) => {
+      await symlink(".", path.join(root, "src", "here"));
+      await symlink("..", path.join(root, "src", "deep", "up"));
+      const src = await lstat(path.join(root, "src"));
+      for (const relativePath of ["src/here", "src/deep/up", "src/deep/.."]) {
+        assert.deepEqual((await readdirBeneath(root, relativePath, options)).sort(), ["app.js", "deep", "here"], relativePath);
+        assert.equal((await statBeneath(root, relativePath, options)).ino, src.ino, relativePath);
+        assert.equal(await realPathBeneath(root, relativePath, options), path.join(root, "src"), relativePath);
+      }
+      await writeFileBeneath(root, "src/here/x.txt", "beside app.js", { ...options, durable: false });
+      await writeFileBeneath(root, "src/deep/up/y.txt", "beside app.js", { ...options, durable: false });
+      assert.equal(await readFile(path.join(root, "src", "x.txt"), "utf8"), "beside app.js");
+      assert.equal(await readFile(path.join(root, "src", "y.txt"), "utf8"), "beside app.js");
+      assert.deepEqual(await readdir(root), ["src"], "nothing was written in the root");
+    });
+  });
+
   test(`${platform}: a link out of the root is refused by every reader, naming the path`, async () => {
     await withRoot(async ({ root, outside }) => {
       await symlink(path.join(outside, "editor.key"), path.join(root, "src", "key.txt"));
@@ -226,13 +244,15 @@ test("linux: a folder swapped for a link while it is removed loses the link, not
   await withRoot(async ({ base, root, outside }) => {
     const deep = path.join(root, "src", "deep");
     const original = fs.promises.lstat;
+    let tried = false;
     let swapped = false;
     fs.promises.lstat = async function lstatThenSwap(file, ...rest) {
       const result = await Reflect.apply(original, this, [file, ...rest]);
-      if (!swapped && path.basename(String(file)) === "deep" && result.isDirectory()) {
-        swapped = true;
+      if (!tried && path.basename(String(file)) === "deep" && result.isDirectory()) {
+        tried = true;
         fs.renameSync(deep, path.join(base, "deep-aside"));
         fs.symlinkSync(outside, deep);
+        swapped = true;
       }
       return result;
     };

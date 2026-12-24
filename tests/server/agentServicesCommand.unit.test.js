@@ -316,6 +316,12 @@ test("a shared database server restarts or stops only with a reason, raised as a
   assert.match(notOne.stderr, /^This project uses no database server "redis-development-0123456789abcdef" the host runs: vibe64-helper services list shows its servers\.\n$/u);
   control.servers.development = [REDIS];
   assert.match((await f.helper(["services", "db", "restart"])).stderr, /^This project uses no database server the host runs/u);
+
+  // A host that answers without a message: the answer names the server db restart found, though no --service named it.
+  control.servers.development = [MARIADB, REDIS];
+  control.controlService = async () => ({ service: MARIADB, outcome: "restarted", ok: true });
+  assert.equal((await f.helper(["services", "db", "restart", "--reason", "It holds a lock."])).stdout,
+    "mariadb: restarted.\nRaised as problem PR-SERVER03: tell the person in your reply.\n");
 });
 
 test("words the commands do not take are refused with the usage, before the host is asked", async (t) => {

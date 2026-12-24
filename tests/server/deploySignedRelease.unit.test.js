@@ -34,21 +34,26 @@ function folderFor(t) {
  * streamed tar read whole), and the host's parts the engine is given: the runner that runs the release's command at a
  * commit (here, writing the release mobilynet's tools would, its manifest naming V64_RELEASE_KEY, into a folder of
  * its own), the record's store, and the report.
- * @param {import("node:test").TestContext} t @param {{ write?: (dir: string, release: any) => void }} [options]
+ * `loseAnswer` names a request mobilynet takes and answers but whose answer never reaches the engine.
+ * @param {import("node:test").TestContext} t
+ * @param {{ write?: (dir: string, release: any) => void, loseAnswer?: (request: { method: string, path: string }) => boolean }} [options]
  */
-function signedWorld(t, { write } = {}) {
+function signedWorld(t, { write, loseAnswer } = {}) {
   const world = machineWorld();
   const { standIn, projectId } = world;
   const sent = [];
   const fetch = async (url, init = {}) => {
     let { body } = init;
+    const where = new URL(String(url)).pathname;
     if (typeof body?.[Symbol.asyncIterator] === "function") {
       const parts = [];
       for await (const chunk of body) parts.push(Buffer.from(chunk));
       body = Buffer.concat(parts);
-      sent.push({ path: new URL(String(url)).pathname, body });
+      sent.push({ path: where, body });
     }
-    return standIn.fetch(url, { ...init, body });
+    const answer = await standIn.fetch(url, { ...init, body });
+    if (loseAnswer?.({ method: String(init.method ?? "GET").toUpperCase(), path: where })) throw new TypeError("fetch failed (its answer was lost)");
+    return answer;
   };
   const token = standIn.addKey({ projectId, scopes: [...ENGINE_SCOPES, ...MACHINE_SCOPES] });
   const adapter = createMobilynetAdapter({ client: createMobilynetClient({ baseUrl: standIn.baseUrl, credential: token, fetch }), project: projectId });
@@ -196,6 +201,25 @@ test("a release mobilynet doesn't answer is sent again until it does, the same o
   const live = await signedRelease({ ...parts, record: kept.record });
   assert.equal(live.outcome, "live");
   assert.equal(writes(standIn).length, 1);
+});
+
+test("a release mobilynet took but whose answer was lost is sent again, and the same output answers the release it made", async (t) => {
+  let lost = 0;
+  const { standIn, projectId, vps, key, releases, kept, parts } = signedWorld(t, {
+    loseAnswer: ({ method, path: where }) => method === "POST" && where.endsWith("/apps/shop/releases") && (lost += 1) === 1
+  });
+  await signedRelease({ ...parts, record: null, start: { commit: COMMIT, target: { vps, app: "shop" }, key: key.fingerprint } });
+  const [made] = releases;
+  const live = await signedRelease({ ...parts, record: kept.record, signature: key.sign(made.manifest) });
+  assert.equal(live.outcome, "live");
+  // Sent twice, the same output both times; mobilynet made one release of it, the one the app runs and the record keeps.
+  const send = ["POST", `/v1/vps/${vps}/apps/shop/releases`, 202, { upload: made.outputSha256, release: "prebuilt" }];
+  assert.deepEqual(writes(standIn), [send, send]);
+  const atMobilynet = standIn.releases(projectId, "shop").filter((one) => one.source.upload?.sha256 === made.outputSha256);
+  assert.equal(atMobilynet.length, 1, "one release of the output at mobilynet");
+  const [{ version }] = atMobilynet;
+  assert.deepEqual([kept.record.releases.at(-1).version, kept.record.releases.at(-1).state], [version, "live"]);
+  assert.equal(standIn.machines.app(vps, "shop").version, version);
 });
 
 test("a release to a machine whose host agent takes no prebuilt release yet is sent once and fails in mobilynet's words", async (t) => {

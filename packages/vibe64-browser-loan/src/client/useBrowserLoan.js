@@ -235,8 +235,10 @@ function siteLines(text) {
 /**
  * Your browser, in the person's settings: where the extension comes from, the sites the AI may and may not use in the
  * lent browser (with a refused entry's sentence beside its own list), whether the extension asks before each new site,
- * and where the browser is lent now. The site lists' read says whether this person may lend (`canLend`); only then does
- * it read the loan and listen for its changes, and it reads both again when the realtime connection comes back.
+ * and where the browser is lent. The site lists' read says whether this person may lend (`canLend`); only then does it
+ * read the loan, again after its own Stop, and both again when the realtime connection comes back. It also reads the
+ * loan on the loan's change event, which the editor sends only to the lent session's viewers: elsewhere the card shows
+ * the loan as last read.
  */
 function useBrowserExtension() {
   const storeUrl = BROWSER_EXTENSION_STORE_URL;

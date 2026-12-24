@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
+import { asSentence } from "../shared/sentenceText.js";
 import { utcClock } from "../shared/turnInterruptionText.js";
 import { turnStopNoticeText } from "../shared/turnStopText.js";
 
@@ -39,8 +40,7 @@ function codexAppServerResultDeliveryFailureMessage({
   if (!normalizedError) {
     return CODEX_APP_SERVER_RESULT_DELIVERY_FAILURE_MESSAGE;
   }
-  const punctuation = [".", "!", "?"].some((character) => normalizedError.endsWith(character)) ? "" : ".";
-  return `Codex completed, but Vibe64 could not process its response: ${normalizedError}${punctuation}`;
+  return `Codex completed, but Vibe64 could not process its response: ${asSentence(normalizedError)}`;
 }
 
 // What JSKIT's stop says (its conversationStop), by the turn outcome it gives that stop's kind: a person's Stop ends the
@@ -83,7 +83,7 @@ function codexTurnOutcomeNoticeMessage(outcome = "", detail = "", options = {}) 
   let notice = message;
   if (normalizedDetail) {
     notice = !normalizedOutcome || normalizedOutcome === CODEX_TURN_OUTCOME.PROVIDER_FAILURE
-      ? `Codex could not finish: ${normalizedDetail} Saved file changes remain.`
+      ? `Codex could not finish: ${asSentence(normalizedDetail)} Saved file changes remain.`
       : `${message} Details: ${normalizedDetail}`;
   }
   return usageLimitExceeded === true

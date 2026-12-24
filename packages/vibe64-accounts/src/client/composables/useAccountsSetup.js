@@ -80,6 +80,8 @@ function useAccountsSetup(props, emit) {
   });
   const autoContinueStarted = ref(false);
   const autoContinueVerificationActive = ref(false);
+  // Why the host could not act on a connected account; the next status read tries again.
+  const connectError = ref("");
   const notifiedConnectedAccounts = new Set();
   const statusLoaded = computed(() => {
     return Boolean(accounts.status.value && Array.isArray(accounts.status.value.accounts));
@@ -113,6 +115,7 @@ function useAccountsSetup(props, emit) {
   return {
     accounts,
     accountRows,
+    connectError,
     statusLoaded
   };
 
@@ -128,7 +131,10 @@ function useAccountsSetup(props, emit) {
       if (!allRowsConnected(liveRows) || autoContinueStarted.value) {
         return;
       }
-      await notifyConnectedRows(liveRows);
+      // The host must have acted on every account before the person moves on.
+      if (!await notifyConnectedRows(liveRows) || autoContinueStarted.value) {
+        return;
+      }
       autoContinueStarted.value = true;
       emit("continue");
     } finally {
@@ -136,7 +142,9 @@ function useAccountsSetup(props, emit) {
     }
   }
 
+  /** Tells the host about each newly connected account; false when it could not act on one, saying why. */
   async function notifyConnectedRows(rows = []) {
+    let failure = "";
     for (const row of rows) {
       if (row?.connected !== true) {
         continue;
@@ -148,10 +156,14 @@ function useAccountsSetup(props, emit) {
       notifiedConnectedAccounts.add(key);
       try {
         await props.onAccountConnected(row);
-      } catch {
+      } catch (error) {
         notifiedConnectedAccounts.delete(key);
+        failure ||= `${row.label || row.id} is connected, but Vibe64 could not finish setting it up: `
+          + `${error?.message || "it did not say why."} Refresh to try again.`;
       }
     }
+    connectError.value = failure;
+    return !failure;
   }
 }
 

@@ -212,6 +212,10 @@ test("the names a Deploy stops on, each with the services that lack it: those th
   assert.deepEqual(lacking({ envRecords, listed, scope: { SMTP_PASSWORD: ["web", "jobs"] } }), []);
   // A supplied resource's setting no one holds is lacked by the services its scope names.
   assert.deepEqual(lacking({ scope: { SMTP_PASSWORD: ["jobs"] } }), ["SMTP_HOST: web", "SMTP_PASSWORD: jobs"]);
+  // A plain entry is given only to the services it names, the public one when it names none (package.js
+  // settingsPerService): a setting the scope sends to jobs too is lacked there.
+  const plainForWeb = [{ key: "SMTP_HOST", secret: false, services: ["web"] }, { key: "SMTP_PASSWORD", secret: false }];
+  assert.deepEqual(lacking({ envRecords: plainForWeb, scope: { SMTP_HOST: ["web", "jobs"], SMTP_PASSWORD: ["web", "jobs"] } }), ["SMTP_HOST: jobs", "SMTP_PASSWORD: jobs"]);
 });
 
 test("what the Stack makes itself goes where the Stack declares it, whatever a host's scope says of it: the setup code to the public service alone, a generated secret to every service", () => {
@@ -258,6 +262,11 @@ test("a Deploy stops naming each setting with the services that lack it; under i
     .then(() => assert.fail("taken"), (thrown) => thrown);
   assert.deepEqual([lacking.code, lacking.message, lacking.details.missing],
     ["production_secrets_missing", "Set these first: SMTP_HOST (for web, jobs).", [{ name: "SMTP_HOST", services: ["web", "jobs"] }]]);
+  // A plain entry the release gives web alone is no value for jobs, which the scope sends it to.
+  const webOnly = { settings: settingsPerService(NEEDS, [{ key: "SMTP_HOST", secret: false, services: ["web"] }]), env: { SMTP_HOST: "smtp.example.com" } };
+  const unplaced = await secretsBeforeDeploy({ ...BEFORE, adapter, asked: { scope: { SMTP_HOST: ["web", "jobs"] } }, release: webOnly })
+    .then(() => assert.fail("taken"), (thrown) => thrown);
+  assert.deepEqual([unplaced.code, unplaced.details?.missing], ["production_secrets_missing", [{ name: "SMTP_HOST", services: ["jobs"] }]]);
 
   const asked = { scope: { SMTP_PASSWORD: ["web", "jobs"], JOBS_TOKEN: ["jobs"] }, makers: { SETUP_CODE: () => `setup-${SENTINEL}` } };
   const provided = await secretsBeforeDeploy({ ...BEFORE, adapter, asked });

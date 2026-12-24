@@ -175,7 +175,7 @@ const usageTopicsReadOutput = {
     topics: {
       type: "array",
       required: true,
-      maxLength: 20,
+      maxItems: 20,
       items: createSchema({
         topicId: text,
         title: text,
@@ -345,7 +345,7 @@ const conversationSummaryReadOutput = {
     nextBefore: text,
     hasMoreBefore: { type: "boolean", required: false },
     truncated: { type: "boolean", required: false },
-    citations: { type: "array", maxLength: 6, items: { type: "string", maxLength: 128 }, required: false },
+    citations: { type: "array", maxItems: 6, items: { type: "string", maxLength: 128 }, required: false },
     messages: {
       type: "array",
       required: true,

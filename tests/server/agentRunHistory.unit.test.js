@@ -12,6 +12,7 @@ import test from "node:test";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { readVibe64WorkingTurns } from "@local/vibe64-runtime/server/workingTurns";
 import { publicSession } from "../../packages/vibe64-sessions/src/server/sessionResults.js";
+import { IO_COUNTED, bytesRead } from "./processIo.js";
 
 const RUN_ID = "codex_app_server";
 const THREAD_ID = "thread-0001";
@@ -87,21 +88,25 @@ async function readCost(t, turns) {
   for (let turn = 1; turn <= turns; turn += 1) await writeTurn(f.store, turn);
   // A fresh store, as a reload after the editor restarted: nothing is remembered from the writes.
   const reader = createVibe64SessionStore({ projectContextRoot: path.dirname(f.systemRoot), projectRuntimeRoot: path.join(f.systemRoot, "projects/example") });
+  const historyBytes = await fs.stat(f.historyPath).then((stats) => stats.size, () => 0);
   const reads = countRunReads(t);
   let session;
   const started = process.hrtime.bigint();
+  const readBefore = bytesRead();
   try {
     session = await reader.readSession("main");
   } finally {
     reads.restore();
   }
+  const processRead = bytesRead() - readBefore;
   const ms = Number(process.hrtime.bigint() - started) / 1e6;
   const events = session.agentRuns.reduce((sum, run) => sum + run.events.length, 0);
-  t.diagnostic(`${turns} stored turn(s): read ${reads.counts.files} run file(s), ${reads.counts.bytes} bytes, ${events} events, ${ms.toFixed(2)} ms`);
-  return { ...reads.counts, events, session };
+  t.diagnostic(`${turns} stored turn(s): read ${reads.counts.files} run file(s), ${reads.counts.bytes} bytes ` +
+    `(${processRead} by any read call), ${events} events, ${ms.toFixed(2)} ms; history ${historyBytes} bytes`);
+  return { ...reads.counts, events, historyBytes, processRead, session };
 }
 
-test("a session read costs its run's last two turns, at 2 stored turns as at 100", async (t) => {
+test("a session read costs its run's last two turns, at 2 stored turns as at 100", IO_COUNTED, async (t) => {
   const one = await readCost(t, 1);
   const two = await readCost(t, 2);
   const hundred = await readCost(t, 100);
@@ -111,6 +116,11 @@ test("a session read costs its run's last two turns, at 2 stored turns as at 100
   assert.equal(hundred.events, two.events, "100 stored turns return the same two turns' events as 2 do");
   // The run also says how much of its history it wrote: a few bytes more, never a turn's worth.
   assert.ok(hundred.bytes <= two.bytes + 64, `100 stored turns read ${hundred.bytes} bytes, 2 read ${two.bytes}`);
+  // Nor by any other read path (a plain readFile, a stream, a sync read): what the whole process read grows by far less
+  // than the history the 98 earlier turns hold.
+  assert.ok(hundred.historyBytes > 32 * 1024, `the history holds ${hundred.historyBytes} bytes`);
+  assert.ok(hundred.processRead - two.processRead < 16 * 1024,
+    `100 stored turns read ${hundred.processRead} bytes in all, 2 read ${two.processRead}, beside a ${hundred.historyBytes}-byte history`);
   assert.deepEqual(hundred.session.agentRuns[0].events.map((event) => event.providerTurnId).filter(Boolean), [turnId(99), turnId(100)]);
 });
 

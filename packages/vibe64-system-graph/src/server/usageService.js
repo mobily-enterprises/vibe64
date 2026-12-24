@@ -9,7 +9,7 @@ import {
   readGenesisCity,
   requireGenesisCity
 } from "./genesisCities.js";
-import { createSnapshotCache } from "./snapshotCache.js";
+import { createSnapshotCache } from "@local/vibe64-core/server/snapshotCache";
 import {
   buildCallIndex,
   buildSnapshotIndex,

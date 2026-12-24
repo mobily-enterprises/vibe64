@@ -176,14 +176,12 @@ test("submitted-turn and turn lookups match the conversation log and omit rewoun
   const [logged] = await f.store.readConversationLog("one");
   assert.deepEqual(await f.store.readConversationLogTurn("one", first.turnId), logged);
   assert.equal(await f.store.readConversationLogTurn("one", "999999"), null);
-  if (f.store.findSubmittedConversationTurn) {
-    assert.deepEqual(await f.store.findSubmittedConversationTurn("one", "first"), logged);
-    assert.equal(await f.store.findSubmittedConversationTurn("one", "missing"), null);
-  }
+  assert.deepEqual(await f.store.findSubmittedConversationTurn("one", "first"), logged);
+  assert.equal(await f.store.findSubmittedConversationTurn("one", "missing"), null);
   await markHistoricalConversationRewound(f.store, "one", [first.turnId]);
   assert.equal(await f.store.readConversationLogTurn("one", first.turnId), null);
-  if (f.store.findSubmittedConversationTurn) assert.equal(await f.store.findSubmittedConversationTurn("one", "first"), null);
-  assert.equal((await f.store.findSubmittedConversationTurn?.("one", "second"))?.user.text ?? "Second", "Second");
+  assert.equal(await f.store.findSubmittedConversationTurn("one", "first"), null);
+  assert.equal((await f.store.findSubmittedConversationTurn("one", "second")).user.text, "Second");
 });
 
 test("an existing empty transcript is rejected as corrupt storage", async t => {

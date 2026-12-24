@@ -120,21 +120,35 @@ async function domainRecords(ctx, domain) {
 }
 
 /**
- * The public service's target group, made once: `ip` targets for Fargate tasks, `instance` for machines, asked the
- * service's health path. Its ARN.
+ * The public service's target group: `ip` targets for Fargate tasks, `instance` for machines, asked the service's
+ * health path. One found as the service needs it is kept. One the listener forwards to nowhere (the app was taken
+ * offline, or its public service deleted) serves nothing and judges nothing, since a group asks its health path only
+ * while a load balancer uses it: one asking another path, or of the other target type, is deleted and made again as the
+ * service needs it now. One that serves another path is refused: its one health check would judge what serves through
+ * it now on the new path. Its ARN.
  */
 async function targetGroupOf(ctx, { item, machine, healthPath }) {
   const { client } = ctx;
   const base = await ensureBase(ctx);
   const name = ctx.nameOf(item, 32);
+  const targetType = machine ? "instance" : "ip";
   const found = asList((await unless(["TargetGroupNotFound"], () => client.query("elasticloadbalancing", "DescribeTargetGroups", { "Names.member": [name] })))
     ?.TargetGroups?.member)[0];
   if (found) {
     if (!ctx.isOwn((await balancingTags(ctx, [found.TargetGroupArn])).get(found.TargetGroupArn))) throw notOurs("The target group", name);
-    return found.TargetGroupArn;
+    const serving = asList(found.LoadBalancerArns?.member).length > 0;
+    if (found.HealthCheckPath === healthPath && found.TargetType === targetType) return found.TargetGroupArn;
+    if (serving && found.HealthCheckPath !== healthPath) {
+      throw adapterError("aws_health_path_changed", `${item}'s Ready when path changes from ${found.HealthCheckPath} to ${healthPath}. `
+        + `One health check judges what serves it, what serves now and the new App Service alike, so it can't move while they serve: keep `
+        + `${found.HealthCheckPath} in genesis/stack.md, or take the app offline, then deploy to production.`);
+    }
+    // Of the other target type while serving: AWS refuses the service it is given to, saying so.
+    if (serving) return found.TargetGroupArn;
+    await unless(["TargetGroupNotFound"], () => client.query("elasticloadbalancing", "DeleteTargetGroup", { TargetGroupArn: found.TargetGroupArn }));
   }
   const made = await client.query("elasticloadbalancing", "CreateTargetGroup", {
-    Name: name, Protocol: "HTTP", Port: SERVICE_PORT, VpcId: base.vpcId, TargetType: machine ? "instance" : "ip",
+    Name: name, Protocol: "HTTP", Port: SERVICE_PORT, VpcId: base.vpcId, TargetType: targetType,
     HealthCheckPath: healthPath, HealthCheckIntervalSeconds: 15, HealthyThresholdCount: 2, "Matcher.HttpCode": "200-399",
     "Tags.member": keyValueTags(ctx.tagsFor(`service.${item}`))
   });

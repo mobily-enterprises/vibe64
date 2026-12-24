@@ -51,11 +51,13 @@ Where a value goes is the asker's choice, shown on the card:
   may change Production can set one.
 - **this session's AI (a private file)**: the session AI's private file, as a
   [private value a session asks for](secret-questions.md). That session's own
-  card shows too; answering either one answers both.
+  card shows too; answering either one answers both. Once that session is
+  closed or archived it takes no value, but **Decline** still ends the request.
 
 A value holds up to 16 KiB. An empty value is refused: decline instead. If
 setting fails (for example the store is busy), the card says why and keeps what
-you typed, to try again. If the place refuses you (for example only the
+you typed, to try again, unless the request's time ran out meanwhile: then it
+ends as expired. If the place refuses you (for example only the
 workspace owner changes Staging Env), the request ends as refused and the asker
 is told why; nothing is kept.
 

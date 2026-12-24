@@ -23,6 +23,7 @@ import {
   toolEnvironment,
   withToolHome
 } from "../registryCommon.js";
+import { assertPublishedContents } from "../../stages.js";
 import { diffFileLists, listNpmTarball, npmTarballManifest } from "./tarball.js";
 
 const DEFAULT_REGISTRY = "https://registry.npmjs.org/";
@@ -155,7 +156,13 @@ async function readBack({ target, version, artifacts, credentials }) {
   const { manifest } = await tarballDetails(artifacts);
   assertVersion(manifest, version);
   const { token } = await credentialToken(credentials, registry);
-  const packument = await readPackument({ registry, name: manifest.name, token });
+  return publishedState({ packument: await readPackument({ registry, name: manifest.name, token }), manifest, registry, channel });
+}
+
+/**
+ * What the packument says of this version: the read-back's answer.
+ */
+function publishedState({ packument, manifest, registry, channel }) {
   const published = packument?.versions?.[manifest.version];
   if (!published) return { published: false };
   const checksum = published.dist?.integrity || "";
@@ -204,7 +211,10 @@ async function dryRun({ target, version, artifacts, credentials, baseEnvironment
   assertVersion(manifest, version);
   const { file: userconfig, token } = await credentialToken(credentials, registry);
   const packument = await readPackument({ registry, name: manifest.name, token });
-  const alreadyPublished = Boolean(packument?.versions?.[manifest.version]);
+  // The same version with another tarball is the conflict the publish would refuse, told now.
+  const before = publishedState({ packument, manifest, registry, channel });
+  assertPublishedContents({ destination: npmDestination, target, version, artifacts, result: before });
+  const alreadyPublished = before.published;
   let report = "";
   // npm refuses even a dry run over a published version; read-back decides that case.
   if (!alreadyPublished) {

@@ -1,4 +1,5 @@
 import { normalizeObject, normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 // A Preview start answers within two seconds, as starting, while it waits (for the workspace preparation, which after
 // a restart runs for minutes, or for another Preview change), and goes on at the server: the hosted edge in front of
@@ -28,7 +29,7 @@ const LOST_CONTACT = "Vibe64 could not be reached to follow this Preview start. 
 
 /** A new start's id, which its repeat after a lost answer reuses. */
 function newLaunchStartId() {
-  return `start_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
+  return `start_${pageRandomUUID().replaceAll("-", "")}`;
 }
 
 /**

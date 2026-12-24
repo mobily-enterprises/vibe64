@@ -6,6 +6,11 @@ import { parseArgs } from "node:util";
 
 export function createApp() {
   return createServer(async (request, response) => {
+    // "//" names a host but no path: a URL refuses it, and a throw here would end the server.
+    if (!URL.canParse(request.url, "http://localhost")) {
+      response.writeHead(400).end("Bad request");
+      return;
+    }
     const pathname = new URL(request.url, "http://localhost").pathname;
     if (request.method !== "GET" && request.method !== "HEAD") {
       response.writeHead(405, { Allow: "GET, HEAD" }).end();

@@ -104,18 +104,26 @@ async function refuseDuringRepositoryAiTask(runtime, sessionId, aiTaskId = "") {
   if (running) throw vibe64Error(running.message, "vibe64_ai_task_active");
 }
 
-const MASTER_PASS_RUNNING = "A Master pass is running in this session. Its passes keep commit ids that a Save or Update " +
-  "would rewrite, so Save and Update wait until it ends; Vibe64 saves its work then.";
+const MASTER_PASS_HOLD = "A Master pass is running in this session. Its passes keep commit ids that a Save or Update " +
+  "would rewrite, so Save and Update wait until it ends";
+// What happens at its end: Vibe64 saves its work only when the chat that runs it has Automatically save changes on.
+const MASTER_PASS_RUNNING = `${MASTER_PASS_HOLD}; Vibe64 saves its work then.`;
+const MASTER_PASS_RUNNING_UNSAVED = `${MASTER_PASS_HOLD}. Its chat's Automatically save changes is off, so nothing saves ` +
+  "its work then: choose Save once it ends.";
 
 /**
- * Save and Update wait while a Master pass runs in the session: they would rewrite the commits its passes keep.
- * @param {(runtime: object, session: object) => Promise<boolean>} masterPassRunning whether the session's records say a
- *   Master pass runs in one of its chats
+ * Save and Update wait while a Master pass runs in the session: they would rewrite the commits its passes keep. The
+ * refusal says whether its end saves the work (the catch-up review, 23 Dec 2026: it promised a save with Automatically
+ * save changes off, when nothing saves then).
+ * @param {(runtime: object, session: object) => Promise<{ autoSave?: boolean } | null>} masterPassRunning the Master
+ *   pass the session's records say runs in one of its chats, with whether that chat saves automatically, or null
  * @param {{ store: object }} runtime
  * @param {object} session the session as its records read now
  */
 async function refuseDuringMasterPass(masterPassRunning, runtime, session) {
-  if (await masterPassRunning(runtime, session)) throw vibe64Error(MASTER_PASS_RUNNING, "vibe64_master_pass_running");
+  const running = await masterPassRunning(runtime, session);
+  if (!running) return;
+  throw vibe64Error(running.autoSave === true ? MASTER_PASS_RUNNING : MASTER_PASS_RUNNING_UNSAVED, "vibe64_master_pass_running");
 }
 
 /**

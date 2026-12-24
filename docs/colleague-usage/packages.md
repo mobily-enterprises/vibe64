@@ -19,7 +19,8 @@ The page has four parts:
   take, and what it costs.
 - **History**: every release and dry run with each step, each target's outcome
   and its proof, and **Full log**. A running release updates live; you can
-  leave the page and it carries on.
+  leave the page and it carries on. One release or dry run runs at a time:
+  **Release** is unavailable until the running one finishes.
 - **Accounts & keys** (top right) and **Release** (top right).
 
 If the project has no `## Packaging` section yet, the page says **Tell Vibe64
@@ -40,9 +41,12 @@ afterwards **Unlock** it for 15 minutes when you add accounts or publish, and
 - **Add account**: npm (an access token and the registry address), PyPI (an
   API token and the upload address) or GitHub (**Use my GitHub CLI sign-in**,
   or paste a token). Tokens go straight into the keys file; the page and
-  Colleague only ever see the account's name and address.
-- **Replace token** (the key icon on an account) keeps the account's name and
-  address, so targets using it keep working with the new token.
+  Colleague only ever see the account's name and address. A second account
+  of the same kind needs its own **Name**: one its kind already has is
+  refused, so an existing account's token is never overwritten by adding.
+- **Replace token** (the key icon on an account) replaces that account's
+  token and keeps its name and address, so targets using it keep working with
+  the new token.
 - **Recovery kit**: **Save kit** (or **Manage**) downloads every key as one file under a second
   passphrase; keep both off this computer. **Restore** brings them back on a
   new computer and says how many came back ("Restored 1 key."). When your last
@@ -72,6 +76,12 @@ session can change them.
    **Release as saved** while the saved version is still unpublished.
    A version with build metadata, such as `1.5.0+ci`, cannot be released:
    its tag could not hold it, so the plan refuses it before anything builds.
+   When one package's version is refused (for example it is not newer than the
+   session's), nothing is written for any package: change that version and
+   write again.
+   Packages that read one version file (an npm package and a phone app over
+   one `package.json`) have one version: choose a new version for one of them
+   only; with both, nothing is written.
 2. **Review & publish**: choose targets, unlock your keys if asked, and read
    **Before publishing**: saved and pushed work, Packaging, tags still free,
    checks passed, every sign-in valid, install key and recovery kit, Android
@@ -114,7 +124,10 @@ with the reason; pressing it opens that release in History with the tool's
 own error output (credentials removed) and **Full log**. A release where some
 targets failed shows **Partly published**; fix the cause and **Finish this
 release** retries only the unfinished targets of the same plan (published
-targets are not sent again). If the fix changed the saved work, the button
+targets are not sent again). Its confirmation shows what the plan's checks
+mark now: a red line stops it until fixed, and an amber one (such as tools
+changed since the last successful release) needs **I understand** there
+before **Publish**. If the fix changed the saved work, the button
 reads **Release the new saved work** and starts a new release instead; if the
 plan itself changed (for example a check or setting), **Finish this release**
 opens a new release with a note saying why. Long tool output keeps its start
@@ -145,8 +158,12 @@ answer says why, when:
 - preflight needs your acknowledgement (for example **Tools since the last
   release**): only this page takes it, so open **Packages**, tick it and press
   **Publish**;
-- the question named other versions than the plan's: the AI asks again with
-  the plan's.
+- the question named any version other than each package's own, such as a
+  second version beside it (**sdk 1.2.0, then sdk 2.0.0**) or a full version
+  with no package right before it (**sdk 1.2.0 or 2.0.0**, **built with Node
+  22.1.0**): the AI asks again naming each package with only its version;
+- a release or dry run is already running: wait until History shows it
+  finished, then answer again or press **Publish**.
 
 Only the message you type counts: a message Colleague or another agent sends
 for you never publishes. Follow the release here, in History.
@@ -236,6 +253,11 @@ Package registries Vibe64 releases to:
   lost key (and no recovery kit) means everyone must uninstall and reinstall.
   On the command line, `vibe64-publish keygen app --out <folder>` creates a key
   as two private files.
+- On the command line, `vibe64-publish publish` builds and publishes the same
+  plan, but creates no release tag: tag the saved commit with each tag of the
+  plan (such as `git tag v1.5.0 <commit>`) and push it first, which GitHub
+  Releases needs. It refuses a plan whose tags are missing or point at another
+  commit before building anything; `--dry-run` says which tags are missing.
 - Every app release gets a build number one higher than any earlier release
   of it; it is never stored in the project. Finishing an unfinished release
   of the same saved version keeps its number, so it stays the same plan. After a release the card shows **Install on phone**: a QR

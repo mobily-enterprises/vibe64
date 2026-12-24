@@ -120,7 +120,7 @@ test("the plan bar gives five texts: working, checking, waiting for you, paused 
     "Paused · 1 of 3 built");
   // Paused once every item was proven (before its final check passed): no count is left to show.
   assert.equal(workPlanStatusLine({ step: "completed", planState: checking({ on: false }) }), "Paused · every item built");
-  // A completed plan never reads Done while its record says it waits, or is paused (the whs2 case of 14 Dec 2026).
+  // A completed plan never reads Done while its record says it waits, or is paused (a project's case of 14 Dec 2026).
   assert.equal(workPlanStatusLine({ step: "completed", planState: checking({ waiting: planWaiting({ kind: "check-failed" }) }) }),
     "Waiting for you: the final check failed");
   // Behind its work, the count follows; a done plan's line is final.

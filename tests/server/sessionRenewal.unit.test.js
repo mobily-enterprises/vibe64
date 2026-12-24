@@ -23,6 +23,10 @@ import {
 import {
   inspectSessionWork as inspectGitSessionWork
 } from "../../packages/vibe64-terminals/src/server/sessionWorkSave.js";
+import {
+  SESSION_SAVE_TASK_ID,
+  SESSION_UPDATE_TASK_ID
+} from "../../packages/vibe64-terminals/src/server/sessionWorkTasks.js";
 import { withTemporaryRoot } from "./vibe64TestHelpers.js";
 import { endChildInput } from "./childInputTestHelpers.js";
 
@@ -97,6 +101,32 @@ function workflowBarrier() {
     },
     release,
     started
+  };
+}
+
+// The scheduler's retry timers, which a test fires itself so its counts never
+// depend on how fast the machine runs: the one still armed is the next retry.
+function manualRetryTimers() {
+  const timers = [];
+  const armedRetries = () => timers.filter((timer) => !timer.cleared && !timer.fired);
+  return {
+    armedRetries,
+    armedRetry: () => armedRetries()[0],
+    runRetry(timer) {
+      timer.fired = true;
+      timer.callback();
+    },
+    timerFns: {
+      clearTimeoutFn(timer) {
+        timer.cleared = true;
+      },
+      setTimeoutFn(callback, delayMs) {
+        const timer = { callback, cleared: false, delayMs, fired: false, unref() {} };
+        timers.push(timer);
+        return timer;
+      }
+    },
+    timers
   };
 }
 
@@ -2111,6 +2141,31 @@ test("draft update, cancellation, and cancelled request replays are domain-idemp
   );
 });
 
+test("every renewal change to a session that has no renewal is refused as not found", async () => {
+  const context = fixture();
+  const guards = {
+    expectedHash: "c".repeat(64),
+    expectedRevision: 1,
+    operationKey: "renewal:none"
+  };
+  const changes = {
+    cancel: () => context.controller.cancelSessionRenewal(OLD_SESSION_ID, guards),
+    confirm: () => context.controller.confirmSessionRenewal(OLD_SESSION_ID, guards),
+    retry: () => context.controller.retrySessionRenewal(OLD_SESSION_ID, guards),
+    update: () => context.controller.updateSessionRenewalDraft(OLD_SESSION_ID, { ...guards, draft: "Edited\n" })
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    await assert.rejects(change(), (error) => {
+      assert.equal(error.code, "vibe64_session_renewal_not_found", `${name}: ${error.message}`);
+      assert.equal(error.statusCode, 404, name);
+      return true;
+    });
+  }
+  assert.equal(await readSessionRenewalState(context.runtime, OLD_SESSION_ID), null);
+  assert.equal(context.sessions.get(OLD_SESSION_ID).status, "active");
+  assert.equal(context.calls.eligibility, 0);
+});
+
 test("confirmation and retry replays return the completed renewal with confirmer attribution", async () => {
   const context = fixture();
   const reviewed = await reviewedRenewal(context, "renewal:confirmed-replay");
@@ -2533,6 +2588,81 @@ test("a cancellation that wins during confirmation eligibility remains terminal"
   assert.equal(context.terminalAdmissions.has(OLD_SESSION_ID), false);
 });
 
+test("a cancellation that wins while a changed conversation returns confirmation to review remains terminal", async () => {
+  const eligibility = workflowBarrier();
+  const context = fixture({
+    eligibilityBarrier: { ...eligibility.barrier, fromCall: 2 }
+  });
+  const reviewed = await reviewedRenewal(context, "renewal:cancel-during-stale-confirmation");
+  const input = {
+    expectedHash: reviewed.draft.hash,
+    expectedRevision: reviewed.draft.revision,
+    operationKey: reviewed.operationKey
+  };
+  context.setConversation({ newestTurnId: "turn-newer", totalTurnCount: 22 });
+
+  const confirming = context.controller.confirmSessionRenewal(OLD_SESSION_ID, input);
+  await eligibility.started;
+  const cancelled = await context.controller.cancelSessionRenewal(OLD_SESSION_ID, input);
+  assert.equal(cancelled.renewal.status, SESSION_RENEWAL_STATUS.CANCELLED);
+
+  eligibility.release();
+  await assert.rejects(confirming, {
+    code: "vibe64_session_renewal_confirm_withdrawn"
+  });
+  const durable = await readSessionRenewalState(context.runtime, OLD_SESSION_ID);
+  assert.equal(durable.status, SESSION_RENEWAL_STATUS.CANCELLED);
+  assert.equal(durable.stage, SESSION_RENEWAL_STAGE.CANCELLED);
+  assert.equal(context.sessions.get(OLD_SESSION_ID).status, "active");
+  assert.equal(context.terminalAdmissions.has(OLD_SESSION_ID), false);
+});
+
+for (const basisChanged of [false, true]) {
+  test(`a cancellation accepted while Retry checks eligibility stays cancelled${basisChanged ? " when the conversation changed" : ""}`, async () => {
+    await cancelDuringRetry(basisChanged);
+  });
+}
+
+async function cancelDuringRetry(basisChanged) {
+  const eligibility = workflowBarrier();
+  // Only Retry's own eligibility check waits; the earlier ones run through.
+  const barrier = { ...eligibility.barrier, fromCall: Number.POSITIVE_INFINITY };
+  const seedError = new Error("Vibe64 session is reserved for an in-progress renewal: renewal-hidden");
+  seedError.code = "vibe64_session_renewal_private";
+  const context = fixture({ eligibilityBarrier: barrier, seedErrors: [seedError] });
+  const failed = await failedConfirmedRenewal(context, "renewal:cancel-during-retry");
+  assert.equal(failed.stage, SESSION_RENEWAL_STAGE.SUCCESSOR_SEEDING);
+  const successorId = failed.successor.sessionId;
+  barrier.fromCall = context.calls.eligibility + 1;
+  if (basisChanged) context.setConversation({ newestTurnId: "turn-after-failure", totalTurnCount: 22 });
+  const quiesced = context.calls.quiesce;
+  const created = context.calls.create;
+
+  const retrying = context.controller.retrySessionRenewal(OLD_SESSION_ID, {
+    operationKey: failed.operationKey
+  });
+  await eligibility.started;
+  const cancelled = await context.controller.cancelSessionRenewal(OLD_SESSION_ID, {
+    operationKey: failed.operationKey
+  });
+  assert.equal(cancelled.renewal.status, SESSION_RENEWAL_STATUS.CANCELLED);
+  assert.equal(context.sessions.has(successorId), false);
+
+  eligibility.release();
+  await assert.rejects(retrying, {
+    code: "vibe64_session_renewal_retry_withdrawn",
+    statusCode: 409
+  });
+
+  const durable = await readSessionRenewalState(context.runtime, OLD_SESSION_ID);
+  assert.equal(durable.status, SESSION_RENEWAL_STATUS.CANCELLED);
+  assert.equal(durable.stage, SESSION_RENEWAL_STAGE.CANCELLED);
+  assert.equal(context.calls.quiesce, quiesced);
+  assert.equal(context.calls.create, created);
+  assert.equal(context.sessions.get(OLD_SESSION_ID).status, "active");
+  assert.equal(context.terminalAdmissions.has(OLD_SESSION_ID), false);
+}
+
 test("confirmed renewal creates a hidden successor and selects it only after acknowledgement and archive", async () => {
   const context = fixture();
   Object.assign(context.sessions.get(OLD_SESSION_ID).metadata, {
@@ -2929,8 +3059,11 @@ test("persistently non-fresh successors consume one durable replacement allowanc
       discard: context.calls.discard,
       seed: context.calls.seed
     };
-    await context.newController().resumeSessionRenewals();
-    await new Promise((resolve) => setImmediate(resolve));
+    // Recovery finishes its work before it returns; a retry it armed would start work later.
+    const idleRetries = manualRetryTimers();
+    const idleRecovery = await context.newController(idleRetries.timerFns).resumeSessionRenewals();
+    assert.deepEqual(idleRecovery.resumedSessionIds, []);
+    assert.equal(idleRetries.timers.length, 0, "idle recovery arms no retry");
     assert.deepEqual({
       create: context.calls.create,
       discard: context.calls.discard,
@@ -4958,38 +5091,22 @@ test("post-commit maintenance failures stay completed, visible, and retry each c
     return completed;
   }
 
-  async function waitForAutomaticMaintenance(context) {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      const state = await readSessionRenewalState(context.runtime, OLD_SESSION_ID);
-      if (state?.maintenance?.status === "completed") {
-        return state;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    assert.fail("Timed out waiting for automatic post-commit maintenance.");
+  function waitForAutomaticMaintenance(context) {
+    return eventually(
+      () => readSessionRenewalState(context.runtime, OLD_SESSION_ID),
+      (state) => state?.maintenance?.status === "completed",
+      200,
+      5
+    );
   }
 
   await t.test("source-stage removal", async () => {
     const context = fixture({ cleanupFailure: true, workflowLockRetryMs: 10 });
-    // The scheduler's retry timers, which this test runs itself: the one still armed is the next retry.
-    const timers = [];
-    const controller = context.newController({
-      clearTimeoutFn(timer) {
-        timer.cleared = true;
-      },
-      setTimeoutFn(callback, delayMs) {
-        const timer = { callback, cleared: false, delayMs, fired: false, unref() {} };
-        timers.push(timer);
-        return timer;
-      }
-    });
-    const armedRetry = () => timers.find((timer) => !timer.cleared && !timer.fired);
-    const runRetry = (timer) => {
-      timer.fired = true;
-      timer.callback();
-    };
+    const { armedRetries, armedRetry, runRetry, timerFns } = manualRetryTimers();
+    const controller = context.newController(timerFns);
     const failedMaintenance = await reachFailedMaintenance(context, controller);
     assert.equal(failedMaintenance.maintenance.error.code, "source_cleanup_failed");
+    // The retries are fired by hand, so each count is exact: one source cleanup per attempt, one retry armed.
     // Failed maintenance arms its retry, which runs it again; each failure waits twice as long as the one before.
     const firstRetry = await eventually(armedRetry, Boolean);
     assert.equal(firstRetry.delayMs, 10);
@@ -4999,14 +5116,17 @@ test("post-commit maintenance failures stay completed, visible, and retry each c
       (state) => state?.maintenance?.attempt >= 2 && armedRetry()
     );
     assert.equal(backedOff.status, SESSION_RENEWAL_STATUS.COMPLETED);
+    assert.equal(backedOff.maintenance.attempt, 2);
+    assert.equal(context.calls.cleanup, 2);
+    assert.equal(armedRetries().length, 1);
     assert.equal(armedRetry().delayMs, 20, "the second retry backs off to twice the first's wait");
-    assert.ok(context.calls.cleanup <= 4);
     context.setCleanupFailure(false);
     runRetry(armedRetry());
 
     const completed = await waitForAutomaticMaintenance(context);
     assert.equal(context.currentSessionId, completed.successor.sessionId);
-    assert.ok(context.calls.cleanup >= 2);
+    assert.equal(context.calls.cleanup, 3);
+    assert.equal(armedRetries().length, 0, "completed maintenance arms no further retry");
     assert.ok(context.sessions.get(completed.successor.sessionId).metadata.renewal_finalized_at);
     assert.equal(context.sessions.get(OLD_SESSION_ID).archiveRetained, false);
   });
@@ -5016,7 +5136,8 @@ test("post-commit maintenance failures stay completed, visible, and retry each c
       processExitProofReleaseFailures: 1,
       workflowLockRetryMs: 10
     });
-    const failedMaintenance = await reachFailedMaintenance(context);
+    const { armedRetry, runRetry, timerFns } = manualRetryTimers();
+    const failedMaintenance = await reachFailedMaintenance(context, context.newController(timerFns));
     assert.equal(
       failedMaintenance.maintenance.error.code,
       "vibe64_session_renewal_process_exit_proof_release_failed"
@@ -5025,6 +5146,7 @@ test("post-commit maintenance failures stay completed, visible, and retry each c
     const failedReleaseAttempts = context.calls.processExitProofRelease;
     assert.ok(failedReleaseAttempts >= 1);
     context.setProcessExitProofReleaseFailures(0);
+    runRetry(await eventually(armedRetry, Boolean));
 
     const completed = await waitForAutomaticMaintenance(context);
     assert.equal(context.currentSessionId, completed.successor.sessionId);
@@ -5035,13 +5157,15 @@ test("post-commit maintenance failures stay completed, visible, and retry each c
 
   await t.test("provider resource release", async () => {
     const context = fixture({ releaseFailure: true, workflowLockRetryMs: 10 });
-    const failedMaintenance = await reachFailedMaintenance(context);
+    const { armedRetry, runRetry, timerFns } = manualRetryTimers();
+    const failedMaintenance = await reachFailedMaintenance(context, context.newController(timerFns));
     assert.equal(failedMaintenance.maintenance.error.code, "resource_release_failed");
     assert.equal(
       context.sessions.get(failedMaintenance.successor.sessionId).metadata.renewal_finalized_at,
       undefined
     );
     context.setReleaseFailure(false);
+    runRetry(await eventually(armedRetry, Boolean));
 
     const completed = await waitForAutomaticMaintenance(context);
     assert.equal(context.currentSessionId, completed.successor.sessionId);
@@ -5118,36 +5242,56 @@ test("a failed maintenance-ledger write schedules one bounded retry without spin
     maintenanceStateWriteFailures: [{ error: responseLoss, phase: "failed" }],
     workflowLockRetryMs: 10
   });
-  const reviewed = await reviewedRenewal(context, "renewal:failed-ledger-response");
-  await context.controller.confirmSessionRenewal(OLD_SESSION_ID, {
+  const { armedRetries, armedRetry, runRetry, timerFns } = manualRetryTimers();
+  const controller = context.newController(timerFns);
+  const failedWrites = () => context.calls.maintenanceWrites
+    .filter((phase) => phase === "failed").length;
+  const reviewed = await reviewedRenewal(
+    { controller, runtime: context.runtime },
+    "renewal:failed-ledger-response"
+  );
+  await controller.confirmSessionRenewal(OLD_SESSION_ID, {
     expectedHash: reviewed.draft.hash,
     expectedRevision: reviewed.draft.revision,
     operationKey: reviewed.operationKey
   });
+
+  // The lost "failed" write leaves the attempt pending, and arms one retry.
+  const firstRetry = await eventually(
+    () => (failedWrites() === 1 ? armedRetry() : null),
+    Boolean
+  );
+  const lost = await readSessionRenewalState(context.runtime, OLD_SESSION_ID);
+  assert.equal(lost.status, SESSION_RENEWAL_STATUS.COMPLETED);
+  assert.equal(lost.maintenance.status, "pending");
+  assert.equal(lost.maintenance.attempt, 1);
+  assert.equal(context.calls.cleanup, 1);
+  assert.equal(armedRetries().length, 1);
+  assert.equal(firstRetry.delayMs, 10);
+
+  // The retry fails again and records it, arming one retry that waits twice as long.
+  runRetry(firstRetry);
   const failed = await eventually(
     () => readSessionRenewalState(context.runtime, OLD_SESSION_ID),
-    (state) => state?.maintenance?.status === "failed",
-    200,
-    5
+    (state) => state?.maintenance?.status === "failed" && armedRetry()
   );
-
   assert.equal(failed.status, SESSION_RENEWAL_STATUS.COMPLETED);
   assert.equal(failed.maintenance.error.code, "source_cleanup_failed");
-  assert.equal(
-    context.calls.maintenanceWrites.filter((phase) => phase === "failed").length,
-    2
-  );
-  assert.ok(context.calls.cleanup >= 2);
-  assert.ok(context.calls.cleanup <= 3);
-  context.setCleanupFailure(false);
+  assert.equal(failed.maintenance.attempt, 2);
+  assert.equal(failedWrites(), 2);
+  assert.equal(context.calls.cleanup, 2);
+  assert.equal(armedRetries().length, 1);
+  assert.equal(armedRetry().delayMs, 20);
 
+  context.setCleanupFailure(false);
+  runRetry(armedRetry());
   const completed = await eventually(
     () => readSessionRenewalState(context.runtime, OLD_SESSION_ID),
-    (state) => state?.maintenance?.status === "completed",
-    200,
-    5
+    (state) => state?.maintenance?.status === "completed"
   );
   assert.equal(completed.status, SESSION_RENEWAL_STATUS.COMPLETED);
+  assert.equal(context.calls.cleanup, 3);
+  assert.equal(armedRetries().length, 0, "completed maintenance arms no further retry");
 });
 
 test("eligibility rejects active work, dirty source, and stale canonical source", async (t) => {
@@ -5165,7 +5309,8 @@ test("eligibility rejects active work, dirty source, and stale canonical source"
   async function inspect({
     check = {},
     session = {},
-    task = null,
+    setupRunning = false,
+    tasks = {},
     work = {}
   } = {}) {
     const current = {
@@ -5174,8 +5319,8 @@ test("eligibility rejects active work, dirty source, and stale canonical source"
     };
     const runtime = {
       store: {
-        async readBackgroundTask() {
-          return task;
+        async readBackgroundTask(_sessionId, taskId) {
+          return tasks[taskId] || null;
         },
         async readSessionSourceDescriptor() {
           return { metadata: current.metadata };
@@ -5192,7 +5337,7 @@ test("eligibility rejects active work, dirty source, and stale canonical source"
     return inspectSessionRenewalEligibility({
       runtime,
       session: current,
-      setupRunner: { isRunning: () => false },
+      setupRunner: { isRunning: (sessionId) => setupRunning && sessionId === OLD_SESSION_ID },
       terminals: {
         async checkSessionUpdates() {
           return {
@@ -5248,11 +5393,36 @@ test("eligibility rejects active work, dirty source, and stale canonical source"
     }
     await inspect({ session: { agentRuns: [{ ...run, providerGoalThreadId: "old-thread" }] } });
   });
+  await t.test("workspace preparation running in the setup runner", async () => {
+    await assert.rejects(
+      inspect({ setupRunning: true }),
+      { code: "vibe64_session_renewal_setup_running" }
+    );
+  });
+  await t.test("workspace preparation recorded as running", async () => {
+    await assert.rejects(
+      inspect({ session: { workspaceSetup: { status: "running" } } }),
+      { code: "vibe64_session_renewal_setup_running" }
+    );
+  });
   await t.test("active Save", async () => {
     await assert.rejects(
-      inspect({ task: { status: "running" } }),
+      inspect({ tasks: { [SESSION_SAVE_TASK_ID]: { status: "running" } } }),
       { code: "vibe64_session_renewal_repository_operation_running" }
     );
+  });
+  await t.test("active Update", async () => {
+    await assert.rejects(
+      inspect({ tasks: { [SESSION_UPDATE_TASK_ID]: { status: "running" } } }),
+      { code: "vibe64_session_renewal_repository_operation_running" }
+    );
+    // A finished Save or Update leaves nothing to wait for.
+    await inspect({
+      tasks: {
+        [SESSION_SAVE_TASK_ID]: { status: "succeeded" },
+        [SESSION_UPDATE_TASK_ID]: { status: "failed" }
+      }
+    });
   });
   await t.test("dirty source", async () => {
     await assert.rejects(
@@ -5265,6 +5435,36 @@ test("eligibility rejects active work, dirty source, and stale canonical source"
       inspect({ check: { relationship: "behind", sessionCurrent: false, updateAvailable: true } }),
       { code: "vibe64_session_renewal_source_not_ready" }
     );
+  });
+  await t.test("connected copy behind its main", async () => {
+    await assert.rejects(
+      inspect({ check: { connected: [{ updateAvailable: false }, { updateAvailable: true }] } }),
+      { code: "vibe64_session_renewal_source_not_ready" }
+    );
+    await inspect({ check: { connected: [{ updateAvailable: false }] } });
+  });
+  const canonicalSource = {
+    authority: "github",
+    commit: COMMIT,
+    ref: "refs/heads/main",
+    repository: "https://example.test/project.git"
+  };
+  await t.test("canonical source authority at another commit", async () => {
+    await assert.rejects(
+      inspect({ check: { canonicalSource: { ...canonicalSource, commit: "c".repeat(40) } } }),
+      { code: "vibe64_session_renewal_source_invalid" }
+    );
+  });
+  await t.test("canonical source authority without its repository", async () => {
+    await assert.rejects(
+      inspect({ check: { canonicalSource: { ...canonicalSource, repository: "" } } }),
+      { code: "vibe64_session_renewal_source_invalid" }
+    );
+    // A local source authority has no repository to name.
+    const local = await inspect({
+      check: { canonicalSource: { ...canonicalSource, authority: "local_source", repository: "" } }
+    });
+    assert.equal(local.source.authority, "local_source");
   });
 });
 

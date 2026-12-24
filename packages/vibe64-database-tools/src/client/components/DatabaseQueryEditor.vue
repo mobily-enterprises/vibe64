@@ -13,7 +13,7 @@
           :disabled="running || !sqlText.trim()"
           prepend-icon="$play"
           size="small"
-          title="Run SQL, including write statements (Ctrl/Cmd+Enter, or Tab then Enter from the editor)"
+          title="Run SQL (Ctrl/Cmd+Enter, or Tab then Enter from the editor); a statement that can write asks first"
           type="button"
           variant="flat"
           @click="emit('run')"
@@ -65,6 +65,17 @@
 
       <div class="database-workspace__query-options">
         <v-btn
+          :disabled="running || !sqlText.trim()"
+          prepend-icon="$lockOpen"
+          size="small"
+          title="Run once with writes unlocked, after you confirm: for a SELECT that changes data, such as one calling nextval"
+          type="button"
+          variant="text"
+          @click="emit('run-as-write')"
+        >
+          Run as write
+        </v-btn>
+        <v-btn
           :disabled="!sqlText.trim()"
           prepend-icon="$bookmarkAdd"
           size="small"
@@ -105,7 +116,9 @@ defineProps({
   selectedTable: { type: Object, default: null },
   sqlText: { type: String, required: true }
 });
-const emit = defineEmits(["cancel", "open-filter", "remove-filter", "reset", "return-to-diagram", "run", "save", "update:sqlText"]);
+const emit = defineEmits([
+  "cancel", "open-filter", "remove-filter", "reset", "return-to-diagram", "run", "run-as-write", "save", "update:sqlText"
+]);
 
 const runButton = ref(null);
 

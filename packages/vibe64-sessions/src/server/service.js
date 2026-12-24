@@ -58,6 +58,8 @@ function automaticUpdateStopped(update) {
  * of the session that owns it.
  * @param {object} dependencies
  * @param {ActionCatalogue} dependencies.actions
+ * @param {number} [dependencies.answerMs] the held answer window of the page's creations, archives, Main chat sends
+ *   and integration continuations (`createHeldWork`), by default two seconds; a test shortens it
  * @param {SessionArchivePreparation} dependencies.archivePreparation
  * @param {import("./types.js").ConversationSizeMeasure} dependencies.conversationSize the host's measure of a
  *   session's AI conversation, or measureNothing
@@ -75,6 +77,7 @@ function automaticUpdateStopped(update) {
  */
 function createService({
   actions,
+  answerMs,
   archivePreparation,
   conversationSize,
   initializeModelRouting,
@@ -107,6 +110,7 @@ function createService({
     workOperations
   });
   const archive = createSessionArchive({
+    answerMs,
     archivePreparation,
     logger,
     project,
@@ -138,6 +142,7 @@ function createService({
     terminals
   });
   const creation = createSessionCreation({
+    answerMs,
     assistant,
     logger,
     project,
@@ -148,6 +153,7 @@ function createService({
   });
   const authority = createMainConversationAuthority({ localhostCheckBypassed });
   const messages = createSessionMessages({
+    answerMs,
     conversationSize,
     logger,
     mainBrowserAuthority: authority.mainBrowserAuthority,

@@ -56,12 +56,15 @@ it("passes any other refusal on at once", async () => {
   expect(upload.request).toHaveBeenCalledTimes(1);
 });
 
-it("says the holder's own words once the session stays busy", async () => {
+it("says the holder's own words once the session stays busy for twelve attempts, and sends no more", async () => {
   upload.request.mockRejectedValue(Object.assign(new Error("This session is being saved. Try again when Save finishes."),
     { code: BUSY, status: 409 }));
   const sending = send();
   const settled = expect(sending).rejects.toThrow("This session is being saved. Try again when Save finishes.");
-  await vi.advanceTimersByTimeAsync(120_000);
+  // Twelve attempts wait 1 + 2 + 3 + 5 × 8 = 46 s between them.
+  await vi.advanceTimersByTimeAsync(46_000);
   await settled;
-  expect(upload.request.mock.calls.length).toBeGreaterThan(2);
+  expect(upload.request).toHaveBeenCalledTimes(12);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(upload.request).toHaveBeenCalledTimes(12);
 });

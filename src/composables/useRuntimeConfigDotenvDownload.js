@@ -19,12 +19,14 @@ function useRuntimeConfigDotenvDownload({ fileName, readContent }) {
     }
     downloadBusy.value = true;
     downloadError.value = "";
+    // Named before the read: the text belongs to the project and environment asked for, even if the page moves on.
+    const name = String(toValue(fileName));
     try {
       const content = await readContent();
       if (typeof content !== "string") {
         return false;
       }
-      saveBlobAsFile(new Blob([content], { type: "text/plain;charset=utf-8" }), String(toValue(fileName)));
+      saveBlobAsFile(new Blob([content], { type: "text/plain;charset=utf-8" }), name);
       return true;
     } catch (error) {
       downloadError.value = String(error?.message || "The .env file could not be downloaded.");

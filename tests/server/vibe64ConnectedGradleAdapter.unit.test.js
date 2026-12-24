@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -78,12 +78,64 @@ function fakeGradle({ app, copy, calls, envs = [], defaultHome = "", resolve = "
       return { ok: false, stdout: "", stderr: `* What went wrong:\n> Could not find ${module}.\n` };
     }
     if (args.includes("--write-locks")) {
-      const version = /com\.example:library:([^"]+)"/u.exec(await readFile(path.join(cwd, "build.gradle.kts"), "utf8"))[1];
-      await writeFile(path.join(cwd, "gradle.lockfile"), `com.example:library:${version}=runtimeClasspath\nempty=\n`);
+      // A root script that realizes every task as it configures (`tasks.all {}`) runs the configuration block of each
+      // task an init script registers, as Gradle does: one that queries a Gradle property this run does not set fails.
+      if (/^tasks\.all \{/mu.test(await readFile(path.join(cwd, "build.gradle.kts"), "utf8").catch(() => ""))) {
+        const init = await readFile(args[args.indexOf("-I") + 1], "utf8");
+        for (const [, task, body] of init.matchAll(/tasks\.register\("([^"]+)"\) \{\n([\s\S]*?)\n {2}\}\n/gu)) {
+          const configuring = body.split(/\bdoLast \{/u)[0];
+          const property = /gradleProperty\("([^"]+)"\)\.get\(\)/u.exec(configuring)?.[1];
+          if (property && !args.some(arg => arg.startsWith(`-P${property}=`))) {
+            return {
+              ok: false,
+              stdout: "",
+              stderr: `* What went wrong:\nA problem occurred configuring task ':${task}'.\n> Cannot query the value of Gradle property '${property}' because it has no value available.\n`
+            };
+          }
+        }
+      }
+      // Gradle locks what it resolves: `dependencies` resolves only the project it runs in (the root), a task the init
+      // script registers in every project (`allprojects {}`) resolves each, one it registers in `rootProject {}` only the
+      // root, and a task registered nowhere fails the run.
+      const projects = args.includes("dependencies") ? [cwd] : await initTaskProjects(cwd, args);
+      if (!projects) {
+        return { ok: false, stdout: "", stderr: `* What went wrong:\nTask '${args.at(-2)}' not found in root project 'app'.\n` };
+      }
+      for (const project of projects) {
+        const version = /com\.example:library:([^"]+)"/u.exec(await readFile(path.join(project, "build.gradle.kts"), "utf8").catch(() => ""))?.[1];
+        if (version) await writeFile(path.join(project, "gradle.lockfile"), `com.example:library:${version}=runtimeClasspath\nempty=\n`);
+      }
       return { ok: true, stdout: "", stderr: "" };
     }
     return { ok: false, stdout: "", stderr: `unexpected gradle ${args.join(" ")}`, error: "unexpected" };
   };
+}
+
+/**
+ * The projects the task a `--write-locks` run names (the argument before it) runs in, as Gradle finds it in the `-I`
+ * script: every project when the script registers it inside `allprojects {}`, the root inside `rootProject {}`, and
+ * null when the script registers no task of that name.
+ */
+async function initTaskProjects(cwd, args) {
+  const task = args.at(-2);
+  const init = await readFile(args[args.indexOf("-I") + 1], "utf8");
+  const registered = init.indexOf(`tasks.register("${task}")`);
+  if (registered < 0) return null;
+  const block = [...init.slice(0, registered).matchAll(/^(allprojects|rootProject) \{$/gmu)].at(-1)?.[1];
+  if (block === "allprojects") return projectDirs(cwd);
+  return block === "rootProject" ? [cwd] : null;
+}
+
+/** The folders of a build's projects: the root and each folder below it with a build script of its own. */
+async function projectDirs(root) {
+  const dirs = [root];
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "build" &&
+        await exists(path.join(root, entry.name, "build.gradle.kts"))) {
+      dirs.push(...await projectDirs(path.join(root, entry.name)));
+    }
+  }
+  return dirs;
 }
 
 async function gradleBuild(dir, name, script) {
@@ -398,6 +450,34 @@ test("gradle: bump moves the tracked build script (and gradle.lockfile) to a pub
     "the same version needs nothing");
 });
 
+test("gradle: bump rewrites the gradle.lockfile of every project that locks the module, subprojects included", async t => {
+  const { app, copy, calls, envs, defaultHome, context } = await fixture(t);
+  const lock = version => `com.example:library:${version}=runtimeClasspath\nempty=\n`;
+  await writeFile(path.join(app, "gradle.lockfile"), lock("1.0.0"));
+  await mkdir(path.join(app, "app", "sub"), { recursive: true });
+  for (const project of [path.join(app, "app"), path.join(app, "app", "sub")]) {
+    await writeFile(path.join(project, "build.gradle.kts"), APP_BUILD);
+    await writeFile(path.join(project, "gradle.lockfile"), lock("1.0.0"));
+  }
+  const moved = await gradleAdapter.bump(context(fakeGradle({ app, copy, calls, envs, defaultHome, published: ["com.example:library:1.1.0"] })));
+  assert.deepEqual(moved.bumped, [{ package: "com.example:library", from: "1.0.0", to: "1.1.0" }], moved.lines.join("\n"));
+  for (const project of [app, path.join(app, "app"), path.join(app, "app", "sub")]) {
+    assert.equal(await readFile(path.join(project, "gradle.lockfile"), "utf8"), lock("1.1.0"), path.relative(app, project) || "the root project");
+  }
+  assert.equal(gradleRuns(calls).at(-1).includes(path.join(app, INIT)), false, "the lockfiles are written without the composite");
+});
+
+// The lock run applies the published check's init script too, without its property: a build that realizes every task as
+// it configures used to fail there, and Save said Gradle could not rewrite gradle.lockfile.
+test("gradle: bump rewrites the lockfiles of a build that realizes every task as it configures", async t => {
+  const { app, copy, calls, envs, defaultHome, context } = await fixture(t);
+  await writeFile(path.join(app, "build.gradle.kts"), `tasks.all {}\n${APP_BUILD}`);
+  await writeFile(path.join(app, "gradle.lockfile"), "com.example:library:1.0.0=runtimeClasspath\nempty=\n");
+  const moved = await gradleAdapter.bump(context(fakeGradle({ app, copy, calls, envs, defaultHome, published: ["com.example:library:1.1.0"] })));
+  assert.deepEqual(moved.bumped, [{ package: "com.example:library", from: "1.0.0", to: "1.1.0" }], moved.lines.join("\n"));
+  assert.equal(await readFile(path.join(app, "gradle.lockfile"), "utf8"), "com.example:library:1.1.0=runtimeClasspath\nempty=\n");
+});
+
 // The default Gradle user home is what a session command says it is, and the session can change
 // what is in it: its dependency cache is copied into the cache every session reads only through
 // folders below that home, never through a link out of it (another session's home, the editor's).
@@ -457,17 +537,22 @@ test("gradle: bump writes no build script that is a link out of the session's so
   const outside = path.join(path.dirname(defaultHome), "outside.gradle.kts");
   await writeFile(outside, APP_BUILD);
   const runner = fakeGradle({ app, copy, calls, envs, defaultHome, published: ["com.example:library:1.1.0"] });
+  let tried = false;
   let swapped = false;
   // The session swaps its build script for a link while a command of the bump runs.
   const swapping = async (request) => {
-    if (request.command === "sh" && !swapped) {
-      swapped = true;
+    if (request.command === "sh" && !tried) {
+      tried = true;
       await rm(path.join(app, "build.gradle.kts"));
       await symlink(outside, path.join(app, "build.gradle.kts"));
+      swapped = true;
     }
     return runner(request);
   };
-  await gradleAdapter.bump(context(swapping)).catch(() => null);
+  const refused = await gradleAdapter.bump(context(swapping)).catch(error => error);
   assert.equal(swapped, true);
+  // The bump reached the write and refused the linked build script there, rather than stopping before it.
+  assert.equal(refused?.code, "vibe64_path_outside_root", refused?.lines?.join("\n") ?? String(refused));
+  assert.equal((await lstat(path.join(app, "build.gradle.kts"))).isSymbolicLink(), true);
   assert.equal(await readFile(outside, "utf8"), APP_BUILD);
 });

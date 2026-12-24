@@ -13,6 +13,9 @@
           size="40" variant="text" @click="copy"
         />
       </div>
+      <p v-if="copyFailed" class="cli-install-notice__copy-failed mt-1 mb-0" role="alert">
+        This browser would not copy. Select the command above and copy it yourself.
+      </p>
       <a class="cli-install-notice__guide" :href="account.install.guideUrl" rel="noopener" target="_blank">
         Other ways to install {{ name }}
       </a>
@@ -43,6 +46,7 @@ export function cliProblem(account) {
 <script setup>
 // Say which AI tool is missing or did not start, how to fix it, then check again.
 import { computed, ref, watch } from "vue";
+import { writeClipboardText } from "@local/vibe64-core/shared/pageClipboard";
 
 const props = defineProps({
   // An account or connection status: { label, status, title, detail, install?, observed? }.
@@ -54,14 +58,20 @@ const emit = defineEmits(["check"]);
 const problem = computed(() => cliProblem(props.account));
 const name = computed(() => props.account?.label || "This AI tool");
 const copied = ref(false);
-watch(() => props.account?.install?.command, () => { copied.value = false; });
+// A copy the browser refused, said under the command until the next copy.
+const copyFailed = ref(false);
+watch(() => props.account?.install?.command, () => {
+  copied.value = false;
+  copyFailed.value = false;
+});
 
 async function copy() {
+  copyFailed.value = false;
   try {
-    await navigator.clipboard.writeText(props.account.install.command);
-    copied.value = true;
+    copied.value = await writeClipboardText(props.account.install.command);
   } catch {
     copied.value = false;
+    copyFailed.value = true;
   }
 }
 </script>
@@ -76,6 +86,7 @@ async function copy() {
   padding: 0.25rem 0.25rem 0.25rem 0.75rem;
 }
 .cli-install-notice__command code { flex: 1; font-size: 0.8125rem; min-width: 0; overflow-x: auto; white-space: nowrap; }
+.cli-install-notice__copy-failed { font-size: 0.875rem; }
 .cli-install-notice__guide { display: inline-block; font-size: 0.875rem; margin-top: 0.5rem; }
 .cli-install-notice__details { color: rgba(var(--v-theme-on-surface), 0.72); font-size: 0.8125rem; margin-top: 0.5rem; }
 .cli-install-notice__details summary { cursor: pointer; }

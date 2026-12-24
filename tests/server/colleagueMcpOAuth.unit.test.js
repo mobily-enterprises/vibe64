@@ -155,6 +155,36 @@ test("the code exchange checks the PKCE verifier and spends the code; refresh to
   assert.equal((await afterRevoke.json()).error, "invalid_grant");
 });
 
+// 23 Dec 2026: authorize takes a client's one registered redirect when the request names none, but the code exchange
+// then required a redirect_uri, so a client that left it out of both had the person's approval end in invalid_grant.
+// OAuth 2.1 asks the token request for redirect_uri only when the authorization request had one.
+test("a code issued without a redirect_uri is exchanged without one, and refused for another redirect", async () => {
+  const { client_id: clientId } = await (await register()).json();
+  const approved = async () => {
+    const codeVerifier = verifier();
+    const query = new URLSearchParams({ response_type: "code", client_id: clientId, state: "s-2",
+      code_challenge: challenge(codeVerifier), code_challenge_method: "S256" });
+    const response = await fetch(`${origin}/oauth/authorize?${query}`, { redirect: "manual" });
+    assert.equal(response.status, 302);
+    const requestId = new URL(response.headers.get("location"), origin).searchParams.get("request");
+    const { code: issued } = mcp.store.answerRequest(requestId, ada);
+    return { code: issued, codeVerifier };
+  };
+  const exchange = (issued, redirect) => fetch(`${origin}/oauth/token`, form({ grant_type: "authorization_code", client_id: clientId,
+    code: issued.code, code_verifier: issued.codeVerifier, ...(redirect === undefined ? {} : { redirect_uri: redirect }) }));
+
+  const issued = await exchange(await approved());
+  assert.equal(issued.status, 200, "a request that named no redirect needs none to exchange its code");
+  assert.match((await issued.json()).access_token, /^v64at_/u);
+  assert.equal((await exchange(await approved(), REDIRECT)).status, 200, "naming the redirect the code went to is accepted too");
+  const elsewhere = await exchange(await approved(), "http://127.0.0.1:1/x");
+  assert.equal((await elsewhere.json()).error, "invalid_grant", "another redirect is refused");
+
+  const named = await code(clientId);
+  assert.equal((await (await exchange(named)).json()).error, "invalid_grant",
+    "a code whose authorization request named its redirect needs the same redirect_uri");
+});
+
 test("access tokens and codes expire", async () => {
   let clock = Date.parse("2026-12-05T10:00:00Z");
   const store = createMcpAccessStore({ systemRoot: path.join(root, "expiry"), now: () => clock });

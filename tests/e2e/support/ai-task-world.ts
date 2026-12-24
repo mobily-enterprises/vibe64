@@ -155,11 +155,21 @@ export function taskIdOf(page: Page) {
 
 export const taskResult = (kind: string, message: string) => JSON.stringify({ kind, message, report: message });
 
-/** Ends the AI's turn the way a kind of result does, with no browser involved. */
+// Per server and task, how many turns the task's AI had taken when endTurn last ended one.
+const turnsAtLastEnd = new WeakMap<StatusServer, Map<string, number>>();
+
+/**
+ * Ends the AI's turn the way a kind of result does, with no browser involved: the task's next turn, once its AI has
+ * taken it (a call made before the turn starts waits for it).
+ */
 export async function endTurn(server: StatusServer, taskId: string, kind: string, message: string) {
-  const { captured } = server.temporary!;
-  await expect.poll(() => captured.startedTurns).toBe(captured.temporaryTurns.length);
-  await server.temporary!.endNativeTurn(taskId, { text: taskResult(kind, message), message });
+  const temporary = server.temporary!;
+  const ended = turnsAtLastEnd.get(server) ?? new Map<string, number>();
+  turnsAtLastEnd.set(server, ended);
+  const before = ended.get(taskId) ?? 0;
+  await expect.poll(() => temporary.startedTurnsOf(taskId)).toBeGreaterThan(before);
+  ended.set(taskId, await temporary.startedTurnsOf(taskId));
+  await temporary.endNativeTurn(taskId, { text: taskResult(kind, message), message });
   await server.aiTasks.settled();
 }
 

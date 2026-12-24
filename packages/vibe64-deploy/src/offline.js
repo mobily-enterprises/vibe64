@@ -4,6 +4,7 @@
 // name. Both answer the record without what they deleted.
 
 import { reporterOf } from "./report.js";
+import { outsideResources } from "./sources.js";
 import { backoffPauses, deployError, retryable } from "./steps.js";
 
 // How long takeOffline waits between reads of the provider while the services go, how many reads it makes and for how
@@ -88,7 +89,11 @@ async function deleteResource(adapter, record, needs, { name, typed }) {
   if (item.origin === "referenced") {
     throw deployError("production_deploy_resource_not_made", `${name} is connected to ${item.providerName}, which this deployment didn't make: Vibe64 never deletes it.`, 409);
   }
-  if (needs.resources.some((one) => one.id === name)) throw deployError("production_deploy_resource_in_use", `genesis/stack.md still names ${name}: remove it there first.`);
+  // One kept outside the provider now is still named, and the hosted service made for it still serves the app until
+  // the next Deploy lets it go (sources.js needsWithSources moved it to the needs' supplied).
+  if ([...needs.resources, ...outsideResources(needs)].some((one) => one.id === name)) {
+    throw deployError("production_deploy_resource_in_use", `genesis/stack.md still names ${name}: remove it there first.`);
+  }
   if (typed !== name) throw deployError("production_deploy_confirmation_wrong", `Type ${name} to delete it and its data.`, 422);
   await adapter.deleteResource(item.id);
   const kept = structuredClone(record);

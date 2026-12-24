@@ -177,8 +177,8 @@ function createManagedAiConnections({ aiConnectionService, requireAiManagement }
    * The refusal for a person who may not manage AI here, or null.
    * @param {object} input
    */
-  async function managementRefusal(input) {
-    const denied = await requireAiManagement({ vibe64User: input.vibe64User });
+  function managementRefusal(input) {
+    const denied = requireAiManagement({ vibe64User: input.vibe64User });
     return denied ? { ...denied, statusCode: 403 } : null;
   }
 
@@ -186,35 +186,35 @@ function createManagedAiConnections({ aiConnectionService, requireAiManagement }
    * @param {object} input
    */
   async function list(input) {
-    return await managementRefusal(input) || aiConnectionService.list(input);
+    return managementRefusal(input) || aiConnectionService.list(input);
   }
 
   /**
    * @param {object} input
    */
   async function catalog(input) {
-    return await managementRefusal(input) || aiConnectionService.catalog(input);
+    return managementRefusal(input) || aiConnectionService.catalog(input);
   }
 
   /**
    * @param {object} input
    */
   async function save(input) {
-    return await managementRefusal(input) || aiConnectionService.save(input);
+    return managementRefusal(input) || aiConnectionService.save(input);
   }
 
   /**
    * @param {object} input
    */
   async function remove(input) {
-    return await managementRefusal(input) || aiConnectionService.remove(input);
+    return managementRefusal(input) || aiConnectionService.remove(input);
   }
 
   /**
    * @param {object} input
    */
   async function modelAccess(input) {
-    return await managementRefusal(input) || aiConnectionService.modelAccess(input);
+    return managementRefusal(input) || aiConnectionService.modelAccess(input);
   }
 
   return Object.freeze({

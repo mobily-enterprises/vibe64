@@ -7,7 +7,10 @@ import { gunzipSync } from "node:zlib";
 // Cloud SQL's private addresses need). Secret Manager names a secret by the project's number, as Google does; its
 // versions are read (metadata, or a value with :access), listed newest first and destroyed, and a secret's labels are
 // changed with PATCH and updateMask=labels. A destroyed version keeps its metadata and no value: its access is refused,
-// as is a revision or machine that names it.
+// as is a revision or machine that names it. The project's policy may hold bindings with a condition, which only a
+// version 3 policy holds: asked for an older version (no `options.requestedPolicyVersion` of 3), Google answers each
+// conditional binding without its condition, its role named `_withcond_…`, and refuses a write of an older version
+// while the policy holds one.
 
 const ACCOUNT_ID = /^[a-z]([-a-z0-9]{4,28}[a-z0-9])$/u;
 const RESOURCE_ID = /^[a-zA-Z0-9_-]{1,255}$/u;
@@ -70,7 +73,7 @@ function createStandInPlatform(world) {
   const setPolicyAnswer = (resource, body) => {
     const written = world.setPolicy(resource, body?.policy);
     if (!written) return error(409, "ABORTED", "There were concurrent policy changes. Please retry the whole read-modify-write with exponential backoff.");
-    return answer(200, { version: 1, ...structuredClone(written) });
+    return answer(200, { version: body?.policy?.version ?? 1, ...structuredClone(written) });
   };
   const page = (items, query, field) => {
     const size = Math.min(Number(query.get("pageSize") || 100), 1000);
@@ -111,14 +114,37 @@ function createStandInPlatform(world) {
 
   // --- Resource Manager: the project and its policy ---------------------------------------------------------------
 
+  const hasCondition = (bindings) => bindings.some((binding) => binding.condition);
+  /** The project's policy as getIamPolicy answers the version it is asked for. */
+  function projectPolicy(body) {
+    const { etag, bindings } = world.policy(`projects/${project}`);
+    if (Number(body?.options?.requestedPolicyVersion ?? 1) >= 3) {
+      return answer(200, { version: hasCondition(bindings) ? 3 : 1, etag, ...(bindings.length > 0 ? { bindings: structuredClone(bindings) } : {}) });
+    }
+    const older = bindings.map(({ condition, ...binding }) => (condition
+      ? { ...structuredClone(binding), role: `_withcond_${createHash("sha256").update(JSON.stringify(condition)).digest("hex").slice(0, 20)}` }
+      : structuredClone(binding)));
+    return answer(200, { version: 1, etag, ...(older.length > 0 ? { bindings: older } : {}) });
+  }
+  /** The project's policy written, refused in an older version than its conditions need. */
+  function setProjectPolicy(body) {
+    const policy = body?.policy;
+    const old = Number(policy?.version ?? 1) < 3;
+    if (old && (hasCondition(world.policy(`projects/${project}`).bindings) || hasCondition(policy?.bindings ?? []))) {
+      return invalid("A policy with conditional role bindings is written as version 3: set policy.version to 3.");
+    }
+    if ((policy?.bindings ?? []).some((binding) => String(binding.role).startsWith("_withcond_"))) return invalid("Role _withcond_ isn't a role: read the policy as version 3.");
+    return setPolicyAnswer(`projects/${project}`, body);
+  }
+
   function resourceManager({ method, path, body }) {
     const match = /^v1\/projects\/([^/:]+)(:getIamPolicy|:setIamPolicy)?$/u.exec(path);
     if (!match || match[1] !== project) return null;
     if (!match[2] && method === "GET") {
       return answer(200, { projectNumber, projectId: project, lifecycleState: "ACTIVE", name: project, createTime: "2026-01-05T10:00:00.000Z", parent: { type: "organization", id: "100000000001" } });
     }
-    if (match[2] === ":getIamPolicy" && method === "POST") return policyAnswer(`projects/${project}`);
-    if (match[2] === ":setIamPolicy" && method === "POST") return setPolicyAnswer(`projects/${project}`, body);
+    if (match[2] === ":getIamPolicy" && method === "POST") return projectPolicy(body);
+    if (match[2] === ":setIamPolicy" && method === "POST") return setProjectPolicy(body);
     return null;
   }
 

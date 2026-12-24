@@ -160,7 +160,7 @@ function resultColumnLabel(column = {}) {
  */
 function cellTitle(rowIndex, columnIndex) {
   const meta = cellMetadata(props.queryResult, rowIndex, columnIndex);
-  return meta.editable ? "Double-click to edit the physical source value" : meta.reason;
+  return meta.editable ? "Click to edit the physical source value" : meta.reason;
 }
 </script>
 

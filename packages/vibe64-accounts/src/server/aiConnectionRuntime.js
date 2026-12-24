@@ -135,7 +135,7 @@ function configureAiConnectionRuntime({ aiConnections, terminals, requireAiManag
    * @param {object} [request]
    */
   async function updateModelAccess({ modelProviderId = "", unlocked, vibe64User } = {}) {
-    const denied = await requireAiManagement({ vibe64User });
+    const denied = requireAiManagement({ vibe64User });
     if (denied) throw new AppError(403, denied.error, { code: denied.code });
     return { connection: await aiConnections.updateModelAccess(modelProviderId, { unlocked }), ok: true };
   }

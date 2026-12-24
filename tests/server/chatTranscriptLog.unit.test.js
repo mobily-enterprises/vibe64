@@ -7,6 +7,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { readTranscriptLog } from "../../packages/vibe64-runtime/src/server/sessionTranscriptLog.js";
+import { IO_COUNTED, processIo } from "./processIo.js";
 
 const exec = promisify(execFile);
 const at = (turn, second = 0) => new Date(Date.UTC(2026, 9, 1) + turn * 60_000 + second * 1000).toISOString();
@@ -60,9 +61,8 @@ async function chatFile(store, sessionId) {
   return path.join(root, names[0]);
 }
 
-async function processWrites() {
-  const counters = Object.fromEntries((await readFile("/proc/self/io", "utf8")).trim().split("\n")
-    .map(line => line.split(": ")).map(([key, value]) => [key, Number(value)]));
+function processWrites() {
+  const counters = processIo();
   return { bytes: counters.wchar, calls: counters.syscw };
 }
 
@@ -90,8 +90,7 @@ async function measureMessageWrites(f, sessionId, turns) {
 // message-id shard (an open, a stat, a read and a close), which libuv reports as about four more write calls (its
 // thread pool's completion notifications), the same at 200 turns as at 5,000. It is the price of exact message-id
 // dedupe across a whole chat; the chat file still takes one appended line.
-test("a message costs the same few written bytes at 200 turns as at 5,000, both with history: the chat is appended, never rewritten", async t => {
-  try { await readFile("/proc/self/io", "utf8"); } catch { return t.skip("This measurement needs Linux's /proc/self/io."); }
+test("a message costs the same few written bytes at 200 turns as at 5,000, both with history: the chat is appended, never rewritten", IO_COUNTED, async t => {
   const f = await fixture(t);
   await seededChat(f, "none", 50);
   await seededChat(f, "small", 200);

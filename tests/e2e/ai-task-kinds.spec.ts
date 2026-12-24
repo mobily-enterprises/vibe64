@@ -122,9 +122,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const window = taskWindow(page);
       await expect(window.getByText("Tidy the README.").first()).toBeVisible();
       // A request has no schema: the AI's turn just ends, and the person decides.
-      const { captured } = shared.server.temporary!;
-      await expect.poll(() => captured.startedTurns).toBe(captured.temporaryTurns.length);
-      await shared.server.temporary!.endNativeTurn(taskIdOf(page), { text: "Tidied it.", message: "Tidied it." });
+      const taskId = taskIdOf(page);
+      await expect.poll(() => shared.server.temporary!.startedTurnsOf(taskId)).toBeGreaterThan(0);
+      await shared.server.temporary!.endNativeTurn(taskId, { text: "Tidied it.", message: "Tidied it." });
       await shared.server.aiTasks.settled();
       await expectPhase(page, "needs_you", "your_turn");
       await window.getByRole("button", { name: "Finish", exact: true }).click();

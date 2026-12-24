@@ -180,6 +180,20 @@ test("a Stack an image can't hold is refused, naming the service or the runtime"
   assert.equal(imagePackagesProblem(workersStack().deployment), null);
 });
 
+// 23 Dec 2026: the check read a runtime the Stack names by a pack's name (node26, which the Stack's grammar takes) as
+// that pack and passed it, and the build read it by the Stack's ids alone, as nothing: the image had no Node to build
+// or serve with. The Stack names its runtimes by their own ids (nodejs), and both read them through one table.
+test("a runtime named by a pack's name rather than the Stack's id is refused by the check and the build alike, never built without it", () => {
+  const pack = workersStack((lines) => lines.map((line) => (line === "- Runtimes: `nodejs`" ? "- Runtimes: `node26`" : line)));
+  assert.deepEqual(pack.deployment.runtimeRequirements, ["node26"]);
+  assert.deepEqual(imagePackagesProblem(pack.deployment), {
+    code: "vibe64_image_runtime_unsupported",
+    message: "The Deployment needs node26, which an image can't hold yet. Remove it from the Stack's - Runtimes: line, Save, then try again."
+  });
+  assert.throws(() => imagePackages({ app: "shop", deployment: pack.deployment, needs: pack.needs, settings: settingsPerService(pack.needs) }),
+    (error) => error.code === "vibe64_image_runtime_unsupported" && error.status === 422);
+});
+
 test("a database URL the serve script can't make stops it before Serve", async (t) => {
   // Made inside export's $( ), a jq that failed was export's success: the app served with an empty URL.
   const stack = workersStack((lines) => lines.map((line) => line

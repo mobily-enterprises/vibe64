@@ -142,7 +142,8 @@ downloads and multipart uploads retain transport framing while dispatching the
 same domain operation. Every action resolves the current actor and project access
 before calling the existing service. File-change publication follows successful
 create/save/integration writes as the action's declared event, including for
-non-HTTP callers.
+non-HTTP callers. It reaches only the pages watching the file's project or its
+session (their realtime rooms), never every connected client.
 Unknown inputs fail canonical validation; integration setup cannot accept an
 executable, environment or source root supplied by a caller. Existing service
 revision, owner, path and session-admission checks still apply.
@@ -263,7 +264,7 @@ single-file browser transport (`src/lib/vibe64FileUpload.js`, shared with chat),
 one file at a time, up to 500 MiB each and 200 per batch, by picker or by
 dropping files on the area. `useVibe64FileUploads` also owns the one name
 question per batch, for every area including Repo. Each file goes to the folder
-open when it was added, with no staging step. In Repo that folder is the open
+open when it was added, with no intermediate step. In Repo that folder is the open
 file's folder or the source root, or the folder whose **Upload here** was
 chosen; the source editor offers these only when Files hosts it. The docked list
 shows per-file bytes and percent, a batch total, Cancel for anything unfinished,
@@ -275,7 +276,9 @@ including when the multipart parser closes the file stream before copying
 starts. A file publishes by hard link, which never overwrites a name taken
 meanwhile, then its staged link is removed; a folder publishes by rename into a
 name checked free. Other areas stage in `.vibe64-incoming` at their root, which
-Files hides and refuses as a name in every operation. Repo stages in
+Files hides and refuses as a name in every operation; Session also hides and
+refuses its `drop-zone/.vibe64-incoming`, the Session Dropzone's, and a copy of
+its `drop-zone` folder leaves it out. Repo stages in
 `vibe64-file-incoming` inside the checkout's own Git directory (resolved with
 `git rev-parse --absolute-git-dir` and refused when outside the checkout), so
 `git status`, an assistant's `git add` and Save work never see a staged item;
@@ -288,12 +291,18 @@ an assistant start or another source write holds it before refusing as busy;
 after 1.5 seconds of waiting with every byte sent, its row says it is waiting
 for Save or another change to Repo. Project Dropzone and Project Backups writes
 each hold their area's lock (Backups' is shared with retention) and refuse as
-busy; uploads there also stream in first and lock only to publish. Each area's
+busy; uploads there also stream in first and lock only to publish. A Session
+Dropzone upload streams in without the session's mutation lease, which every
+other writer of the session shares, and takes it only to publish, refused when
+the session has started closing or was archived meanwhile; archive does not wait
+for it and removes the Drop Zone with its staged item. Each area's
 next write removes, under its lock, items in its incoming folder whose change
 time is over 7 days old; writing or renaming an item refreshes that time, so
-only items a stopped server abandoned age, and nothing outside the staging
+only items a stopped server abandoned age, and nothing outside the incoming
 folder is ever swept. When a failed move cannot put its item back, the error
-names where in the incoming folder it is kept. Uploads refuse the paths the
+names where in the incoming folder it is kept. Once an item is published the
+operation succeeds: a staged link or replaced item it cannot clear away stays
+in the incoming folder for that sweep. Uploads refuse the paths the
 destination protects; the built-in `.git` and `.vibe64` names match in any
 letter case. Uploads and new files publish through their destination folder
 held open, as below.
@@ -357,9 +366,11 @@ access gate verifies its authenticated caller on each request; the shared Files
 boundary then checks the requested area and operation and resolves the session
 from that project's store. Project areas are also reachable without a session at
 `/project-files/:area`. Bodies cannot supply identity, project roots or an
-alternative session. All Drop Zone mutations run under the session store's
-mutation lease and recheck closing admission before touching files; Repo writes
-take the source editor's exclusive write and report busy instead of waiting.
+alternative session. Every Drop Zone mutation runs under the session store's
+mutation lease and rechecks closing admission before touching published files;
+an upload streams into the incoming folder first and takes the lease only to
+publish. Repo writes take the source editor's exclusive write and report busy
+instead of waiting.
 A transfer holds its source area's lock and then its destination's, each at most
 once. These API rules do not claim Unix or shell isolation.
 
@@ -794,12 +805,34 @@ return. This adds no recursive watcher or continuous tree polling. Tree refresh
 keeps the previous tree visible until replacement pages are ready, preserving
 expanded folders, selection and editor position; concurrent local edits are
 never replaced. The existing Refresh action uses the same path.
+A load is never an edit: another file (or the same path after the selection was
+cleared) starts a new editor state with its own Undo history, and a refresh of
+the open file stays out of that history, so Undo reverts only the person's own
+edits and never autosaves loaded text over a file.
+Changing session first saves the selected file's edits still waiting for
+autosave to the session they were made in.
+Folders remembered open, per session in this browser, load once the tree
+reaches them, unless already loading; one whose load failed waits until it is
+opened again.
+Browser records kept per session (open folders, dismissed notices, the
+Integrations panel's place) keep the 50 sessions written most recently, and a
+session keeps its latest 20 dismissed Save and Update operations.
 
 Open file reuses one filename discovery result per resolved source root for up
 to 30 seconds. Concurrent queries share that scan; creates and root-tree refreshes
-invalidate it. Failed or incomplete scans remain retryable. Each match's ranking
-score is calculated once per query. Eight recent filename indexes stay in memory;
-a recent disk snapshot can be reused after restart.
+invalidate it. Failed or incomplete scans remain retryable; a folder or file
+ripgrep cannot read (another identity's, or removed mid-walk) is left out of a
+listing that keeps everything else, even when nothing else is left, and the
+listing is never read as an error message. ripgrep is missing only when its own
+start failed (`spawn rg ENOENT`); a listing a signal stopped, or one that never
+started, fails saying how it ended. Each match's ranking score is calculated once per query. Eight recent
+filename indexes stay in memory, and an invalidation stays until its source's
+next read uses it, or for 30 seconds, after which every snapshot it could hide
+is too old to use; a recent disk snapshot can be reused after restart. Find in
+files keeps an invalidation the same way: until its source's next search, or 30
+seconds past both the invalidation and that source's last refresh, when the
+index's status is stale and the next search refreshes anyway. So neither grows
+with the sessions an editor has served.
 
 Find in files builds a persistent SQLite trigram index on first use. Index state
 lives under the project's runtime `source-editor/indexes/<source-root-hash>/`,
@@ -815,13 +848,16 @@ Ignored files remain included. The index applies the same file policy as the
 tree, Open file and reads (`filePolicy.js`): VCS internals, the protected
 `.vibe64/` source contract and policy exclusions are never indexed or returned,
 and a refresh drops rows from paths the policy no longer allows. Symlinks and
-binary content stay excluded. Streaming overlapping chunks include large text files and long lines
+binary content stay excluded, and so does a folder or file below the source
+root that cannot be read; an unreadable source root fails the refresh. Streaming overlapping chunks include large text files and long lines
 without keeping a whole file in memory. Trigrams select candidates; literal
 matching checks smart case and returns line/byte-column positions. Short or
 non-ASCII queries scan indexed text with a time budget, without rereading source.
 Results are limited and report truncation when the result or time budget is met.
 
-Editor saves/creates and root-tree refreshes mark content discovery stale.
+Editor saves/creates, integration configuration writes (OAuth client
+registration included) and root-tree refreshes mark content discovery stale,
+and that mark outlasts the other sources' bookkeeping.
 Subsequent searches also refresh after 30 seconds, so external writes appear on
 Refresh or the next expired search. Existing results remain visible while the
 incremental refresh runs. The Files view shows build/refresh counts, polls only
@@ -849,6 +885,11 @@ existing project-scoped, authenticated download route. Images fit the pane's
 width and scroll vertically, with a loading skeleton and retry on decode or
 request failure. Refresh reloads the displayed image; it never enters the text
 buffer or autosave path. Other binary files retain the download-only view.
+An SVG file is text, yet Repo opens it as the image it draws, from the saved
+file through the same preview; its header switches between **SVG source** (the
+CodeMirror source) and **Image** (`svgRenderable` in
+`useVibe64SourceFilePresentation()`). An embedded single-file view keeps
+Interface/Code for it, as for every file.
 
 Stars are personal and project-scoped, not Git changes or shared project settings.
 The server stores at most 100 paths per authenticated account in private project
@@ -875,6 +916,10 @@ Selected-file observation follows the active session and editor pane.
 Retaining an inactive session does not retain its file connection; returning to the
 editor reconnects and revalidates the selected file through the existing sync
 owner. Events from a replaced connection do not update the current editor.
+A transport error or a non-fatal sync error keeps the connection, which the
+browser reopens; a fatal sync error closes it until the file, session or pane
+changes, and the editor revalidates the selected file once, so a file that is
+gone or unreadable shows its refresh error instead of silently stopping updates.
 Successful revalidation clears its own previous error even when the file is
 unchanged or has a local draft, without hiding a failed tree load or another
 file's failed open. Switching to Preview retains the selected dashboard tool
@@ -1011,8 +1056,8 @@ unsaved edits, and the existing `GithubMarkdown` component sanitizes that HTML
 with its DOMPurify allowlist. Clicks are intercepted: web and mail links open a
 new tab, and `markdownDocumentLinkTarget` resolves other links relative to the
 document without leaving the source tree. Project images load through the source
-download route. Learning-scoped and embedded single-file views keep
-Interface/Code, whose presentation their host records.
+download route. An embedded single-file view (`singleFile`) keeps
+Interface/Code, whose presentation its host records.
 
 ## Implementation map
 
@@ -1032,12 +1077,13 @@ Interface/Code, whose presentation their host records.
   `Vibe64SourceEditorSideRail` (a collapsed panel's rail). In it,
   `useVibe64SourceCodeMirror()` owns the CodeMirror view, its theme, languages
   and source-path clicks; `useVibe64SourceFilePresentation()` chooses Interface,
-  Code, rendered Markdown or image; `useVibe64SourceEditorDownloads()` downloads
+  Code, rendered Markdown or image (a binary image, or an SVG's image view); `useVibe64SourceEditorDownloads()` downloads
   files, asking first about unsaved edits; `useVibe64SourceTreeExpansion()`
   remembers each session's open folders in the browser; and
   `useVibe64SourceExplanationDock()` keeps whether the explanation dock is
-  collapsed and, once the layout settles, moves focus to the control that
-  follows a collapse, expand or close.
+  collapsed, once the layout settles moves focus to the control that follows a
+  collapse, expand or close, and sends Explain, Retry and a follow-up only
+  while the AI is available.
 - `Vibe64FileArea` presents every Files area except Repo from its folder
   toolbar (`Vibe64FileAreaToolbar`) and item list (`Vibe64FileAreaListing`).
   `useVibe64FileAreaBrowser()` owns the listing, the open file and their
@@ -1103,6 +1149,9 @@ Interface/Code, whose presentation their host records.
 - History validates its pinned Git snapshot once per files or diff request. When
   that exact commit is selected, its object resolution is reused; older selected
   commits still receive their own resolution and reachability checks.
+- A history page's cursor holds the pinned snapshot and the first version of the
+  next page, and that page's log starts there: a page costs its own size, never
+  a walk past the pages before it.
 
 Firebase Cloud Messaging uses the shared service-account credential mode. The
 form stores a reference to private JSON and an explicit target project ID.
@@ -1397,13 +1446,25 @@ Sources: `packages/vibe64-source-editor/src/server/integrationSetupCommand.js`
 and `tests/server/vibe64IntegrationSetupCommand.unit.test.js`.
 
 
-Connection UI evidence: three focused `integrations.spec.ts` browser cases pass
-at compact, medium and expanded widths against a fresh build. They exercise
-Google Calendar pending consent restoration after reload, cancel/status recovery,
-connected status and confirmed disconnection, plus Resend verification failure,
-retry and reconnect. Provider setup responses are controlled fixtures; the test
-uses the source service for configuration persistence. This does not prove
-application command implementation, live authorization or staging execution.
+Connection UI evidence: two `integrations.spec.ts` browser tests run the
+connection flows once each, at the compact width, where the form is most
+crowded. `responsive` runs Google Calendar's setup issues, pending consent
+restored after a reload, cancel/status recovery, connected status, reconnect and
+confirmed disconnection; `responsive-tokens` runs Resend's missing credential,
+verification failure, retry and reconnect. Each checks the medium and expanded
+widths in place: whenever the form shows something new, every control shown is
+usable in that width's own layout (`expectUsableAtOtherWidths`). They pin the
+files their flows leave (`tests/e2e/support/integration-calendar-flow.ts`), from
+which most other provider tests start instead of repeating the flows. A few
+start otherwise: `calendar` runs the calendar flow itself from an empty source;
+`google-ads-search`, `analytics`, `bigquery` and `aws-s3` start from no file;
+and `aws-athena`, `shopify-token`, `slack-user` and
+`microsoft-documents-powerpoint` start from the file their paired test pins
+(`tests/e2e/support/integration-seams.ts`). The comment above the start in
+`integrations.spec.ts` says which file each test starts from. Provider setup
+responses are controlled fixtures; the tests use the source service for
+configuration persistence. This does not prove application command
+implementation, live authorization or staging execution.
 
 
 Callback setup consumes optional `dashboardContext.stagingPublicUrl` from the
@@ -1890,7 +1951,13 @@ source root, and uses the declaration's server range rather than browser
 coordinates. A missing/stale identity, a mismatching file hash or an impossible
 range rejects generation with refresh guidance. Native artifact reads reuse the
 original no-symlink/file-identity download access and are bounded at 128 MiB;
-larger artifacts retain ordinary selection/whole-file explanations and Code.
+larger artifacts retain ordinary selection/whole-file explanations and Code. The
+files and symbols of the analyses of the four session sources explained from last
+are kept, each with the identity of the file it came from (device, inode, size,
+change times), so explaining another symbol of an unchanged analysis, or
+answering from cache, neither reads nor parses it again; a re-scanned analysis
+replaces its own source's, and one nobody explained from for two minutes is
+released (`createSnapshotCache`, the system graph's cache, in `vibe64-core`).
 Symbol identity participates in cache keys and remains on the explanation range.
 Unsupported parsers and
 stale indexes retain whole-file explanation and Code controls without fabricating

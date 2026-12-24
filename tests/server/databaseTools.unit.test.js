@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm, access, readdir } from "node:f
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import os from "node:os";
+import mysql2 from "mysql2";
 import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 
 async function databaseHelperRuntime(t) {
@@ -68,6 +69,7 @@ import {
 import {
   defaultTableQuery
 } from "../../packages/vibe64-database-tools/src/shared/sqlQuoting.js";
+import { statementWrites } from "../../packages/vibe64-database-tools/src/shared/sqlStatement.js";
 import {
   createService as createDatabaseService
 } from "../../packages/vibe64-database-tools/src/server/service.js";
@@ -212,6 +214,91 @@ test("SQL policy accepts dialect strings and refuses a second statement", () => 
   );
 });
 
+// The policy splits statements where each server does, or a read-only query could end its own read-only transaction.
+test("SQL policy reads comments as each server does: nested in PostgreSQL, # and /*! in MySQL", () => {
+  const refused = { code: "vibe64_database_single_statement_required" };
+  // PostgreSQL nests block comments: the quote is inside the comment, so COMMIT and DELETE are statements of their own.
+  assert.throws(() => assertSingleStatement("/* /* */ ' */ ; COMMIT; DELETE FROM t; -- '", "postgresql"), refused);
+  assert.equal(assertSingleStatement("SELECT 1 /* a /* b; */ c; */", "postgresql"), "SELECT 1 /* a /* b; */ c; */");
+  assert.equal(assertSingleStatement("SELECT 1; /* a /* b */ c */", "postgresql"), "SELECT 1; /* a /* b */ c */");
+  // MySQL and SQLite do not nest them: the first */ ends the comment.
+  assert.throws(() => assertSingleStatement("SELECT 1 /* /* */ ; SELECT 2", "mysql"), refused);
+  assert.throws(() => assertSingleStatement("SELECT 1 /* /* */ ; SELECT 2", "sqlite"), refused);
+  // MySQL's # starts a line comment, and its /*! ... */ comments run as SQL; in PostgreSQL # is an operator.
+  assert.equal(assertSingleStatement("SELECT 1 # a;b", "mysql"), "SELECT 1 # a;b");
+  assert.throws(() => assertSingleStatement("SELECT 1 # note\n; SELECT 2", "mysql"), refused);
+  assert.throws(() => assertSingleStatement("SELECT 1; /*! DELETE FROM t */", "mysql"), refused);
+  assert.throws(() => assertSingleStatement("SELECT 1 # 2; SELECT 3", "postgresql"), refused);
+  // MySQL starts a -- comment only before a space or a control character: `--1` is minus minus one, so the ; after it
+  // ends a statement there; PostgreSQL and SQLite start one at any --.
+  assert.throws(() => assertSingleStatement("SELECT 1 --1; SELECT 2", "mysql"), refused);
+  assert.equal(assertSingleStatement("SELECT 1 -- a;b", "mysql"), "SELECT 1 -- a;b");
+  assert.equal(assertSingleStatement("SELECT 1 --\ta;b", "mysql"), "SELECT 1 --\ta;b");
+  assert.equal(assertSingleStatement("SELECT 1 --1; SELECT 2", "postgresql"), "SELECT 1 --1; SELECT 2");
+  assert.equal(assertSingleStatement("SELECT 1 --1; SELECT 2", "sqlite"), "SELECT 1 --1; SELECT 2");
+  // PostgreSQL ends a -- comment at a carriage return too, so what follows one is code there; MySQL and SQLite end it
+  // only at a new line.
+  assert.throws(() => assertSingleStatement("SELECT 1 --\r; COMMIT; DROP TABLE t", "postgresql"), refused);
+  assert.equal(assertSingleStatement("SELECT 1 -- a\r;b", "mysql"), "SELECT 1 -- a\r;b");
+  assert.equal(assertSingleStatement("SELECT 1 --\r; SELECT 2", "sqlite"), "SELECT 1 --\r; SELECT 2");
+  // PostgreSQL's names may hold $, so a $tag$ right after a name's character is part of the name, not a dollar quote;
+  // MySQL and SQLite have no dollar quotes at all.
+  assert.throws(() => assertSingleStatement("SELECT 1 AS a$x$; COMMIT; DROP TABLE t; SELECT 1 AS b$x$", "postgresql"), refused);
+  assert.equal(assertSingleStatement("SELECT $x$;$x$", "postgresql"), "SELECT $x$;$x$");
+  assert.equal(assertSingleStatement("SELECT ($x$;$x$)", "postgresql"), "SELECT ($x$;$x$)");
+  assert.throws(() => assertSingleStatement("SELECT $x$; SELECT 2; $x$", "mysql"), refused);
+  assert.throws(() => assertSingleStatement("SELECT $x$; SELECT 2; $x$", "sqlite"), refused);
+  // An E right after a name's character, a non-ASCII letter among them, belongs to the name: the string after it is an
+  // ordinary one, where a backslash escapes nothing.
+  assert.throws(() => assertSingleStatement("SELECT 1 AS \u00e9E'\\'; DROP TABLE t; --'", "postgresql"), refused);
+  // MariaDB runs the SQL of a /*M! ... */ comment (/*M!100100 ... */ from that version on) as MySQL runs /*! ... */.
+  assert.throws(() => assertSingleStatement("SELECT 1; /*M! DELETE FROM t */", "mysql"), refused);
+  assert.throws(() => assertSingleStatement("SELECT 1; /*M!100100 DELETE FROM t */", "mysql"), refused);
+});
+
+// Catch-up review, 23 Dec 2026: a rule of PostgreSQL's that the count missed let a quote or comment inside a string hide
+// the statements after it, and the read-only run's own COMMIT ended its read-only transaction before them. Each case
+// below is one statement under every rule but the one it names, so it counts one without that rule.
+const POSTGRESQL_STATEMENTS_ONE_RULE_SPLITS = [
+  // A dollar quote's tag is a name without $, and every non-ASCII character is a letter in PostgreSQL's names.
+  ["a non-ASCII tag holds its quote", "SELECT $é$'$é$; COMMIT; DROP TABLE t; SELECT ''"],
+  ["a non-ASCII tag holds its --", "SELECT $é$--$é$; COMMIT; DROP TABLE t"],
+  ["a non-ASCII tag holds its /*", "SELECT $é$/*$é$; COMMIT; DROP TABLE t; SELECT '*/'"],
+  // A database or connection may set standard_conforming_strings off, where \' is a quote in every string.
+  ["standard_conforming_strings off", "SELECT '\\' -- '; COMMIT; DROP TABLE t"]
+];
+
+test("SQL policy splits PostgreSQL's statements under each rule its server may read them by", () => {
+  const counted = POSTGRESQL_STATEMENTS_ONE_RULE_SPLITS.filter(([, sql]) => {
+    try {
+      assertSingleStatement(sql, "postgresql");
+      return true;
+    } catch (error) {
+      if (error.code !== "vibe64_database_single_statement_required") throw error;
+      return false;
+    }
+  });
+  assert.deepEqual(counted.map(([rule]) => rule), [], "each is more than one statement on PostgreSQL");
+  assert.equal(assertSingleStatement("SELECT $é$;$é$", "postgresql"), "SELECT $é$;$é$");
+  assert.equal(assertSingleStatement("SELECT 'C:\\' AS folder", "postgresql"), "SELECT 'C:\\' AS folder");
+});
+
+// Catch-up review 139 F1, 23 Dec 2026: where a backslash escapes, `\'` is a quote and the next ' ends the string, but
+// the count took that pair for a doubled quote, so the string ran on over the statements after it.
+test("SQL policy reads an escaped quote before another quote as the quote, so the string ends there", () => {
+  const refused = { code: "vibe64_database_single_statement_required" };
+  for (const [engine, sql] of [
+    ["postgresql", "SELECT E'\\''; COMMIT; DROP TABLE t; --'"],
+    ["postgresql", "SELECT '\\''; COMMIT; DROP TABLE t; --'"],
+    ["postgresql", "SELECT E'\\'' AS a; COMMIT; DROP TABLE t; SELECT ''"],
+    ["mysql", "SELECT '\\''; COMMIT; DROP TABLE t; --'"]
+  ]) {
+    assert.throws(() => assertSingleStatement(sql, engine), refused, `${engine}: ${sql}`);
+  }
+  assert.equal(assertSingleStatement("SELECT E'it\\'s', 'a;b'", "postgresql"), "SELECT E'it\\'s', 'a;b'");
+  assert.equal(assertSingleStatement("SELECT 'it\\'s', 'a;b'", "mysql"), "SELECT 'it\\'s', 'a;b'");
+});
+
 test("MySQL URL connections cannot enable driver multi-statements", () => {
   const connection = resolveDatabaseConnection({
     kind: "mysql",
@@ -220,6 +307,35 @@ test("MySQL URL connections cannot enable driver multi-statements", () => {
   assert.equal(connection.engine, "mysql");
   assert.match(connection.connection, /charset=utf8mb4/u);
   assert.doesNotMatch(connection.connection, /multipleStatements/iu);
+});
+
+test("a MySQL URL's client flags cannot turn multi-statements on either", () => {
+  // mysql2 reads every URL option, flags too, and adds each flag it names to the connection's client flags.
+  const multiStatements = new mysql2.ConnectionConfig({ multipleStatements: true }).clientFlags
+    ^ new mysql2.ConnectionConfig({}).clientFlags;
+  assert.ok(multiStatements, "mysql2 has a multi-statements client flag");
+  for (const flags of ["MULTI_STATEMENTS", "-FOUND_ROWS,MULTI_STATEMENTS", "[\"MULTI_STATEMENTS\"]"]) {
+    const connection = resolveDatabaseConnection({
+      kind: "mysql",
+      url: `mysql://writer:secret@127.0.0.1:3306/catalogue?flags=${encodeURIComponent(flags)}`
+    });
+    assert.equal(new mysql2.ConnectionConfig(connection.connection).clientFlags & multiStatements, 0, flags);
+  }
+});
+
+test("a MySQL database configured by URL reads BIGINT and dates as text, like one configured by fields", () => {
+  const fields = resolveDatabaseConnection({ kind: "mysql", database: "catalogue", host: "127.0.0.1", password: "secret",
+    port: 3306, username: "writer" });
+  const url = resolveDatabaseConnection({
+    kind: "mysql",
+    url: "mysql://writer:secret@127.0.0.1:3306/catalogue?bigNumberStrings=false&dateStrings=false"
+  });
+  // mysql2 reads each URL option as JSON, so "true" is the same setting as the fields' true.
+  const options = new URL(url.connection).searchParams;
+  for (const name of ["bigNumberStrings", "dateStrings", "supportBigNumbers"]) {
+    assert.equal(fields.connection[name], true, name);
+    assert.equal(options.get(name), "true", name);
+  }
 });
 
 test("database dialect registry is the single PostgreSQL and MySQL capability seam", () => {
@@ -231,6 +347,10 @@ test("database dialect registry is the single PostgreSQL and MySQL capability se
   assert.deepEqual(Object.keys(DATABASE_DIALECTS).sort(), ["mysql", "postgresql", "sqlite"]);
   assert.equal(databaseDialect("postgresql").client, "pg");
   assert.equal(beginSql("postgresql"), "BEGIN READ ONLY");
+  // The server refuses a second statement itself: PostgreSQL holds one command in a prepared statement, and MySQL's
+  // connection never takes several.
+  assert.equal(databaseDialect("postgresql").queryOptions.queryMode, "extended");
+  assert.equal(databaseDialect("mysql").connectionOptions().multipleStatements, false);
   assert.deepEqual(databaseDialect("postgresql").urlProtocols, ["postgres", "postgresql"]);
   assert.equal(databaseDialect("mysql").client, "mysql2");
   assert.equal(beginSql("mysql"), "START TRANSACTION READ ONLY");
@@ -255,11 +375,13 @@ test("database dialect registry is the single PostgreSQL and MySQL capability se
       "inspectSchema",
       "lookupSearch",
       "resultSet",
-      "sanitizeConnectionUrl",
-      "singleQuoteBackslashEscapes"
+      "sanitizeConnectionUrl"
     ]) {
       assert.equal(typeof dialect[name], "function", `${dialect.engine} ${name}`);
     }
+    // The string rules the policy counts a statement under, each a function of the text and a quote's index.
+    assert.ok(dialect.stringRules.length > 0, dialect.engine);
+    for (const rule of dialect.stringRules) assert.equal(typeof rule, "function", dialect.engine);
     assert.equal(Object.isFrozen(dialect), true, dialect.engine);
   }
 });
@@ -423,6 +545,130 @@ test("statement commands come from the SQL, and a writing WITH is never a SELECT
   assert.equal(statementCommand("(SELECT 1)"), "COMMAND");
   assert.equal(statementCommand("WITH a AS (SELECT REPLACE(x, 'a', 'b') AS y FROM t) SELECT * FROM a"), "SELECT");
   assert.equal(statementCommand("WITH a AS (SELECT 1) REPLACE INTO t SELECT * FROM a"), "REPLACE");
+  // MySQL runs the SQL inside a /*! ... */ comment (/*!50000 ... */ from that version on): its verb is the statement's.
+  assert.equal(statementCommand("/*!UPDATE t SET a = 1 WHERE id IN (*/ SELECT id FROM u)"), "UPDATE");
+  assert.equal(statementCommand("/* note */ /*!50000 DELETE FROM t WHERE id IN (*/ SELECT 1)"), "DELETE");
+});
+
+test("only a reading statement runs without the write unlock; one whose verb cannot be read counts as writing", () => {
+  for (const sql of ["SELECT 1", "with a as (select 1) select * from a", "SHOW TABLES", "EXPLAIN SELECT 1", "PRAGMA table_info(t)"]) {
+    assert.equal(statementWrites(sql), false, sql);
+  }
+  for (const sql of ["DELETE FROM t", "DROP TABLE t", "WITH a AS (DELETE FROM t RETURNING *) SELECT * FROM a",
+    "CALL refresh()", "(SELECT 1)", "-- only a comment"]) {
+    assert.equal(statementWrites(sql), true, sql);
+  }
+});
+
+test("a SELECT that writes its rows INTO somewhere, and a PRAGMA that sets a value, count as writing", () => {
+  for (const sql of ["SELECT * INTO archive FROM orders", "select id from t into outfile '/tmp/t.csv'",
+    "WITH a AS (SELECT 1 AS id) SELECT * INTO b FROM a", "PRAGMA user_version = 3", "pragma main.journal_mode=WAL",
+    // MySQL runs what a /*! ... */ comment holds, so an INTO there writes as one outside it does.
+    "SELECT 1 /*! INTO OUTFILE '/tmp/x' */", "SELECT 1 /*!50000 INTO @v */", "/*!UPDATE t SET a = 1 WHERE id IN (*/ SELECT id FROM u)",
+    // MySQL reads \' as a quote inside a string, PostgreSQL and SQLite as a backslash that ends it.
+    "SELECT 'x\\'' INTO OUTFILE '/tmp/y' -- '", "SELECT \"x\\\"\" INTO @v -- \"", "SELECT 'C:\\' INTO archive FROM t WHERE a = 'b'",
+    // MySQL starts a line comment with #, so the quote after it opens no string, and with -- only before a space or a
+    // control character, so `--1` is minus minus one: the INTO after either is code there.
+    "SELECT 1 #'\nINTO OUTFILE '/tmp/x'", "SELECT 1 --1 INTO OUTFILE '/tmp/x'",
+    // PostgreSQL nests block comments, so the quote below is inside one and INTO newtab is code; it also ends a --
+    // comment at a carriage return, and a verb after a nested comment is the statement's.
+    "SELECT 1 /* /* */ ' */ INTO newtab -- '", "SELECT 1 --\rINTO newtab", "/* /* */ SELECT 1 */ DELETE FROM t",
+    // MariaDB runs what a /*M! ... */ comment holds, as MySQL runs /*! ... */.
+    "SELECT 1 /*M! INTO OUTFILE '/tmp/x' */", "SELECT 1 /*M!100100 INTO @v */"]) {
+    assert.equal(statementWrites(sql), true, sql);
+  }
+  // INTO, := or = only inside a quoted name or string is not one, and every server reads these the same way: a
+  // table's default query must stay a read.
+  for (const sql of ['SELECT * FROM "public"."into" LIMIT 100', "SELECT 'copy into' AS word", "SELECT * FROM `into`",
+    "SELECT id FROM t WHERE id = 1", "PRAGMA table_info('a=b')", "SELECT '/*! INTO @v */' AS note",
+    "SELECT 1 AS a$x$, 'into' AS b", "SELECT 1 -- a note", "SELECT 1 /* a note */ AS one", "SELECT 'it''s' AS a",
+    "SELECT \"a\"\"b\" FROM t", "SELECT $x$a; b$x$ AS d", "SELECT E'it''s' AS a", "SELECT * FROM t WHERE a = 'x -- y' -- note",
+    "SELECT name FROM t WHERE a = ':= into'"]) {
+    assert.equal(statementWrites(sql), false, sql);
+  }
+});
+
+// Review rf46, 23 Dec 2026 (decision D-rf46.1): four rounds of review each found one more way a server reads a
+// statement otherwise than the editor's readings did, and each hid a write. A statement now reads only when its text
+// holds nothing whose meaning depends on the server or its settings; every row below holds such a construct, each
+// round's finding among them, and asks first.
+const ASKS_FIRST = [
+  // MySQL's executable comments, of any kind: the server's version, MySQL or MariaDB, decides which run (139 F2, F3).
+  ["a quoted */ inside MySQL's /*! ... */", "SELECT 1 /*!, '*/' */ /*! INTO OUTFILE '/tmp/x' */"],
+  ["MariaDB's /*M! ... */, a plain comment on MySQL", "SELECT 1 /*M! ' */ --1 INTO OUTFILE '/tmp/x'"],
+  ["a /*!99999 ... */ above the server's version, a plain comment there", "SELECT 1 /*!99999 ' */ --1 INTO OUTFILE '/tmp/x'"],
+  ["MariaDB's /*M! ... */ before INTO user variables", "SELECT 1 /*M! ' */ --1 INTO @v, @w -- '"],
+  ["a plain comment inside MySQL's /*! ... */", "SELECT 1 /*! /* c */ INTO @v */"],
+  ["a plain comment inside MariaDB's /*M! ... */", "SELECT 1 /*M! /* c */ INTO @v */"],
+  ["a plain comment inside a versioned /*!50000 ... */", "SELECT 1 /*!50000 /* c */ INTO OUTFILE '/tmp/x' */"],
+  // INTO after any verb: MySQL's TABLE takes it as SELECT does (139 F4).
+  ["MySQL's TABLE ... INTO OUTFILE", "TABLE t INTO OUTFILE '/tmp/x'"],
+  ["MySQL's TABLE ... INTO a user variable", "TABLE t INTO @v"],
+  ["VALUES ... INTO a user variable", "VALUES ROW(1) INTO @v"],
+  // A backslash in a string or dollar quote: whether it escapes depends on the string's prefix and the server's settings.
+  ["an escaped quote before another quote (139 F1)", "SELECT E'\\''; COMMIT; DROP TABLE t; --'"],
+  ["PostgreSQL's E'' takes \\' as a quote", "SELECT E'\\'', 'C:\\' INTO t -- '"],
+  ["standard_conforming_strings off takes \\' as a quote in every string", "SELECT '\\' ' --\rINTO t -- '"],
+  ["MySQL's ANSI_QUOTES: \"...\" a name where \\ escapes nothing", String.raw`SELECT 1 AS "a\", 'x\'' --1 INTO OUTFILE '/tmp/x' -- '"`],
+  ["a backslash inside a dollar quote", "SELECT $x$\\$x$ AS a"],
+  // A quote inside a comment, whose start and end a server may read otherwise (MySQL's # and --1, PostgreSQL's
+  // carriage return): there the quote opens a string that hides what follows.
+  ["a quote inside a block comment", "SELECT 1 /* INTO OUTFILE '/tmp/x' */"],
+  ["a quote inside a -- comment", "SELECT 1 -- it's a note"],
+  ["PostgreSQL's #>> with a quoted path, a # comment on MySQL", "SELECT data #>> '{a}' FROM t"],
+  ["a $ inside a # comment, which opens a dollar quote on PostgreSQL", "SELECT 1 # $$\n, ' $$ INTO t -- '"],
+  ["a block comment opened inside a -- comment that MySQL reads as --1", "SELECT 1 --1/*\n, 'a */ INTO @v -- '"],
+  // A nested comment: PostgreSQL nests them, MySQL and SQLite end at the first */.
+  ["a nested comment", "SELECT 1 /* /* INTO x */ */"],
+  ["a verb after a nested comment", "/* /* */ SELECT 1 */ DELETE FROM t"],
+  // A quote or comment opener inside a dollar quote, which is code on MySQL and SQLite.
+  ["PostgreSQL's dollar quote holds a quote", "SELECT $x$ ' $x$ INTO t -- '"],
+  ["a dollar quote's non-ASCII tag holds a quote", "SELECT $é$ ' $é$ INTO t -- '"],
+  ["a dollar quote holds a comment opener", "SELECT $x$ /* INTO */ $x$ AS note"],
+  ["a dollar quote holds a block comment's start, an alias $$ on MySQL", "SELECT 1 $$/*$$, ' */ INTO @v -- '"],
+  ["a $ right after a name's character is the name's", "SELECT 1 AS a$x$ --\rINTO t -- b$x$"],
+  // INTO, := or a data-changing verb anywhere outside a string, a comment's text included.
+  ["INTO inside a -- comment", "SELECT 1 --\tINTO @v"],
+  ["INTO in a second line comment", "SELECT 1 --\n-- INTO @v"],
+  ["a user variable set with :=, which a read-only transaction does not refuse", "SELECT @v := 1"],
+  ["a data-changing verb after a reading one", "EXPLAIN ANALYZE DELETE FROM t"]
+];
+
+test("a statement holding anything whose meaning depends on its server or settings asks first", () => {
+  const missed = ASKS_FIRST.filter(([, sql]) => !statementWrites(sql));
+  assert.deepEqual(missed.map(([construct]) => construct), [], "each of these asks first");
+});
+
+// SQLite sets a PRAGMA in two spellings, `= value` and `(value)`: the call form went out as a read, with no confirmation,
+// though it sets what it names.
+test("a PRAGMA set in SQLite's call form counts as writing; one whose argument names what it reads does not", () => {
+  for (const sql of ["PRAGMA user_version(5)", "pragma main.writable_schema(1)", "PRAGMA case_sensitive_like (1)",
+    "PRAGMA \"main\".journal_mode('WAL')", "PRAGMA wal_checkpoint(TRUNCATE)", "PRAGMA optimize(0x10002)"]) {
+    assert.equal(statementWrites(sql), true, sql);
+  }
+  for (const sql of ["PRAGMA table_info(users)", "pragma main.index_list('users')", "PRAGMA foreign_key_check(orders)",
+    "PRAGMA integrity_check(10)", "PRAGMA quick_check", "PRAGMA table_xinfo(\"users\")", "PRAGMA index_xinfo(users_name)"]) {
+    assert.equal(statementWrites(sql), false, sql);
+  }
+});
+
+test("a PostgreSQL result set from a data-changing WITH reports its write, not the driver's SELECT", () => {
+  const raw = { command: "SELECT", fields: [{ name: "id" }], rowCount: 1, rows: [[7]] };
+  const connection = { engine: "postgresql" };
+  assert.equal(normalizeRawResponse(raw, {}, connection, "WITH d AS (DELETE FROM t WHERE id = 7 RETURNING *) SELECT * FROM d").command, "DELETE");
+  assert.equal(normalizeRawResponse(raw, {}, connection, "SELECT id FROM t").command, "SELECT");
+  assert.equal(normalizeRawResponse({ ...raw, command: "INSERT" }, {}, connection, "INSERT INTO t(id) VALUES (7) RETURNING id").command, "INSERT");
+});
+
+test("a command result names its statement on every engine", () => {
+  // mysql2 answers a write with an instance of its ResultSetHeader class.
+  class ResultSetHeader {
+    constructor() { this.affectedRows = 2; this.insertId = 0; this.warningStatus = 0; }
+  }
+  assert.equal(normalizeRawResponse([new ResultSetHeader(), undefined], {}, { engine: "mysql" }, "UPDATE t SET x = 1").command, "UPDATE");
+  assert.equal(normalizeRawResponse([new ResultSetHeader(), undefined], {}, { engine: "mysql" }, "UPDATE t SET x = 1").affectedRows, 2);
+  assert.equal(normalizeRawResponse({ changes: 1, fields: [], lastInsertRowid: 0, rows: [] }, {}, { engine: "sqlite" }, "DELETE FROM t").command, "DELETE");
+  assert.equal(normalizeRawResponse({ command: "UPDATE", fields: [], rowCount: 3, rows: [] }, {}, { engine: "postgresql" }, "UPDATE t SET x = 1").command, "UPDATE");
 });
 
 test("MySQL assistant queries use the adapter's read-only transaction and row mode", async () => {
@@ -510,7 +756,7 @@ function valueEditSchema() {
 }
 
 // A Knex stand-in that records every query it is asked to build.
-function recordingKnex() {
+function recordingKnex({ dialect = "mysql" } = {}) {
   const calls = [];
   const knex = (name) => {
     const builder = {
@@ -519,12 +765,14 @@ function recordingKnex() {
       update: async (record) => { calls.push(["update", record]); return 1; },
       where: (column, value) => { calls.push(["where", column, value]); return builder; },
       whereNull: (column) => { calls.push(["whereNull", column]); return builder; },
+      whereRaw: (sql, bindings) => { calls.push(["whereRaw", sql, bindings]); return builder; },
       withSchema: (schema) => { calls.push(["table", schema, name]); return builder; }
     };
     return builder;
   };
-  knex.client = { dialect: "mysql" };
+  knex.client = { dialect };
   knex.raw = (sql) => ({ raw: sql });
+  knex.transaction = (work) => work(knex);
   return { calls, knex };
 }
 
@@ -561,11 +809,18 @@ test("cell edits and row inserts keep plain, default and JSON-column values", as
     edit: { table, column: "name", key, originalValue: "Alice" } });
   await updateDatabaseCell({ knex: edit.knex, schema, value: { tags: ["a"], theme: "dark" },
     edit: { table, column: "settings", key, originalValue: { theme: "light" } } });
+  // A JSON original is compared as JSON: MySQL's JSON column never equals its text, so a text comparison matched no row.
   assert.deepEqual(edit.calls, [
     ["table", "shop", "items"], ["where", "id", 1], ["where", "name", "Alice"], ["update", { name: "Alicia" }],
-    ["table", "shop", "items"], ["where", "id", 1], ["where", "settings", "{\"theme\":\"light\"}"],
+    ["table", "shop", "items"], ["where", "id", 1], ["whereRaw", "?? = CAST(? AS JSON)", ["settings", "{\"theme\":\"light\"}"]],
     ["update", { settings: "{\"tags\":[\"a\"],\"theme\":\"dark\"}" }]
   ]);
+  // PostgreSQL's json type has no equality operator at all; both sides compare as jsonb.
+  const postgres = recordingKnex({ dialect: "postgresql" });
+  await updateDatabaseCell({ knex: postgres.knex, schema, value: { theme: "dark" },
+    edit: { table, column: "settings", key, originalValue: { theme: "light" } } });
+  assert.deepEqual(postgres.calls.find((call) => call[0] === "whereRaw"),
+    ["whereRaw", "CAST(?? AS jsonb) = CAST(? AS jsonb)", ["settings", "{\"theme\":\"light\"}"]]);
   const insert = recordingKnex();
   await insertDatabaseRow({ knex: insert.knex, schema, table,
     values: { id: 5, name: { useDefault: true }, settings: [1, { on: true }] } });
@@ -573,6 +828,33 @@ test("cell edits and row inserts keep plain, default and JSON-column values", as
     ["table", "shop", "items"],
     ["insert", { name: { raw: "DEFAULT" }, settings: "[1,{\"on\":true}]" }]
   ]);
+});
+
+// PostgreSQL's and MySQL's drivers read a JSON scalar as a plain string, number or boolean: it is still a JSON value,
+// compared and written as JSON text (json has no equality, and the bare text abc is no JSON). SQLite's driver reads a
+// JSON column as its text, which is written as it is.
+test("a cell edit of a JSON scalar compares and writes it as JSON on PostgreSQL and MySQL, and keeps SQLite's text", async () => {
+  const schema = valueEditSchema();
+  const table = { name: "items", schema: "shop" };
+  const key = { columns: [{ column: "id", value: 1 }] };
+  for (const [dialect, equals] of [["postgresql", "CAST(?? AS jsonb) = CAST(? AS jsonb)"], ["mysql", "?? = CAST(? AS JSON)"]]) {
+    for (const [originalValue, value, originalJson, valueJson] of [
+      [5, 6, "5", "6"], ["abc", "abd", "\"abc\"", "\"abd\""], [true, false, "true", "false"], [5, { n: 5 }, "5", "{\"n\":5}"]
+    ]) {
+      const { calls, knex } = recordingKnex({ dialect });
+      await updateDatabaseCell({ knex, schema, value, edit: { table, column: "settings", key, originalValue } });
+      assert.deepEqual(calls.slice(2), [["whereRaw", equals, ["settings", originalJson]], ["update", { settings: valueJson }]],
+        `${dialect} ${JSON.stringify(originalValue)}`);
+    }
+    // A NULL cell has no JSON type to keep: the typed text is written as the JSON text it is.
+    const { calls, knex } = recordingKnex({ dialect });
+    await updateDatabaseCell({ knex, schema, value: "5", edit: { table, column: "settings", key, originalValue: null } });
+    assert.deepEqual(calls.slice(2), [["whereNull", "settings"], ["update", { settings: "5" }]]);
+  }
+  const sqlite = recordingKnex({ dialect: "sqlite3" });
+  await updateDatabaseCell({ knex: sqlite.knex, schema, value: "{\"a\":2}",
+    edit: { table, column: "settings", key, originalValue: "{\"a\":1}" } });
+  assert.deepEqual(sqlite.calls.slice(2), [["where", "settings", "{\"a\":1}"], ["update", { settings: "{\"a\":2}" }]]);
 });
 
 test("PostgreSQL inspection normalizes every visible object, relationship, index, and comment", async () => {
@@ -852,7 +1134,7 @@ test("MySQL/MariaDB inspection keeps foreign keys, checks, indexes, defaults, an
       table_name: "orders",
       update_rule: "CASCADE"
     }];
-    if (sql.includes("FROM information_schema.TABLE_CONSTRAINTS") && sql.includes("CHECK_CONSTRAINTS")) return [];
+    if (sql.includes("FROM information_schema.CHECK_CONSTRAINTS")) return [];
     if (sql.includes("FROM information_schema.STATISTICS")) return [{
       column_name: "id",
       comment: "",
@@ -902,6 +1184,130 @@ test("MySQL/MariaDB inspection keeps foreign keys, checks, indexes, defaults, an
     sourceTable: "shop.orders",
     updateAction: "CASCADE"
   }]);
+});
+
+// The rows a MySQL or MariaDB server's information_schema answers with, one list per inspection query.
+async function inspectMysqlRows({ checks = () => [], columns = [], constraints = [], indexes = [], tables }) {
+  const rowsFor = (sql) => {
+    if (sql.startsWith("SELECT DATABASE()")) return [{ version: "8.4.3" }];
+    if (sql.includes("FROM information_schema.TABLES")) return tables;
+    if (sql.includes("FROM information_schema.COLUMNS")) return columns;
+    if (sql.includes("CHECK_CONSTRAINTS")) return checks(sql);
+    if (sql.includes("FROM information_schema.TABLE_CONSTRAINTS") && sql.includes("KEY_COLUMN_USAGE")) return constraints;
+    if (sql.includes("FROM information_schema.REFERENTIAL_CONSTRAINTS")) return [];
+    if (sql.includes("FROM information_schema.STATISTICS")) return indexes;
+    assert.fail(`Unexpected MySQL inspection query: ${sql.slice(0, 80)}`);
+  };
+  return inspectDatabaseSchema({
+    connection: { database: "shop", engine: "mysql", label: "MySQL / MariaDB" },
+    knex: { raw: async (sql) => [rowsFor(sql), []] }
+  });
+}
+
+const mysqlTableRow = (name) => ({ comment: "", is_updatable: 1, schema_name: "shop", storage_engine: "InnoDB", table_name: name,
+  table_type: "BASE TABLE" });
+const mysqlColumnRow = (table, name, ordinal, extra = "", generationExpression = "") => ({ character_set: null,
+  collation_name: null, column_default: null, column_name: name, comment: "", data_type: "int", extra,
+  generation_expression: generationExpression, is_nullable: "YES", native_type: "int", ordinal_position: ordinal,
+  schema_name: "shop", table_name: table });
+const mysqlConstraintRow = (table, name, type, column, ordinal = 1) => ({ column_name: column, constraint_name: name,
+  constraint_type: type, ordinal_position: ordinal, referenced_column_name: null, referenced_schema_name: null,
+  referenced_table_name: null, schema_name: "shop", table_name: table });
+const mysqlIndexRow = (table, name, column, sequence, nonUnique = 0) => ({ column_name: column, comment: "", index_name: name,
+  method: "BTREE", non_unique: nonUnique, schema_name: "shop", sequence_in_index: sequence, table_name: table });
+
+// A unique index with an expression part, (store_id, lower(email)), is unique only with that expression: its column
+// store_id alone matches every row of a store, so it is no key a cell edit or row delete may use.
+test("a unique index with an expression part is never an editable key, in PostgreSQL or MySQL", async () => {
+  const postgres = await inspectDatabaseSchema({
+    connection: { database: "shop", engine: "postgresql", label: "PostgreSQL" },
+    knex: { raw: async (sql) => ({ rows: (() => {
+      if (sql.startsWith("SELECT current_database()")) return [{ version: "PostgreSQL test", default_schema: "public" }];
+      if (sql.includes("obj_description")) return [{ comment: "", is_updatable: true, relkind: "r", schema_name: "public",
+        table_id: "50", table_name: "users" }];
+      if (sql.includes("FROM pg_catalog.pg_attribute")) return ["id", "store_id", "email"].map((name, index) => ({
+        column_default: null, column_id: index + 1, column_name: name, comment: "", data_type: "int4", generated_kind: "",
+        identity_kind: "", is_nullable: false, native_type: "integer", ordinal_position: index + 1, schema_name: "public",
+        table_id: "50", table_name: "users" }));
+      if (sql.includes("FROM pg_catalog.pg_constraint")) return [];
+      // The catalog lists each index key in order; an expression's place holds no column (indkey 0).
+      if (sql.includes("FROM pg_catalog.pg_index")) return [
+        { columns: ["id"], index_name: "users_pkey", is_primary: true },
+        { columns: ["store_id", null], index_name: "users_store_email", is_primary: false }
+      ].map((index) => ({ ...index, definition: "", index_id: index.index_name, is_ready: true, is_unique: true,
+        is_valid: true, method: "btree", predicate: null, schema_name: "public", table_id: "50", table_name: "users" }));
+      assert.fail(`Unexpected PostgreSQL inspection query: ${sql.slice(0, 80)}`);
+    })() }) }
+  });
+  const postgresUsers = postgres.tables[0];
+  assert.deepEqual(postgresUsers.keys.map((key) => key.name), ["users_pkey"]);
+  assert.deepEqual(postgresUsers.indexes.find((index) => index.name === "users_store_email").columns, ["store_id"]);
+
+  // MySQL names no column for a functional key part, and its UNIQUE constraint lists only the plain columns.
+  const mysql = await inspectMysqlRows({
+    columns: ["id", "store_id", "email"].map((name, index) => mysqlColumnRow("users", name, index + 1)),
+    constraints: [mysqlConstraintRow("users", "PRIMARY", "PRIMARY KEY", "id"),
+      mysqlConstraintRow("users", "store_email", "UNIQUE", "store_id")],
+    indexes: [mysqlIndexRow("users", "PRIMARY", "id", 1), mysqlIndexRow("users", "store_email", "store_id", 1),
+      mysqlIndexRow("users", "store_email", null, 2)],
+    tables: [mysqlTableRow("users")]
+  });
+  assert.deepEqual(mysql.tables[0].keys.map((key) => key.name), ["PRIMARY"]);
+});
+
+// MySQL 8 marks a column whose default is an expression DEFAULT_GENERATED; only a VIRTUAL or STORED GENERATED column
+// (PERSISTENT in older MariaDB) is computed by the database and read-only.
+test("a MySQL column with an expression default stays editable, while a generated column is read-only", async () => {
+  const schema = await inspectMysqlRows({
+    columns: [
+      mysqlColumnRow("events", "created_at", 1, "DEFAULT_GENERATED"),
+      mysqlColumnRow("events", "updated_at", 2, "DEFAULT_GENERATED on update CURRENT_TIMESTAMP"),
+      mysqlColumnRow("events", "total", 3, "STORED GENERATED", "(`price` * `quantity`)"),
+      mysqlColumnRow("events", "label", 4, "VIRTUAL GENERATED", "upper(`name`)"),
+      mysqlColumnRow("events", "legacy", 5, "PERSISTENT GENERATED", "")
+    ],
+    tables: [mysqlTableRow("events")]
+  });
+  assert.deepEqual(Object.fromEntries(schema.tables[0].columns.map((column) => [column.name, [column.generated, column.immutable]])), {
+    created_at: [false, false],
+    label: [true, true],
+    legacy: [true, true],
+    total: [true, true],
+    updated_at: [false, false]
+  });
+});
+
+// MariaDB names a CHECK per table (a column's check takes the column's name), so two tables may each have a check
+// called price; MySQL names them once per database and lists no table beside them.
+test("each MySQL or MariaDB table keeps its own CHECK definition, even when another table's check has its name", async () => {
+  const clauses = [
+    { CHECK_CLAUSE: "`price` > 0", CONSTRAINT_NAME: "price", CONSTRAINT_SCHEMA: "shop", TABLE_NAME: "orders" },
+    { CHECK_CLAUSE: "`price` < 100", CONSTRAINT_NAME: "price", CONSTRAINT_SCHEMA: "shop", TABLE_NAME: "items" }
+  ];
+  // Answers as the server would: a query joining TABLE_CONSTRAINTS to CHECK_CONSTRAINTS by name pairs each table's
+  // check with every clause of that name, and one reading CHECK_CONSTRAINTS gets its rows.
+  const checkRows = (tableChecks, rows) => (sql) => (/JOIN information_schema\.CHECK_CONSTRAINTS/u.test(sql)
+    ? tableChecks.flatMap(([table, name]) => rows.filter((row) => row.CONSTRAINT_NAME === name)
+      .map((row) => ({ constraint_name: name, definition: row.CHECK_CLAUSE, schema_name: "shop", table_name: table })))
+    : rows);
+  const definitions = (schema) => Object.fromEntries(schema.tables.map((table) => [table.name,
+    table.constraints.filter((constraint) => constraint.type === "check").map((constraint) => constraint.definition)]));
+  const mariadb = await inspectMysqlRows({
+    checks: checkRows([["items", "price"], ["orders", "price"]], clauses),
+    columns: [mysqlColumnRow("orders", "price", 1), mysqlColumnRow("items", "price", 1)],
+    constraints: [mysqlConstraintRow("items", "price", "CHECK", null), mysqlConstraintRow("orders", "price", "CHECK", null)],
+    tables: [mysqlTableRow("items"), mysqlTableRow("orders")]
+  });
+  assert.deepEqual(definitions(mariadb), { items: ["`price` < 100"], orders: ["`price` > 0"] });
+
+  const mysql = await inspectMysqlRows({
+    checks: checkRows([["orders", "orders_chk_1"]],
+      [{ CHECK_CLAUSE: "(`price` > 0)", CONSTRAINT_NAME: "orders_chk_1", CONSTRAINT_SCHEMA: "shop" }]),
+    columns: [mysqlColumnRow("orders", "price", 1)],
+    constraints: [mysqlConstraintRow("orders", "orders_chk_1", "CHECK", null)],
+    tables: [mysqlTableRow("orders")]
+  });
+  assert.deepEqual(definitions(mysql), { orders: ["(`price` > 0)"] });
 });
 
 test("database assistant retains selected-table context per question and rejects a stale current selection", async () => {
@@ -1230,6 +1636,19 @@ test("schema access fails visibly instead of truncating one enormous object", ()
   );
 });
 
+test("a schema search that matches nothing says its catalogue fallback is cut when the schema has more objects", () => {
+  const schema = (count) => ({ ...testSchema(), tables: Array.from({ length: count }, (_unused, index) => ({
+    ...testSchema().tables[1], name: `t${index}`, qualifiedName: `public.t${index}`
+  })) });
+  const large = searchDatabaseSchema(schema(101), "invoices");
+  assert.equal(large.matchedCount, 0);
+  assert.equal(large.catalog.length, 100);
+  assert.equal(large.truncated, true);
+  const small = searchDatabaseSchema(schema(3), "invoices");
+  assert.equal(small.catalog.length, 3);
+  assert.equal(small.truncated, false);
+});
+
 test("database members can browse, run SQL and use a shared assistant through the existing identities", async (t) => {
   const helperRuntime = await databaseHelperRuntime(t);
   const schema = testSchema();
@@ -1468,6 +1887,82 @@ test("database members can browse, run SQL and use a shared assistant through th
   });
   assert.equal(refusedWrite.ok, false);
   assert.equal(refusedWrite.code, "vibe64_database_write_confirmation_required");
+  // A writing statement sent as read-only is refused too, before it reaches the database: the server reads the verb
+  // itself, so a read-only transaction is never what stands between a DROP and the database.
+  for (const [queryId, extra] of [["drop-as-read", {}], ["drop-as-confirmed-read", { confirmationDatabase: "catalogue", confirmed: true, writeUnlocked: true }]]) {
+    const writeClaimingToRead = await service.runQuery({
+      ...extra,
+      queryId,
+      readOnly: true,
+      sessionId: "service-session",
+      sql: "DROP TABLE public.books;",
+      vibe64User: { role: "member", username: "member" }
+    });
+    assert.equal(writeClaimingToRead.ok, false, queryId);
+    assert.equal(writeClaimingToRead.code, "vibe64_database_write_confirmation_required", queryId);
+  }
+  assert.equal(statements.includes("DROP TABLE public.books;"), false);
+  // An INTO that MySQL runs from a /*! ... */ comment is a write too: sent as a read, it is refused unconfirmed.
+  const hiddenInto = "SELECT title FROM public.books /*! INTO OUTFILE '/tmp/books.csv' */;";
+  const intoClaimingToRead = await service.runQuery({
+    queryId: "into-in-executable-comment",
+    readOnly: true,
+    sessionId: "service-session",
+    sql: hiddenInto,
+    vibe64User: { role: "member", username: "member" }
+  });
+  assert.equal(intoClaimingToRead.ok, false);
+  assert.equal(intoClaimingToRead.code, "vibe64_database_write_confirmation_required");
+  assert.equal(statements.includes(hiddenInto), false);
+  // So is one after MySQL's # line comment, whose quote opens no string, or after --1, which MySQL reads as minus
+  // minus one rather than a comment, and the ones below.
+  for (const [queryId, sql] of [
+    ["into-after-hash-comment", "SELECT title FROM public.books #'\nINTO OUTFILE '/tmp/books.csv';"],
+    ["into-after-dash-dash-one", "SELECT title FROM public.books --1 INTO OUTFILE '/tmp/books.csv';"],
+    // MariaDB's /*M! ... */ runs its INTO; PostgreSQL's nested comment and its carriage return end where it reads them.
+    ["into-in-mariadb-executable-comment", "SELECT title FROM public.books /*M! INTO OUTFILE '/tmp/books.csv' */;"],
+    ["into-after-nested-comment", "SELECT title FROM public.books /* /* */ ' */ INTO books_copy -- ';"],
+    ["into-after-carriage-return", "SELECT title FROM public.books --\rINTO books_copy;"]
+  ]) {
+    const intoAfterComment = await service.runQuery({
+      queryId,
+      readOnly: true,
+      sessionId: "service-session",
+      sql,
+      vibe64User: { role: "member", username: "member" }
+    });
+    assert.equal(intoAfterComment.ok, false, queryId);
+    assert.equal(intoAfterComment.code, "vibe64_database_write_confirmation_required", queryId);
+    assert.equal(statements.includes(sql), false, queryId);
+  }
+  // A dollar quote holding --, or an escaped quote before another quote (139 F1), hides a COMMIT and a DROP from a
+  // reading that pairs its quotes otherwise: sent as a read, the statement asks first, and confirmed, the count refuses
+  // its second statement. It never reaches the database as one read.
+  for (const [queryId, sql] of [
+    ["statements-after-dollar-quote", "SELECT $é$--$é$; COMMIT; DROP TABLE public.books"],
+    ["statements-after-escaped-quote", "SELECT E'\\''; COMMIT; DROP TABLE public.books; --'"]
+  ]) {
+    const asRead = await service.runQuery({
+      queryId,
+      readOnly: true,
+      sessionId: "service-session",
+      sql,
+      vibe64User: { role: "member", username: "member" }
+    });
+    assert.equal(asRead.code, "vibe64_database_write_confirmation_required", queryId);
+    const confirmed = await service.runQuery({
+      confirmationDatabase: "catalogue",
+      confirmed: true,
+      queryId: `${queryId}-confirmed`,
+      readOnly: false,
+      sessionId: "service-session",
+      sql,
+      vibe64User: { role: "member", username: "member" },
+      writeUnlocked: true
+    });
+    assert.equal(confirmed.code, "vibe64_database_single_statement_required", queryId);
+    assert.equal(statements.includes(sql), false, queryId);
+  }
 
   // A saved lesson's practice database is editable like any project's: a
   // confirmed write runs there and the state offers write access.
@@ -1535,6 +2030,52 @@ test("database members can browse, run SQL and use a shared assistant through th
   });
   assert.equal(refreshed.ok, true);
   assert.equal(environments.at(-1), "reader");
+  await service.close();
+});
+
+// A write has committed once its statement ran, so a query history that cannot be saved afterwards never turns it
+// into a failure the person might run again.
+test("a statement that ran is reported and logged as run even when its query history cannot be saved", async () => {
+  const artifacts = new Map([["database/schema.json", JSON.stringify(testSchema())]]);
+  const logged = [];
+  const store = {
+    async readArtifact(_sessionId, artifactPath) { return artifacts.get(artifactPath) || ""; },
+    async readSession(sessionId) { return { metadata: {}, sessionId }; },
+    async writeJsonArtifact(_sessionId, artifactPath, value) {
+      if (artifactPath.startsWith("database/workspace-")) throw Object.assign(new Error("No space left on device"), { code: "ENOSPC" });
+      artifacts.set(artifactPath, JSON.stringify(value));
+    }
+  };
+  const endpoint = { database: "catalogue", host: "127.0.0.1", password: "secret", port: 5432, username: "writer" };
+  const project = {
+    async createSessionStore() { return store; },
+    async sessionDatabaseEnvironment() {
+      return { databaseToolEnvironment: { contract: "vibe64.database-tool-environment.v1", kind: "postgresql",
+        read: endpoint, write: endpoint } };
+    }
+  };
+  const withKnex = async (_endpoint, operation) => {
+    const knex = {
+      client: { acquireConnection: async () => ({}), cancelQuery: async () => {}, releaseConnection: async () => {} },
+      raw: () => {
+        const chain = { connection: () => chain, options: () => chain,
+          timeout: async () => ({ command: "UPDATE", fields: [], rowCount: 3, rows: [] }) };
+        return chain;
+      }
+    };
+    return operation({ connection: { client: "pg", database: "catalogue", engine: "postgresql", label: "PostgreSQL" }, knex });
+  };
+  const logger = { info: (fields) => logged.push(fields), warn: (fields) => logged.push(fields) };
+  const service = createDatabaseService({ logger, publishLayoutChanged: async () => {}, sourceEditor: {}, project, terminals: {}, withKnex });
+  const result = await service.runQuery({ confirmationDatabase: "catalogue", confirmed: true, queryId: "committed-write",
+    readOnly: false, sessionId: "history-session", sql: "UPDATE public.books SET title = 'Changed';",
+    vibe64User: { role: "member", username: "member" }, writeUnlocked: true });
+  assert.equal(result.ok, true);
+  assert.equal(result.affectedRows, 3);
+  assert.deepEqual(logged.filter((fields) => fields.operation === "query.run").map((fields) => fields.status), ["succeeded"]);
+  const historyFailure = logged.find((fields) => fields.operation === "query.history");
+  assert.equal(historyFailure?.status, "failed");
+  assert.equal(historyFailure?.code, "ENOSPC");
   await service.close();
 });
 
@@ -1674,7 +2215,7 @@ for (const { name, scenario } of [
                 return ["BEGIN READ ONLY", "ROLLBACK"].includes(sql) ? Promise.resolve() : chain;
               },
               options(options) {
-                assert.deepEqual(options, { resultRowLimit: 501, rowMode: "array" });
+                assert.deepEqual(options, { queryMode: "extended", resultRowLimit: 501, rowMode: "array" });
                 return chain;
               },
               timeout(milliseconds, options) {
@@ -1993,8 +2534,10 @@ test("database copilot keeps a failed question's own error when its helper clean
   assert.equal(deletes, 2);
 });
 
-// A question runs an AI turn and its queries, which can outlast the hosted edge's minute.
-test("a database question the page names answers within two seconds while its AI turn runs, and its repeat joins it", async (t) => {
+// A question runs an AI turn and its queries, which can outlast the hosted edge's minute. Its held answer window is
+// shortened to 20 ms, so the test never sleeps the editor's real two seconds; a question still waiting 1 s after it
+// arrived waited for its AI turn, never for the window.
+test("a database question the page names answers within its held window while its AI turn runs, and its repeat joins it", async (t) => {
   const runtime = await databaseHelperRuntime(t);
   const store = {
     readSession: async (sessionId) => ({ sessionId, metadata: {} }),
@@ -2020,16 +2563,18 @@ test("a database question the page names answers within two seconds while its AI
     },
     deleteEphemeralAgentConversation: async () => ({ ok: true })
   };
-  const service = createDatabaseService({ logger: { info() {}, warn() {} }, publishLayoutChanged: async () => {}, sourceEditor: {}, project, terminals });
+  const service = createDatabaseService({ answerMs: 20, logger: { info() {}, warn() {} }, publishLayoutChanged: async () => {}, sourceEditor: {}, project, terminals });
   const request = { sessionId: "held-session", vibe64User: { username: "member", role: "member" },
     requestId: "88888888-8888-4888-8888-888888888888", messages: [{ role: "user", content: "What is stored here?" }] };
   try {
-    const first = await Promise.race([service.startAssistantQuestion(request), delay(3_000, "still waiting", { ref: false })]);
+    const first = await Promise.race([service.startAssistantQuestion(request), delay(1_000, "still waiting", { ref: false })]);
     assert.notEqual(first, "still waiting", "The question waited for its AI turn");
     assert.deepEqual(first, { ok: true, answering: true, requestId: request.requestId, waitingFor: "answering" });
     const repeated = service.startAssistantQuestion({ ...request, repeat: true });
     turn.resolve();
-    const answer = await repeated;
+    // The turn ends after it resolves, which may take longer than the 20 ms window: the page repeats until answered.
+    let answer = await repeated;
+    while (answer.ok && answer.answering) answer = await service.startAssistantQuestion({ ...request, repeat: true });
     assert.equal(answer.ok, true, JSON.stringify(answer));
     assert.equal(answer.answer, "Held answer");
     assert.equal(starts, 1, "the repeat joined the question");

@@ -19,42 +19,15 @@ function terminalErrorText(source = {}) {
   );
 }
 
-function terminalOwnerAccessDenied(source = {}) {
-  const code = terminalErrorCode(source);
-  if (
-    code === "vibe64_terminal_owner_mismatch" ||
-    code === "vibe64_terminal_owner_required"
-  ) {
-    return true;
-  }
-  const message = terminalErrorText(source).toLowerCase();
-  return message.includes("belongs to a different vibe64 user") ||
-    message.includes("restart it before using it again") ||
-    message.includes("recorded terminal ownership");
-}
-
 function terminalSessionMissingError(message = "") {
   return /terminal session not found/iu.test(String(message || ""));
 }
 
 function vibe64TerminalErrorMessage(source = {}, fallback = "Terminal action failed.") {
+  // The GitHub refusals the server sends: its own message, or what to do when it has none.
   const code = terminalErrorCode(source);
-  if (code === "vibe64_terminal_owner_mismatch") {
-    return "This terminal belongs to a different Vibe64 user. Open a new terminal for your account.";
-  }
-  if (code === "vibe64_terminal_owner_required") {
-    return "This terminal is from an older Vibe64 session. Restart it before using it again.";
-  }
-  if (
-    code === "vibe64_github_required" ||
-    code === "vibe64_github_reconnect_required" ||
-    code === "vibe64_github_user_required" ||
-    code === "vibe64_user_required"
-  ) {
+  if (code === "vibe64_github_reconnect_required" || code === "vibe64_user_required") {
     return terminalErrorText(source) || "Connect GitHub before using this terminal.";
-  }
-  if (code === "vibe64_github_confirmation_required") {
-    return "This GitHub operation needs explicit confirmation before Codex can run it.";
   }
   return terminalErrorText(source) || fallback;
 }
@@ -62,7 +35,6 @@ function vibe64TerminalErrorMessage(source = {}, fallback = "Terminal action fai
 export {
   terminalErrorCode,
   terminalErrorText,
-  terminalOwnerAccessDenied,
   terminalSessionMissingError,
   vibe64TerminalErrorMessage
 };

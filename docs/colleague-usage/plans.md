@@ -61,8 +61,16 @@ it is proven (see [Checklist marks](#checklist-marks-and-item-statuses)).
 Senior and Junior create, change, reopen and archive a plan alike, in a Senior,
 Junior, Auto or **Custom** chat: a level is only a choice of model, never of
 what the AI may do. A Custom chat makes and changes plans as Senior does, but
-can't build one: **Implement plan** and **Resume** there are refused, since its
-one model only reads a plan; choose Senior, Junior or Auto to build it. Only the plan's Review and Deslop completes a plan. An unsuccessful save
+Vibe64 starts no building turn there: **Implement plan**, and a **Resume** or
+a message that would carry a plan's building on, are refused; choose Senior,
+Junior or Auto to have it built. A Genesis pass run in a Custom chat still makes and
+builds its own plan there, on the Custom model, as a turn you ask in chat to
+build one does; once such a plan waits for you, carry it on in a Senior, Junior
+or Auto chat. **Resume** of a plan whose next step is its Review and
+Deslop, or its final check, goes on in a Custom chat, the Review and Deslop on
+its Custom model; a failed final check is only run again there, never fixed
+(see the full test suite under
+[Checklist marks](#checklist-marks-and-item-statuses)). Only the plan's Review and Deslop completes a plan. An unsuccessful save
 must be reported, and a chat outline alone is not a saved plan.
 
 Every turn works on the plan with its role, also one that only answers a
@@ -70,8 +78,9 @@ question such as **Are you going to do it?**: Senior's and Junior's changes
 are saved alike. A Genesis pass you start from [Passes](passes.md), or a
 Master pass you type, makes and builds its own plan, as its deep run says; a
 message that only asks for passes in other words is an ordinary request, whose
-AI may make a plan for them. **Deslop** or
-the **UI pass** started on its own, a **Fix it with AI** chat, and a turn the
+AI may make a plan for them; **Deslop** and the **UI pass** run from Passes
+make theirs too. **Deslop** or the **UI pass** typed on its own in main chat, a
+**Fix it with AI** chat, and a turn the
 chat has no running request for save ticks and Progress but cannot make,
 reopen or archive a plan or change its scope. When such a turn tries one, the
 AI hears which turn it is and tells you how to get the change: ask for it in a
@@ -380,6 +389,10 @@ explaining, the card shows that turn with **Stop**, and **Retry** waits for it
 to end. After a failure it is one more fix (the AI is told what failed, fixes
 it, and the Review and Deslop and the final check run again); after a check
 that couldn't run, the final check runs again.
+In a **Custom** chat a failed final check gets no fix, neither by itself nor
+from your message: the plan waits, and **Retry**, **Resume** or your next
+message (answered first) runs the same check again, unchanged. To have the AI
+fix it, choose Senior, Junior or Auto in the chat, then **Retry**.
 A chat can turn the full test suite off with **Run full test suite after plan**
 in [Chat settings](chat-settings.md#run-full-test-suite-after-plan): then
 Vibe64 runs only the project's quick check (`jskit check` for a JSKIT project,

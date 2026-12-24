@@ -127,7 +127,8 @@ function capturedText(encoding, limit) {
  * with its own process group, outside Windows) with its output captured and a
  * timeout. A relative cwd is this process's. stdout, stderr and both
  * interleaved are decoded in outputEncoding; a stream stops being read at
- * maxBuffer characters, and the command then fails. spawned resolves with its
+ * maxBuffer characters, and the command then fails (outputLimitExceeded), even
+ * when it goes on to exit 0. spawned resolves with its
  * pid, or undefined when it did not start. completion settles once the command
  * has closed (at once when it never started) and never rejects.
  * @param {string} command
@@ -221,6 +222,7 @@ function startCaptureProcess(command, args, {
         all: output.all.text(),
         code: failure.spawnError?.code,
         exitCode: ended.exitCode,
+        outputLimitExceeded: failure.maxBuffer !== null,
         shortMessage: failed ? failureMessage({ ...failure, ...ended }) : "",
         signal: ended.signal,
         stderr: output.stderr.text(),

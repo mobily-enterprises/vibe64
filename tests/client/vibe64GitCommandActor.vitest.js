@@ -9,14 +9,14 @@ describe("session GitHub command actor", () => {
     expect(sessionGithubCommandActor({
       metadata: {
         session_git_command_actor_scope: "user",
-        session_git_command_actor_user_key: "merc",
+        session_git_command_actor_user_key: "kim",
         source_remote_url: "https://github.com/example/project.git"
       }
     })).toMatchObject({
       active: true,
       available: true,
-      displayLabel: "merc",
-      label: "GitHub: merc"
+      displayLabel: "kim",
+      label: "GitHub: kim"
     });
   });
 

@@ -8,6 +8,11 @@ import {
   __testables,
   cleanupSessionSaveCommitMessage,
   generateSessionSaveCommitMessage,
+  OWN_REPOSITORY_TREE,
+  recordSessionSaveMessage,
+  SESSION_SAVE_MESSAGE_METADATA,
+  SESSION_SAVE_MESSAGE_REFUSED_METADATA,
+  sessionSaveMessage,
   sessionSaveStory
 } from "../../packages/vibe64-terminals/src/server/sessionSaveCommitMessage.js";
 
@@ -240,4 +245,72 @@ test("a subject is refused for its exact problem, named, and quoted words inside
       return true;
     }, message);
   }
+});
+
+function metadataStore() {
+  const values = new Map();
+  return {
+    values,
+    async deleteMetadataValue(_sessionId, name) { values.delete(name); },
+    async readMetadataValue(_sessionId, name) { return values.get(name) || ""; },
+    async writeMetadataValue(_sessionId, name, value) { values.set(name, value); }
+  };
+}
+
+// The AI's last word is the message it meant: a valid message recorded, then a refused one on the same work, once
+// left the first in place, and Save committed it and erased the refusal without a word. A refusal now replaces the
+// message before it, so Save names its commit itself and says why; a refusal written while a Save runs outlives it.
+test("a refused message replaces the one recorded before it, and Save names its commit itself and says why", async () => {
+  const store = metadataStore();
+  const trees = async () => ({ [OWN_REPOSITORY_TREE]: "tree-1" });
+  assert.equal(await recordSessionSaveMessage(store, "s1", "Describe the first half of the work", trees), "Describe the first half of the work");
+  await assert.rejects(recordSessionSaveMessage(store, "s1", "x".repeat(81), trees), { code: "vibe64_session_save_message_subject_invalid" });
+  assert.equal(store.values.has(SESSION_SAVE_MESSAGE_METADATA), false, "the earlier message is no longer the AI's");
+
+  const story = await sessionSaveMessage(store, "s1", "", [OWN_REPOSITORY_TREE]);
+  await story.compare(OWN_REPOSITORY_TREE, () => "tree-1");
+  assert.equal(story.message, "", "Save names its commit itself");
+  const saved = await story.spend({ ok: true });
+  assert.match(saved.recordedMessageRefused, /its subject is 81 characters; at most 72/u);
+  assert.equal(store.values.has(SESSION_SAVE_MESSAGE_REFUSED_METADATA), false, "once said, the refusal is spent");
+
+  // A refusal the AI makes while a Save runs is about the work after it: that Save keeps it for the next one.
+  store.values.set(SESSION_SAVE_MESSAGE_REFUSED_METADATA, "its subject is generic");
+  const running = await sessionSaveMessage(store, "s1", "", [OWN_REPOSITORY_TREE]);
+  store.values.set(SESSION_SAVE_MESSAGE_REFUSED_METADATA, "its subject ends with a full stop");
+  await running.spend({ ok: true });
+  assert.equal(store.values.get(SESSION_SAVE_MESSAGE_REFUSED_METADATA), "its subject ends with a full stop");
+});
+
+// Refusals are a few fixed sentences: the AI making the same mistake again while a Save ran wrote the very value that
+// Save had read, so its spend erased the new refusal, and the next Save named its commit itself without a word.
+test("a refusal written while a Save runs outlives it even in the same words as the one that Save read", async () => {
+  const store = metadataStore();
+  const trees = async () => ({ [OWN_REPOSITORY_TREE]: "tree-1" });
+  await assert.rejects(recordSessionSaveMessage(store, "s1", "Save work", trees), { code: "vibe64_session_save_message_generic" });
+  const running = await sessionSaveMessage(store, "s1", "", [OWN_REPOSITORY_TREE]);
+  await assert.rejects(recordSessionSaveMessage(store, "s1", "Update files", trees), { code: "vibe64_session_save_message_generic" });
+  const saved = await running.spend({ ok: true });
+  assert.equal(saved.recordedMessageRefused, "its subject is generic", "that Save says why for the refusal it read");
+
+  const next = await sessionSaveMessage(store, "s1", "", [OWN_REPOSITORY_TREE]);
+  assert.equal((await next.spend({ ok: true })).recordedMessageRefused, "its subject is generic", "the later refusal stays");
+  assert.equal((await (await sessionSaveMessage(store, "s1", "", [OWN_REPOSITORY_TREE])).spend({ ok: true })).recordedMessageRefused,
+    undefined, "once said, it is spent");
+});
+
+// An earlier release reads the stored refusal whole as its fault: written as JSON in the release that first read JSON, a
+// rollback's next Save told the person the recorded message was refused: {"fault":"its subject is generic","id":"…"}.
+// Stored data changes format over two releases (docs/state-upgrades.md): the fault stays plain text, its id beside it.
+test("a refused message's fault is stored as plain text, as an earlier release reads it", async () => {
+  const store = metadataStore();
+  const trees = async () => ({ [OWN_REPOSITORY_TREE]: "tree-1" });
+  await assert.rejects(recordSessionSaveMessage(store, "s1", "Save work", trees), { code: "vibe64_session_save_message_generic" });
+  assert.equal(store.values.get(SESSION_SAVE_MESSAGE_REFUSED_METADATA), "its subject is generic");
+
+  // A refusal kept as a record, `{ fault, id }`, is read as its fault.
+  store.values.set(SESSION_SAVE_MESSAGE_REFUSED_METADATA, JSON.stringify({ fault: "its subject ends with a full stop", id: "later" }));
+  const saved = await (await sessionSaveMessage(store, "s1", "", [OWN_REPOSITORY_TREE])).spend({ ok: true });
+  assert.equal(saved.recordedMessageRefused, "its subject ends with a full stop");
+  assert.equal(store.values.has(SESSION_SAVE_MESSAGE_REFUSED_METADATA), false);
 });

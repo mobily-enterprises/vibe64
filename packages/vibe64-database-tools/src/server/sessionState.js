@@ -14,6 +14,12 @@ const SCHEMA_ARTIFACT_PATH = "database/schema.json";
 const ERD_LAYOUT_ARTIFACT_PATH = "database/erd-layout.json";
 const HISTORY_LIMIT = 50;
 const SNIPPET_LIMIT = 100;
+// Every query rewrites a person's workspace file and every state read returns it whole, so its SQL is bounded: the
+// history keeps its newest statements, at most HISTORY_LIMIT, while they fit, the newest always; a saved query holds at most the largest
+// statement the tool runs (sqlPolicy.js), and all of a person's saved queries together eight of those.
+const HISTORY_SQL_BYTES = 1024 * 1024;
+const SNIPPET_SQL_BYTES = 512 * 1024;
+const SNIPPETS_SQL_BYTES = 4 * 1024 * 1024;
 const LAYOUT_NODE_LIMIT = 2_000;
 const writes = createKeyedQueue();
 
@@ -73,6 +79,20 @@ async function writeSchemaSnapshot(store, sessionId, schema) {
   return schema;
 }
 
+const sqlBytes = (entry) => Buffer.byteLength(String(entry?.sql || ""), "utf8");
+
+// The newest HISTORY_LIMIT entries, fewer when their SQL passes HISTORY_SQL_BYTES, and always the newest one.
+function boundedHistory(history = []) {
+  let total = 0;
+  const kept = [];
+  for (const entry of history.slice(0, HISTORY_LIMIT)) {
+    total += sqlBytes(entry);
+    if (kept.length > 0 && total > HISTORY_SQL_BYTES) break;
+    kept.push(entry);
+  }
+  return kept;
+}
+
 function emptyWorkspace() {
   return {
     history: [],
@@ -84,7 +104,7 @@ function emptyWorkspace() {
 function normalizedWorkspace(value = null) {
   const record = isPlainObject(value) ? value : {};
   return {
-    history: Array.isArray(record.history) ? record.history.slice(0, HISTORY_LIMIT) : [],
+    history: Array.isArray(record.history) ? boundedHistory(record.history) : [],
     snippets: Array.isArray(record.snippets) ? record.snippets.slice(0, SNIPPET_LIMIT) : [],
     version: 1
   };
@@ -131,7 +151,7 @@ async function recordQueryHistory(store, sessionId, vibe64User, entry) {
       ok: entry.ok !== false,
       readOnly: entry.readOnly !== false,
       sql: String(entry.sql || "")
-    }, ...workspace.history].slice(0, HISTORY_LIMIT)
+    }, ...workspace.history]
   }));
 }
 
@@ -140,17 +160,29 @@ async function saveSnippet(store, sessionId, vibe64User, input) {
   if (!sql) {
     throw vibe64Error("Snippet SQL is required.", "vibe64_database_snippet_sql_required");
   }
+  if (sqlBytes({ sql }) > SNIPPET_SQL_BYTES) {
+    throw vibe64Error(
+      "This query is too large to save: a saved query holds at most 512 KiB of SQL.",
+      "vibe64_database_snippet_too_large"
+    );
+  }
   const id = toText(input.id) || randomUUID();
   const name = toText(input.name) || "Untitled query";
-  return mutateWorkspace(store, sessionId, vibe64User, (workspace) => ({
-    ...workspace,
-    snippets: [{
+  return mutateWorkspace(store, sessionId, vibe64User, (workspace) => {
+    const snippets = [{
       id,
       name: name.slice(0, 120),
       sql,
       updatedAt: new Date().toISOString()
-    }, ...workspace.snippets.filter((snippet) => snippet.id !== id)].slice(0, SNIPPET_LIMIT)
-  }));
+    }, ...workspace.snippets.filter((snippet) => snippet.id !== id)].slice(0, SNIPPET_LIMIT);
+    if (snippets.reduce((total, snippet) => total + sqlBytes(snippet), 0) > SNIPPETS_SQL_BYTES) {
+      throw vibe64Error(
+        "Your saved queries are full: together they hold at most 4 MiB of SQL. Delete one you no longer need, then save.",
+        "vibe64_database_snippets_too_large"
+      );
+    }
+    return { ...workspace, snippets };
+  });
 }
 
 async function deleteSnippet(store, sessionId, vibe64User, snippetId) {

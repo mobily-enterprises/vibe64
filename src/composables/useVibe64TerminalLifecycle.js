@@ -3,7 +3,7 @@ import { watch } from "vue";
 /**
  * A terminal session's lifecycle: starting, attaching, closing, detaching and
  * restarting it, and settling it. A session settles once, when it exits or
- * fails; `waitForExit` and `waitForSettlement` resolve with its snapshot then.
+ * fails, and emits `exit` and `settled` then.
  * `terminal` is the runtime's own state and operations, `connection` its live
  * stream and `display` its screen.
  * @param {{
@@ -34,8 +34,6 @@ function useVibe64TerminalLifecycle({ driver, terminal, connection, display }) {
   const driverStartsSessions = typeof driver.startSession === "function";
   // readable-check: allow method-probe - optional operation: run output and provider sign-in drivers have no closeSession; their sessions' owners stop the process, so closing only lets go of it
   const driverClosesSessions = typeof driver.closeSession === "function";
-  const terminalExitWaiters = new Map();
-  const terminalSettlementWaiters = new Map();
   let terminalExitNotifiedSessionId = "";
   let terminalSettledNotifiedSessionId = "";
   let terminalLastStartInput = {};
@@ -186,61 +184,6 @@ function useVibe64TerminalLifecycle({ driver, terminal, connection, display }) {
     return session;
   }
 
-  function waitForExit(sessionId = currentSessionId()) {
-    const normalizedSessionId = String(sessionId || "");
-    if (!normalizedSessionId) {
-      return Promise.reject(new Error("Terminal session id is required."));
-    }
-    if (
-      normalizedSessionId === currentSessionId() &&
-      terminalStatus.value === "exited"
-    ) {
-      return Promise.resolve(terminalSnapshot());
-    }
-    return new Promise((resolve) => {
-      const waiters = terminalExitWaiters.get(normalizedSessionId) || [];
-      waiters.push(resolve);
-      terminalExitWaiters.set(normalizedSessionId, waiters);
-    });
-  }
-
-  function waitForSettlement(sessionId = currentSessionId()) {
-    const normalizedSessionId = String(sessionId || "");
-    if (!normalizedSessionId) {
-      return Promise.reject(new Error("Terminal session id is required."));
-    }
-    if (
-      normalizedSessionId === currentSessionId() &&
-      (terminalStatus.value === "exited" || terminalError.value)
-    ) {
-      return Promise.resolve(terminalSnapshot());
-    }
-    return new Promise((resolve) => {
-      const waiters = terminalSettlementWaiters.get(normalizedSessionId) || [];
-      waiters.push(resolve);
-      terminalSettlementWaiters.set(normalizedSessionId, waiters);
-    });
-  }
-
-  function resolveExitWaiters(sessionId) {
-    const waiters = terminalExitWaiters.get(sessionId) || [];
-    terminalExitWaiters.delete(sessionId);
-    const snapshot = terminalSnapshot();
-    for (const resolve of waiters) {
-      resolve(snapshot);
-    }
-    resolveSettlementWaiters(sessionId);
-  }
-
-  function resolveSettlementWaiters(sessionId) {
-    const waiters = terminalSettlementWaiters.get(sessionId) || [];
-    terminalSettlementWaiters.delete(sessionId);
-    const snapshot = terminalSnapshot();
-    for (const resolve of waiters) {
-      resolve(snapshot);
-    }
-  }
-
   /** A new session settles on its own: forget which session was last notified. */
   function forgetSettledSession() {
     terminalExitNotifiedSessionId = "";
@@ -266,7 +209,6 @@ function useVibe64TerminalLifecycle({ driver, terminal, connection, display }) {
       terminalExitNotifiedSessionId !== currentSessionId()
     ) {
       terminalExitNotifiedSessionId = currentSessionId();
-      resolveExitWaiters(currentSessionId());
       emitTerminalEvent("exit", {
         exitCode: terminalExitCode.value,
         status
@@ -293,7 +235,6 @@ function useVibe64TerminalLifecycle({ driver, terminal, connection, display }) {
       kind: "error"
     };
     inspectTerminalMatchers("error");
-    resolveSettlementWaiters(currentSessionId());
     emitTerminalEvent("error", {
       error: String(error)
     });
@@ -315,9 +256,7 @@ function useVibe64TerminalLifecycle({ driver, terminal, connection, display }) {
     detachTerminal,
     forgetSettledSession,
     restartTerminal,
-    startTerminal,
-    waitForExit,
-    waitForSettlement
+    startTerminal
   };
 }
 

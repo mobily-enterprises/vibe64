@@ -202,7 +202,8 @@ const emit = defineEmits([
 // Files uploads into the current folder: the open file's folder, or the root.
 const uploadFolder = computed(() => normalizeSourceEditorPath(props.displayedPath).split("/").slice(0, -1).join("/"));
 const uploadFolderLabel = computed(() => [vibe64FileArea("repo").label, ...uploadFolder.value.split("/").filter(Boolean)].join(" › "));
-const uploadFeedback = useUiFeedback({ source: "vibe64.files" });
+// What an upload or a copied path did, told to the person.
+const feedback = useUiFeedback({ source: "vibe64.files" });
 const dropDepth = ref(0);
 const searchPanelVisible = computed(() => Boolean(props.editor.searchQuery.value) || props.editor.searchResults.value.length > 0);
 
@@ -241,7 +242,7 @@ function dropFiles(event) {
   try {
     emit("upload", { folder: uploadFolder.value, files: vibe64DroppedFiles(event.dataTransfer) });
   } catch (error) {
-    uploadFeedback.error(error);
+    feedback.error(error);
   }
 }
 
@@ -253,8 +254,10 @@ async function copySourcePath(path = "") {
   try {
     await writeClipboardText(normalizedPath);
   } catch {
-    // Clipboard failures are non-destructive; leave the tree state untouched.
+    feedback.error(null, `This browser would not copy the path ${normalizedPath}. Allow this page to use the clipboard, then try again.`);
+    return;
   }
+  feedback.success(`Copied ${normalizedPath}.`);
 }
 
 function askAssistantAboutPath(path = "") {

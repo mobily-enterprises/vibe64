@@ -47,6 +47,33 @@ function holdReadFile(file, gate) {
   };
 }
 
+// Counts the stats the inspection makes below `root`, through node:fs/promises's own stat, which it imports; `settled`
+// resolves, a turn after the last one issued so far has settled, once every one has, so whatever followed them in the
+// same call has run. The returned `restore` puts the real stat back.
+function watchStats(root) {
+  const fsPromises = createRequire(import.meta.url)("node:fs/promises");
+  const realStat = fsPromises.stat;
+  const settled = Promise.withResolvers();
+  let issued = 0;
+  let done = 0;
+  fsPromises.stat = (target, ...rest) => {
+    if (!String(target).startsWith(`${root}${path.sep}`)) return realStat(target, ...rest);
+    issued += 1;
+    return realStat(target, ...rest).finally(() => {
+      done += 1;
+      if (done === issued) setImmediate(settled.resolve);
+    });
+  };
+  syncBuiltinESMExports();
+  return {
+    settled: settled.promise,
+    restore() {
+      fsPromises.stat = realStat;
+      syncBuiltinESMExports();
+    }
+  };
+}
+
 test("an unchanged project's environment is inspected once and its answer reused, frozen", async (t) => {
   const { options } = await genesisProject(t);
   const first = await inspectGenesisEnvironment(options);
@@ -156,13 +183,12 @@ test("an inspection past its deadline is not joined by the next call", async (t)
 
 test("a call past its deadline before its inspection began leaves nothing for the next call to join", async (t) => {
   const { projectRoot, options } = await genesisProject(t);
-  // The stand-in hangs while inspections are held, and answers once they are not.
-  let held = true;
+  // The abandoned call's options carry a mark that neither the cache's key nor Genesis reads, which reaches the
+  // stand-in: an inspection that call began hangs, and any other is answered at once.
+  const ABANDONED = Symbol("abandoned call");
   let answerHung;
-  const hungStarted = Promise.withResolvers();
-  const inspector = async () => {
-    if (!held) return { contract: GENESIS_CONTRACTS.environment, components: ["answered"] };
-    hungStarted.resolve();
+  const inspector = async (inspection) => {
+    if (!inspection[ABANDONED]) return { contract: GENESIS_CONTRACTS.environment, components: ["answered"] };
     return new Promise((resolve) => { answerHung = resolve; });
   };
   t.after(() => answerHung?.({ contract: GENESIS_CONTRACTS.environment }));
@@ -171,12 +197,15 @@ test("a call past its deadline before its inspection began leaves nothing for th
   const ownSourceRead = Promise.withResolvers();
   const restoreReadFile = holdReadFile(path.join(projectRoot, "package.json"), ownSourceRead.promise);
   t.after(restoreReadFile);
-  await assert.rejects(inspectGenesisEnvironment(options, { inspector, timeoutMs: 20 }), { code: "vibe64_genesis_timeout" });
+  await assert.rejects(inspectGenesisEnvironment({ ...options, [ABANDONED]: true }, { inspector, timeoutMs: 20 }), { code: "vibe64_genesis_timeout" });
   restoreReadFile();
+  // The abandoned call goes on past its step and reads the Stack's files' signatures; once they have all settled, it
+  // has decided, at once, whether to begin an inspection the next call could join.
+  const stats = watchStats(projectRoot);
+  t.after(stats.restore);
   ownSourceRead.resolve();
-  // The abandoned call goes on past its step; were it to inspect, it would do so at once.
-  await Promise.race([hungStarted.promise, new Promise((resolve) => setTimeout(resolve, 200))]);
-  held = false;
+  await stats.settled;
+  stats.restore();
 
   const next = await inspectGenesisEnvironment(options, { inspector, timeoutMs: 2_000 });
   assert.deepEqual(next.components, ["answered"]);

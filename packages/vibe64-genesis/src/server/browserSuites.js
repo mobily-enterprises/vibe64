@@ -148,20 +148,21 @@ function parseVibe64BrowserSuitesLines(lines, { targets } = {}) {
 }
 
 /**
- * The Stack's browser suites, read against its Outputs (an Outputs section that does not read is its own problem, and
- * its suites are then read for their grammar alone).
+ * The Stack's browser suites, read against its Outputs (an Outputs section that does not read, whether Genesis blocked
+ * it or its grammar refuses it, is its own problem, and its suites are then read for their grammar alone; a Stack with
+ * no Outputs declares no target).
  * @param {{ section?: object, outputsSection?: object }} input Genesis's inspections of the two sections
  */
 function vibe64BrowserSuitesInspection({ section = {}, outputsSection = {} } = {}) {
   let targets;
-  if (outputsSection.status === "ready") {
+  if (outputsSection.status === "unconfigured") {
+    targets = [];
+  } else if (outputsSection.status === "ready") {
     try {
       targets = parseVibe64OutputsLines(outputsSection.lines).targets;
     } catch {
       targets = undefined;
     }
-  } else if (outputsSection.status) {
-    targets = [];
   }
   const suites = section.status === "ready" ? parseVibe64BrowserSuitesLines(section.lines, { targets }) : [];
   return {

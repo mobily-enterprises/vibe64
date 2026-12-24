@@ -147,13 +147,42 @@ test("each project of a workspace gets its own registered account and area", asy
   assert.deepEqual(host.ensure("shop"), account);
   assert.equal(await readFile(path.join(account.cache, "kept"), "utf8"), "built once\n");
   assert.deepEqual(host.created, [account.username]);
-  assert.equal(host.grants.length, 1);
+  // The daemon's search is granted again, as setfacl -m leaves a grant already there: one that never happened (an
+  // ensure cut off before it) is made now.
+  assert.equal(host.grants.length, 2);
 
   // Another project, or the same project of another workspace, is another account.
   const other = host.ensure("blog");
   assert.notEqual(other.username, account.username);
   assert.notEqual(stagingAccountIdentity({ username: daemonUser("other") }, "shop", host.options).username, account.username);
   assert.equal(stagingAccountIdentity({ username: daemonUser("test") }, "shop", host.options).username, account.username);
+});
+
+// Root makes each folder of the area 0700, then hands it to its owner with its mode. An ensure cut off in between left
+// a folder every later ensure refused, or kept as root's 0700 (the project's folder, which the daemon and the
+// application must pass through), and one cut off before the daemon's search grant never made it.
+test("an ensure cut off part way is finished by the next: a folder root made and never handed over, and the daemon's search", async (t) => {
+  const host = await stagingAccountHost(t);
+  const identity = stagingAccountIdentity(host.owner, "shop", host.options);
+  // As an interrupted ensure leaves them: root's 0700 folders, never given their mode.
+  const project = path.dirname(identity.appRoot);
+  await mkdir(project, { mode: 0o700, recursive: true });
+  await chmod(project, 0o700);
+  await mkdir(identity.handoverRoot, { mode: 0o700 });
+  await chmod(identity.handoverRoot, 0o700);
+  let refuse = true;
+  assert.throws(() => host.ensure("shop", {
+    grantDaemonSearch: (descriptor) => {
+      if (refuse) throw new Error("setfacl was cut off");
+      host.grants.push(descriptor);
+    }
+  }), /setfacl was cut off/u);
+  assert.deepEqual(host.grants, []);
+  refuse = false;
+  const account = host.ensure("shop");
+  assert.equal(host.grants.length, 1, "the daemon's search on database/ is granted at last");
+  assert.deepEqual(await directory(project), { directory: true, gid: GID, mode: 0o711, uid: UID });
+  assert.deepEqual(await directory(account.handoverRoot), { directory: true, gid: GID, mode: 0o2750, uid: UID });
 });
 
 test("a staging account has a login shell only while root holds its staging key", async (t) => {
@@ -233,7 +262,7 @@ test("the daemon names only a project of its own workspace", async (t) => {
   for (const project of ["", "../shop", "Shop", "shop/app", ".", "a".repeat(49)]) {
     assert.throws(() => host.ensure(project), /invalid project name/u, project);
   }
-  for (const username of ["merc", stagingAccountUser("0123456789ab"), "root"]) {
+  for (const username of ["kim", stagingAccountUser("0123456789ab"), "root"]) {
     assert.throws(() => ensureStagingAccount({ ...host.owner, username }, "shop", host.options),
       /Only a workspace daemon/u);
   }

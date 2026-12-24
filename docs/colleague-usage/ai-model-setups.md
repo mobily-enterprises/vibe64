@@ -38,6 +38,13 @@ Main chat always runs in your Senior's tool (Claude Code, Codex or OpenCode);
 Senior and Junior must run in the same tool. A chat that last ran in another
 tool catches up on its next message. Helpers can each use any allowed model.
 
+Senior, Junior and Fix it with AI change files, so each needs a model that
+supports coding tools (tool calls), as does a chat's **Custom** model. In
+those roles' model lists a model that cannot shows **Tools unavailable** and
+can't be chosen; one chosen before shows **Choose a model that supports coding
+tools.** under its row. It is never recommended for Senior or Junior, and a
+message to it is refused before it is sent.
+
 ## Two setups: Owner and Team members
 
 There are two setups. **Owner (you)** has every role and is used for main chat

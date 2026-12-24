@@ -394,6 +394,9 @@ function testRenderer() {
   });
 }
 
+// Every request a live fixture refused, by method and address: each test ends with none.
+const unexpectedRequests = [];
+
 function mountPanel({ liveQueries = false, liveCommands = false } = {}) {
   const container = { children: [], parent: null, props: {}, type: "root" };
   const requests = [];
@@ -413,16 +416,21 @@ function mountPanel({ liveQueries = false, liveCommands = false } = {}) {
       request(requestUrl, options) {
         const scope = /^\/api\/app\/([^/]+)(\/.*)$/u.exec(requestUrl);
         const url = scope ? `/api${scope[2]}` : requestUrl;
+        // Kept before refusing, and checked after the test: a refusal thrown here only becomes a query's error, which
+        // a test that expects no read would never see.
+        const expected = options.method === "PUT"
+          ? liveCommands && [COLLABORATION_ENDPOINT, ENGINEERING_ENDPOINT].includes(url)
+          : options.method === "GET" && [PROJECT_SETTINGS_ENDPOINT, ENGINEERING_ENDPOINT].includes(url);
+        if (!expected) {
+          unexpectedRequests.push(`${options.method} ${requestUrl}`);
+          return Promise.reject(new Error(`Unexpected ${options.method} ${requestUrl}`));
+        }
         if (options.method === "PUT") {
-          expect(liveCommands).toBe(true);
-          expect([COLLABORATION_ENDPOINT, ENGINEERING_ENDPOINT]).toContain(url);
           const response = Promise.withResolvers();
           writes.push({ body: options.body, projectSlug: projectSettingsMocks.projectSlug.value, url, ...response });
           if (closed) response.resolve({ ok: true });
           return response.promise;
         }
-        expect(options.method).toBe("GET");
-        expect([PROJECT_SETTINGS_ENDPOINT, ENGINEERING_ENDPOINT]).toContain(url);
         const projectSlug = scope ? decodeURIComponent(scope[1]) : projectSettingsMocks.projectSlug.value;
         const sessionId = options.query?.sessionId || "";
         const source = { rootKind: sessionId ? "session-source" : "standalone-source", sessionId };
@@ -574,6 +582,8 @@ describe("ProjectSettingsPanel AI behaviour", () => {
 
   afterEach(() => {
     configureHttpWebClient();
+    const unexpected = unexpectedRequests.splice(0);
+    expect(unexpected).toEqual([]);
   });
 
   it("restores the cached PR requirement when Settings is mounted again", async () => {
@@ -1548,6 +1558,34 @@ describe("ProjectSettingsPanel AI behaviour", () => {
       expect(save.props.disabled).toBe(false);
       await save.props.onClick();
       expect(projectSettingsMocks.commands[0].run).toHaveBeenCalledWith({ scope: "session", allowSharedDatabaseSessions: true });
+    } finally { app.unmount(); }
+  });
+
+  // The command presents its own refusal and then rethrows it: the click must not let that escape as an unhandled
+  // rejection, and the panel reads the canonical choice again, as Engineering does, keeping the draft for a retry.
+  it("keeps each refused save's draft and reads the settings again: the command already reported the refusal", async () => {
+    projectSettingsMocks.resource.data.value.repositoryWorkflow = { available: true, canEdit: true, requirePullRequest: false };
+    const { app, container } = mountPanel();
+    try {
+      const [database, , promptHints, repositoryWorkflow] = projectSettingsMocks.commands;
+      for (const command of [database, promptHints, repositoryWorkflow]) {
+        command.run.mockRejectedValueOnce(Object.assign(new Error("Only the owner can change this."), { status: 403 }));
+      }
+      findRadioGroup(container).props["onUpdate:modelValue"]("project");
+      findField(container, "Suggest useful next prompts").props["onUpdate:modelValue"](true);
+      findField(container, "GitHub save workflow").props["onUpdate:modelValue"](true);
+      await nextTick();
+      projectSettingsMocks.resource.reload.mockClear();
+      for (const label of ["Save database choice", "Save prompt suggestions", "Save repository workflow"]) {
+        await expect(findButton(container, label).props.onClick(), label).resolves.toBeUndefined();
+      }
+      for (const command of [database, promptHints, repositoryWorkflow]) expect(command.run).toHaveBeenCalledTimes(1);
+      expect(projectSettingsMocks.resource.reload).toHaveBeenCalledTimes(3);
+      await nextTick();
+      expect(findRadioGroup(container).props.modelValue).toBe("project");
+      expect(findField(container, "Suggest useful next prompts").props.modelValue).toBe(true);
+      expect(findField(container, "GitHub save workflow").props.modelValue).toBe(true);
+      expect(findButton(container, "Save database choice").props.disabled).toBe(false);
     } finally { app.unmount(); }
   });
 

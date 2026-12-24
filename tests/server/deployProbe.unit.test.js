@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { signRequest } from "../../packages/vibe64-deploy/src/adapters/aws/sigv4.js";
 import { PROBE_KINDS, PROBE_REASONS, PROBE_RUNNER_FILES, internalWhy, probeRequestText, probeResource } from "../../packages/vibe64-deploy/src/probe.js";
+import { refuseNetwork } from "./deployNoNetwork.js";
 
 // The outside-service probe against small stand-ins that speak each protocol's part it uses (Redis's RESP, S3's signed
 // HEAD, OpenBao's AppRole sign-in and list), on this machine's loopback only. Real PostgreSQL, MariaDB, Valkey, OpenBao
@@ -50,7 +51,21 @@ test.after(() => {
   }
 });
 
-test("a request it cannot check is refused as invalid, saying what it needs, without reaching for the network", async () => {
+/**
+ * Runs `check` with every outbound connection, fetch and DNS lookup of this process refused and kept, and proves it
+ * tried none. The loopback stand-ins of the other tests stay outside it.
+ */
+async function withoutNetwork(check) {
+  const network = refuseNetwork();
+  try {
+    await check();
+  } finally {
+    network.restore();
+  }
+  assert.deepEqual(network.attempts, [], "nothing reached for the network");
+}
+
+test("a request it cannot check is refused as invalid, saying what it needs, without reaching for the network", () => withoutNetwork(async () => {
   assert.deepEqual(PROBE_KINDS, ["postgresql", "mysql", "redis", "bucket", "secrets"]);
   assert.equal((await probe({ kind: "mongodb", values: {} })).reason, "invalid");
   assert.match((await probe({ kind: "postgresql" })).words, /needs its settings/u);
@@ -59,9 +74,9 @@ test("a request it cannot check is refused as invalid, saying what it needs, wit
   assert.match((await probe({ kind: "postgresql", values: { host: "db.example.com", port: "99999", username: "u" } })).words, /port must be/u);
   assert.match((await probe({ kind: "bucket", values: { endpoint: "https://s3.example.com", bucket: "media" } })).words, /needs its bucket, region/u);
   assert.match((await probe({ kind: "secrets", values: { url: "https://bao.example.com", mount: "secret" } })).words, /needs its url, mount, path, role id, secret id, transit mount and transit key/u);
-});
+}));
 
-test("an outside service addressed without TLS is refused as no_tls before anything connects", async () => {
+test("an outside service addressed without TLS is refused as no_tls before anything connects", () => withoutNetwork(async () => {
   const cases = [
     [{ kind: "redis", values: { url: `redis://default:${PASSWORD}@cache.example.com:6379` } }, /cache\.example\.com:6379 is addressed as redis:\/\/; .*rediss:\/\//u],
     [{ kind: "postgresql", values: { url: `postgres://u:${PASSWORD}@db.example.com/app?sslmode=disable` } }, /url turns TLS off/u],
@@ -74,7 +89,7 @@ test("an outside service addressed without TLS is refused as no_tls before anyth
     assert.equal(answer.reason, "no_tls", answer.words);
     assert.match(answer.words, words);
   }
-});
+}));
 
 test("an outside service at an internal address or name is refused as internal before anything connects, and a name resolving to one as it connects", async () => {
   const dbAt = (host) => ({ kind: "postgresql", values: { host, port: "5432", database: "app", username: "u", password: PASSWORD, url: "" } });
@@ -89,6 +104,10 @@ test("an outside service at an internal address or name is refused as internal b
       "metadata.google.internal is a name only a local network or a cloud's metadata service answers"],
     [{ kind: "mysql", values: { url: `mysql://u:${PASSWORD}@[fe80::1]:3306/app?ssl-mode=REQUIRED` } }, "fe80::1 is a link-local address"],
     [{ kind: "mysql", values: { url: `mysql://u:${PASSWORD}@[::ffff:127.0.0.1]/app?ssl-mode=REQUIRED` } }, "::ffff:7f00:1 is a loopback address"],
+    // NAT64's local-use prefix (RFC 8215) as its well-known one: the IPv4 address it ends in, else refused unread.
+    [{ kind: "mysql", values: { url: `mysql://u:${PASSWORD}@[64:ff9b:1::a00:1]/app?ssl-mode=REQUIRED` } }, "64:ff9b:1::a00:1 is a private network address"],
+    [{ kind: "mysql", values: { url: `mysql://u:${PASSWORD}@[64:ff9b:1:a00:1::]/app?ssl-mode=REQUIRED` } },
+      "64:ff9b:1:a00:1:: is a local-use NAT64 address that doesn't end in its IPv4 address"],
     [{ kind: "redis", values: { url: `rediss://:${PASSWORD}@[fd00:ec2::254]:6379` } }, "fd00:ec2::254 is a unique-local address"],
     [dbAt("db"), "db is a name of one label, which only a local network answers"]
   ];
@@ -120,7 +139,7 @@ test("an outside service at an internal address or name is refused as internal b
   const own = Object.values(os.networkInterfaces()).flat().find((one) => one && !one.internal && one.family === "IPv4");
   if (own) assert.notEqual(internalWhy(own.address), "");
   // Public addresses and names pass; a host's own local service (requireTls false) is reached where it is.
-  for (const host of ["8.8.8.8", "2606:4700:4700::1111", "db.example.com", "eu-1.cache.example.net."]) assert.equal(internalWhy(host), "", host);
+  for (const host of ["8.8.8.8", "2606:4700:4700::1111", "64:ff9b:1::5db8:d822", "db.example.com", "eu-1.cache.example.net."]) assert.equal(internalWhy(host), "", host);
   const local = await probe({ ...dbAt("127.0.0.1"), requireTls: false, values: { ...dbAt("127.0.0.1").values, port: "1" } });
   assert.notEqual(local.reason, "internal", local.words);
 });
@@ -436,6 +455,11 @@ test("the runner reads its request on stdin and prints one JSON line: exit 0 whe
     const garbled = await runRunner("{ kind: redis");
     assert.equal(garbled.code, 1);
     assert.deepEqual(JSON.parse(garbled.stdout), { ok: false, reason: "invalid", words: "The request is not JSON: { kind, values, requireTls, timeoutMs }." });
+    // A request past the limit, read through the pipe a chunk at a time, is said to be too large, never cut short into
+    // one that isn't JSON.
+    const large = await runRunner(JSON.stringify({ kind: "redis", values: { url: `redis://${"a".repeat(100 * 1024)}` } }));
+    assert.equal(large.code, 1);
+    assert.deepEqual(JSON.parse(large.stdout), { ok: false, reason: "invalid", words: "The request is too large." });
     for (const output of [passed, refused, garbled]) {
       for (const secret of SECRETS) assert.ok(!`${output.stdout}${output.stderr}`.includes(secret));
     }

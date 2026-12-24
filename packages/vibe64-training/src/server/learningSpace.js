@@ -1,9 +1,10 @@
-import { lstat, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { practiceSlug } from "@local/vibe64-core/server/learningSpace";
 import { learnThreadFile } from "@local/vibe64-core/server/learnThreads";
 import { privateStatePath } from "@local/vibe64-core/server/privateStores";
 import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { learnerIdentity } from "./learnerState.js";
 import { pinnedLessonKey } from "./installedContent.js";
 import { conflictFailure } from "./errors.js";
@@ -49,7 +50,7 @@ const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a
  *   Colleague, or a stand-in with nothing to release where no Colleague is composed
  * @param {string} [dependencies.systemRoot]
  * @param {number} [dependencies.keptArchivedProjects]
- * @param {typeof rm} [dependencies.removePath]
+ * @param {typeof removeTree} [dependencies.removePath]
  */
 function createTrainingLearningSpace({
   learners,
@@ -59,7 +60,7 @@ function createTrainingLearningSpace({
   learnThreads,
   systemRoot = projectContext.systemRoot,
   keptArchivedProjects = KEPT_ARCHIVED_PROJECTS,
-  removePath = rm
+  removePath = removeTree
 }) {
   if (!systemRoot) throw new TypeError("The learning space requires its system root.");
   if (!Number.isSafeInteger(keptArchivedProjects) || keptArchivedProjects < 0) {

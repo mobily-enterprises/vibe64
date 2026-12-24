@@ -21,8 +21,10 @@ contains exact argument arrays, working directory, runtime requirements,
 release-recreation paths, generated secret names, the setup code name, sandbox
 allowances, system packages, the folders kept between builds, the machine
 setup script, how many instances a host may run, and success condition.
-Invalid, absent, and competing
-declarations remain explicit states.
+An absent declaration
+gives the status `unconfigured` and competing ones `blocked`, with Genesis's
+diagnostics; an invalid line is never a status: it is refused
+(`VIBE64_DEPLOYMENT_INVALID`), naming its line.
 
 Commands are exact argument arrays with no placeholder expansion; `{host}` and
 `{port}` are rejected. The executor starts the single, last Serve step with its
@@ -159,8 +161,8 @@ Prepare, Build and Migrate steps (one build serves them all). Under its heading 
 its Exposure (`public` or `internal`, exactly one public), its Serve step, Ready when and
 Instances (`min` to `max`), and may say Needs at least (the smallest machine in
 whole vCPUs and GiB), Production (the count Production starts with), Reached
-(`each instance` for an internal service whose instances are reached one by
-one), Reaches (a service it reaches and the setting that gets its address),
+(`any instance`, the default, or `each instance` for an internal service whose
+instances are reached one by one), Reaches (a service it reaches and the setting that gets its address),
 Setting (a non-secret fact of the source), its own Packages and Sandbox allows.
 A top-level Serve, Ready when, Instances or Sandbox allows beside services is
 refused with the fix; so are a duplicate id, no public service or two, a

@@ -34,8 +34,11 @@ const TOOLCHAINS = process.env.VIBE64_TEST_ANDROID_TOOLCHAINS || path.join(SPIKE
 const CACHE = process.env.VIBE64_TEST_ANDROID_CACHE || path.join(SPIKE, "cache");
 const TEMP_PREFIXES = ["vibe64-sideload-key-", "vibe64-credentials-", "vibe64-publish-tool-", "vibe64-release-source-", "vibe64-build-home-"];
 
-async function leftovers() {
-  return (await readdir(os.tmpdir())).filter((name) => TEMP_PREFIXES.some((prefix) => name.startsWith(prefix))).sort();
+// Every key, credential, tool and build folder is made in the test's own temporary folder, so what is left there is
+// this test's alone, whatever other test files make in the shared temporary directory meanwhile. The test also points
+// TMPDIR there, so a step that ignored the folder it was given and fell back to os.tmpdir() leaks where this sees it.
+async function leftovers(tempRoot) {
+  return (await readdir(tempRoot)).filter((name) => TEMP_PREFIXES.some((prefix) => name.startsWith(prefix))).sort();
 }
 
 // The canary, with a real lockfile resolved by npm, committed as the saved commit.
@@ -55,7 +58,14 @@ test("an APK is built without credentials, signed with the sideload key, verifie
   skip: process.env.VIBE64_TEST_ANDROID === "1" ? false : "set VIBE64_TEST_ANDROID=1 to run the Android build",
   timeout: 1_800_000
 }, async (t) => {
-  const before = await leftovers();
+  const tempRoot = await temporaryFolder(t, "vibe64-android-temp-");
+  // os.tmpdir() reads TMPDIR on each call, and this file holds this one test in its own process.
+  const previousTmpdir = process.env.TMPDIR;
+  process.env.TMPDIR = tempRoot;
+  t.after(() => {
+    if (previousTmpdir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmpdir;
+  });
   const { javaHome } = await installJdk({ baseEnvironment: process.env, directory: TOOLCHAINS });
   const sdk = await findAndroidSdk({ baseEnvironment: process.env, directory: process.env.VIBE64_TEST_ANDROID_HOME || path.join(TOOLCHAINS, "android-sdk") });
   assert.ok(sdk.ok, `${sdk.message} Set VIBE64_TEST_ANDROID_HOME to an SDK installed after accepting its licence.`);
@@ -69,6 +79,7 @@ test("an APK is built without credentials, signed with the sideload key, verifie
   const keys = {};
   const keyFor = (name) => generateSideloadKey({
     javaHome,
+    tempRoot,
     commonName: "Notes",
     sink: async ({ keystore, password, certificateSha256 }) => {
       const files = { keystore: path.join(keyFolder, `${name}.p12`), password: path.join(keyFolder, `${name}.password`) };
@@ -97,6 +108,7 @@ test("an APK is built without credentials, signed with the sideload key, verifie
     versionCode: 1,
     toolchains,
     resultStore: store,
+    workRoot: tempRoot,
     cacheDirectory: CACHE
   }, { runCommand: recordingRunCommand });
   t.diagnostic(`editor build: ${Math.round((Date.now() - started) / 1000)} s`);
@@ -117,6 +129,7 @@ test("an APK is built without credentials, signed with the sideload key, verifie
     version: "1.4.2",
     artifacts: built.artifacts,
     obtainCredential: credentialsFor("main"),
+    tempRoot,
     toolchains
   });
   assert.equal(published.status, "proven");
@@ -141,6 +154,7 @@ test("an APK is built without credentials, signed with the sideload key, verifie
     version: "1.4.2",
     artifacts: built.artifacts,
     obtainCredential: credentialsFor("main"),
+    tempRoot,
     toolchains
   });
   assert.equal(again.alreadyPublished, true);
@@ -154,6 +168,7 @@ test("an APK is built without credentials, signed with the sideload key, verifie
     version: "1.4.2",
     artifacts: built.artifacts,
     obtainCredential: credentialsFor("other"),
+    tempRoot,
     toolchains
   }), (error) => error.code === "VIBE64_PUBLISH_KEY_MISMATCH");
 
@@ -168,7 +183,7 @@ test("an APK is built without credentials, signed with the sideload key, verifie
     "--cache", CACHE,
     "--result-store", cliStore,
     "--json"
-  ], { cwd: project.root, timeout: 1_200_000, maxBuffer: 16 * 1024 * 1024 });
+  ], { cwd: project.root, env: { ...process.env, TMPDIR: tempRoot }, timeout: 1_200_000, maxBuffer: 16 * 1024 * 1024 });
   const cli = JSON.parse(stdout);
   assert.equal(cli.reused, false);
   assert.deepEqual(cli.files, built.artifacts.manifest.files, "the CLI build gives the same unsigned APK checksum");
@@ -176,5 +191,5 @@ test("an APK is built without credentials, signed with the sideload key, verifie
 
   await rm(keyFolder, { recursive: true, force: true });
   assert.equal(await stat(keyFolder).catch(() => null), null, "the test keys are deleted");
-  assert.deepEqual(await leftovers(), before, "no key, credential or build folder is left behind");
+  assert.deepEqual(await leftovers(tempRoot), [], "no key, credential or build folder is left behind");
 });

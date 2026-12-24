@@ -5,8 +5,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
-import { createAgentPagesCommandService, prepareAgentPagesCommand } from "../../packages/vibe64-terminals/src/server/agentPagesCommand.js";
+import { currentProjectRequestContext, runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
+import {
+  __testables,
+  createAgentPagesCommandService,
+  prepareAgentPagesCommand
+} from "../../packages/vibe64-terminals/src/server/agentPagesCommand.js";
+import { requestUnixJsonCommand } from "../../packages/vibe64-terminals/src/server/unixJsonCommand.js";
 import { prepareAgentHelperCommand } from "../../packages/vibe64-terminals/src/server/agentHelperCommand.js";
 import { createPagesService } from "../../packages/vibe64-pages/src/server/service.js";
 
@@ -190,4 +195,58 @@ test("the pages command replaces only a page's data, and sets, shows and stops i
     assert.equal(result.code, code, `${args.join(" ")}: ${result.stderr}`);
     assert.match(result.stderr, message, args.join(" "));
   }
+});
+
+test("two projects' sessions of one id each list only their own project's pages through their own control, and closing one leaves the other's working", async (t) => {
+  const { VIBE64_AGENT_PAGES_COMMAND_GENERATION_ENV, VIBE64_AGENT_PAGES_COMMAND_TOKEN_ENV } = __testables;
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-pages-projects-"));
+  const inProject = (slug, operation) => runWithProjectRequestContext({ slug }, operation);
+  const commandService = createAgentPagesCommandService({
+    logger: quietLogger,
+    // The project service answers for the project its request runs in.
+    project: {
+      readCurrentProject: async () => {
+        const slug = currentProjectRequestContext()?.slug;
+        return { projectRoot: path.join(root, slug), slug };
+      },
+      runInProjectContext: inProject
+    },
+    // Each project has one page, named after it.
+    readPages: () => ({
+      listPages: async () => ({ ok: true, pages: [{ id: currentProjectRequestContext()?.slug }] })
+    })
+  });
+  // Two projects' sessions started in the same second share an id.
+  const sessionId = "same-second-session";
+  t.after(async () => {
+    await inProject("shop", () => commandService.closeAllForSession(sessionId));
+    await inProject("blog", () => commandService.closeAllForSession(sessionId));
+    await rm(root, { force: true, recursive: true });
+  });
+  const prepare = (slug) => inProject(slug, async () => {
+    const wrapperHostDir = path.join(root, slug);
+    await mkdir(wrapperHostDir, { recursive: true });
+    return prepareAgentPagesCommand({ commandService, sessionId, wrapperHostDir });
+  });
+  const listed = async (prepared) => {
+    const { payload } = await requestUnixJsonCommand({
+      body: {
+        args: ["list", "--json"],
+        generationId: prepared.env[VIBE64_AGENT_PAGES_COMMAND_GENERATION_ENV],
+        sessionId,
+        token: prepared.env[VIBE64_AGENT_PAGES_COMMAND_TOKEN_ENV]
+      },
+      path: "/agent-pages-command/run",
+      socketPath: prepared.hostSocketPath
+    });
+    assert.equal(payload.exitCode, 0, payload.stderr);
+    return JSON.parse(payload.stdout).pages.map((page) => page.id);
+  };
+  const shop = await prepare("shop");
+  const blog = await prepare("blog");
+
+  assert.deepEqual(await listed(shop), ["shop"]);
+  assert.deepEqual(await listed(blog), ["blog"]);
+  await inProject("shop", () => commandService.closeAllForSession(sessionId));
+  assert.deepEqual(await listed(blog), ["blog"]);
 });

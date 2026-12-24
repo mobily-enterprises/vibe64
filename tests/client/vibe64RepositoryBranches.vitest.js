@@ -29,7 +29,7 @@ function mount(dashboardContext) {
 const sessionContext = (extra = {}) => ({
   sessionId: "session-1",
   workState: { destination: { branch: "tony" } },
-  requestUpdateWork: vi.fn(async () => ({ ok: true, status: "updated" })),
+  requestUpdateWork: vi.fn(async () => ({ ok: true, status: "ready", broughtIn: { branch: "feature/rooms", commit: "c".repeat(40), mergeCommit: "m".repeat(40) } })),
   ...extra
 });
 beforeEach(() => {
@@ -127,6 +127,30 @@ describe("Branches tab", () => {
     expect(state.broughtIn).toBe("Brought feature/rooms into this session. Save takes the merge to tony.");
     expect(state.detailOpen).toBe(false);
     expect(mocks.overview.reload).toHaveBeenCalled();
+  });
+
+  // 23 Dec 2026: the page said "Brought …" whatever the Update answered: when the session already had the branch (no
+  // merge made), and when the Update did not finish here (no session selected, or the person left it meanwhile).
+  it("says nothing was brought in when the session already has the branch: the Update made no merge commit", async () => {
+    const context = sessionContext({
+      requestUpdateWork: vi.fn(async () => ({ ok: true, status: "ready", broughtIn: { branch: "feature/rooms", commit: "c".repeat(40) } }))
+    });
+    const state = mount(context);
+    state.openBranch(rooms);
+    await state.bringIn();
+    expect(state.broughtIn).toBe("This session already has feature/rooms: nothing was brought in.");
+    expect(state.bringInRefusal).toBe("");
+  });
+
+  it("brings nothing in, and says so beside the branch, when the session's Update did not finish here", async () => {
+    const context = sessionContext({ requestUpdateWork: vi.fn(async () => false) });
+    const state = mount(context);
+    state.openBranch(rooms);
+    await state.bringIn();
+    expect(state.broughtIn).toBe("");
+    expect(state.bringInRefusal).toBe("feature/rooms was not brought in: the session's Update did not finish here.");
+    expect(state.detailOpen).toBe(true);
+    expect(mocks.overview.reload).not.toHaveBeenCalled();
   });
 
   it("shows a refused Bring in in its own words and stays open; it waits while the session's source is in use", async () => {

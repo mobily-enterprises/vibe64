@@ -172,14 +172,26 @@ async function upgradeAnswer(address, pathname) {
  * answers /api/health, still refuses at once an upgrade nothing serves, and is still running after both. Preview and
  * the tests run the source, where a library's function names survive; the released editor failed to start on 23 Dec
  * 2026 because realtime recognised @fastify/websocket's 'upgrade' listener by names the minified bundle renamed.
+ * A caller with a time limit of its own (a test's) gives a start wait and its signal that fit inside it, so a server that
+ * never listens fails with its output before the limit, and one still running when the caller stops is stopped then.
  * @param {string} appRoot the app to build (public's source, or a host's composed app); only read
- * @param {{ env?: NodeJS.ProcessEnv }} [options] env: the server's environment, this process's unless a host gives its own
+ * @param {{ env?: NodeJS.ProcessEnv, startTimeoutMs?: number, signal?: AbortSignal,
+ *   build?: typeof buildServerBundle }} [options] env: the server's environment, this process's unless a host gives
+ *   its own; startTimeoutMs: how long the server may take to listen once built; signal: stops the check, and the server
+ *   with it; build: how the bundle is built (buildServerBundle; a test of this check gives a bundle of its own)
  */
-async function verifyServerBundleStarts(appRoot, { env: serverEnv = process.env } = {}) {
+async function verifyServerBundleStarts(appRoot, {
+  env: serverEnv = process.env, startTimeoutMs = SERVER_START_TIMEOUT_MS, signal, build = buildServerBundle
+} = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-server-bundle-start-"));
   const app = path.join(root, "app");
   let child;
   let childExit;
+  // A child whose spawn failed (no pid) has no process to stop or wait for.
+  const running = () => child?.pid !== undefined && child.exitCode === null && child.signalCode === null;
+  const stopChild = () => {
+    if (running()) child.kill("SIGTERM");
+  };
   try {
     await mkdir(app);
     // The build writes its entry beside the app's own files: a folder of links to them keeps the app untouched.
@@ -187,7 +199,8 @@ async function verifyServerBundleStarts(appRoot, { env: serverEnv = process.env 
       await symlink(path.join(appRoot, entry), path.join(app, entry));
     }
     await mkdir(path.join(root, "project"));
-    const { outputPath } = await buildServerBundle({ appRoot: app });
+    const { outputPath } = await build({ appRoot: app });
+    signal?.throwIfAborted();
     const env = { VIBE64_RUNTIME_NAMESPACE: `server-bundle-start-${process.pid}`, ...serverEnv };
     // The editor takes its app root from VIBE64_APP_ROOT before its own folder: a run inside an editor has the editor's.
     delete env.VIBE64_APP_ROOT;
@@ -199,21 +212,36 @@ async function verifyServerBundleStarts(appRoot, { env: serverEnv = process.env 
       console.log("listening at " + await server.listen({ host: "127.0.0.1", port: 0 }));
     `], { cwd: app, env, stdio: ["ignore", "pipe", "pipe"] });
     childExit = new Promise(resolve => child.once("close", resolve));
+    // Stopped, the check stops the server at once: whatever it waits on then ends as the server does.
+    signal?.addEventListener("abort", stopChild, { once: true });
     let output = "";
     const address = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`The server bundle did not start: ${output}`)), SERVER_START_TIMEOUT_MS);
-      child.once("exit", code => { clearTimeout(timer); reject(new Error(`The server bundle exited ${code}: ${output}`)); });
+      const timer = setTimeout(() => reject(new Error(`The server bundle did not start within ${startTimeoutMs} ms: ${output}`)),
+        startTimeoutMs);
+      // A spawn that fails (a missing folder, EMFILE or EAGAIN on a loaded machine) fails the check by name: an 'error'
+      // with no listener would end the whole process, and the temporary root would stay behind.
+      child.on("error", error => {
+        clearTimeout(timer);
+        reject(new Error(`The server bundle could not start: ${error.message}`, { cause: error }));
+      });
+      child.once("exit", (code, signalName) => {
+        clearTimeout(timer);
+        reject(new Error(signal?.aborted
+          ? `The server bundle check was stopped before the server started: ${output}`
+          : `The server bundle exited ${code ?? signalName}: ${output}`));
+      });
       for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => {
         output = (output + chunk).slice(-16000);
         const listening = /listening at (http:\/\/\S+)/u.exec(output)?.[1];
         if (listening) { clearTimeout(timer); resolve(listening); }
       });
     });
-    assert.equal((await fetch(`${address}/api/health`)).status, 200);
+    assert.equal((await fetch(`${address}/api/health`, { signal })).status, 200);
     assert.match(await upgradeAnswer(address, "/nobody-serves-this"), /^HTTP\/1\.1 404/u);
     assert.equal(child.exitCode, null, `The server bundle ended after it started: ${output}`);
   } finally {
-    if (child && child.exitCode === null && child.signalCode === null) {
+    signal?.removeEventListener("abort", stopChild);
+    if (running()) {
       child.kill("SIGTERM");
       const force = setTimeout(() => child.kill("SIGKILL"), 5000);
       await childExit;

@@ -125,7 +125,10 @@ static size_t js_space(const unsigned char *s) {
   if (s[0] == 0xC2 && s[1] == 0xA0) return 2;
   if ((s[0] == 0xEF && s[1] == 0xBB && s[2] == 0xBF) || (s[0] == 0xE1 && s[1] == 0x9A && s[2] == 0x80)
       || (s[0] == 0xE3 && s[1] == 0x80 && s[2] == 0x80) || (s[0] == 0xE2 && s[1] == 0x81 && s[2] == 0x9F)) return 3;
-  if (s[0] == 0xE2 && s[1] == 0x80 && (s[2] <= 0x8A || s[2] == 0xA8 || s[2] == 0xA9 || s[2] == 0xAF)) return 3;
+  /* U+2000..U+200A, U+2028, U+2029 and U+202F: only those third bytes, so a string ending E2 80 never steps past its end. */
+  if (s[0] == 0xE2 && s[1] == 0x80 && ((s[2] >= 0x80 && s[2] <= 0x8A) || s[2] == 0xA8 || s[2] == 0xA9 || s[2] == 0xAF)) {
+    return 3;
+  }
   return 0;
 }
 static char *js_trim(const char *text) {

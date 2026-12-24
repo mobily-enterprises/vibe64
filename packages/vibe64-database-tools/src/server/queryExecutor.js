@@ -18,10 +18,20 @@ import {
   statementCommand
 } from "./sqlPolicy.js";
 import { tableQuery } from "./tableQuery.js";
+import { dataChangingCommand } from "../shared/sqlStatement.js";
 
 const QUERY_TIMEOUT_MS = 20_000;
 const QUERY_ROW_LIMIT = 500;
 const QUERY_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+// The Knex dialects whose drivers read a JSON column's value as the JSON value it holds (pg and mysql2 parse it).
+const JSON_PARSING_DIALECTS = new Set(["mysql", "postgresql"]);
+// How each Knex dialect compares a JSON column with a JSON document bound as text.
+const JSON_EQUALS = Object.freeze({
+  mysql: "?? = CAST(? AS JSON)",
+  postgresql: "CAST(?? AS jsonb) = CAST(? AS jsonb)",
+  sqlite3: "json(??) = json(?)"
+});
 
 // The object kinds that hold their own rows, so accept row insert and delete.
 const PHYSICAL_TABLE_KINDS = new Set(["table", "partitioned-table", "foreign-table"]);
@@ -337,26 +347,31 @@ function publicColumns(columns = []) {
 /**
  * A result set's command is the driver's own when it reports one (PostgreSQL);
  * otherwise it is read from the executed statement, so a row-returning write
- * such as INSERT ... RETURNING or CALL is never mistaken for a SELECT.
+ * such as INSERT ... RETURNING or CALL is never mistaken for a SELECT. A
+ * statement that changes rows is named by that write even when the driver says
+ * SELECT, as PostgreSQL does for a data-changing WITH.
  */
 function normalizeRawResponse(raw, schema = {}, connection = {}, sql = "") {
   const dialect = databaseDialect(connection.engine);
   const resultSet = dialect.resultSet(raw);
   if (resultSet) {
+    const command = dataChangingCommand(sql) || resultSet.command || statementCommand(sql);
     const columns = normalizedResultColumns(resultSet.fields, schema, connection.engine);
     const bounded = boundedRows(resultSet.rows);
     return {
       ...bounded,
       cellMeta: bounded.rows.map((row) => cellEditMetadata(row, columns)),
       columns: publicColumns(columns),
-      command: resultSet.command || statementCommand(sql),
+      command,
       fullRowCount: resultSet.fullRowCount,
       kind: "result-set",
       ...(resultSet.rowCountMoreThan != null ? { rowCountMoreThan: resultSet.rowCountMoreThan } : {}),
       rowMeta: bounded.rows.map((row) => rowEditMetadata(row, columns))
     };
   }
-  return dialect.commandResult(raw, jsonSafeValue);
+  // MySQL and SQLite report no command for a write, so it is the statement's own verb.
+  const result = dialect.commandResult(raw, jsonSafeValue);
+  return { ...result, command: result.command || statementCommand(sql) };
 }
 
 async function beginReadOnly(knex, connection, engine = "postgresql") {
@@ -365,6 +380,14 @@ async function beginReadOnly(knex, connection, engine = "postgresql") {
 
 async function rollbackReadOnly(knex, connection) {
   await knex.raw("ROLLBACK").connection(connection).catch(() => null);
+}
+
+/** Sends one statement as a run does, with its engine's query options: one row past the limit tells the result it was cut. */
+function sendStatement(knex, connection, engine, statement) {
+  return knex.raw(statement)
+    .options({ ...databaseDialect(engine).queryOptions, resultRowLimit: QUERY_ROW_LIMIT + 1 })
+    .connection(connection)
+    .timeout(QUERY_TIMEOUT_MS, { cancel: true });
 }
 
 async function executeDatabaseQuery({
@@ -399,13 +422,8 @@ async function executeDatabaseQuery({
       await beginReadOnly(knex, connection, descriptor.engine);
       readTransaction = true;
     }
-    // One row past the limit tells the result it was cut.
-    const options = { ...databaseDialect(descriptor.engine).queryOptions, resultRowLimit: QUERY_ROW_LIMIT + 1 };
     signal?.throwIfAborted();
-    const raw = await knex.raw(statement)
-      .options(options)
-      .connection(connection)
-      .timeout(QUERY_TIMEOUT_MS, { cancel: true });
+    const raw = await sendStatement(knex, connection, descriptor.engine, statement);
     signal?.throwIfAborted();
     const result = normalizeRawResponse(raw, schema, descriptor, statement);
     return {
@@ -500,6 +518,19 @@ function applyWhere(query, values = []) {
   return query;
 }
 
+/**
+ * Runs a change meant for one row in its own transaction. A key the schema names may no longer be unique (an index
+ * dropped since the refresh), so a change that matched another number of rows is rolled back with `refusal`, and what
+ * it says is so: nothing changed. `change` builds its query on the transaction it is given.
+ */
+function changeOneRow(knex, change, refusal) {
+  return knex.transaction(async (trx) => {
+    const affectedRows = Number(await change(trx) || 0);
+    if (affectedRows !== 1) throw refusal(affectedRows);
+    return affectedRows;
+  });
+}
+
 async function updateDatabaseCell({
   edit = {},
   knex,
@@ -518,25 +549,31 @@ async function updateDatabaseCell({
   if (isDeepStrictEqual(edit.originalValue, value)) {
     return { affectedRows: 0, changed: false, ok: true };
   }
-  const originalValue = databaseValue(edit.originalValue, column);
-  const nextValue = databaseValue(value, column);
-  const query = applyWhere(tableQuery(knex, table), key);
-  if (originalValue == null) {
-    query.whereNull(column.name);
-  } else {
-    query.where(column.name, originalValue);
-  }
-  const affectedRows = Number(await query.update({ [column.name]: nextValue }) || 0);
-  if (affectedRows !== 1) {
-    throw vibe64Error(
-      affectedRows === 0
-        ? "The source value changed since this query ran. Rerun the query and try again."
-        : "The edit matched more than one source row and was refused.",
-      affectedRows === 0
-        ? "vibe64_database_edit_conflict"
-        : "vibe64_database_edit_ambiguous"
-    );
-  }
+  // PostgreSQL's and MySQL's drivers read every JSON value, a scalar too, as the value it holds: a cell that held one
+  // compares, and is written, as JSON text. A NULL cell's typed text is the JSON text it is, and SQLite reads JSON as text.
+  const jsonValue = edit.originalValue != null && /json/iu.test(column.nativeType || column.dataType || "") &&
+    JSON_PARSING_DIALECTS.has(knex.client.dialect);
+  const originalValue = jsonValue ? JSON.stringify(edit.originalValue) : databaseValue(edit.originalValue, column);
+  const nextValue = jsonValue && value !== null ? JSON.stringify(value) : databaseValue(value, column);
+  const affectedRows = await changeOneRow(knex, (trx) => {
+    const query = applyWhere(tableQuery(trx, table), key);
+    if (originalValue == null) {
+      query.whereNull(column.name);
+    } else if (jsonValue || (typeof originalValue === "string" && typeof edit.originalValue === "object")) {
+      // A JSON document compares as JSON: PostgreSQL's json has no equality, and MySQL's JSON never equals its text.
+      query.whereRaw(JSON_EQUALS[knex.client.dialect] || "?? = ?", [column.name, originalValue]);
+    } else {
+      query.where(column.name, originalValue);
+    }
+    return query.update({ [column.name]: nextValue });
+  }, (count) => vibe64Error(
+    count === 0
+      ? "The source value changed since this query ran. Rerun the query and try again."
+      : "The edit matched more than one source row and was refused.",
+    count === 0
+      ? "vibe64_database_edit_conflict"
+      : "vibe64_database_edit_ambiguous"
+  ));
   return { affectedRows, changed: true, ok: true };
 }
 
@@ -594,17 +631,16 @@ async function deleteDatabaseRow({
     throw vibe64Error("Delete requires a physical table.", "vibe64_database_delete_table_required");
   }
   const identity = validatedKey(table, key);
-  const affectedRows = Number(await applyWhere(tableQuery(knex, table), identity).delete() || 0);
-  if (affectedRows !== 1) {
-    throw vibe64Error(
-      affectedRows === 0 ? "The source row no longer exists." : "The delete matched more than one source row and was refused.",
-      affectedRows === 0 ? "vibe64_database_delete_conflict" : "vibe64_database_delete_ambiguous"
-    );
-  }
+  const affectedRows = await changeOneRow(knex, (trx) => applyWhere(tableQuery(trx, table), identity).delete(), (count) => (
+    vibe64Error(
+      count === 0 ? "The source row no longer exists." : "The delete matched more than one source row and was refused.",
+      count === 0 ? "vibe64_database_delete_conflict" : "vibe64_database_delete_ambiguous"
+    )
+  ));
   return { affectedRows, ok: true };
 }
 
-const __testables = Object.freeze({ databaseValue, normalizeRawResponse });
+const __testables = Object.freeze({ databaseValue, normalizeRawResponse, sendStatement });
 
 export {
   cancelDatabaseQuery,

@@ -6,16 +6,18 @@ import {
   BoundedMysqlClient,
   BoundedPostgresClient
 } from "../../packages/vibe64-database-tools/src/server/boundedResultClients.js";
+import { databaseDialect } from "../../packages/vibe64-database-tools/src/server/databaseDialect.js";
 import { __testables } from "../../packages/vibe64-database-tools/src/server/queryExecutor.js";
 
 const { normalizeRawResponse } = __testables;
 const RESULT_ROW_LIMIT = 501;
 
 // The real pg Query, fed the protocol messages a server sends for a SELECT of
-// `rowTotal` integers. It records how many rows the driver itself kept.
+// `rowTotal` integers. It records the query it was sent and how many rows the driver itself kept.
 function postgresConnection(rowTotal, observed) {
   return {
     query(query) {
+      observed.query = query;
       setImmediate(() => {
         query.handleRowDescription({
           fields: [{ columnID: 0, dataTypeID: 23, format: "text", name: "x", tableID: 0 }]
@@ -56,7 +58,8 @@ async function postgresRead(rowTotal) {
     const observed = {};
     const obj = await client._query(postgresConnection(rowTotal, observed), {
       bindings: [],
-      options: { resultRowLimit: RESULT_ROW_LIMIT, rowMode: "array" },
+      // A run's own options (queryExecutor.js sendStatement).
+      options: { ...databaseDialect("postgresql").queryOptions, resultRowLimit: RESULT_ROW_LIMIT },
       sql: "SELECT x FROM numbers"
     });
     return { observed, raw: obj.response };
@@ -110,7 +113,10 @@ test("a MySQL result keeps the same rows in memory at 1,000 and 20,000 rows and 
 });
 
 test("a small streamed result is complete, and a MySQL statement keeps its own OK result", async () => {
-  const { raw } = await postgresRead(3);
+  const { observed, raw } = await postgresRead(3);
+  // Sent as a prepared statement (the extended protocol), which holds one command: PostgreSQL refuses a second
+  // ("cannot insert multiple commands into a prepared statement"), so none can end a read-only transaction.
+  assert.equal(observed.query.requiresPreparation(), true);
   const small = normalizeRawResponse(raw, { tables: [] }, { engine: "postgresql" }, "SELECT x FROM numbers");
   assert.deepEqual(small.rows, [[1], [2], [3]]);
   assert.equal(small.truncated, false);

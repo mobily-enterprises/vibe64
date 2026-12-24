@@ -130,12 +130,16 @@ const RUN_HOMES = new Set();
 // npm's cache is the run's too (a host may name the account's in npm_config_cache, which npm then writes). Nor does a
 // test inherit the account's npm prefix (12 Dec 2026: a host named the account's tool home in NPM_CONFIG_PREFIX, and the
 // execution gateway's commands took it for the prefix a test gives them); npm's default prefix, or the one a test names,
-// is what tests see. Nor the account's npm or Git settings files, or the Git identity its environment names (npm passes
-// its own userconfig and globalconfig to the scripts it runs; a person may name their Git identity in GIT_AUTHOR_*).
+// is what tests see. Nor the account's npm settings files (npm passes its own userconfig and globalconfig to the scripts
+// it runs). Nor does a test's Git read the system's settings file, or any GIT_* variable of the account's: the settings
+// an environment passes Git (GIT_CONFIG_COUNT with its keys and values, GIT_CONFIG_PARAMETERS, which `git -c` hands its
+// children, GIT_CONFIG_GLOBAL), those that act as settings (GIT_TEMPLATE_DIR, whose hooks every `git init` copies), the
+// identity a person names (GIT_AUTHOR_*, GIT_COMMITTER_*), and the repository a runner started from a Git hook inherits
+// (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and the rest), which would decide every test that runs real Git (catch-up
+// reviews 130 F1 and 140 F1, 23 Dec 2026).
 const RUN_HOME_DROPPED = new Set(["npm_config_cache", "npm_config_prefix", "npm_config_userconfig",
   "npm_config_globalconfig", "npm_config_init_module", "xdg_config_home", "xdg_cache_home", "xdg_data_home",
-  "xdg_state_home", "git_config_global", "git_author_name", "git_author_email", "git_committer_name",
-  "git_committer_email", "email"]);
+  "xdg_state_home", "email"]);
 // The home goes when the runner's process ends.
 export function withRunHome(env = process.env) {
   const accountHome = String(env.HOME || os.homedir());
@@ -147,9 +151,11 @@ export function withRunHome(env = process.env) {
     if (!RUN_HOMES.size) process.once("exit", () => { for (const made of RUN_HOMES) rmSync(made, { recursive: true, force: true }); });
     RUN_HOMES.add(home);
   }
-  const own = Object.fromEntries(Object.entries(env).filter(([name]) => !RUN_HOME_DROPPED.has(name.toLowerCase())));
+  const own = Object.fromEntries(Object.entries(env).filter(([name]) => (
+    !RUN_HOME_DROPPED.has(name.toLowerCase()) && !name.toUpperCase().startsWith("GIT_"))));
   return {
     ...own,
+    GIT_CONFIG_NOSYSTEM: "1",
     HOME: home,
     npm_config_cache: path.join(home, ".npm"),
     PLAYWRIGHT_BROWSERS_PATH: String(env.PLAYWRIGHT_BROWSERS_PATH || path.join(accountCache, "ms-playwright"))

@@ -195,6 +195,35 @@ test("Studio Health shows a stopped custom model endpoint as a warning that neve
   assert.equal(claude.explanation, "Start your model server, then refresh Health. Vibe64 never starts it.");
 });
 
+test("a saved custom endpoint Health cannot read warns in its own optional row and hides no other row", async (t) => {
+  const studioRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-health-custom-unreadable-"));
+  t.after(() => rm(studioRoot, { recursive: true, force: true }));
+  await writeFile(path.join(studioRoot, "package.json"), "{}\n", "utf8");
+  withRuntimePacks(t, studioRoot);
+  const service = createService({
+    env: process.env,
+    connections: {
+      async checkCustomEndpoints() {
+        throw new SyntaxError("Unexpected end of JSON input");
+      },
+      getStatus: async () => ({ ok: true, connections: [{ connected: true, id: "ai", label: "AI connection" }] })
+    },
+    project: { listProjects: async () => ({ ok: true, projects: [{ slug: "example" }] }) },
+    runCommand: async ({ args, command }) => successfulCommandResult(command, args),
+    studioRoot
+  });
+
+  const result = await service.inspect({ vibe64User: { role: "owner" } });
+  assert.equal(result.ok, true);
+  assert.equal(result.healthy, true, "an optional row never blocks");
+  assert.ok(["workspace", "ai-auth", "codex", "genesis"].every((id) => result.checks.some((check) => check.id === id)));
+  const rows = result.checks.filter((check) => check.id.startsWith("custom-endpoint"));
+  assert.deepEqual(rows.map((check) => [check.id, check.status, check.need, check.group]),
+    [["custom-endpoints", "warn", "optional", "Credentials"]]);
+  assert.equal(rows[0].observed, "Vibe64 could not read the saved custom endpoints: Unexpected end of JSON input");
+  assert.equal(result.summary.optionalMissing, 1);
+});
+
 test("Studio Health reports unavailable checks without inventing readiness", async (t) => {
   const studioRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-health-fail-"));
   t.after(() => rm(studioRoot, { recursive: true, force: true }));

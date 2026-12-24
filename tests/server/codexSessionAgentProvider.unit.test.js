@@ -593,10 +593,14 @@ test("Codex helper fails closed when Luna-low is hidden or low reasoning is unav
   });
 });
 
-test("Codex declares one provider-owned helper capability with limits for every bounded workload", () => {
+test("Codex declares one provider-owned helper capability with limits for every bounded workload", async () => {
+  const catalogTimeouts = [];
   const provider = createCodexSessionAgentProvider({
     controller: {
-      executionProfileModelCatalog: async () => ({ data: [catalogModel()] })
+      executionProfileModelCatalog: async (_sessionId, { timeoutMs }) => {
+        catalogTimeouts.push(timeoutMs);
+        return { data: [catalogModel()] };
+      }
     }
   });
 
@@ -605,7 +609,15 @@ test("Codex declares one provider-owned helper capability with limits for every 
     Object.keys(VIBE64_AGENT_HELPER_WORKLOAD_LIMITS).sort(),
     Object.values(VIBE64_AGENT_EXECUTION_WORKLOAD_IDS).sort()
   );
-
+  // Each workload, resolved by the provider itself, carries that workload's own limits, and its catalogue read waits
+  // only that workload's time.
+  const context = { sessionId: "session-a", assistantSelection: { modelId: "gpt-5.6-luna", variantId: "low" } };
+  for (const workloadId of Object.values(VIBE64_AGENT_EXECUTION_WORKLOAD_IDS)) {
+    const profile = await provider.resolveExecutionProfile(context, helperRequest(workloadId));
+    assert.equal(profile.workloadId, workloadId);
+    assert.deepEqual(profile.limits, VIBE64_AGENT_HELPER_WORKLOAD_LIMITS[workloadId], workloadId);
+    assert.equal(catalogTimeouts.at(-1), VIBE64_AGENT_HELPER_WORKLOAD_LIMITS[workloadId].timeoutMs, workloadId);
+  }
 });
 
 test("Codex scoped creation keeps discovered profile context and the original audit snapshot", async () => {
@@ -931,7 +943,12 @@ test("Codex adapter fails closed before delivery when attachment validation cann
   assert.deepEqual(deliveries, []);
 });
 
-test("Codex adapter retries only busy attachment leases after accepted delivery", async () => {
+test("Codex adapter retries only busy attachment leases after accepted delivery", {
+  concurrency: false
+}, async (t) => {
+  t.mock.timers.enable({
+    apis: ["setTimeout"]
+  });
   const firstId = "11111111-1111-4111-8111-111111111111";
   const busyId = "22222222-2222-4222-8222-222222222222";
   const renewals = [];
@@ -964,18 +981,27 @@ test("Codex adapter retries only busy attachment leases after accepted delivery"
   };
   const provider = createCodexSessionAgentProvider({ controller });
 
-  const result = await writeAttachedTerminal(provider, { sessionId: "session-a" }, {
-    attachmentIds: [firstId, busyId],
-    message: "accepted"
-  });
+  try {
+    const pending = writeAttachedTerminal(provider, { sessionId: "session-a" }, {
+      attachmentIds: [firstId, busyId],
+      message: "accepted"
+    });
+    await waitForArrayLength(renewals, 2);
+    // The foreground backoff, 100 ms then 250 ms, on the test's clock.
+    await advanceMockTimers(t, 100, renewals, 3);
+    await advanceMockTimers(t, 250, renewals, 4);
 
-  assert.equal(result.ok, true);
-  assert.deepEqual(renewals, [
-    { ids: [firstId, busyId], sessionId: "session-a" },
-    { ids: [firstId, busyId], sessionId: "session-a" },
-    { ids: [busyId], sessionId: "session-a" },
-    { ids: [busyId], sessionId: "session-a" }
-  ]);
+    const result = await pending;
+    assert.equal(result.ok, true);
+    assert.deepEqual(renewals, [
+      { ids: [firstId, busyId], sessionId: "session-a" },
+      { ids: [firstId, busyId], sessionId: "session-a" },
+      { ids: [busyId], sessionId: "session-a" },
+      { ids: [busyId], sessionId: "session-a" }
+    ]);
+  } finally {
+    t.mock.timers.reset();
+  }
 });
 
 test("accepted delivery schedules lease-only recovery after foreground contention and transient failures", {

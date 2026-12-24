@@ -6,7 +6,10 @@ import test from "node:test";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { recordCodexContextUsageSignal } from "@local/vibe64-terminals/server/context-usage";
 import { createClaudeConversationStorage } from "../../packages/vibe64-terminals/src/server/claudeConversationStorage.js";
-import { writeOpenCodeSessionMetadata } from "../../packages/vibe64-terminals/src/server/openCodeConversationStorage.js";
+import {
+  recordOpenCodeSessionIdentity,
+  writeOpenCodeSessionMetadata
+} from "../../packages/vibe64-terminals/src/server/openCodeConversationStorage.js";
 
 // Each session write took the session's lock, raised its revision and rewrote its manifest (session.json, two disk
 // syncs) even when it changed nothing. OpenCode's turn monitor writes each completed answer of a long turn again on
@@ -114,4 +117,21 @@ test("each engine's record of values it has already saved keeps the session's re
   assert.deepEqual(await savedRevision(store), saved);
   await writeOpenCodeSessionMetadata(context, { opencode_conversation_id: "opencode-2" });
   assert.equal((await savedRevision(store)).revision, saved.revision + 1, "a new value raises it once");
+});
+
+// 23 Dec 2026: recording an OpenCode conversation's identity kept only its id in the context's metadata, so each later
+// record on the same context, made at every OpenCode start, wrote all its values again with a new capture time.
+test("an OpenCode identity recorded once is current for the rest of its context's use", async (t) => {
+  const store = await sessionStore(t);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-23T00:00:00.000Z") });
+  const context = { runtime: { store }, session: { metadata: {} }, sessionId: "work", workdir: "/work/source" };
+  await recordOpenCodeSessionIdentity(context, "opencode-1");
+  const saved = await savedRevision(store);
+  t.mock.timers.tick(60_000);
+  await recordOpenCodeSessionIdentity(context, "opencode-1");
+  assert.deepEqual(await savedRevision(store), saved);
+  assert.equal(await store.readMetadataValue("work", "agent_identity_captured_at"), "2026-12-23T00:00:00.000Z");
+  await recordOpenCodeSessionIdentity(context, "opencode-2");
+  assert.equal((await savedRevision(store)).revision, saved.revision + 1, "a new conversation is recorded once");
+  assert.equal(await store.readMetadataValue("work", "agent_identity_conversation_id"), "opencode-2");
 });

@@ -307,6 +307,17 @@ test("managed source proof refuses missing, extra and changed canonical bytes wi
     { branch: "main", commit: fixture.commit });
 });
 
+test("a canonical listing past its bound is an inventory mismatch, as composing hosts read it", async (t) => {
+  const fixture = await pinnedSourceFixture(t, [{ path: "app.txt", bytes: Buffer.from("hello") }]);
+  // What a capture answers once the listing passed maxBuffer: the first part, and a failure that says so.
+  const overflowing = async (request) => request.args.includes("ls-tree")
+    ? { ok: false, exitCode: 0, code: "vibe64_command_capture_output_too_large", stdout: Buffer.from("100644").toString("base64"),
+      stderr: "", error: "Command's stdout was larger than 33554432 characters: git ls-tree\nmaxBuffer exceeded" }
+    : directCommand(request);
+  await assert.rejects(() => verifyManagedProjectSource({ ...fixture, runCommand: overflowing }),
+    { code: "vibe64_managed_project_source_mismatch", messageCode: "vibe64_managed_project_source_inventory_mismatch" });
+});
+
 test("managed source proof refuses executable, symlink, gitlink, non-UTF-8 and extra empty-tree entries", async (t) => {
   const fixture = await pinnedSourceFixture(t, [{ path: "app.txt", bytes: Buffer.from("hello") }]);
   const blob = (await execFileAsync("git", ["--git-dir", fixture.repositoryPath, "rev-parse", "main:app.txt"])).stdout.trim();
@@ -391,8 +402,21 @@ test("managed source proof refuses canonical storage aliases, non-bare repositor
     }
   }
   assert.deepEqual(await repositorySnapshot(fixture.repositoryPath), before);
-  for (const branch of ["../escape", "main\nother", "main^{tree}", "missing"]) {
-    await assert.rejects(() => verifyManagedProjectSource({ ...fixture, branch, runCommand: directCommand }));
+  // A malformed branch is refused by its ref-format check, before any Git command reads the repository; a
+  // well-formed branch that is missing gets past it and is refused where it fails to resolve.
+  for (const [branch, refusedBy] of [["../escape", "check-ref-format"], ["main\nother", "check-ref-format"],
+    ["main^{tree}", "check-ref-format"], ["missing", "rev-parse"]]) {
+    const gitCalls = [];
+    const recordingCommand = async (request) => {
+      const result = await directCommand(request);
+      gitCalls.push({ step: request.args.find(arg => ["check-ref-format", "rev-parse"].includes(arg)), args: request.args, ok: result.ok });
+      return result;
+    };
+    await assert.rejects(() => verifyManagedProjectSource({ ...fixture, branch, runCommand: recordingCommand }));
+    const refusal = gitCalls.at(-1);
+    assert.equal(refusal.step, refusedBy, `${JSON.stringify(branch)} was refused by ${refusal.args.join(" ")}`);
+    assert.equal(refusal.ok, false, JSON.stringify(branch));
+    if (refusedBy === "check-ref-format") assert.equal(gitCalls.length, 1, `${JSON.stringify(branch)} reached ${gitCalls.length} Git commands`);
     assert.deepEqual(await repositorySnapshot(fixture.repositoryPath), before);
   }
   const preserved = `${fixture.repositoryPath}-preserved`;

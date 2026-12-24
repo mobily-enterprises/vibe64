@@ -88,13 +88,18 @@ Vibe64's source. A Stack error ends with the spec to read, for example
 
 After changing `genesis/stack.md`, the agent runs `vibe64-helper spec --check`.
 It reads every Vibe64-owned section of the Stack (Architecture inspection,
-Architecture layout, Connected development, Deployment, Integration setup,
-Outputs, Packaging, Project services, Resource estimates, Staging data, Test
-files and Workspace setup) with its grammar, as nothing else does until a step uses that
+Architecture layout, Browser suites, Connected development, Deployment,
+Integration setup, Outputs, Packaging, Project services, Resource estimates,
+Staging data, Test files and Workspace setup) with its grammar, as nothing else does until a step uses that
 section: Genesis's own check treats these sections as text it does not read. A
 bad entry would otherwise wait unnoticed, for example a Deployment line that
 only refuses when the project publishes to Staging, deploys to Production or
-builds a test machine's container. The check exits 0 and lists the sections
+builds a test machine's container. It also reads each section against the
+sections it names: a Resource estimate or Browser suite Target against Outputs,
+a Resource estimate of Workspace setup against Workspace setup, and each Test
+files label against the Stack's Verification entries. A section that two Stack
+pieces propose is one problem, saying which to choose; the sections that name
+it are then read for their own grammar alone. The check exits 0 and lists the sections
 when all of them read; otherwise it exits 1 and prints each problem as
 `genesis/stack.md:<line>, ## <section>: <entry>`, then the grammar's own
 message, which lists the entries allowed there and the spec to read. A problem

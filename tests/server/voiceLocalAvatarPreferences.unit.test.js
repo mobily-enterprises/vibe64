@@ -31,11 +31,14 @@ function memoryStorage(initial = {}) {
   return { getItem: key => values.has(key) ? values.get(key) : null, setItem: (key, value) => values.set(key, String(value)), values };
 }
 
+// node:test runs a test's after hooks first in, first out, so each load puts back the window this file found
+// rather than the one it replaced: a second load in one test would otherwise leave the first load's stand-in.
+const originalWindow = globalThis.window;
+
 async function loadPreferences(t, initial) {
   const storage = memoryStorage(initial);
-  const previous = globalThis.window;
   globalThis.window = { localStorage: storage };
-  t.after(() => { globalThis.window = previous; });
+  t.after(() => { globalThis.window = originalWindow; });
   const browserStorage = await loadModule("../../src/lib/browserLocalStorage.js", {});
   const preferences = await loadModule("../../src/composables/useVibe64LocalAvatarPreferences.js", {
     vue, "@local/vibe64-voice/shared/avatars": avatarCatalogue, "@/lib/browserLocalStorage.js": browserStorage
@@ -93,6 +96,15 @@ test("the standalone face stays as last shown or minimised for each assistant ac
   // A reload reads the same browser storage into a fresh module.
   const reloaded = await loadPreferences(t, Object.fromEntries(storage.values));
   assert.deepEqual(reloaded.preferences.useVibe64LocalAvatarPreferences().visibility.value, { colleague: true, coding: false });
+});
+
+test("a test that loads the preferences twice puts back the window it found", async t => {
+  const found = globalThis.window;
+  await t.test("two loads, as a reload does", async loads => {
+    await loadPreferences(loads);
+    await loadPreferences(loads);
+  });
+  assert.equal(globalThis.window, found);
 });
 
 test("the standalone voice host supplies the chosen artwork, mouth animation and chooser to each assistant", async t => {

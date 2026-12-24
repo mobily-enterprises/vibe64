@@ -7,7 +7,7 @@ import { EventEmitter } from "node:events";
 import { nativeConversationBindings } from "@local/vibe64-terminals/server/nativeConversationBindings";
 import { retireNativeConversation } from "@jskit-ai/assistant-core/server/native-history";
 import { createCodexAppServerAgentProvider } from "../fixtures/codexAppServerAgentProvider.js";
-import { controllerHarness } from "../fixtures/opencodeController.js";
+import { closeControllerHarness, controllerHarness } from "../fixtures/opencodeController.js";
 import { createCodexTerminalController } from "../fixtures/codexMainConversation.js";
 
 const binding = { engineId: "codex", conversationId: "parent", workdir: "/saved/source" };
@@ -123,7 +123,7 @@ test("saved inventory separates main bindings from acknowledged predecessors and
     [["retired", "openai"], ["routed", "openai"], ["older", "zai-coding-plan"]]);
 });
 
-// 18 Dec 2026, whs2 on pass: a conversation zapped while its session had failed stayed on disk (25 GB) with nothing to
+// 18 Dec 2026, a project on pass: a conversation zapped while its session had failed stayed on disk (25 GB) with nothing to
 // retire it: until the next message reached the successor it was in no binding list, as its binding was released.
 test("a replaced conversation is retired from the moment its replacement is ready, left at its preparation", () => {
   const claude = { engineId: "claude", modelProviderId: "" };
@@ -301,7 +301,7 @@ test("OpenCode retirement does not recreate archived source or make inference an
         : { data: [{ info: { id: "msg_answer", sessionID: id, role: "assistant", time: { created: 124 }, modelID: "model", providerID: "provider" },
           parts: [{ type: "text", text: "Keep OpenCode answer" }] }], nextCursor: "opaque+/=" };
     } });
-  t.after(async () => { await h.controller.closeAllForProject(); await rm(h.root, { recursive: true, force: true }); });
+  t.after(() => closeControllerHarness(h));
   const workdir = h.session.metadata.source_path;
   for (const id of ["ses_parent", "ses_child"]) rows.set(id, { id, location: { directory: workdir }, time: { updated: 1 } });
   await rm(workdir, { recursive: true });
@@ -351,7 +351,7 @@ test("OpenCode native export rejects incomplete pages and repeated history, outl
       return nextPage(before);
     }
   });
-  t.after(async () => { await h.controller.closeAllForProject(); await rm(h.root, { recursive: true, force: true }); });
+  t.after(() => closeControllerHarness(h));
   native = { id: "ses_parent", location: { directory: h.session.metadata.source_path } };
   const binding = { engineId: "opencode", conversationId: native.id, workdir: native.location.directory };
   const message = (id = "msg_one") => ({ info: { id, sessionID: native.id, role: "user", time: { created: 1 } }, parts: [{ type: "text", text: "Keep text" }] });

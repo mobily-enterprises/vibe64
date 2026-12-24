@@ -346,7 +346,14 @@ test("project environment setup does not require outputs and clears after Env is
     const initial = await service.readOnboarding({ sessionId });
     assert.equal(initial.inspection.state, "ready");
     assert.deepEqual(initial.environmentSetup.missingKeys, ["STORAGE_TOKEN", "STORAGE_REGION"]);
-    const saved = await service.saveEnvUserValues({ values: {
+    // The editor's own process environment never reaches a session's processes, so it configures nothing: onboarding
+    // and Env still ask for the project's own value, as the environment's status counts it.
+    const editorEnvService = serviceWith({ env: { STORAGE_URL: "https://editor-own.example.test" } });
+    assert.deepEqual((await editorEnvService.readOnboarding({ sessionId })).environmentSetup.missingKeys, ["STORAGE_TOKEN", "STORAGE_REGION"]);
+    const editorEnv = await editorEnvService.readEnv({ sessionId });
+    assert.deepEqual(editorEnv.env.records.find((record) => record.key === "STORAGE_TOKEN")?.requiredFor, ["server"]);
+    assert.equal((await editorEnvService.projectEnvironmentStatus({ sessionId })).status, "missing-configuration");
+    const saved =await service.saveEnvUserValues({ values: {
       STORAGE_TOKEN: { value: "private-token", secret: true },
       STORAGE_REGION: ""
     } });

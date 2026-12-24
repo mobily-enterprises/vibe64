@@ -49,7 +49,11 @@ function createColleagueModel({
     if (!await conversationReady()) return { ok: false, error: productError.value || "Colleague is not ready yet." };
     const target = await waitForConversation();
     const sent = target.turns.value.length;
-    if (!await sendMessage(message, { focus: { ...readFocus() } }, target)) return { ok: false, error: target.error.value || "Colleague didn't receive it." };
+    // The send refuses as false (locally) or as { ok: false, error } (the server's refusal, with its reason).
+    const accepted = await sendMessage(message, { focus: { ...readFocus() } }, target);
+    if (!accepted || accepted.ok === false) {
+      return { ok: false, error: accepted?.error || target.error.value || "Colleague didn't receive it." };
+    }
     // Settles on the reply, a failed turn or the conversation's error, within 15 seconds.
     const outcome = () => {
       if (target.turns.value.length <= sent) return null;

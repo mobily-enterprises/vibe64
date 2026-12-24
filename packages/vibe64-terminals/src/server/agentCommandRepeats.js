@@ -127,8 +127,10 @@ function createAgentCommandRepeats({ limits = COMMAND_REPEAT_LIMITS, wake = doNo
     const crossed = !turn.crossed && (entry.runs >= limits.runs && entry.ms >= limits.runsMs || turn.repeatedMs >= limits.repeatedMs);
     if (entry.runs >= limits.runs && !entry.woke) {
       entry.woke = true;
-      // A run that crosses the line already tells the AI, with the same command and count.
-      if (!crossed) wakeLoop(sessionId, entry);
+      // A run that crosses the line already tells the AI, with the same command and count, when the notice names this
+      // command (the most time of the repeats); one that crosses it by other commands' time names another, so the loop
+      // is woken all the same.
+      if (!crossed || repeatedCommands(turn)[0] !== entry) wakeLoop(sessionId, entry);
     }
     if (!crossed) return "";
     turn.crossed = true;

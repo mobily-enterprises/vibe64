@@ -4,6 +4,8 @@ import test from "node:test";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { registerVibe64ActionContext, createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
+import { runWithPracticeProjectContext } from "../../packages/vibe64-core/src/server/practiceContext.js";
+import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { fixture, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import {
   manageWorkPlan, queueAdd, queueList, queuePause, readWorkPlan, readWorkPlanPage
@@ -82,7 +84,7 @@ async function harness(t, { apiRouteBase, projectContext }) {
   const remove = (entryId) => call("DELETE", "/sessions/:sessionId/work-plan/queue/:entryId", { params: { entryId } });
   const resume = () => call("POST", "/sessions/:sessionId/work-plan/queue/resume", { body: {} });
   const titles = async () => (await queueList(f.context)).entries.map((entry) => entry.title);
-  return { f, actions, person, published, notes, reads, call, move, remove, resume, titles };
+  return { f, actions, person, published, notes, reads, call, move, remove, resume, terminals, titles };
 }
 
 /** Katia's plan from the Planning session, then two of the owner's own. */
@@ -155,6 +157,39 @@ test("a member's Move, Remove and Resume queue are refused: only the owner chang
   // A member still reads the queue, and a queued plan's text.
   const read = await h.call("GET", "/sessions/:sessionId/work-plan", { query: { queueId: first.id } });
   assert.equal(read.body.queued.title, "Registers, part 2");
+}));
+
+// A learner's own practice project is theirs to drive, as Main chat is (direct-chat.md, queueChanger): a member there
+// moves, removes and resumes its queue. The local editor, which has no person, changes it too.
+test("a learner in their own practice project, and the local editor without a person, change the queue; a member elsewhere is refused", (t) => withRouteProject(async (route) => {
+  const h = await harness(t, route);
+  // A plan builds, so Resume queue only unpauses the queue.
+  await publishPlanFixture(h.f.context, OPEN_PLAN);
+  const [first, second, third] = await queueThree(h.f.context);
+  await queuePause(h.f.context, "Mia paused Contact threads");
+  // As the practice admission opens it to its learner: with write (projectRequestContext.js, admitPracticeRequest).
+  const lesson = { slug: `training-${"b".repeat(32)}`, vibe64User: MEMBER, access: "write" };
+  await runWithPracticeProjectContext("lesson-test", lesson, async () => {
+    const moved = await h.terminals.moveSessionQueuedPlan("session-1", { entryId: third.id, direction: "up" });
+    assert.deepEqual([moved.ok, moved.moved, moved.error], [true, true, undefined]);
+    const removed = await h.terminals.removeSessionQueuedPlan("session-1", { entryId: first.id });
+    assert.deepEqual([removed.ok, removed.removed?.title, removed.error], [true, "Registers, part 2", undefined]);
+    const resumed = await h.terminals.resumeSessionWorkPlanQueue("session-1");
+    assert.deepEqual([resumed.ok, resumed.started, resumed.paused, resumed.error], [true, false, false, undefined]);
+  });
+  assert.deepEqual(h.notes, [{ title: "Registers, part 2", event: "removed", detail: { by: "Mia" } }], "the learner is named");
+  assert.deepEqual(await h.titles(), ["Registers, part 4", "Registers, part 3"]);
+  assert.equal(h.f.sends.length, 0, "nothing started beside the building plan");
+
+  // Outside a practice project, the same member is refused; with no person at all (the local editor), nothing is.
+  await runWithProjectRequestContext({ slug: "shop", vibe64User: MEMBER }, async () => {
+    const refused = await h.terminals.moveSessionQueuedPlan("session-1", { entryId: second.id, direction: "down" });
+    assert.deepEqual([refused.ok, refused.code], [false, "vibe64_work_plan_queue_owner_only"]);
+  });
+  await runWithProjectRequestContext({ slug: "shop" }, async () => {
+    const local = await h.terminals.moveSessionQueuedPlan("session-1", { entryId: second.id, direction: "up" });
+    assert.deepEqual([local.ok, local.moved, local.error], [true, true, undefined]);
+  });
 }));
 
 test("Resume queue beside a building plan unpauses it; with a request under way it is refused, saying why", (t) => withRouteProject(async (route) => {

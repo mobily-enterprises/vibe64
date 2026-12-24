@@ -61,7 +61,8 @@ async function reportWorld(page: Page, { delivery = null as typeof DELIVERY | nu
     collected.push(request);
     await fulfillJson(route, { ok: true, draftId: `draft-${collected.length}`, bundle: bundleFor(request), delivery });
   });
-  await routeApiEndpoint(page, "/studio/problem-report/send", async (route: Route) => {
+  // The workspace's one send route, from this project page too: never a project-scoped address, which no route answers.
+  await page.route(/\/api\/studio\/problem-report\/send(?:\?.*)?$/u, async (route: Route) => {
     sent.push(route.request().postDataJSON());
     await fulfillJson(route, { ok: true, reference: "PR-7K2M9Q", message: "" });
   });

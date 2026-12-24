@@ -120,6 +120,9 @@ once, the dialog shows **Cancelling the renewal…** while Vibe64 retries on its
 own; the cancellation is already accepted, and once it finishes the dialog
 offers **Prepare handover** for a new renewal. A handover under review is cancelled
 the same way. A renewal that is still running, or that has already opened its
-fresh session, offers no Cancel renewal. Colleague can explain both choices,
+fresh session, offers no Cancel renewal. If **Cancel renewal** is chosen while
+a **Retry** from another tab, or from Colleague, is still starting, the
+cancellation wins: the renewal ends cancelled and that Retry says the renewal
+is no longer waiting to be retried. Colleague can explain both choices,
 inspect the saved renewal and, when you ask, cancel a failed renewal through the
 same action. These steps are the same on desktop and mobile.

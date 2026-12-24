@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
-import { createRenderer, ssrContextKey } from "vue";
+import { createRenderer, createSSRApp, h, nextTick, reactive, ssrContextKey } from "vue";
+import { renderToString } from "vue/server-renderer";
+import { createVuetify } from "vuetify";
 import { afterEach, expect, it, vi } from "vitest";
 
 // Each command the card makes, and what it sent: its method, path and body.
@@ -98,6 +100,51 @@ it("keeps the card when the host refuses, saying why beside it, and shows nothin
     app.unmount();
     app = null;
   }
+});
+
+// 23 Dec 2026: the card remembered each answered id for as long as the page stayed open, so a host that asked the same
+// question again later never had its card shown until a reload.
+it("shows the card again when the host asks the same question again later", async () => {
+  const props = reactive({ session: session([consent("access-14d"), consent("logs-7d")]), sessionsApiPath: "/api/app/shop/vibe64/sessions" });
+  const component = { ...ProblemConsents, render: () => null };
+  const renderer = createRenderer({ createComment: (text) => ({ text }), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
+  app = renderer.createApp({ render: () => h(component, { ...props }) });
+  app.provide(ssrContextKey, { modules: new Set() });
+  app.mount({});
+  const state = app._instance.subTree.component.setupState;
+  await state.run("allow", "access-14d");
+  await state.run("dismiss", "logs-7d");
+  expect(state.consents).toEqual([]);
+  const later = (id) => ({ ...consent(id), askedAt: "2026-12-08T10:00:00.000Z" });
+  props.session = session([later("access-14d"), later("logs-7d")]);
+  await nextTick();
+  expect(state.consents.map(({ id }) => id)).toEqual(["access-14d", "logs-7d"]);
+  // Allowed again: one answer card, the host's latest words.
+  mocks.answer = { ok: true, message: "Allowed again." };
+  await state.run("allow", "access-14d");
+  expect(state.answers).toEqual([{ id: "access-14d", message: "Allowed again." }]);
+});
+
+// 23 Dec 2026: a host's id may hold spaces ("access 14 days"), and the card named itself by an id built from it, which
+// aria-labelledby read as several ids that do not exist: the card had no accessible name.
+it("names each card by its question whatever the host's id holds", async () => {
+  const ssr = createSSRApp({ render: () => h(ProblemConsents, {
+    session: session([consent("access 14 days"), consent("logs/7d \"quoted\"", "Let Vibe64 read shop's logs for 7 days?")]),
+    sessionsApiPath: "/api/app/shop/vibe64/sessions"
+  }) });
+  ssr.use(createVuetify());
+  const html = await renderToString(ssr);
+  const labels = [...html.matchAll(/<section[^>]*aria-labelledby="([^"]*)"/gu)].map(([, value]) => value);
+  expect(labels).toHaveLength(2);
+  const questions = [];
+  for (const label of labels) {
+    expect(label).toMatch(/^\S+$/u);
+    const id = label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    const named = html.match(new RegExp(`<p[^>]*\\sid="${id}"[^>]*>([^<]*)</p>`, "u"));
+    expect(named, label).not.toBe(null);
+    questions.push(named[1]);
+  }
+  expect(questions).toEqual([QUESTION, "Let Vibe64 read shop&#39;s logs for 7 days?"]);
 });
 
 it("is a card in the chat above the message box, with Allow as its one filled button, and no help-request flag is left", () => {

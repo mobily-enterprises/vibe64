@@ -5,6 +5,10 @@ layout: doc
 aside: false
 ---
 
+<script setup>
+import { withBase } from "vitepress";
+</script>
+
 <main class="vibe-marketing vibe-home">
 <section class="vibe-hero">
 <div class="vibe-hero__inner">
@@ -24,7 +28,7 @@ verification declarations, and the Machine and Program Cities.
 <div class="vibe-prompt-box__footer">
 <span>+</span>
 <strong>Plan</strong>
-<a href="/dev/start-building" aria-label="Start building">↑</a>
+<a :href="withBase('/dev/start-building')" aria-label="Start building">↑</a>
 </div>
 </div>
 </div>
@@ -40,7 +44,7 @@ Vibe64 owns clone and worktree creation, branch identity, credentials, commits,
 pushes, and pull-request operations. Agent work never needs to infer those
 security-sensitive details from project documentation.
 </p>
-<a class="vibe-button vibe-button--primary" href="/dev/start-building">Start building</a>
+<a class="vibe-button vibe-button--primary" :href="withBase('/dev/start-building')">Start building</a>
 </div>
 <div class="vibe-showcase-visual vibe-showcase-visual--worktree" aria-hidden="true">
 <div class="vibe-browser-mock">
@@ -65,7 +69,7 @@ by subsystem. Stack selects technology guidance and Agent Skills. The agent can
 load focused context after locating the source involved instead of receiving a
 huge framework-specific system prompt.
 </p>
-<a class="vibe-button vibe-button--primary" href="/dev/supported-tech">Technology contracts</a>
+<a class="vibe-button vibe-button--primary" :href="withBase('/dev/supported-tech')">Technology contracts</a>
 </div>
 <div class="vibe-showcase-visual vibe-showcase-visual--prompt" aria-hidden="true">
 <div class="vibe-terminal-mock">
@@ -86,7 +90,7 @@ Genesis can validate file structure and record the exact code and Stack hashes
 for successful declared checks. It does not claim universal semantic
 convergence, exhaustive Program ownership, or whole-application correctness.
 </p>
-<a class="vibe-button vibe-button--primary" href="/dev/technical-reference">Technical reference</a>
+<a class="vibe-button vibe-button--primary" :href="withBase('/dev/technical-reference')">Technical reference</a>
 </div>
 <div class="vibe-showcase-visual vibe-showcase-visual--review" aria-hidden="true">
 <div class="vibe-pr-mock">
@@ -112,7 +116,7 @@ terminal and web process lifetime, finite builds, immutable downloads, ports,
 readiness, proxies, environment policy, and the exact Playwright and Chromium
 release. Generated projects never provision their own browser.
 </p>
-<a class="vibe-button vibe-button--primary" href="/dev/technical-reference">Read the contracts</a>
+<a class="vibe-button vibe-button--primary" :href="withBase('/dev/technical-reference')">Read the contracts</a>
 </div>
 <div class="vibe-showcase-visual vibe-showcase-visual--runtime" aria-hidden="true">
 <div class="vibe-runtime-mock">

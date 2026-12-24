@@ -109,7 +109,7 @@ check, so it is proved with a stand-in for Bundler
 
 ## Evidence
 
-Run `cad-phpruby-3` on usone (2026-11-23), through Nix: Ruby 3.4.12,
+Run `cad-phpruby-3` on a test machine (2026-11-23), through Nix: Ruby 3.4.12,
 Bundler 2.6.9, Git 2.53.0, Node v26.5.0. 3 s. (Ruby's "already initialized
 constant Gem::Platform" warnings are left out.)
 

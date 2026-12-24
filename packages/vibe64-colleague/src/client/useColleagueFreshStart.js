@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef } from "vue";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 /**
  * Start fresh: archives Colleague's current conversation through one operator
@@ -82,7 +83,7 @@ function useColleagueFreshStart({
       }
       operation = { actor: actorKey.value, runtime, session: voiceSession.value,
         binding: voiceSession.value ? voice.controller.state.binding : null,
-        body: { operationId: crypto.randomUUID(), expectedConversationId: product.value.conversationId, unconfirmedMessages } };
+        body: { operationId: pageRandomUUID(), expectedConversationId: product.value.conversationId, unconfirmedMessages } };
       // Invalidate a product read that began before this operation. Its late
       // pointer cannot retire the original binding while archive is unresolved.
       nextRevision();

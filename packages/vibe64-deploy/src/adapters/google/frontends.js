@@ -1,4 +1,4 @@
-import { DESCRIPTION, last, RUN_RANGE, SERVICE_PORT } from "./base.js";
+import { DESCRIPTION, last, SERVICE_PORT } from "./base.js";
 import { domainNameOf, SHARED_LABEL, tagOf } from "./names.js";
 
 // How the Google Cloud adapter's services are reached: the firewall rules Reaches opens, the external Application
@@ -12,7 +12,7 @@ const DRAIN_SECONDS = 30;
 
 function createGoogleFrontends(g) {
   const {
-    orNull, orExisting, project, region, P, networkUrl, subnetUrl, compute, certificates, computeDone, operationDone, ensureCompute,
+    orNull, orExisting, project, region, P, networkUrl, subnetUrl, runSubnet, compute, certificates, computeDone, operationDone, ensureCompute,
     deleteCompute
   } = g;
 
@@ -21,7 +21,8 @@ function createGoogleFrontends(g) {
   /**
    * The rule letting a service's instances reach those it names on their port, made, changed or (none named) deleted:
    * from its machines' tag, or, from Cloud Run, from Cloud Run's egress subnet, as Direct VPC egress carries no tag an
-   * ingress rule matches (so a Cloud Run service's rule lets every Cloud Run service of the network in).
+   * ingress rule matches (so a Cloud Run service's rule lets every Cloud Run service of the region in): that subnet's
+   * range as the region's subnet has it, each region's its own.
    * @param {string} name @param {Array<{ to: string, port: number }>} connections @param {boolean} fromRun
    */
   async function putReaches(name, connections, fromRun) {
@@ -31,8 +32,9 @@ function createGoogleFrontends(g) {
       if (found) await deleteCompute(`global/firewalls/${rule}`);
       return;
     }
+    const from = fromRun ? { sourceRanges: [(await compute("GET", `regions/${region}/subnetworks/${runSubnet}`)).ipCidrRange] } : { sourceTags: [tagOf(name)] };
     const body = {
-      name: rule, network: networkUrl, direction: "INGRESS", ...(fromRun ? { sourceRanges: [RUN_RANGE] } : { sourceTags: [tagOf(name)] }),
+      name: rule, network: networkUrl, direction: "INGRESS", ...from,
       targetTags: [...new Set(connections.map((one) => tagOf(last(one.to))))],
       allowed: [{ IPProtocol: "tcp", ports: [...new Set(connections.map((one) => String(one.port)))] }],
       description: JSON.stringify(connections)

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { lstat, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
-import { isMissingPathError, isPlainObject } from "@local/vibe64-core/server/core";
+import { isMissingPathError, isPlainObject, vibe64Error } from "@local/vibe64-core/server/core";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { explicitPathIsManagedSessionSource } from "@local/vibe64-core/server/sessionSourcePath";
 import {
@@ -21,6 +21,7 @@ import {
 } from "./sessionRecordRules.js";
 import {
   ARCHIVE_EXECUTIONS,
+  assertChatRecordsInFormerPlace,
   conversationTurnRoot,
   metadataFilePath,
   readDirectoryEntries,
@@ -67,6 +68,34 @@ function applyMessageDataPatches(messages, patches) {
     }
   }
   return changed;
+}
+
+/**
+ * A session record an upgrade reads, parsed, or a refusal naming its file: a bare SyntaxError says neither which
+ * session nor which file stopped the upgrade.
+ * @param {string} source
+ * @param {string} filePath
+ * @param {string} label what the record is, for the message
+ */
+function parsedUpgradeRecord(source, filePath, label) {
+  try {
+    return JSON.parse(source);
+  } catch (cause) {
+    throw new Error(`Invalid ${label}: ${filePath}. Inspect it before upgrading.`, { cause });
+  }
+}
+
+/**
+ * A saved chat's transcript an upgrade reads, checked (parseLegacyTranscript), or its refusal with the file named.
+ * @param {string} source
+ * @param {string} filePath
+ */
+function legacyTranscriptAt(source, filePath) {
+  try {
+    return parseLegacyTranscript(source);
+  } catch (cause) {
+    throw vibe64Error(`${cause.message} The upgrade read ${filePath}.`, cause.code, { cause });
+  }
 }
 
 /**
@@ -282,7 +311,7 @@ function createSessionStateUpgrades({
             }
             if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
             const original = await readRegularText(filePath);
-            const record = JSON.parse(original);
+            const record = parsedUpgradeRecord(original, filePath, "helper record");
             const upgraded = transformHelperRecord(record);
             if (JSON.stringify(record) !== JSON.stringify(upgraded)) {
               changes.push({
@@ -306,7 +335,8 @@ function createSessionStateUpgrades({
    * With `stage: false` (a standalone check, whose preparation nothing publishes) each archive's records are read and
    * inspected as for an apply, refusing what an apply refuses, but no changed archive is finished or repacked: its update is
    * `{ filePath, unstaged: true }`, which the publisher counts and never publishes. An archived session's change gives
-   * `contents` (null removes) or a `replacementPath` staged in temporaryRoot, moved into the extracted copy.
+   * `contents` (null removes) or a `replacementPath` staged in temporaryRoot, moved into the extracted copy; one to a file
+   * outside the extracted copy (its trusted records in the editor's private state) is returned as it is, for the publisher.
    */
   async function prepareSessionStateUpgrade({
     temporaryRoot, inspectSession, transformRenewal, transformArchiveRecord, preparedRenewalsOnly = false, finishArchive = null,
@@ -377,7 +407,18 @@ function createSessionStateUpgrades({
         if (record.sessionId !== sessionId) throw new Error(`Session archive identity does not match ${filePath}.`);
         await archiveRecords.validateSessionArchive(filePath);
         await archiveAccess.withExtractedSessionArchive(record, async (sessionPaths) => {
-          const changes = await inspect(sessionPaths, record);
+          // Only a change inside the extracted copy is staged there and repacked. A change outside it is to a live file:
+          // the session's trusted records, which stay in the editor's private state when it is archived
+          // (20261203-trusted-records). It is returned like an open session's change, for the publisher to back up and
+          // publish, never written here, where a check would change it and no backup would keep what it held.
+          const extractedRoot = path.dirname(sessionPaths.sessionRoot);
+          const inExtractedCopy = (change) => {
+            const relative = path.relative(extractedRoot, change.filePath);
+            return Boolean(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+          };
+          const inspected = await inspect(sessionPaths, record);
+          const changes = inspected.filter(inExtractedCopy);
+          updates.push(...inspected.filter((change) => !inExtractedCopy(change)));
           const nextArchiveRecord = transformArchiveRecord ? await transformArchiveRecord({ record: parsed, sessionPaths }) : null;
           if (nextArchiveRecord) archiveRecords.sessionArchiveRecordFromJson(nextArchiveRecord, { archivePath: filePath, metadataPath });
           const recordUpdates = nextArchiveRecord
@@ -611,6 +652,7 @@ function createSessionStateUpgrades({
     return prepareSessionStateUpgrade({
       temporaryRoot,
       async inspectSession(sessionPaths, { checkedPath, inventory, readRegularText }) {
+        assertChatRecordsInFormerPlace(sessionPaths, "Conversation data upgrade");
         await checkedPath(sessionPaths.sessionRoot, true);
         await checkedPath(sessionPaths.manifestPath);
         await recordFiles.readManifestFromPaths(sessionPaths);
@@ -620,8 +662,9 @@ function createSessionStateUpgrades({
         for (const entry of await inventory(sessionPaths.conversationsRoot)) {
           if (!entry.isDirectory()) continue;
           const paths = recordFiles.conversationPaths(sessionPaths, entry.name);
-          const source = await readRegularText(path.join(paths.conversationRoot, "conversation.json"));
-          const conversation = source ? JSON.parse(source) : null;
+          const filePath = path.join(paths.conversationRoot, "conversation.json");
+          const source = await readRegularText(filePath);
+          const conversation = source ? parsedUpgradeRecord(source, filePath, "temporary conversation record") : null;
           if (!isPlainObject(conversation) || conversation.conversationId !== entry.name) {
             throw new Error(`Invalid temporary conversation ${entry.name}. Inspect it before upgrading message data.`);
           }
@@ -633,7 +676,7 @@ function createSessionStateUpgrades({
           const filePath = path.join(scope.paths.conversationLogRoot, LEGACY_TRANSCRIPT_FILE);
           if (!await checkedPath(filePath)) continue;
           const original = await readRegularText(filePath);
-          parseLegacyTranscript(original);
+          legacyTranscriptAt(original, filePath);
           const document = JSON.parse(original);
           const messages = document.turns.flatMap(([, turn]) => turn.messages);
           const patches = await transform({
@@ -689,11 +732,11 @@ function createSessionStateUpgrades({
             const sourcePath = path.join(scope.conversationLogRoot, name);
             if (!await checkedPath(sourcePath)) continue;
             const contents = await readRegularText(sourcePath);
-            if (name === "rewound.json") rewound = JSON.parse(contents);
+            if (name === "rewound.json") rewound = parsedUpgradeRecord(contents, sourcePath, "rewound turns record");
             legacy.push({ filePath: sourcePath, original: contents, contents: null });
           }
           if (original !== null) {
-            parseLegacyTranscript(original);
+            legacyTranscriptAt(original, filePath);
             if (legacy.length) {
               throw new Error(`Conversation has both current and legacy records: ${filePath}. Inspect the upgrade backup before retrying.`);
             }

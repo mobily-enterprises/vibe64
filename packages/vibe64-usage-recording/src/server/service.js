@@ -132,6 +132,31 @@ async function sharedFolder(root, name, options) {
 }
 
 /**
+ * Tells a recording's tracers to stop. The recorded application can write in
+ * the recording's folder, so its control file may not be replaceable: the
+ * recording still ends, and its tracers stop with their process.
+ * @param {RuntimeLogger} logger
+ */
+async function tellTracersToStop(logger, directory, recordingId) {
+  await writeJsonFile(path.join(directory, "control.json"), { state: "stopping" }).catch((error) => logger.warn(
+    { error, recordingId },
+    "Usage recording could not tell its tracers to stop."
+  ));
+}
+
+/**
+ * The context's session's live recording of this id, or null. One process
+ * records for every project, and two projects' sessions can share an id, so a
+ * live recording is the session's only when its folder is in the session's
+ * usage recordings folder.
+ * @param {Map<string, object>} live
+ */
+function liveRecordingIn(live, context, recordingId) {
+  const entry = live.get(recordingId);
+  return entry && context.directory && path.dirname(entry.directory) === context.directory ? entry : null;
+}
+
+/**
  * A launch's recorder. A launched target inherits this server's environment
  * beneath the launch's own variables, so a prepended value joins the one the
  * process would otherwise see (a PHP_INI_SCAN_DIR the server was started with,
@@ -267,15 +292,16 @@ function createService({
 
   /**
    * Stop always agrees: the first call tells the tracers to stop and returns at
-   * once; later calls return the same recording.
+   * once; later calls return the same recording. It never fails, so a stop that
+   * a timer or an exiting target starts, which nothing awaits, cannot either.
    */
   async function stopEntry(entry, reason) {
     if (!entry.stopRequested) {
       entry.stopRequested = true;
       entry.unregister();
       clearTimers(entry);
-      await writeJsonFile(path.join(entry.directory, "control.json"), { state: "stopping" });
-      await records.changeState(entry, "stopping", { stopReason: reason, stoppedAt: isoTime(now()) });
+      await tellTracersToStop(logger, entry.directory, entry.record.id);
+      await records.changeEndingState(entry, "stopping", { stopReason: reason, stoppedAt: isoTime(now()) });
       entry.finished = finish(entry, reason);
     }
     return entry.record;
@@ -283,14 +309,14 @@ function createService({
 
   /**
    * A launch that could not start, or a recorder that never loaded, ends the
-   * recording without results.
+   * recording without results. It never fails, as stopEntry never does.
    */
   async function endWithoutResults(entry, state, reason) {
     if (entry.stopRequested) return;
     entry.stopRequested = true;
     entry.unregister();
     clearTimers(entry);
-    await writeJsonFile(path.join(entry.directory, "control.json"), { state: "stopping" });
+    await tellTracersToStop(logger, entry.directory, entry.record.id);
     await entry.reader.poll().catch(error => logger.warn(
       { error, recordingId: entry.record.id },
       "Usage recording could not read its last trace lines before stopping."
@@ -298,7 +324,7 @@ function createService({
     entry.record.tracers = state === "failed"
       ? entry.record.tracers.map((tracer) => ({ ...tracer, state: tracer.state === "unavailable" ? tracer.state : "failed", reason }))
       : records.unreadyTracers(entry, reason);
-    await records.changeState(entry, state, { stoppedAt: isoTime(now()) });
+    await records.changeEndingState(entry, state, { stoppedAt: isoTime(now()) });
     live.delete(entry.record.id);
     entry.finished = Promise.resolve();
   }
@@ -471,7 +497,12 @@ function createService({
         kept.set(recording.id, recording.stored);
         bytes += recording.bytes;
       } else {
-        await removeRecording(recording.recordingDirectory);
+        // What the recorded application left in an old recording can be another account's, which this one cannot
+        // remove; that recording stays on disk, unlisted, and the next retention tries again.
+        await removeRecording(recording.recordingDirectory).catch((error) => logger.warn(
+          { error, recordingId: recording.id },
+          "Usage recording retention could not remove an old recording."
+        ));
         finishedReaders.delete(recording.recordingDirectory);
       }
     }
@@ -481,7 +512,7 @@ function createService({
   // A recording left running by an earlier server process ends here.
   async function endLeftRunning(recordingDirectory, record) {
     if (ACTIVE_STATES.has(record.state) && !live.has(record.id)) {
-      await writeJsonFile(path.join(recordingDirectory, "control.json"), { state: "stopping" });
+      await tellTracersToStop(logger, recordingDirectory, record.id);
       Object.assign(record, { state: "stopped", stopReason: "error", stoppedAt: record.stoppedAt || isoTime(now()) });
       await writeJsonFile(path.join(recordingDirectory, "recording.json"), record);
     }
@@ -497,9 +528,11 @@ function createService({
    */
   async function storedRecordings(context, saved = null) {
     const recordings = [];
-    const ids = saved ? new Set([...saved.keys(), ...live.keys()]) : await recordingIds(context.directory);
+    const ids = saved
+      ? new Set([...saved.keys(), ...[...live.keys()].filter((id) => liveRecordingIn(live, context, id))])
+      : await recordingIds(context.directory);
     for (const id of ids) {
-      const record = live.get(id)?.record || saved?.get(id) ||
+      const record = liveRecordingIn(live, context, id)?.record || saved?.get(id) ||
         storedRecording(await readJsonFile(path.join(context.directory, id, "recording.json")));
       if (!record || record.sessionId !== context.sessionId) continue;
       recordings.push(await endLeftRunning(path.join(context.directory, id), record));
@@ -509,12 +542,13 @@ function createService({
 
   async function recordingFor(context, recordingId = "") {
     const directory = usageRecordingPath(context.session, String(recordingId || ""));
-    const record = live.get(recordingId)?.record ||
+    const entry = liveRecordingIn(live, context, recordingId);
+    const record = entry?.record ||
       (directory ? storedRecording(await readJsonFile(path.join(directory, "recording.json"))) : null);
     if (!record || record.sessionId !== context.sessionId) {
       throw recordingError(404, "This recording does not exist.", "vibe64_usage_recording_not_found");
     }
-    return { directory, entry: live.get(recordingId) || null, record };
+    return { directory, entry, record };
   }
 
   function assertActiveSession(context) {
@@ -633,10 +667,13 @@ function createService({
       // Registered before its files exist, so no reader takes it for a
       // recording an earlier server process left behind. Tracers read the
       // control file and the target label as soon as the target starts.
+      // Retention, which keeps it as running, comes before it is registered or
+      // timed, so a start that fails leaves nothing running.
       live.set(id, entry);
       try {
         await writeJsonFile(path.join(directory, "control.json"), { state: "recording" });
         await records.writeRecord(entry);
+        await applyRetention(context.directory);
       } catch (error) {
         live.delete(id);
         await removeRecording(directory);
@@ -647,7 +684,6 @@ function createService({
       entry.timers.limit = setTimeout(() => void stopEntry(entry, "time-limit"), times.durationMs);
       entry.timers.poll.unref();
       entry.timers.limit.unref();
-      await applyRetention(context.directory);
       await records.publish(entry);
       // The target's start can take a while; the recording reports it.
       const requestContext = captureProjectRequestContext();

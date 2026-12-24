@@ -12,9 +12,39 @@ on:
 permissions:
   contents: read
 
+# Verify runs finish in any order. Deployments run one at a time, never cancelled half-way, and each deploys only a
+# revision that is still main's head, so an older commit's docs never replace a newer one's.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
 jobs:
+  current:
+    name: Verified revision is main's head
+    # A push's run, or one run again by hand on main for a push GitHub Actions missed.
+    if: github.event.workflow_run.conclusion == 'success' && contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      current: ${{ steps.main.outputs.current }}
+    steps:
+      - id: main
+        name: Compare with main's head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [ "$main_sha" = "$VERIFIED_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "main is at $main_sha, past the verified $VERIFIED_SHA: its own Verify run deploys the docs."
+          fi
+
   deploy-docs:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    needs: current
+    if: needs.current.outputs.current == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -28,6 +58,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
+          # Every commit, so each page's "Last updated" is its own last change (VitePress reads it with git log).
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v7

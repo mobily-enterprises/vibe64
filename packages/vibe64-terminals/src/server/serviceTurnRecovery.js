@@ -133,11 +133,14 @@ function createServiceTurnRecovery({
       : null;
   }
 
-  /** A request an earlier server still running sent is that server's: the chat's own reconcile settles it later. */
+  /**
+   * A request an earlier server still running sent is that server's: the chat's own reconcile settles it later. Only
+   * the first try is tried again, so the message promises no further try.
+   */
   async function stillRunning(request) {
     if (await serverRun.isRunning(request?.serverRunId || "")) {
       throw Object.assign(
-        new Error("The server that sent this turn is still stopping; Vibe64 tries again shortly."),
+        new Error("The server that sent this turn is still stopping."),
         { code: "vibe64_turn_previous_server_running" }
       );
     }

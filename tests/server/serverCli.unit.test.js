@@ -25,6 +25,7 @@ import {
   serverStartOptions,
   shouldOpenBrowser
 } from "../../bin/server.js";
+import { startupRedirectPathForRequest } from "../../server/lib/startupUrls.js";
 
 function expectedCurrentDirectoryStartupSlug() {
   return projectSlugFromName(path.basename(path.resolve(".")));
@@ -88,6 +89,10 @@ test("server CLI accepts one target directory and opens local editor mode", () =
     }),
     "https://person.example.test/app/project/beta-2"
   );
+  // "/" and /app open the started project, with the query they came with; an address that is none (a port past 65535,
+  // which the router still matches to "/") opens it too, never failing the request.
+  assert.equal(startupRedirectPathForRequest("/app?from=test", { startupSlug: "beta-2" }), "/app/project/beta-2?from=test");
+  assert.equal(startupRedirectPathForRequest("http://a:99999/?from=test", { startupSlug: "beta-2" }), "/app/project/beta-2");
 });
 
 test("server CLI accepts target paths as local editor mode", () => {

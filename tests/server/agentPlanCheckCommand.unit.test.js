@@ -13,17 +13,25 @@ import path from "node:path";
 import test from "node:test";
 
 import { planCommandSource } from "../../packages/vibe64-terminals/src/server/agentPlanCommand.js";
+import { PLAN_CHECK_ANSWER_MS } from "../../packages/vibe64-terminals/src/server/planCheckRuns.js";
 
 const CONTROL_ENV = "VIBE64_TEST_PLAN_CONTROL";
 
 const root = await mkdtemp(path.join(os.tmpdir(), "v64-plan-check-"));
 test.after(() => rm(root, { force: true, recursive: true }));
 const helper = path.join(root, "vibe64-plan.mjs");
-await writeFile(helper, planCommandSource(CONTROL_ENV, ""));
+const source = planCommandSource(CONTROL_ENV, "");
+await writeFile(helper, source);
+// The same helper with its request deadlines cut to a moment, so a control that never answers reaches them. The
+// generated source fixes both deadlines; this swaps exactly that one expression and nothing else.
+const DEADLINES = `timeout: checking ? ${PLAN_CHECK_ANSWER_MS + 60_000} : 15000,`;
+assert.equal(source.split(DEADLINES).length, 2, "the generated plan command has its request deadlines in one place");
+const hurriedHelper = path.join(root, "vibe64-plan-hurried.mjs");
+await writeFile(hurriedHelper, source.replace(DEADLINES, "timeout: 300,"));
 
-function runHelper(args, env = {}) {
+function runHelper(args, env = {}, file = helper) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [helper, ...args], { cwd: root, env: { PATH: process.env.PATH, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [file, ...args], { cwd: root, env: { PATH: process.env.PATH, ...env }, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
@@ -74,6 +82,30 @@ test("plan check whose item's check ended prints its result and exits 0", async 
   const result = await runHelper(["check", "--item", "4"], env);
   assert.equal(result.exitCode, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), answer);
+});
+
+/** A session control that takes each plan command and never answers it. */
+async function stalledControl(t) {
+  controls += 1;
+  const socketPath = path.join(root, `c${controls}.sock`);
+  const server = http.createServer(() => {});
+  await new Promise((resolve) => { server.listen(socketPath, resolve); });
+  t.after(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }));
+  return { [CONTROL_ENV]: JSON.stringify({ socketPath, token: "token-1", sessionId: "session-1", generationId: "generation-1" }) };
+}
+
+test("plan check whose control never answers by its deadline says the item's check goes on and exits 76", async (t) => {
+  const result = await runHelper(["check", "--item", "4"], await stalledControl(t), hurriedHelper);
+  assert.deepEqual(result, {
+    exitCode: 76,
+    stdout: "",
+    stderr: "Item 4's check goes on. Run vibe64-helper plan check --item 4 again: it waits for that check and gives its result, and starts no second one.\n"
+  });
+});
+
+test("any other plan command whose control never answers says it timed out and exits 1", async (t) => {
+  const result = await runHelper(["read"], await stalledControl(t), hurriedHelper);
+  assert.deepEqual(result, { exitCode: 1, stdout: "", stderr: "Plan command timed out. Read the current plan before retrying.\n" });
 });
 
 test("plan's help says in its first 20 lines that an item's check runs twice, one check at a time, and answers by its deadline", async () => {

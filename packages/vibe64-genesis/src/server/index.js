@@ -64,6 +64,7 @@ import {
 } from "./resourceEstimates.js";
 import { VIBE64_INTEGRATION_SETUP_SECTION, parseVibe64IntegrationSetupLines, vibe64IntegrationSetupInspection } from "./integrationSetup.js";
 import { VIBE64_CHECKED_STACK_SECTIONS, vibe64StackSectionProblemText, vibe64StackSectionProblems } from "./stackSectionCheck.js";
+import { assertMatchingStackInspections } from "./stackOperation.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 /** @typedef {import("./types.js").GenesisPass} GenesisPass */
@@ -478,9 +479,10 @@ async function inspectGenesisStackComponents(options = {}) {
       code: "vibe64_stack_format_required"
     });
   }
-  // The compiler treats an absent Stack as empty during bootstrap. An explicit
-  // inspection must distinguish that from a saved, valid empty selection. It is
-  // a regular file inside the project, never one a link out of it leads to.
+  // The compiler refuses a missing Stack itself (STACK_REQUIRED), but reads one
+  // through any link. The Stack is a regular file inside the project, never one
+  // a link out of it leads to, so it is read here first: a link is refused, and
+  // a missing Stack fails naming stack.md.
   await readFileBeneath(options.projectRoot, GENESIS_STACK_PATH, { area: "the project" });
   const stack = await inspectGenesisStackSection(VIBE64_WORKSPACE_SETUP_SECTION, options);
   return { components: stack.components, stackHash: stack.stackHash };
@@ -851,15 +853,19 @@ async function inspectVibe64ResourceEstimates(options = {}) {
 
 /**
  * The Stack check (stackSectionCheck.js): every Vibe64-owned section of the project's Stack read with its grammar, from
- * one Stack read, and each problem found with its file, section, line, entry and the grammar's own message.
+ * one Stack read (its Verification labels from Genesis's Verification inspection of the same Stack), and each problem
+ * found with its file, section, line, entry and the grammar's own message.
  * @param {{ projectRoot: string, rootMode?: string }} options
  * @returns {Promise<{ stackHash: string, sections: readonly string[], problems: ReturnType<typeof vibe64StackSectionProblems> }>}
  */
 async function checkVibe64StackSections(options = {}) {
-  const [sections, environment] = await Promise.all([
+  const [sections, environment, verification] = await Promise.all([
     inspectGenesisStackSections([...VIBE64_CHECKED_STACK_SECTIONS], options),
-    exactGenesisInspection(inspectEnvironment, GENESIS_CONTRACTS.environment, options)
+    exactGenesisInspection(inspectEnvironment, GENESIS_CONTRACTS.environment, options),
+    // Test files labels name Verification entries.
+    inspectGenesisVerification(options)
   ]);
+  assertMatchingStackInspections(sections[0], verification, "Stack sections and Verification");
   // Only to give each project problem its line in the file: a Stack without the file has no project sections.
   const stackText = await readFileBeneath(options.projectRoot, GENESIS_STACK_PATH, { area: "the project", encoding: "utf8" })
     .catch((error) => {
@@ -869,7 +875,7 @@ async function checkVibe64StackSections(options = {}) {
   return {
     stackHash: sections[0].stackHash,
     sections: VIBE64_CHECKED_STACK_SECTIONS,
-    problems: vibe64StackSectionProblems({ sections, environment, stackText })
+    problems: vibe64StackSectionProblems({ sections, environment, stackText, verification: verification.commands })
   };
 }
 

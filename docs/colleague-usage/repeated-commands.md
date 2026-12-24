@@ -40,7 +40,9 @@ times in a turn, however quickly, Vibe64 wakes the AI during the turn with a
 note naming the command and its count, asking it to say what it waits for and
 until when, and whether that was ever started, or else to stop repeating it
 and change approach. It comes once per command per turn, and not at all when
-that same run already brought the note above.
+that same run already brought the note above naming this command; when that
+note names another command, because other repeats' time crossed the line, it
+comes as well.
 
 ## What you see when the turn ends
 

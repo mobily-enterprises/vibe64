@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { createRenderer, ref, ssrContextKey } from "vue";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("vuetify", () => ({ useDisplay: () => ({ smAndDown: ref(false), xs: ref(false) }), useTheme: () => ({ change: vi.fn() }) }));
+const mocks = vi.hoisted(() => ({ themeChange: vi.fn() }));
+vi.mock("vuetify", () => ({ useDisplay: () => ({ smAndDown: ref(false), xs: ref(false) }), useTheme: () => ({ change: mocks.themeChange }) }));
 vi.mock("@local/vibe64-accounts/client", async () => ({
   ...(await import("../../packages/vibe64-accounts/src/client/onboarding/aiOnboardingEvents.js")),
   AiSetup: {},
@@ -27,15 +28,39 @@ import {
 } from "../../src/lib/vibe64PersonalAiProfile.js";
 import { readAppearance, writeAppearance } from "../../src/lib/appearance.js";
 
+const componentSource = () => readFile(new URL("../../src/components/studio/Vibe64AuthSettingsButton.vue", import.meta.url), "utf8");
+
+// Each test's mounted settings and stubbed globals end with it, whatever its assertions did.
+const apps = [];
+afterEach(() => {
+  for (const app of apps.splice(0)) if (app._container?.__vue_app__) app.unmount();
+  vi.unstubAllGlobals();
+  mocks.themeChange.mockReset();
+});
+
+// The account settings' own setup (its template is not drawn), with the page's props.
+function mount(props) {
+  const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
+  const app = renderer.createApp({ ...Vibe64AuthSettingsButton, render: () => null }, props);
+  app.provide(ssrContextKey, { modules: new Set() });
+  app.mount({});
+  apps.push(app);
+  return app._instance.setupState;
+}
+
+function stubEventWindow(fields = {}) {
+  vi.stubGlobal("window", Object.assign(new EventTarget(), fields));
+  vi.stubGlobal("CustomEvent", class extends Event {
+    constructor(type, options = {}) {
+      super(type);
+      this.detail = options.detail;
+    }
+  });
+}
+
 describe("standalone personal AI profile settings", () => {
   it("opens the account settings dialog directly on the personal profile section", () => {
-    vi.stubGlobal("window", new EventTarget());
-    vi.stubGlobal("CustomEvent", class extends Event {
-      constructor(type, options = {}) {
-        super(type);
-        this.detail = options.detail;
-      }
-    });
+    stubEventWindow();
     const handler = vi.fn();
     const dispose = onVibe64AccountConnectionsDialogRequested(handler);
 
@@ -53,19 +78,38 @@ describe("standalone personal AI profile settings", () => {
       section: "profile"
     });
     dispose();
-    vi.unstubAllGlobals();
   });
 
-  it("keeps the profile form Material-sized, compact, and explicit about scope", async () => {
-    const component = await readFile(
-      new URL("../../src/components/studio/Vibe64AuthSettingsButton.vue", import.meta.url),
-      "utf8"
-    );
+  it("opens on the profile it reloads, and saves a name of up to 80 characters as typed", async () => {
+    stubEventWindow();
+    const savePersonalAiProfile = vi.fn(async () => ({ ok: true }));
+    const accounts = { status: ref({ personalProfile: { available: true, preferredName: "Ada" } }),
+      savePersonalAiProfileCommand: { isRunning: false }, savePersonalAiProfile, refresh: vi.fn(), reloadLocalStatus: vi.fn(async () => {}) };
+    const state = mount({ accounts });
+    await state.openDialog({ section: "profile" });
+    expect(accounts.reloadLocalStatus).toHaveBeenCalledOnce();
+    expect(accounts.refresh).not.toHaveBeenCalled();
+    expect([state.dialogOpen, state.selectedProviderId]).toEqual([true, "profile"]);
+    expect(state.providerOptions[0]).toMatchObject({ id: "profile", label: "You" });
+    expect(state.preferredNameDraft).toBe("Ada");
 
+    // 80 emoji are 160 UTF-16 units: the form counts characters, so all 80 are saved as typed.
+    const eightyEmoji = "😀".repeat(80);
+    state.preferredNameDraft = eightyEmoji;
+    await state.savePreferredName();
+    expect(savePersonalAiProfile).toHaveBeenCalledExactlyOnceWith({ preferredName: eightyEmoji });
+    state.preferredNameDraft = `${eightyEmoji}😀`;
+    await state.savePreferredName();
+    expect(savePersonalAiProfile).toHaveBeenCalledOnce();
+    expect(state.preferredNameValidation.error).toBe("Name cannot exceed 80 characters.");
+  });
+
+  it("words the profile form for everyone's projects, and draws its Save and name field without a spinner or a UTF-16 cut", async () => {
+    const component = await componentSource();
     expect(component).toContain("What should Vibe64 call you?");
     expect(component).toContain("You — all projects");
-    expect(component).toContain("profileRequested");
-    expect(component).toContain("await accounts.reloadLocalStatus()");
+    // The dialog's template is drawn only in a browser: Save says "Saving…" in place of a spinner, and the name field
+    // takes the 80 characters the form counts rather than a maxlength's 80 UTF-16 units.
     expect(component).not.toContain(":loading=\"preferredNameSaving\"");
     expect(component).not.toContain("maxlength=\"80\"");
   });
@@ -105,33 +149,30 @@ describe("standalone personal AI profile settings", () => {
     expect(readAppearance()).toBe("system");
   });
 
-  it("offers Light, Dark and System on the You tab and applies the choice through the theme", async () => {
-    const component = await readFile(
-      new URL("../../src/components/studio/Vibe64AuthSettingsButton.vue", import.meta.url),
-      "utf8"
-    );
+  it("offers Light, Dark and System on the You tab and applies the choice through the theme and this browser", async () => {
+    const store = new Map();
+    stubEventWindow({ localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)) } });
+    const state = mount();
+    expect(state.appearance).toBe("system");
+    expect(state.appearanceChoices.map(({ label, value }) => [label, value]))
+      .toEqual([["Light", "light"], ["Dark", "dark"], ["System", "system"]]);
+    state.chooseAppearance("dark");
+    expect(mocks.themeChange).toHaveBeenCalledExactlyOnceWith("dark");
+    expect(state.appearance).toBe("dark");
+    expect(readAppearance()).toBe("dark");
+    // The toggle's own deselection (no value) changes nothing.
+    state.chooseAppearance(undefined);
+    expect(mocks.themeChange).toHaveBeenCalledOnce();
+    expect(readAppearance()).toBe("dark");
+    // The app starts on the saved choice.
     const main = await readFile(new URL("../../src/main.js", import.meta.url), "utf8");
-
-    expect(component).toContain(">Appearance</h3>");
-    expect(component).toMatch(/label: "Light", value: "light"[\s\S]*label: "Dark", value: "dark"[\s\S]*label: "System", value: "system"/u);
-    expect(component).toContain("theme.change(value);");
-    expect(component).toContain("writeAppearance(value);");
     expect(main).toContain("defaultTheme: readAppearance()");
+    expect(await componentSource()).toContain(">Appearance</h3>");
   });
 
   it("gives way to the AI onboarding flow, returning focus to the menu, unless AI Accounts is busy", async () => {
-    vi.stubGlobal("window", new EventTarget());
-    vi.stubGlobal("CustomEvent", class extends Event {
-      constructor(type, options = {}) {
-        super(type);
-        this.detail = options.detail;
-      }
-    });
-    const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
-    const app = renderer.createApp({ ...Vibe64AuthSettingsButton, render: () => null });
-    app.provide(ssrContextKey, { modules: new Set() });
-    app.mount({});
-    const state = app._instance.setupState;
+    stubEventWindow();
+    const state = mount();
     const activator = { focus: vi.fn() };
     state.root = { querySelector: () => activator };
     const requests = [];
@@ -157,39 +198,25 @@ describe("standalone personal AI profile settings", () => {
     await Promise.resolve();
     expect(aiOnboardingBlocked.value).toBe(false);
     stop();
-    app.unmount();
-    vi.unstubAllGlobals();
   });
 
   it("shows the account status its page holds rather than reading its own", () => {
     vi.stubGlobal("window", new EventTarget());
-    const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
     const pageAccounts = { status: ref({ personalProfile: { available: true, preferredName: "Ada" } }),
       savePersonalAiProfileCommand: {}, refresh: vi.fn(), reloadLocalStatus: vi.fn() };
-    const onProjectPage = renderer.createApp({ ...Vibe64AuthSettingsButton, render: () => null }, { accounts: pageAccounts });
-    onProjectPage.provide(ssrContextKey, { modules: new Set() });
-    onProjectPage.mount({});
-    expect(onProjectPage._instance.setupState.accounts).toBe(pageAccounts);
-    expect(onProjectPage._instance.setupState.personalProfile.preferredName).toBe("Ada");
-    onProjectPage.unmount();
+    const onProjectPage = mount({ accounts: pageAccounts });
+    expect(onProjectPage.accounts).toBe(pageAccounts);
+    expect(onProjectPage.personalProfile.preferredName).toBe("Ada");
 
     // A page that holds none (the projects list) leaves the account settings their own read.
-    const onList = renderer.createApp({ ...Vibe64AuthSettingsButton, render: () => null });
-    onList.provide(ssrContextKey, { modules: new Set() });
-    onList.mount({});
-    expect(onList._instance.setupState.accounts).not.toBe(pageAccounts);
-    expect(onList._instance.setupState.accounts.status.value).toBeNull();
-    onList.unmount();
-    vi.unstubAllGlobals();
+    const onList = mount();
+    expect(onList.accounts).not.toBe(pageAccounts);
+    expect(onList.accounts.status.value).toBeNull();
   });
 
   it("opens AI Accounts on the requested provider through the setup screen", async () => {
     vi.stubGlobal("window", new EventTarget());
-    const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
-    const app = renderer.createApp({ ...Vibe64AuthSettingsButton, render: () => null });
-    app.provide(ssrContextKey, { modules: new Set() });
-    app.mount({});
-    const state = app._instance.setupState;
+    const state = mount();
     const openProvider = vi.fn();
     state.aiSetup = { openProvider };
     await state.openDialog({ refresh: false, providerId: "deepseek", providerLabel: "DeepSeek" });
@@ -197,23 +224,18 @@ describe("standalone personal AI profile settings", () => {
     expect(openProvider).toHaveBeenCalledExactlyOnceWith("deepseek", { refresh: false, providerId: "deepseek", providerLabel: "DeepSeek" });
     await state.openDialog({ refresh: false, providerId: "ai" });
     expect(openProvider).toHaveBeenCalledTimes(1);
-    const component = await readFile(new URL("../../src/components/studio/Vibe64AuthSettingsButton.vue", import.meta.url), "utf8");
-    expect(component).toMatch(/<AiSetup\s+v-if="selectedProviderId === 'ai'"\s+ref="aiSetup"\s+inline\s+can-configure\s+:focus="aiFocus"\s+@busy="aiConnectionsBusy = \$event"/u);
-    app.unmount();
-    vi.unstubAllGlobals();
+    expect(await componentSource()).toMatch(/<AiSetup\s+v-if="selectedProviderId === 'ai'"\s+ref="aiSetup"\s+inline\s+can-configure\s+:focus="aiFocus"\s+@busy="aiConnectionsBusy = \$event"/u);
   });
 
+  // Placement rules of the menu and the dialog's phone layout, drawn only in a browser.
   it("puts Account settings and Redo onboarding in one account menu", async () => {
-    const component = await readFile(
-      new URL("../../src/components/studio/Vibe64AuthSettingsButton.vue", import.meta.url),
-      "utf8"
-    );
+    const component = await componentSource();
     expect(component).toContain('aria-label="Account menu"');
     expect(component).toMatch(/title="Account settings"[\s\S]*v-if="aiOnboardingAvailable"[\s\S]*title="Redo onboarding"/u);
   });
 
   it("fills a phone screen, wraps its subtitle and fits its tabs without sideways scrolling", async () => {
-    const component = await readFile(new URL("../../src/components/studio/Vibe64AuthSettingsButton.vue", import.meta.url), "utf8");
+    const component = await componentSource();
     expect(component).toContain(':fullscreen="smAndDown"');
     expect(component).toMatch(/:grow="xs"\s+:show-arrows="!xs"\s+:stacked="xs"/u);
     expect(component).toMatch(/\.vibe64-auth-settings__dialog-title \{[^}]*white-space: normal;/u);

@@ -85,6 +85,21 @@ function setup() {
   return { ...parts, adapter, planNow, run, record, byHand };
 }
 
+/**
+ * The refreshes of the two services that asked for a release task since `since` (each service's refresh count then),
+ * as `[service, refresh kind, task, how it ended]`, and each service's count now, for the next call.
+ */
+function tasksSince(standIn, record, since = {}) {
+  const counts = {};
+  const tasks = ["web", "computers"].flatMap((service) => {
+    const refreshes = standIn.services.refreshes(record.items[`service.${service}`].id);
+    counts[service] = refreshes.length;
+    return refreshes.slice(since[service] ?? 0).filter((refresh) => refresh.task).map((refresh) => [service, refresh.kind, refresh.task,
+      refresh.steps.some((step) => step.step === "task_succeeded") ? "succeeded" : refresh.steps.some((step) => step.step === "task_failed") ? "failed" : "not run"]);
+  });
+  return { tasks, counts };
+}
+
 const resourceOf = (plan, id) => plan.resources.find((one) => one.id === id);
 const itemOf = (plan, id) => plan.items.find((one) => one.kind === "resource" && one.name === id);
 const codes = (plan) => plan.problems.map((one) => one.code);
@@ -172,7 +187,7 @@ test("a Deploy connects the chosen hosted service instead of making one, never d
 });
 
 test("a resource kept outside mobilynet is bound from its settings, checked from where the app runs first, and its old hosted service kept", async () => {
-  const { standIn, run, record } = setup();
+  const { standIn, run, record, adapter } = setup();
   const first = await run({ record, commit: "c1" });
   assert.equal(first.outcome, "live", first.message);
   const made = first.record.items["resource.database"].id;
@@ -180,11 +195,18 @@ test("a resource kept outside mobilynet is bound from its settings, checked from
   const outside = stackOf({ database: { source: "outside" } });
   assert.deepEqual(outside.needs.resources.map((one) => one.id), ["files"]);
   assert.deepEqual(outside.needs.supplied.map(({ id, kind, settings, outside: kept }) => ({ id, kind, settings, kept })), [{ id: "database", kind: "postgresql", settings: DATABASE_NAMES, kept: true }]);
+  // Until a Deploy lets it go, the hosted service made for it still serves the app and genesis/stack.md still names it:
+  // never deleted, whatever is typed.
+  await assert.rejects(deleteResource(adapter, first.record, outside.needs, { name: "database", typed: "database" }), { code: "production_deploy_resource_in_use" });
+  assert.equal(standIn.hosted.service(made).deletedAt, undefined);
   // Its settings are the person's to enter: a Deploy waits for each.
   assert.deepEqual(missingSecrets({ needs: outside.needs, envRecords: ENV_RECORDS }).map((one) => one.name), DATABASE_NAMES);
   // Held as Production secrets, each goes to every service, as every service uses every resource.
   assert.deepEqual(secretServices("DB_PASSWORD", { needs: outside.needs }), ["web", "computers"]);
   assert.deepEqual(missingSecrets({ needs: outside.needs, envRecords: ENV_RECORDS, listed: DATABASE_NAMES.map((name) => ({ name })) }), []);
+  // A plain Production Env entry is given only to the services it names: kept for web alone, computers still lacks it.
+  const forWeb = DATABASE_NAMES.map((key) => ({ key, secret: false, services: ["web"] }));
+  assert.deepEqual(missingSecrets({ needs: outside.needs, envRecords: [...ENV_RECORDS, ...forWeb] }), DATABASE_NAMES.map((name) => ({ name, services: ["computers"] })));
   // The release names no mobilynet need for it, and checks it as its probe task, its migrate task first.
   const release = releaseOf("c2", outside);
   const declaration = release.declarations.web;
@@ -198,6 +220,7 @@ test("a resource kept outside mobilynet is bound from its settings, checked from
 
   const records = [...ENV_RECORDS, ...DATABASE_NAMES.map((key) => ({ key, secret: false, services: ["web", "computers"] }))];
   const events = [];
+  const beforeSecond = tasksSince(standIn, first.record).counts;
   const second = await run({ stack: outside, record: first.record, commit: "c2", records, env: { ...ENV, ...OUTSIDE_ENV }, report: (event) => events.push(event) });
   assert.equal(second.outcome, "live", second.message);
   const item = itemOf(second.plan, "database");
@@ -210,18 +233,21 @@ test("a resource kept outside mobilynet is bound from its settings, checked from
   assert.equal(old.deletedAt, undefined);
   assert.deepEqual(old.links.filter((link) => ["active", "issuing"].includes(link.state)), []);
   assert.deepEqual(old.tags, {});
-  // The check ran once, in the first release's task; the app has the outside settings under the same names.
-  const refreshes = standIn.services.refreshes(second.record.items["service.computers"].id).concat(standIn.services.refreshes(second.record.items["service.web"].id));
-  assert.equal(refreshes.filter((one) => one.task === "probe" || one.task === "migrate").length >= 1, true);
+  // The check ran once, in the first release's task: its migrate task, as the new commit's migrations are due, which
+  // runs the check first; no other service ran a task. The app has the outside settings under the same names.
+  const secondTasks = tasksSince(standIn, second.record, beforeSecond);
   assert.equal(second.record.run.probe.state, "passed");
+  assert.deepEqual(secondTasks.tasks, [[second.record.run.probe.service, "release", "migrate", "succeeded"]]);
   const web = standIn.services.instances(second.record.items["service.web"].id).find((one) => one.rotation === "in");
   assert.deepEqual(DATABASE_NAMES.map((name) => web.environment[name]), DATABASE_NAMES.map((name) => OUTSIDE_ENV[name]));
   assert.doesNotMatch(JSON.stringify(events), new RegExp(PASSWORD, "u"), "the outside password is never in the Deploy's report");
 
-  // The next Deploy with nothing changed checks it again, the first service handed its release once more.
+  // The next Deploy with nothing changed checks it again, the first service handed its release once more, with its
+  // probe task alone, as its migrations ran: one task in all.
   const third = await run({ stack: outside, record: second.record, commit: "c2", records, env: { ...ENV, ...OUTSIDE_ENV } });
   assert.equal(third.outcome, "live", third.message);
   assert.equal(third.record.run.probe.state, "passed");
+  assert.deepEqual(tasksSince(standIn, third.record, secondTasks.counts).tasks, [[third.record.run.probe.service, "release", "probe", "succeeded"]]);
   assert.equal(itemOf(third.plan, "database").verb, "kept");
 });
 

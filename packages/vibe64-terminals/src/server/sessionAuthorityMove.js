@@ -118,11 +118,12 @@ async function moveOpenSessionsToGithub({ github, managedRepositoryPath = "", ru
         sourcePath
       };
       await store.mutateSession(sessionId, async () => {
+        // Each value is its own write: once the first may have landed, a failure puts this session back too.
+        moved.push(previous);
         await store.writeMetadataValue(sessionId, "repository_mode", PROJECT_REPOSITORY_MODE_GITHUB);
         await store.writeMetadataValue(sessionId, "source_remote_url", remoteUrl);
         await store.deleteMetadataValue(sessionId, REPOSITORY_UPDATE_CHECK_METADATA);
       });
-      moved.push(previous);
       if (previous.origin) {
         await git(runCommand, context, ["remote", "set-url", "origin", remoteUrl]);
         previous.originMoved = true;

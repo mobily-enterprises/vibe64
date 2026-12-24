@@ -184,6 +184,7 @@
             v-if="headerActions.overflow.includes('temporary-ai')"
             class="studio-autopilot__session-action-item"
             data-vibe64-temporary-ai-action
+            data-vibe64-header-action-item="temporary-ai"
             :disabled="!sessionId || props.sessionSelectionArchived"
             :subtitle="temporaryAiHasUnreadMessages ? 'New messages in Temporary AI' : 'Open a separate short-lived conversation'"
             title="Temporary AI"
@@ -199,6 +200,7 @@
             v-if="headerActions.overflow.includes('renew')"
             class="studio-autopilot__session-action-item"
             data-vibe64-session-renew-action
+            data-vibe64-header-action-item="renew"
             prepend-icon="$autorenew"
             :subtitle="sessionRenewalActionPresentation.reason"
             :title="sessionRenewalActionPresentation.label"
@@ -206,6 +208,7 @@
           />
           <Vibe64SessionPin
             v-if="headerActions.overflow.includes('pin')"
+            data-vibe64-header-action-item="pin"
             :key="`${readRefOrGetterValue(props.sessionsApiPath)}:${sessionId}:menu`"
             list-item
             :session="props.session"
@@ -214,6 +217,7 @@
           />
           <v-list-item
             v-if="headerActions.overflow.includes('pull-request')" min-height="48"
+            data-vibe64-header-action-item="pull-request"
             prepend-icon="$callMerge" :title="sessionPullRequest?.number ? 'View pull request' : 'Create pull request'"
             :subtitle="sessionPullRequest?.number ? `PR #${sessionPullRequest.number}` : 'Propose this work for merging'"
             :to="sessionPullRequestTarget" :disabled="!sessionPullRequest?.number && sourceOperationsSuspended"
@@ -222,6 +226,7 @@
           <v-list-item
             v-if="headerActions.overflow.includes('prepare-workspace')"
             data-vibe64-prepare-workspace
+            data-vibe64-header-action-item="prepare-workspace"
             min-height="48"
             :disabled="workspaceSetupRetryDisabled"
             prepend-icon="$build"

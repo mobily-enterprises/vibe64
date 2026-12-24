@@ -110,12 +110,22 @@ function emphasizeErdGraph(nodes, edges, routes, { selectedTable, selectedRelati
 }
 
 /**
+ * Each table's name by its qualified name, read in one pass, so naming every route costs one lookup each.
+ * @param {Array<Record<string, any>>} tables
+ * @returns {Map<string, string>}
+ */
+function erdTableNames(tables) {
+  return new Map(tables.map((table) => [table.qualifiedName, table.name]));
+}
+
+/**
  * One relationship edge per routed column pair, labelled for assistive technology with its columns, cardinality
  * and constraint.
  * @param {Array<Record<string, any>>} routes
- * @param {(id: string) => string} tableName
+ * @param {Map<string, string>} tableNames from erdTableNames
  */
-function erdFlowEdges(routes, tableName) {
+function erdFlowEdges(routes, tableNames) {
+  const tableName = (id) => tableNames.get(id) || id;
   return routes.map((route) => ({
     id: route.id, type: "relationship", source: route.source, target: route.target,
     sourceHandle: route.sourceHandle, targetHandle: route.targetHandle,
@@ -160,6 +170,7 @@ export {
   emphasizeErdGraph,
   erdFlowEdges,
   erdFlowNodes,
+  erdTableNames,
   sameErdGraph,
   withDraggedPositions
 };

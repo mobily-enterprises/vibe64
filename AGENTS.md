@@ -247,8 +247,10 @@ verification.
   repositories, accounts or pages, and no private project by name, not even as
   a test fixture (use an example project such as `shop`). Say a machine ("a
   machine restart"), a workspace and a host.
-  `tests/server/hostNeutrality.unit.test.js` refuses those words and names the
-  neutral one for each.
+  `tests/server/hostNeutrality.unit.test.js` refuses the platform words and
+  names the neutral one for each. It lists no private name: a host's own checks
+  refuse its projects', people's, accounts' and machines' names here, since a
+  list of them in a public file would publish them.
 - Never deploy unless the user explicitly requests deployment.
 
 ## Deployment Terminology

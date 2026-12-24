@@ -6,8 +6,6 @@ import { createHash } from "node:crypto";
 import {
   closeSync,
   constants as fsConstants,
-  fchmodSync,
-  fchownSync,
   fstatSync,
   lstatSync,
   openSync,
@@ -38,8 +36,8 @@ import {
   canonicalPath,
   DIRECTORY_NO_FOLLOW,
   directoryEntryName,
-  makeDirectory,
   openDirectoryBelow,
+  openHandedOverDirectory,
   openedPath,
   openRootOwnedDirectory,
   readOwnedFile,
@@ -259,24 +257,30 @@ function writeStagingAccountRegistration(identity = {}, user = {}, { registryRoo
 }
 
 // One directory of the area, made by root through a directory it holds open
-// and handed to its owner. One that already exists must still have that owner
-// and group, and when root's, be writable by no one else; nothing is repaired.
+// and handed to its owner; one an interrupted ensure made and never handed over
+// is handed over now (openHandedOverDirectory). One that already exists must
+// still have that owner and group, and when root's, be writable by no one else;
+// nothing else is repaired. One the application may make whatever it likes of
+// (`verify: false`) is left as it is, unless it is root's unfinished one.
 function openAreaDirectory(parent, name = "", { gid, mode, uid }, { verify = true } = {}) {
   const entry = openedPath(parent, directoryEntryName(name));
-  const created = makeDirectory(entry, 0o700);
-  if (!created && !verify) return { created, descriptor: -1 };
-  const descriptor = openSync(entry, DIRECTORY_NO_FOLLOW);
+  let opened;
   try {
-    if (created) {
-      fchownSync(descriptor, uid, gid);
-      fchmodSync(descriptor, mode);
-    } else if (verify) {
+    opened = openHandedOverDirectory(entry, { gid, mode, uid });
+  } catch (error) {
+    // The application's own: a link or a file there is its business.
+    if (!verify && ["ELOOP", "ENOTDIR"].includes(error.code)) return { descriptor: -1 };
+    throw error;
+  }
+  const { descriptor, handedOver } = opened;
+  try {
+    if (verify && !handedOver) {
       const stats = fstatSync(descriptor);
       if (stats.uid !== uid || stats.gid !== gid || (mode === 0o711 && (stats.mode & 0o022) !== 0)) {
         throw new Error(`The staging area's ${name} directory is not the one the helper made.`);
       }
     }
-    return { created, descriptor };
+    return { descriptor };
   } catch (error) {
     closeSync(descriptor);
     throw error;
@@ -338,10 +342,11 @@ function ensureStagingArea(identity = {}, owner = {}, user = {}, {
     opened.push(openAreaDirectory(app, "tmp", application, { verify: false }).descriptor);
     // Its setup cache (VIBE64_SETUP_CACHE_DIR), which outlives every release, beside them where programs may start.
     opened.push(openAreaDirectory(app, STAGING_SETUP_CACHE_FOLDER, application, { verify: false }).descriptor);
-    const database = openAreaDirectory(project, "database", application);
-    opened.push(database.descriptor);
-    // The daemon may look up a database there by name, never list or read it.
-    if (database.created) grantDaemonSearch(database.descriptor);
+    const database = openAreaDirectory(project, "database", application).descriptor;
+    opened.push(database);
+    // The daemon may look up a database there by name, never list or read it. Granted at every ensure (setfacl -m
+    // leaves a grant already there), so one an interrupted ensure never made is made now.
+    grantDaemonSearch(database);
   } finally {
     for (const descriptor of opened) if (descriptor >= 0) closeSync(descriptor);
   }

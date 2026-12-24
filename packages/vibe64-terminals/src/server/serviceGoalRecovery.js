@@ -50,7 +50,8 @@ function createServiceGoalRecovery({
    * later restart tries it again unseen, and its error and red entry say why and
    * that the person's Continue carries it on. One its AI account refused instead waits for an
    * account its person can use, which continues it once it is set. A goal the server
-   * before still runs is left to it.
+   * before still runs is left to it, its intent kept; after the last pass its error
+   * says to choose Continue if it does not carry on, never that Vibe64 tries again.
    * @param {boolean} retrying Whether another pass follows a failure.
    */
   async function recoverGoalsPass(retrying) {
@@ -72,6 +73,12 @@ function createServiceGoalRecovery({
       for (const session of await sessionAccess.listOpenProjectRuntimeSessions()) {
         if (state.lifecycle.closing) break;
         try {
+          // The intent the listing carries rules out a session with no active goal without reading it again.
+          const listed = readGoalIntent(session);
+          if (!listed?.active) {
+            results.push({ projectSlug, sessionId: session.sessionId, skipped: true, reason: "no-active-goal" });
+            continue;
+          }
           results.push({ projectSlug, ...await recoverSessionGoal(session.sessionId) });
         } catch (error) {
           let actor = "";
@@ -80,6 +87,10 @@ function createServiceGoalRecovery({
           } catch { /* An unreadable intent names no one. */ }
           const stops = !retrying && error.code !== "vibe64_goal_previous_server_running";
           const reason = String(error.message || "Recovery could not be verified.").slice(0, 500);
+          // What follows: the person's Continue (stopped), another pass, or, left to the server that still runs it
+          // after the last pass, the person's Continue should it not carry on.
+          const next = stops ? " Choose Continue to try again." : retrying ? " Vibe64 tries again shortly." :
+            " Choose Continue if the goal does not carry on.";
           let stopped = null;
           let waiting = false;
           try {
@@ -93,8 +104,7 @@ function createServiceGoalRecovery({
                 return {
                   ...latest,
                   ...(stops ? { active: false } : {}),
-                  error: `Goal continuation after restart failed: ${reason}` +
-                    (stops ? " Choose Continue to try again." : retrying ? " Vibe64 tries again shortly." : "")
+                  error: `Goal continuation after restart failed: ${reason}${next}`
                 };
               });
             }

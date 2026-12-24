@@ -10,6 +10,7 @@ vi.mock("@jskit-ai/shell-web/client/error", () => ({ useShellWebErrorRuntime: ()
 vi.mock("vue-router", () => ({ useRoute: () => ({ fullPath: "/app/project/shop/dashboard", name: "dashboard", params: { slug: "shop" } }) }));
 vi.mock("vuetify", async (original) => ({ ...await original(), useDisplay: () => ({ smAndDown: { value: false }, xs: { value: false } }) }));
 
+import { PROBLEM_REPORT_LIMITS } from "@local/vibe64-core/shared/problemReport";
 import { createProblemReportErrorRecorder } from "../../src/lib/problemReportClientErrors.js";
 import { describeProblemReport } from "../../src/lib/problemReportPresentation.js";
 import { collectProblemReport, sendProblemReport } from "../../src/lib/problemReportRequests.js";
@@ -246,6 +247,15 @@ it("summarises what a report includes, and says when the chat is left out", () =
   expect(describeProblemReport({ ...bundle, chat: { messages: [{}, {}] } }).at(-1).value).toBe("2 messages");
 });
 
+it("says the time a report covers from its own window, else the window the server reads", () => {
+  const time = (bundle) => describeProblemReport(bundle).find(({ label }) => label === "Time").value;
+  expect(time({ window: { from: "2026-11-25T08:00:00.000Z", to: "2026-11-25T10:00:00.000Z" } }))
+    .toBe("the 2 hours to 2026-11-25T10:00:00.000Z");
+  const hours = PROBLEM_REPORT_LIMITS.windowMs / (60 * 60 * 1000);
+  expect(time({ createdAt: "2026-11-25T10:00:00.000Z" })).toBe(`the ${hours} hours to 2026-11-25T10:00:00.000Z`);
+  expect(time({})).toBe("unknown");
+});
+
 describe("where a chat shows a problem", () => {
   // Rendered inside the shell's Report a problem, as on a page, or alone.
   const render = (component, props, { inShell = true } = {}) => {
@@ -361,6 +371,56 @@ describe("the dialog", () => {
     app.unmount();
     const source = await readFile(new URL("../../src/components/studio/Vibe64ProblemReportHost.vue", import.meta.url), "utf8");
     expect(source).toMatch(/<a [^>]*:href="sentLink"[^>]*rel="noopener noreferrer"[^>]*target="_blank"/u);
+  });
+
+  it("keeps a send still in flight out of the next opening, whether it is answered or refused", async () => {
+    const sends = [];
+    http.request.mockImplementation((url, { body }) => (url.endsWith("/send")
+      ? new Promise((resolve, reject) => sends.push({ resolve, reject }))
+      : Promise.resolve(collected(body.includeChat))));
+    const { app, report, child } = mountShell(Host);
+    const state = () => child().setupState;
+    for (const answer of [(send) => send.resolve({ ok: true, reference: "PR-LATE0001" }), (send) => send.reject(new Error("The host is down."))]) {
+      report.open();
+      await settle();
+      const sending = state().send();
+      state().close();
+      await settle();
+      report.open();
+      await settle();
+      expect(state().bundle).not.toBeNull();
+      answer(sends.at(-1));
+      await sending;
+      await settle();
+      expect(state().reference).toBe("");
+      expect(state().sentMessage).toBe("");
+      expect(state().error).toBe("");
+      expect(state().bundle).not.toBeNull();
+      // Nor is it left waiting on a send it never made.
+      expect(state().sending).toBe(false);
+      state().close();
+      await settle();
+    }
+    app.unmount();
+  });
+
+  it("says Copy again once the report changes after it was copied", async () => {
+    http.request.mockImplementation(async (_url, { body }) => collected(body.includeChat));
+    vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn(async () => {}) } });
+    try {
+      const { app, report, child } = mountShell(Host);
+      const state = () => child().setupState;
+      report.open();
+      await settle();
+      await state().copy();
+      expect(state().copied).toBe(true);
+      state().note = "It stopped after the review.";
+      await settle();
+      expect(state().copied).toBe(false);
+      app.unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("says why a report could not be gathered or sent, and keeps what was gathered", async () => {

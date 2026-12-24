@@ -618,7 +618,9 @@ it("a tested item whose check ran before the change on the session's dependencie
 });
 
 // A turn waiting only on its background tasks, all quiet for 10 minutes or more (the server's quiet-wait watchdog),
-// carries its quiet stretch with the turn overlay; the plan bar's working line says how long it has been quiet.
+// carries its quiet stretch with the turn overlay; Main chat's working line in the composer (useVibe64AutopilotView's
+// thinkingLabel) says how long it has been quiet, as useVibe64AutopilotViewComposerDraft.vitest.js shows. These are the
+// line's own helpers.
 it("a quiet stretch of 12 minutes shows how long the background tasks have been quiet on the working line", () => {
   const nowMs = Date.parse("2026-12-23T10:12:30.000Z");
   const quietWait = { since: "2026-12-23T10:00:00.000Z", items: 1 };

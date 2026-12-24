@@ -19,8 +19,13 @@ const SESSION_ID = "session-1";
 const destinationReview = { sessionId: SESSION_ID, mode: "managed_git", repository: "example", branch: "main" };
 // Long enough for any answer that comes at once; the work it waits for stays held until the test lets it go.
 const ANSWER_WAIT_MS = 5_000;
-const MASTER_PASS_RUNNING = "A Master pass is running in this session. Its passes keep commit ids that a Save or Update would " +
-  "rewrite, so Save and Update wait until it ends; Vibe64 saves its work then.";
+const MASTER_PASS_HOLD = "A Master pass is running in this session. Its passes keep commit ids that a Save or Update would " +
+  "rewrite, so Save and Update wait until it ends";
+// What its end does, by the Automatically save changes switch of its chat (the catch-up review, 23 Dec 2026: the hold
+// promised a save with the switch off, when nothing saves then).
+const MASTER_PASS_RUNNING = `${MASTER_PASS_HOLD}; Vibe64 saves its work then.`;
+const MASTER_PASS_RUNNING_UNSAVED = `${MASTER_PASS_HOLD}. Its chat's Automatically save changes is off, so nothing saves ` +
+  "its work then: choose Save once it ends.";
 
 /** A gate the stubbed work waits at until the test opens it. */
 function gate() {
@@ -288,10 +293,17 @@ for (const kind of ["update", "save"]) {
       try {
         world.session.metadata.assistant_routing_request = masterPass("working");
         world.gates[kind].lock.open();
+        // A chat with Automatically save changes off (or no preferences) saves nothing at the Master pass's end.
         const held = await within(server.post(suffix, body).answer, ANSWER_WAIT_MS, "the Master pass refusal did not answer");
         assert.equal(held.status, 400);
         assert.equal(held.body.code, "vibe64_master_pass_running");
-        assert.equal(held.body.error, MASTER_PASS_RUNNING);
+        assert.equal(held.body.error, MASTER_PASS_RUNNING_UNSAVED);
+        assert.doesNotMatch(held.body.error, /Vibe64 saves/u);
+        // With it on, its end saves the work.
+        world.session.metadata.assistant_routing = JSON.stringify({ mode: "senior", autoSave: true });
+        const heldSaving = await within(server.post(suffix, body).answer, ANSWER_WAIT_MS, "the Master pass refusal did not answer");
+        assert.equal(heldSaving.status, 400);
+        assert.equal(heldSaving.body.error, MASTER_PASS_RUNNING);
         assert.equal(world.tasks.has(taskId), false);
         assert.equal(world.calls[kind], 0, "nothing is asked of the work while the Master pass runs");
 

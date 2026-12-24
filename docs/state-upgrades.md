@@ -66,7 +66,10 @@ naming it, as the apply does. Before the first change the check also refuses
 an apply whose writes do not fit (`refuseShortSpace`): what each pending
 upgrade's apply copies into its backups (every file it changes, before and
 after; an archive a standalone check does not repack counts as big as the one
-it replaces), and the most any one of them stages again in the temporary folder
+it replaces), what its publication then adds to the state (what each published
+file grows by, all of a new one, and the largest copy it writes beside the file
+it replaces before the rename frees that), and the most any one of them stages
+again in the temporary folder
 when it prepares again in its apply, against the free space each filesystem
 has. No tar run on a session archive has a fixed time limit, so an upgrade
 that extracts, checks and repacks every archive is not stopped part way by a
@@ -93,7 +96,9 @@ pattern (sparse files give GBs at no cost unless the code reads them, and
 `/proc/self/io` counts what it read). Its section here states its cost per
 changed item and the largest workspace's estimate against the host's start
 limit (five minutes on a managed host, where the first start applies what is
-pending).
+pending). A script published before this rule is never changed for it: its
+section states its cost and that it has no test at size (routing V2 and the
+role names, say).
 
 Release 20's `20261201-private-secret-stores` broke this rule: it copied each
 store, read every byte about seven times and held about twice the store in page
@@ -213,10 +218,10 @@ place, and its folder after, with each folder made for it, so the backups an
 apply relies on before its first change are on the disk, not only in the page
 cache (`tests/server/stateUpgradeFiles.unit.test.js`).
 
-`20261124-chat-transcript-log`, `20261125-agent-run-history` and
-`20261129-chat-history-segments` name each project's sessions folder
-(`projectSessionRoots.js`); every other upgrade prepares twice, as each did
-before. With them pending together, each after the first prepares again in the
+`20261124-chat-transcript-log`, `20261125-agent-run-history`,
+`20261129-chat-history-segments` and `20261130-chat-history-revisions` name
+each project's sessions folder (`projectSessionRoots.js`); every other upgrade
+prepares twice, as each did before. With them pending together, each after the first prepares again in the
 apply, since an earlier one's apply has just written below the same folders; the
 agent-run upgrade reads agent runs alone, seconds at most, and the history
 upgrade's check, which runs before the chat upgrade's apply, counts the chats
@@ -535,6 +540,20 @@ The script's private manifest is recovery evidence, not a generic runner API or
 automatic rollback mechanism. Do not delete it to force a fresh migration after
 partial publication.
 
+Cost: the routing, connections and helper preference files and each curated
+provider's connection, read once; per open or closing session, its manifest,
+metadata and each temporary chat's record, read once; per pending renewal, its
+record; and every archived session's and prepared renewal's archive is
+validated, extracted to the temporary folder and its records read, then
+repacked only when one of them changes. It names no inputs, so an apply
+prepares twice. Its time therefore grows with the archives' bytes, about twice
+what extracting every archive once takes, each tar run bounded by its size
+(`archiveProgress.js`, above) rather than by the start limit. It was published
+before the size rule and, like every published script, is never changed, so it
+has no test at size. A new installation records it in its baseline and a
+workspace recorded past it never runs it again; one that still has it pending
+with GBs of archives shows its time with `--check` before the start.
+
 Focused evidence: `assistantRoutingConfigurationUpgrade.unit.test.js`,
 `assistantRoutingStateInventory.unit.test.js`, `assistantRoutingStateUpgrade.unit.test.js`
 and `stateUpgrades.unit.test.js`, including the packaged CLI and interrupted
@@ -604,6 +623,18 @@ Preflight is read-only; malformed or ambiguous role records and symlinks block
 publication. Interrupted writes resume from the same verified replacements.
 Focused evidence: `assistantRoleUpgrade.unit.test.js` and the packaged CLI in
 `stateUpgrades.unit.test.js`.
+
+Cost: the routing file, read once; per open or closing session, its manifest,
+metadata, each temporary chat's record and each turn's metadata file in Main
+chat and every temporary chat, read once; per pending renewal, its record; and
+every archived session's and prepared renewal's archive is validated, extracted
+to the temporary folder and those records read, then repacked only when one of
+them changes. It names no inputs, so an apply prepares twice, and its time
+grows with the turns kept and the archives' bytes, as routing V2's does (above).
+It was published before the size rule and is never changed, so it has no test
+at size. A new installation records it in its baseline and a workspace recorded
+past it never runs it again; one that still has it pending with GBs of archives
+shows its time with `--check` before the start.
 
 ## Conversation working plans
 
@@ -732,6 +763,17 @@ symlinked histories fail explicitly. Publication is atomic per record, and retry
 keeps already upgraded records and original backups. The upgrade opens no native
 conversation, sends no model request and changes no credentials.
 
+Cost: per person with Colleague state, one record
+(`colleague/<user-key>/conversation.json`), read once; each record it converts
+is backed up and read once more just before its replacement. It names no
+inputs, so an apply reads every record twice (its check, then its apply), and
+its time grows with the size of the people's Colleague records, never with
+sessions, projects or archives.
+It was published before the size rule and, like every published script, is
+never changed, so it has no test at size. A new installation records it in
+its baseline and a workspace recorded past it never runs it again; one that
+still has it pending shows its time with `--check` before the start.
+
 ## Colleague retained conversations
 
 `20261006-colleague-conversation-history` adds schema version 3 to the existing
@@ -755,6 +797,17 @@ recorded begun), malformed active or archived records, links and changed
 originals fail. Earlier published scripts remain immutable; their mutable
 owners strictly recognize the known new format without rewriting it. No reader,
 request or startup path performs the conversion.
+
+Cost: as `20261002-colleague-conversation`'s (above): each person's record,
+read once, and for each it converts, a backup left by an earlier attempt read
+if there is one, a backup written and the record read once more just before
+its replacement. It names no inputs, so an apply reads every record twice, and
+its time grows with the size of the people's Colleague records, never with
+sessions, projects or archives.
+It was published before the size rule and, like every published script, is
+never changed, so it has no test at size. A new installation records it in
+its baseline and a workspace recorded past it never runs it again; one that
+still has it pending shows its time with `--check` before the start.
 
 ## Native delivery journal
 
@@ -786,6 +839,16 @@ file and atomic rename. A retry retains already converted records and their
 original backups. Invalid histories, symlinks, conflicting backups or a writer
 changing a record cause an actionable failure. Native databases, credentials and
 history files are never changed by this upgrade.
+
+Cost: as `20261002-colleague-conversation`'s (above): each person's record,
+read once, and for each it converts, a backup written and the record read once
+more just before its replacement. It reads no native file. It names no inputs,
+so an apply reads every record twice, and its time grows with the size of the people's Colleague records, never with
+sessions, projects or archives.
+It was published before the size rule and, like every published script, is
+never changed, so it has no test at size. A new installation records it in
+its baseline and a workspace recorded past it never runs it again; one that
+still has it pending shows its time with `--check` before the start.
 
 ## Main and temporary conversation records
 
@@ -1189,6 +1252,23 @@ backups or product bytes blocks retry. Resolve the reported cause; do not edit
 the ledger, force a new account pin or start an older candidate against partial
 state. Fresh native account validation still runs before subsequent work.
 
+Cost: each person's Colleague record, read once and parsed; for each one that
+qualifies (a settled Claude, Codex or OpenCode chat from before the common
+runtime), its native evidence: for Claude, its scoped receipt, the provider
+connections its pins name and its native transcript, read whole; for Codex, its
+one rollout, streamed whole, and its thread's row in the goal store; for
+OpenCode, its session's rows in the shared native database, opened read-only
+(one with a stopped WAL is hashed and copied to a private snapshot first).
+Before publishing it checks each native file again (its `lstat`, the goal row
+read again). The publisher writes a before and an after copy of each record it
+changes, and a retry reads its manifest and both copies of each record again.
+It names no inputs, so an apply inspects twice. Its time grows with the
+qualifying chats' native histories, never with sessions, projects or archives.
+It was published before the size rule and, like every published script, is
+never changed, so it has no test at size. A new installation records it in
+its baseline and a workspace recorded past it never runs it again; one that
+still has it pending shows its time with `--check` before the start.
+
 
 ## Known old Colleague Codex tool policy
 
@@ -1231,6 +1311,16 @@ manifest or product bytes refuse retry. Keep writers stopped, resolve the report
 cause and retry the same candidate and backup; never edit the ledger or start an
 older executable against partially published state.
 
+Cost: each person's Colleague record, read once; it reads no native file. The
+publisher writes a before and an after copy of each record it retires, and a
+retry reads its manifest and both copies of each prepared record again. It
+names no inputs, so an apply prepares twice, and its time grows with the size of the people's Colleague records, never with
+sessions, projects or archives.
+It was published before the size rule and, like every published script, is
+never changed, so it has no test at size. A new installation records it in
+its baseline and a workspace recorded past it never runs it again; one that
+still has it pending shows its time with `--check` before the start.
+
 
 ## Known empty imported Colleague instructions
 
@@ -1262,6 +1352,16 @@ exact repair from BEFORE and compares the complete prepared AFTER; changed
 backup/product bytes or new eligible owners block retry. Keep writers stopped,
 resolve the reported cause and retry the same candidate; never reset the ledger
 or resend a failed message as part of maintenance.
+
+Cost: as `20261010-colleague-codex-completed-policy`'s (above): each person's
+record, read once, a before and an after copy of each record it repairs, and on
+a retry the manifest and both copies again. It reads no native file. It names
+no inputs, so an apply prepares twice, and its time grows with the size of the people's Colleague records, never with
+sessions, projects or archives.
+It was published before the size rule and, like every published script, is
+never changed, so it has no test at size. A new installation records it in
+its baseline and a workspace recorded past it never runs it again; one that
+still has it pending shows its time with `--check` before the start.
 
 
 ## Simplified assistant workflow
@@ -1325,6 +1425,17 @@ private state. On state whose ledger records that upgrade, applied or begun,
 each repair is refused before it reads anything: that place then holds only what
 a session wrote there, and the repairs only ever met state older than the move.
 
+Cost: as `20261010-colleague-codex-completed-policy`'s (above): each person's
+record, read once, a before and an after copy of each record it changes, and on
+a retry the manifest and both copies again; the explicit bootstrap costs the
+same once more. It reads no native file. It names no inputs, so an apply
+prepares twice, and its time grows with the size of the people's Colleague records, never with
+sessions, projects or archives.
+It was published before the size rule and, like every published script, is
+never changed, so it has no test at size. A new installation records it in
+its baseline and a workspace recorded past it never runs it again; one that
+still has it pending shows its time with `--check` before the start.
+
 
 ## Original interactive Codex input protocol
 
@@ -1350,6 +1461,15 @@ separate backup root and is a no-op for the already verified common binding.
 Bootstrap retries re-inspect the original native evidence and exact prepared
 replacement; changed native or product bytes refuse retry. Physical old native
 history and the full written chat remain intact.
+
+Cost: as `20261009-colleague-native-continuity`'s (above), for Codex chats
+only: each person's record, read once, and for each qualifying Codex chat its
+rollout, streamed whole, and its thread's goal row; the explicit bootstrap
+costs the same once more. Its time grows with those chats' rollouts, never with
+sessions, projects or archives. It was published before the size rule and, like every published script, is
+never changed, so it has no test at size. A new installation records it in
+its baseline and a workspace recorded past it never runs it again; one that
+still has it pending shows its time with `--check` before the start.
 
 
 ## Historical continuity applicability
@@ -1423,7 +1543,10 @@ on its current branch. This is an additional conflict check; the exact original
 pre-write guard and matching run/request/native IDs establish rejection, not
 history absence alone. The reader retains its existing native rewind semantics.
 Timeouts, missing history, changed identities and generic interruptions are not
-nondelivery proof. Archived and temporary chats remain unchanged.
+nondelivery proof. Temporary chats remain unchanged. An archived session's Main
+request is repaired too, as this upgrade was released: the archive owner reads
+it in an extraction below the sessions folder, and the publisher backs up and
+republishes its archive.
 
 The repair retains the complete authored input, sender, history, native binding
 and account pins. Only the failed routing receipt changes to Waiting/failed and
@@ -1589,6 +1712,22 @@ those slugs are not removed (they become unreachable and never collide with new
 practice slugs, which come from new UUIDs), and reports an ERROR for a symlink,
 a non-directory, or a destination that exists without its manifest entry.
 
+Cost: the names in `projects/`, `project-archives/` and each learner's folder,
+each `training-<hex>` runtime root's `project.json` and each person's
+`colleague/<owner>/conversation.json`, read once; one rename per selected item;
+and the Colleague files it changes, through the backed-up publisher. An item
+whose destination is on another filesystem is copied, and every byte of it is
+read three times (the copy, then a SHA-256 of the source and of the copy)
+before the source is removed. That copy breaks "Places on different
+filesystems are refused, never copied" (**Format changes and moves**): the
+script was published on 22 Oct 2026, before that rule and the size rule
+(1 Dec 2026), and like every published script is never changed. Its time
+therefore grows with the number of practice projects and learners, and with
+the bytes of the items that cross filesystems; it has no test at size and no
+estimate against the start limit. A new installation records it in its
+baseline and a workspace recorded past it never runs it again; one that still
+has it pending lists its items with `--check` before the start.
+
 Removing the retired data is a manual, owner-confirmed step after the upgraded
 installation has been verified: remove `<projectsRoot>/.learning-reset-20261022`
 (catalogue) or `<managedSourceRoot>/.learning-reset-20261022` (local) and
@@ -1621,9 +1760,16 @@ own backup root under `upgrades/backups/20261022-free-model-retirement/`:
   again from connected AI on next use, as on first use.
 - Colleague (`retireColleagueFreeModel`) keeps a `colleague/<owner>/conversation.json`
   chat whose `assistantSelection` names the model as a previous conversation,
-  exactly as Start fresh keeps it (an unfinished turn becomes `interrupted`),
-  and starts a new chat with no model; the next send chooses a connected AI or
+  as Start fresh keeps it (an unfinished turn becomes `interrupted`), and
+  starts a new chat with no model; the next send chooses a connected AI or
   asks the person to set one up. Watches, assignments and history are kept.
+  Unlike Start fresh, it leaves the chat's compaction summary
+  (`conversationSummary`) on the new chat rather than on the previous
+  conversation. Nothing reads it there: JSKIT's runtime uses a summary only
+  while the history holds the turn it covers (`throughTurnId`), which the new
+  chat's never does, the chat's next compaction replaces it, and a previous
+  conversation's summary is read by nothing. No repair upgrade moves it back
+  (Review, 23 Dec 2026).
 
 Both use the backed-up publisher; check is read-only and reports, as INFO, state
 that earlier upgrades still to run in the same apply will prepare first, and
@@ -1745,8 +1891,17 @@ touched. It uses the backed-up publisher (backups under
 profile that is not a JSON object with `settings` stops the upgrade without
 changes, and a retry after success changes nothing. Personal preference readers
 refuse unknown fields, so a profile still holding the flag is unreadable until
-this upgrade runs. Focused evidence: `retiredTourPreferenceUpgrade.unit.test.js`
-and `stateUpgrades.unit.test.js`.
+this upgrade runs.
+
+Cost: the names in `assistant-preferences/` and each person's `colleague.json`
+(a few hundred bytes), read once; for each profile that holds the flag, one
+backup and one atomic write. It reads nothing else, so its time grows with the
+number of people and never with archives, sessions or projects: a workspace of
+thousands of people reads a few MB, far inside the start limit. It was
+published on 23 Oct 2026, before the size rule (1 Dec 2026), and like every
+published script is never changed for it: it has no test at size. Focused
+evidence: `retiredTourPreferenceUpgrade.unit.test.js` and
+`stateUpgrades.unit.test.js`.
 
 ## Retired project bootstrap (`20261025-retired-project-bootstrap`)
 
@@ -1760,9 +1915,17 @@ saved; records without it are not touched. It uses the backed-up publisher
 (backups under `upgrades/backups/20261025-retired-project-bootstrap/`); check is
 read-only, a record that is not a JSON object stops the upgrade without changes,
 and a retry after success changes nothing. A record still holding the field is
-unreadable until this upgrade runs. Focused evidence:
-`retiredProjectBootstrapUpgrade.unit.test.js`, `studioProjectContext.unit.test.js`
-and `stateUpgrades.unit.test.js`.
+unreadable until this upgrade runs.
+
+Cost: the names in `projects/` and each project's `project.json` (a few KB),
+read once; for each record that holds the field, one backup and one atomic
+write. It reads nothing else in a project's folder (its sessions, repositories
+and archives), so its time grows with the number of projects alone: a workspace
+of thousands of projects reads a few MB, far inside the start limit. It was
+published on 25 Oct 2026, before the size rule (1 Dec 2026), and like every
+published script is never changed for it: it has no test at size. Focused
+evidence: `retiredProjectBootstrapUpgrade.unit.test.js`,
+`studioProjectContext.unit.test.js` and `stateUpgrades.unit.test.js`.
 
 ## Workspace assistant name only (`20261025-workspace-assistant-name-only`)
 
@@ -1802,6 +1965,16 @@ upgrade completes rather than stopping each apply after its first change. Run it
 OS user that owns those homes, with Vibe64 and every Codex process using them
 stopped. Focused evidence: `codexUnusedCachesUpgrade.unit.test.js` and
 `stateUpgrades.unit.test.js`.
+
+Cost: per Codex home, the managed one and one per curated provider (a fixed
+few), the `lstat`s on its way and the names in the home and in its fixed plugin
+and app folders. It reads no file's contents, so sessions, rollouts and the
+state databases cost nothing whatever their size. The apply removes each entry
+it listed, and that time grows with the files inside those caches. It names no
+inputs: its check and its apply each list the homes. It was published before the size rule and, like every published script, is
+never changed, so it has no test at size. A new installation records it in
+its baseline and a workspace recorded past it never runs it again; one that
+still has it pending shows its time with `--check` before the start.
 
 ## Stale cloned branch in session checkouts (`20261030-cloned-default-branch`)
 
@@ -1996,6 +2169,18 @@ finds nothing left to remove and keeps the first backup. Run it as the OS user
 that owns the session state, with Vibe64 and every session process stopped.
 Focused evidence: `connectedRepositoryCopiesUpgrade.unit.test.js` and
 `stateUpgrades.unit.test.js`.
+
+Cost: per project, one listing of its `sessions/active`; per active session,
+its `connected_sources` file and its metadata (every metadata file and trusted
+record), each read once, whether or not it has links; and per session with
+links, its status, its backup (read, or written and read back) and at most six
+metadata files removed or rewritten. It reads no closing or archived session,
+archive, chat or transcript, so its time grows with the active sessions and
+their small metadata files, never with archives or history: a few thousand
+small reads for hundreds of active sessions, an estimate far inside a managed
+host's five-minute start limit. It was published before the size rule and is
+never changed, so it has no test at size. A new installation records it in its
+baseline and a workspace recorded past it never runs it again.
 
 ## Each chat's own finishing steps (`20261107-chat-finishing-steps`)
 
@@ -2279,6 +2464,20 @@ before anything is written. A request at another version refuses with
 Focused evidence: `passesInPlansUpgrade.unit.test.js` and
 `stateUpgrades.unit.test.js`.
 
+Cost: per project, per open or closing session, its manifest, metadata and each
+temporary chat's record, read once; per pending renewal, its record; and every
+archived session's archive is validated, extracted to the temporary folder and
+those records read, then repacked only when one of them changes. It reads no
+chat history, transcript or plan of an open session. It names no inputs, so an
+apply prepares twice: its check reads all of this, and its apply reads it
+again. Its time therefore grows with the archives' bytes, about twice what
+extracting every archive once takes, each tar run bounded by its size
+(`archiveProgress.js`, above) rather than by the start limit. It was published
+before the size rule and is never changed, so it has no test at size. A new
+installation records it in its baseline and a workspace recorded past it never
+runs it again; one that still has it pending with GBs of archives shows its
+time with `--check` before the start.
+
 ## Session temporary folders (`20261124-session-temp-folders`)
 
 A session's temporary folder, its AI commands' `TMPDIR`, moved from `tmp`
@@ -2481,6 +2680,18 @@ anything changes ("Application state changed during preparation"). On a
 4.1 MiB run (2,353 Codex turns, 23,530 events, pretty-printed as release 10
 wrote it) and three smaller runs beside it, check took 178 ms and apply 431 ms
 on a test host; the long run kept 20 events.
+
+Cost: per open or closing session, one listing of its `agent-runs` folder and
+one read of each run; per run it splits, one read of that run's history and
+the new history and run written once. It decides from the run alone, so the
+history of a run it leaves (one a write or an earlier apply already split,
+which holds two turns beside all its earlier ones) is never opened, and no
+archive is. Measured (`agentRunHistoryUpgrade.unit.test.js`): beside twelve
+split runs with 1.5 GiB of histories and 4 GiB of archives, check and apply
+read under 2 MiB more than on a small workspace (before this was fixed, a
+retry read every split run's history in full: 3.2 GB there). A run is at most
+the few MiB a long session's run reached, and the largest hosted workspace
+has a few hundred open sessions, well inside the host's start limit.
 Focused evidence: `agentRunHistory.unit.test.js`,
 `agentRunHistoryUpgrade.unit.test.js` and `stateUpgrades.unit.test.js`.
 
@@ -2904,7 +3115,8 @@ earlier release left in a bundle there, by rename, never by copy
 
 Every path is checked by `lstat` before anything moves: a link, a special file,
 a plain file with a second name, one on another filesystem than the editor's
-private state, or one whose place there is already taken refuses the move,
+private state or on another mount of its filesystem (a bind mount, which a
+rename cannot cross either), or one whose place there is already taken refuses the move,
 naming each, and nothing moves. A link where a learner's or an attempt's folder
 should be is left where it is, never followed, and named. Each moved file gets
 mode `0600` in a `0700` folder. Nothing is read or changed in place, so it keeps
@@ -2913,11 +3125,16 @@ release starts on the state, and a retry moves what is left. State without
 practice archives has nothing to move and nothing is made.
 
 Cost: one `lstat` per learner folder, attempt folder and conversation, and one
-`rename` per conversation; it reads none.
+`rename` per conversation; it reads none. On a workspace of 500 archived
+attempts beside 2.1 GiB of their projects and 3,000 files it leaves alone
+(`privateStoresBounds.unit.test.js`), the whole apply from this upgrade on read
+91 KB and took 0.54 s, about 1 ms per conversation; the largest workspace's estimate, a few thousand archived
+attempts, is a few seconds against the five-minute start limit.
 
 Run it as the OS user that owns the state, with Vibe64 and every session process
 stopped. Focused evidence: `archivedLearnTranscriptsUpgrade.unit.test.js`,
-`vibe64TrainingLearningSpace.unit.test.js` and `stateUpgrades.unit.test.js`.
+`privateStoresBounds.unit.test.js`, `vibe64TrainingLearningSpace.unit.test.js`
+and `stateUpgrades.unit.test.js`.
 
 ## Sessions' given values (`20261203-session-secret-values`)
 
@@ -2953,9 +3170,10 @@ the paths, before anything moves; a rerun finds each moved session done.
 The session's AI was told the old path when the value was given; afterwards
 `vibe64-helper secret list` names the new one, and the old path holds nothing.
 
-Cost: one `lstat` per session recorded in `sessions/active` (with its metadata
-read, as the session temporary folders' upgrade reads it), and one `rename` per
-session with values; it reads no value and nothing in a temporary folder. With
+Cost: each session's `source_kind` recorded in `sessions/active`; for each
+session clone, its metadata (every metadata file and trusted record, as the
+session temporary folders' upgrade reads it) and one `lstat`; and one `rename`
+per session with values; it reads no value and nothing in a temporary folder. With
 40 sessions holding values, adding 5.6 GiB of sparse files and 5,000 files
 beside them and in their values changed the bytes read by under 2 KB (14.5 KB in
 all) and the apply took 63 ms (`sessionSecretsUpgrade.unit.test.js`), far
@@ -2985,7 +3203,9 @@ by one rename on the same filesystem, never by copy (`movePublishingStore`,
 
 Every path in the store is checked by `lstat` first: a link, a special file, a
 plain file with a second name, an entry on another filesystem than the editor's
-private state (a mount point, which a rename would carry along unmoved), or
+private state or on another mount of its filesystem (a mount point, which a
+rename would carry along unmoved, or the store itself on a bind mount, which a
+rename cannot cross), or
 `editor-private/publishing` already there refuses the move, in the check and the
 apply alike, naming each, and nothing changes. A link where `publishing` itself
 or `editor-private` should be is refused, never followed. The apply then gives
@@ -3135,6 +3355,18 @@ trusted records in the editor's private state once `20261203-trusted-records`
 moved them, in the chat's own folder before (an archive from an earlier
 release); its plan folder stays in the chat's own folder.
 
+A session archived after that move keeps its trusted records (Main chat's
+routing request and goal, each temporary chat's record) in the private state,
+outside its archive. The session store stages only what lies inside an
+archive's extracted copy there; a change to one of those records is returned
+like an open session's, and the publisher backs it up and publishes it. Until
+23 Dec 2026 the store wrote it in place while preparing, in the check as in
+the apply, with no backup, and repacked the archive for it: the published
+result was the same, but its earlier bytes were kept nowhere, and a check that
+no apply followed had already converted it
+(`archivedSessionRecordsUpgrade.unit.test.js`). The archive is now repacked
+only when something inside it changes.
+
 - Saved chat preferences (`assistant_routing`) lose `afterPlan` and
   `afterPlanDeep`; the mode, `autoSave` and a Custom model stay.
 - Every saved routing request (`assistant_routing_request`) moves from schema
@@ -3160,7 +3392,13 @@ release); its plan folder stays in the chat's own folder.
   store runs the plan-folder transform before the routing transform and hands
   it each changed folder's changes (`planProgress`), from which the upgrade
   reads the old and new `current.json`. A revision of any other plan is left
-  as saved.
+  as saved. The request's `workPlan.text` is left as saved too, the plan as
+  its turn found it with its `## Passes` section: a plan's Review and Deslop
+  under way at the upgrade that then reports complete is refused once with
+  `vibe64_assistant_workflow_plan_changed_in_review` (the plan's scope keeps
+  every line that is not an item, so the removed section reads as a change),
+  and its next report, continue, reviews the plan as it now stands. The
+  upgrade is published, so this stays: no later upgrade rewrites that text.
 
 A chat mode without the two fields, a request already at version 8 and a plan
 without the section are current and left alone, so a retry changes nothing. An
@@ -3180,6 +3418,20 @@ Since 13 Dec 2026 Vibe64 neither writes nor reads it (a plan's Review and
 Deslop never count as a pass); a value an earlier release left in a session's
 metadata is ignored, and no upgrade removes it. Focused
 evidence: `planReviewOnlyUpgrade.unit.test.js` and `stateUpgrades.unit.test.js`.
+
+Cost: per open or closing session, its manifest, metadata and each chat's saved
+preferences and routing request and, when active, its current plan document,
+read once; per pending renewal, its record; and every archived session's archive
+(`sessions/archived/`, an archive from an earlier release included) is
+validated, extracted to the temporary folder and its records read, then repacked
+only when one of them changes. It names no inputs, so an apply prepares twice:
+its check reads all of this, and its apply reads it again. Its time therefore
+grows with the archives' bytes, about twice what extracting every archive once
+takes, each tar run bounded by its size (`archiveProgress.js`, above) rather
+than by the start limit. It reads every archive because stored data is converted
+on every receiver, archives included. Not measured at size; a workspace recorded
+past it never runs it again, and one that still has it pending with GBs of
+archives shows its time with `--check` before the start.
 
 ## A request never waits (`20261211-requests-never-wait`)
 
@@ -3206,8 +3458,27 @@ the upgrade, a waiting request refuses at runtime with
 `vibe64_assistant_workflow_invalid`; there is no lazy backfill. Earlier
 upgrades that wrote `waiting` (`20261010-assistant-workflow`,
 `20261114-after-plan-passes`, `20261205-plan-review-only`) stay as published;
-this one ends what they left. Focused evidence:
-`requestsNeverWaitUpgrade.unit.test.js` and `stateUpgrades.unit.test.js`.
+this one ends what they left. Its check, while `20261205-plan-review-only`
+is still to run in the same apply, leaves a version 7 request to that
+upgrade, whose own check reads it, and the apply finds it at version 8; until
+23 Dec 2026 that check refused any open session's version 7 request, so state
+with both upgrades pending could not be applied. Focused evidence:
+`requestsNeverWaitUpgrade.unit.test.js`, `archivedSessionRecordsUpgrade.unit.test.js`
+(both upgrades run in order by the runner on an open and an archived session)
+and `stateUpgrades.unit.test.js`.
+
+Cost: per open or closing session, its manifest, metadata and each chat's saved
+routing request, read once; per pending renewal, its record; and every archived
+session's archive (`sessions/archived/`, an archive from an earlier release
+included) is validated, extracted to the temporary folder and its records read,
+then repacked only when one of them changes. It names no inputs, so an apply
+prepares twice: its check reads all of this, and its apply reads it again. Its
+time therefore grows with the archives' bytes, about twice what extracting every
+archive once takes, each tar run bounded by its size (`archiveProgress.js`,
+above) rather than by the start limit. It reads every archive because stored
+data is converted on every receiver, archives included. Not measured at size; a
+workspace recorded past it never runs it again, and one that still has it
+pending with GBs of archives shows its time with `--check` before the start.
 
 ## A plan is on until paused (`20261215-plan-on-flag`)
 

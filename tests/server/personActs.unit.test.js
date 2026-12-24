@@ -65,6 +65,29 @@ test("each act's question is in the Main chat's instructions word for word, and 
   assert.deepEqual(personActsAnswered("[1] Accept these parts as they are? “A”, “B” Generated.", "Yes").map(({ act }) => act.act), ["accept-part"]);
 });
 
+test("accept is a yes only to accepting a deep run's part: to any other act it does nothing", () => {
+  for (const answer of ["[2] Accept", "[2] Accepted", "[1] Accept it\n[2] Accept as it is"]) {
+    assert.deepEqual(personActsAnswered(ASKING, answer), [], answer);
+  }
+  for (const answer of ["Accept", "Accepted", "accept it as it is"]) {
+    assert.deepEqual(personActsAnswered("[1] Accept “Part 2: client” as it is? Generated.", answer).map(({ act }) => act.act),
+      ["accept-part"], answer);
+  }
+});
+
+test("each act runs once, however many of the AI's questions ask it", async () => {
+  const asking = "Ready.\n\n[1] Deploy to Production? Commit abc1234.\n[2] Save this session's work? The form.\n" +
+    "[3] Deploy to Production? Commit abc1234, $12 a month.\n[4] Save this session's work? The form's 3 files.";
+  const f = owners({ asking, actions: { "vibe64.production.deploy.answered": () => ({ ok: true, message: "Deploy started." }) } });
+  const outcomes = await personActsFromAnswer(f, "s1", { message: "[1] Yes\n[2] Yes\n[3] Yes\n[4] Yes" }, {}, PERSON);
+  assert.deepEqual(f.runs.map(({ actionId, input }) => [actionId, input]), [
+    ["vibe64.production.deploy.answered", { asked: "Commit abc1234." }],
+    ["vibe64.sessions.work.inspect", { sessionId: "s1" }],
+    ["vibe64.sessions.work.save", { sessionId: "s1", destinationReview: { mode: "main" } }]
+  ]);
+  assert.deepEqual(outcomes, ["Deploy started.", "Saved 3 files to this project's main."]);
+});
+
 test("only the person's own typed message is theirs: never Colleague's, an MCP client's, an automation's or Vibe64's own", () => {
   assert.equal(personTyped(PERSON), true);
   for (const context of [null, {}, { channel: "internal" }, { channel: "automation" }, { ...PERSON, colleague: { autonomous: false } },

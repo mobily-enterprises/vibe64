@@ -21,13 +21,8 @@ describe("Vibe64CodexSession", () => {
     expect(source).not.toContain("loadXtermModules");
   });
 
-  it("detaches an attached Codex session on unmount without deleting it", () => {
-    const source = readFileSync(componentPath, "utf8");
-    const unmountHandler = source.match(/onBeforeUnmount\(\(\) => \{(?<body>[\s\S]*?)\n\}\);/u)?.groups?.body || "";
-
-    expect(unmountHandler).toContain("detachTerminal()");
-    expect(unmountHandler).not.toContain("closeTerminal()");
-  });
+  // Detaching on unmount, without closing the terminal's process, is proven on the mounted component in
+  // vibe64PtyConsumerBehavior.vitest.js.
 
   it("shares the agent terminal panels and shows one start icon for panel and button", () => {
     const source = readFileSync(componentPath, "utf8") + readFileSync(sessionStatePath, "utf8");

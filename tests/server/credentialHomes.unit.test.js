@@ -10,6 +10,8 @@ import {
   githubCredentialContext,
   resolveGithubHomeForStoredActor
 } from "../../packages/vibe64-execution/src/server/credentialHomes.js";
+import { normalizeInteger } from "../../packages/vibe64-execution/src/server/normalize.js";
+import { normalizeVibe64CommandRequest } from "../../packages/vibe64-execution/src/server/request.js";
 import {
   PLAYWRIGHT_BROWSERS_PATH_ENV,
   VIBE64_PLAYWRIGHT_VERSION_ENV,
@@ -245,7 +247,7 @@ test("GitHub work with no signed-in person, or with a person whose account Vibe6
   assert.equal(noHome.error, "Vibe64 could not find ada's account on this machine, so it cannot use ada's GitHub sign-in. " +
     "Try again in a moment; if it keeps happening, the workspace owner can check ada's account.");
 
-  // Ids that are not numbers; an absent id still reads as 0 (normalizeId).
+  // Ids that are not numbers, or none at all: an absent id read as 0, root's, and the work went on as root's ids.
   const noIds = githubCredentialContext({
     vibe64User: { gid: "unknown", home: "/home/ada", uid: "unknown", username: "ada" }
   }, userMode);
@@ -253,6 +255,20 @@ test("GitHub work with no signed-in person, or with a person whose account Vibe6
   assert.equal(noIds.code, "vibe64_os_user_identity_required");
   assert.equal(noIds.error, "Vibe64 could not read the user and group of ada's account on this machine, so it cannot use " +
     "ada's GitHub sign-in. Try again in a moment; if it keeps happening, the workspace owner can check ada's account.");
+  for (const ids of [{}, { gid: null, uid: null }, { gid: "", uid: "" }, { gid: 1001 }, { uid: 1001 }]) {
+    const absent = githubCredentialContext({ vibe64User: { home: "/home/ada", username: "ada", ...ids } }, userMode);
+    assert.equal(absent.code, "vibe64_os_user_identity_required", JSON.stringify(ids));
+    const stored = await resolveGithubHomeForStoredActor({
+      accountMode: GITHUB_ACCOUNT_MODE_USER,
+      env: {},
+      osUserResolver: async (username) => ({ home: "/home/ada", username, ...ids }),
+      ownerUserKey: "ada"
+    });
+    assert.equal(stored.code, "vibe64_os_user_identity_required", `stored owner ${JSON.stringify(ids)}`);
+    assert.equal(stored.error, noIds.error);
+  }
+  // Root's own ids are ids.
+  assert.equal(githubCredentialContext({ vibe64User: { gid: 0, home: "/root", uid: 0, username: "root" } }, userMode).uid, 0);
 
   // A session's stored GitHub owner, when the work has none.
   const unowned = await resolveGithubHomeForStoredActor({ accountMode: GITHUB_ACCOUNT_MODE_USER, env: {}, ownerUserKey: "" });
@@ -268,8 +284,36 @@ test("GitHub work with no signed-in person, or with a person whose account Vibe6
   assert.equal(homeless.ok, false);
   assert.equal(homeless.code, "vibe64_credential_home_required");
   assert.equal(homeless.error, noHome.error);
+  // A stored owner whose account was removed since: the same refusal, never the resolver's thrown error.
+  const gone = await resolveGithubHomeForStoredActor({
+    accountMode: GITHUB_ACCOUNT_MODE_USER,
+    env: {},
+    osUserResolver: async (username) => {
+      throw Object.assign(new Error(`OS user was not found: ${username}`), { code: "vibe64_os_user_not_found" });
+    },
+    ownerUserKey: "ada"
+  });
+  assert.equal(gone.ok, false);
+  assert.equal(gone.code, "vibe64_credential_home_required");
+  assert.equal(gone.error, noHome.error);
+  // Any other failure of the lookup is not a missing account, and stays the caller's to report.
+  await assert.rejects(resolveGithubHomeForStoredActor({
+    accountMode: GITHUB_ACCOUNT_MODE_USER,
+    env: {},
+    osUserResolver: async () => { throw Object.assign(new Error("getent failed"), { code: "EIO" }); },
+    ownerUserKey: "ada"
+  }), /getent failed/u);
 
-  for (const refusal of [nobody, noHome, noIds, unowned, homeless]) {
+  for (const refusal of [nobody, noHome, noIds, unowned, homeless, gone]) {
     assert.doesNotMatch(refusal.error, /OS username|real (?:OS )?home|uid and gid/u, "no refusal names a missing OS username or home");
   }
+});
+
+// The one rule a user or group id is read by: an id that is absent or empty is none, never 0, which is root's.
+test("an absent or empty user or group id reads as none, and 0 as root's", () => {
+  for (const value of [undefined, null, "", "  ", "unknown", -1, 1.5]) assert.equal(normalizeInteger(value), null, String(value));
+  for (const [value, id] of [[0, 0], ["0", 0], [1001, 1001], ["1001", 1001]]) assert.equal(normalizeInteger(value), id, String(value));
+  assert.equal(normalizeVibe64CommandRequest({
+    command: "gh", credentialHome: { home: "/home/ada", username: "ada" }
+  }).credentialHome.uid, null);
 });

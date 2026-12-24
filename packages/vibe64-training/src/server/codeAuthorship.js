@@ -5,6 +5,7 @@ import { isBeneathRefusal, readFileBeneath } from "@local/vibe64-execution/serve
 import { declaredStepCheck, lessonHasSteps } from "./contentSchemas.js";
 import { conflictFailure } from "./errors.js";
 import { pinnedLessonKey } from "./installedContent.js";
+import { byteSize, MAX_CODE_LEDGER_BYTES } from "./learnerRecords.js";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 
 /** @typedef {import("./types.js").TrainingLearnerState} TrainingLearnerState */
@@ -12,8 +13,9 @@ import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 
 const MAX_FILE_BYTES = 1024 * 1024;
-// Code steps share one save log per attempt (the ledger holds 256);
-// one slot stays free so a save that cannot extend the previous entry fits.
+// Code steps share one save log per attempt (the ledger holds 256); one slot
+// stays free so a save expected to extend the previous entry, which turns out
+// not to (another writer changed the file meanwhile), still fits.
 const MAX_SEPARATE_ENTRIES = 255;
 
 // The practice project is the learner's session's to change: a declared file is read as itself, never through a link
@@ -91,6 +93,25 @@ function trackedPaths(ledger) {
 }
 
 /**
+ * The relative path the source editor saves for its input path, normalized as
+ * the editor does (sourceEditorPaths.js), so a save is known before it writes.
+ */
+function editorPath(value) {
+  return path.posix.normalize(String(value ?? "").trim().replaceAll("\\", "/")).replace(/^\.\/+/u, "");
+}
+
+/**
+ * Consecutive clean saves of one file collapse into one link of the chain,
+ * never across a later step entry (which starts at the next save).
+ */
+function extendsLastEntry(ledger, entry) {
+  const last = ledger.entries.at(-1);
+  const sealed = Math.max(0, ...ledger.steps.map(step => step.entryStart));
+  return Boolean(last && ledger.entries.length > sealed && last.path === entry.path && last.actorId === entry.actorId &&
+    last.savedHash === last.intendedHash && entry.baseHash === last.savedHash && entry.savedHash === entry.intendedHash);
+}
+
+/**
  * The code step of a step lesson: an automatic step whose declared check is a
  * code check. Its files are the step's declared exercise-relative files.
  */
@@ -162,7 +183,9 @@ function createTrainingCodeAuthorship({
         }
       };
     });
-    const step = ledger.steps.find(value => value.stepId === stepId);
+    // No ledger: the attempt ended while its baseline was being read.
+    const step = ledger?.steps.find(value => value.stepId === stepId);
+    if (!step) return { recorded: false };
     return { recorded: true, step: { stepId, enteredRevision: step.enteredRevision }, baseline: structuredClone(step.baseline) };
   }
 
@@ -176,35 +199,36 @@ function createTrainingCodeAuthorship({
     if (!await learners.activeAttemptForProject({ actor, attemptId })) return save();
     const result = await learners.updateCodeLedger({ actor, attemptId }, async (current, { learnerId, attempt }) => {
       const tracking = Boolean(current && await openCodeStep(attempt, current.steps[0].stepId));
-      if (tracking && current.entries.length >= MAX_SEPARATE_ENTRIES) {
-        throw conflictFailure(
-          "This code step recorded too many separate edits. Ask the lesson owner to review it.",
-          "VIBE64_TRAINING_CODE_LEDGER_FULL"
-        );
+      const intendedHash = sha256Hex(Buffer.from(String(input?.text ?? ""), "utf8"));
+      const entryFor = (filePath, savedHash) => ({
+        path: filePath,
+        baseHash: String(input?.baseHash || ""),
+        savedHash,
+        intendedHash,
+        actorId: learnerId,
+        at: new Date().toISOString(),
+        saves: 1
+      });
+      // Only a save of a tracked file the ledger cannot record is refused, before it writes; any other file, and a
+      // save that extends the last entry, takes no new slot.
+      const target = editorPath(input?.path);
+      if (tracking && trackedPaths(current).has(target)) {
+        const expected = entryFor(target, intendedHash);
+        const slots = extendsLastEntry(current, expected) ? MAX_SEPARATE_ENTRIES + 1 : MAX_SEPARATE_ENTRIES;
+        if (current.entries.length >= slots || byteSize({ ...current, entries: [...current.entries, expected] }) > MAX_CODE_LEDGER_BYTES) {
+          throw conflictFailure(
+            "This code step recorded too many separate edits. Ask the lesson owner to review it.",
+            "VIBE64_TRAINING_CODE_LEDGER_FULL"
+          );
+        }
       }
       const saved = await save();
       const savedPath = saved?.file?.path;
       if (saved?.ok === false || !tracking || !trackedPaths(current).has(savedPath)) return { value: saved };
-      const entry = {
-        path: savedPath,
-        baseHash: String(input.baseHash || ""),
-        savedHash: String(saved.file.hash || ""),
-        intendedHash: sha256Hex(Buffer.from(String(input.text ?? ""), "utf8")),
-        actorId: learnerId,
-        at: new Date().toISOString(),
-        saves: 1
-      };
+      const entry = entryFor(savedPath, String(saved.file.hash || ""));
       const entries = current.entries;
       const last = entries.at(-1);
-      // Consecutive clean saves of one file collapse into one link of the
-      // chain, never across a later step entry (which starts at the next save).
-      const sealed = Math.max(0, ...current.steps.map(step => step.entryStart));
-      if (last &&
-          entries.length > sealed &&
-          last.path === entry.path &&
-          last.actorId === entry.actorId &&
-          last.savedHash === last.intendedHash &&
-          entry.baseHash === last.savedHash && entry.savedHash === entry.intendedHash) {
+      if (extendsLastEntry(current, entry)) {
         Object.assign(last, { savedHash: entry.savedHash, intendedHash: entry.intendedHash, at: entry.at, saves: last.saves + 1 });
       } else {
         entries.push(entry);

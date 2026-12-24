@@ -13,6 +13,7 @@ import path from "node:path";
 
 import { publishError } from "../../errors.js";
 import { artifactFilesChecksum } from "../../artifactFilesChecksum.js";
+import { assertPublishedContents } from "../../stages.js";
 import {
   artifactFiles,
   commandPrefix,
@@ -119,9 +120,14 @@ async function latestReleaseId({ api, repository, token }) {
 async function readBack({ target, version, artifacts, credentials }) {
   const settings = releaseSettings(target, version);
   const token = await credentialToken(credentials);
-  const release = await findRelease({ ...settings, token });
+  return publishedState({ settings, token, release: await findRelease({ ...settings, token }), files: artifactFiles(artifacts) });
+}
+
+/**
+ * What the tag's release says of these files, through GitHub's digests: the read-back's answer.
+ */
+async function publishedState({ settings, token, release, files }) {
   if (!release) return { published: false };
-  const files = artifactFiles(artifacts);
   const ours = new Map(files.map((file) => [file.name, file.sha256]));
   const assets = [];
   for (const asset of release.assets || []) {
@@ -232,6 +238,9 @@ async function dryRun({ target, version, artifacts, credentials }) {
     })
   ]);
   const present = new Map((release?.assets || []).map((asset) => [asset.name, asset]));
+  // Assets with these names and other bytes are the conflict the publish would refuse, told now.
+  const before = await publishedState({ settings, token, release, files });
+  assertPublishedContents({ destination: githubReleasesDestination, target, version, artifacts, result: before });
   return {
     ok: true,
     destination: "github-releases",
@@ -241,7 +250,7 @@ async function dryRun({ target, version, artifacts, credentials }) {
     channel: settings.channel,
     releaseExists: Boolean(release),
     files: files.map(({ name, size, sha256 }) => ({ name, size, sha256, alreadyAttached: present.has(name) })),
-    alreadyPublished: Boolean(release) && files.every((file) => present.has(file.name))
+    alreadyPublished: before.published
   };
 }
 

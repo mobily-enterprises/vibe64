@@ -1,9 +1,6 @@
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
-
-const SCRIPT_START = Buffer.from("#!");
 
 async function executableFileState(filePath = "", options = {}) {
   const {
@@ -32,9 +29,11 @@ async function executableFileState(filePath = "", options = {}) {
 }
 
 /**
- * Writes an executable file unless it already holds `content` with `mode`. A script's text is rewritten in place; a
- * program (a Buffer, such as the native git client) replaces the file under a new name, as does anything replacing a
- * program: a running program's file cannot be rewritten (ETXTBSY), and its running copy keeps the old one.
+ * Writes an executable file unless it already holds `content` with `mode`; one whose mode alone differs is given its
+ * mode, its content untouched. New content replaces the file whole through Vibe64's atomic writer, a script's text as
+ * much as a program (a Buffer, such as the native git client): a running program's file cannot be rewritten
+ * (ETXTBSY), and a running copy, or a shell reading a script, keeps the old one. The write is not durable: each caller
+ * writes its file from the editor's own code before the session uses it, so one a power cut lost is written again.
  * @param {string} filePath
  * @param {string | Buffer} content
  * @param {{ mode?: number }} [options]
@@ -44,9 +43,6 @@ async function writeExecutableFileIfChanged(filePath = "", content = "", options
     mode = 0o755
   } = options;
   const resolvedPath = path.resolve(String(filePath || ""));
-  await mkdir(path.dirname(resolvedPath), {
-    recursive: true
-  });
   const current = await executableFileState(resolvedPath, {
     mode
   });
@@ -64,18 +60,10 @@ async function writeExecutableFileIfChanged(filePath = "", content = "", options
       reason: "unchanged"
     };
   }
-  const replacesProgram = Buffer.isBuffer(content)
-    || (current.exists && !current.content.subarray(0, SCRIPT_START.length).equals(SCRIPT_START));
-  if (replacesProgram) {
-    // Through the one atomic writer (23 Dec 2026: this was a hand-written temporary file and rename, which
-    // tests/server/handWrittenAtomicWrites.unit.test.js refused in Verify on b677d2c), with the mode applied exactly.
-    await writeFileAtomic(resolvedPath, bytes, { createDirectory: false, fileMode: mode });
-  } else {
-    await writeFile(resolvedPath, bytes, {
-      mode
-    });
-    await chmod(resolvedPath, mode);
-  }
+  await writeFileAtomic(resolvedPath, bytes, {
+    durable: false,
+    fileMode: mode
+  });
   return {
     changed: true,
     reason: current.exists ? "content" : "created"

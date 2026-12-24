@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref, toRef, watch } from "vue";
+import { computed, nextTick, ref, toRef, unref, watch } from "vue";
 import { useDisplay } from "vuetify";
 import { cliProblem } from "../studio/CliInstallNotice.vue";
 import ModelRoutingForm from "../studio/ModelRoutingForm.vue";
@@ -107,11 +107,12 @@ const {
 } = useAiSetupAttempt({ setup, screen, go, wasSetUp, firstRun, chosen, verifying, outcome, announcement, hello, routingForm });
 // One offer, once: the end of first-time setup (not a redo, not inline, not
 // in Learn) offers the course's orientation lesson; the done button is its
-// "not now". Starting it is the Learning controller's (openOrientation).
-const tourOffered = computed(() => !props.inline && firstRun.value && !learn.value);
+// "not now". Starting it is the Learning controller's (openOrientation): a host
+// that injects none offers no tour.
+const tourOffered = computed(() => !props.inline && firstRun.value && !learn.value && Boolean(unref(learning)));
 function takeTour() {
   if (busy.value || !tourOffered.value) return;
-  learning.openOrientation();
+  unref(learning).openOrientation();
   close("tour");
 }
 // Advanced appears once anything is configured.

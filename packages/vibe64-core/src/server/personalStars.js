@@ -67,7 +67,9 @@ function changePersonalStar(file, list, value, starred) {
 
 /**
  * Unstars a value for everyone whose stars are kept in folder, when the thing
- * it names is gone.
+ * it names is gone. It runs after the removal, so one person's file that
+ * cannot be read or changed is logged and left as it is, never failing the
+ * removal or stopping the others.
  * @param {string} folder
  * @param {{ field: string, limit: number, overLimit: () => Error }} list
  * @param {string} value
@@ -84,8 +86,12 @@ async function forgetPersonalStar(folder, list, value) {
   }
   for (const name of names.filter((entry) => STARS_FILE_PATTERN.test(entry))) {
     const file = path.join(folder, name);
-    if ((await readPersonalStars(file, list)).includes(value)) {
-      await changePersonalStar(file, list, value, false);
+    try {
+      if ((await readPersonalStars(file, list)).includes(value)) {
+        await changePersonalStar(file, list, value, false);
+      }
+    } catch (error) {
+      console.warn(`Vibe64 stars: could not read or change ${file}, left as it is: ${error?.message || error}`);
     }
   }
 }

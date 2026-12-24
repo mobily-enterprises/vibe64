@@ -17,8 +17,6 @@ const VISITOR = "198.51.100.7";
 // An address that is neither loopback nor the edge: a request that reached the machine some other way.
 const ELSEWHERE = "192.0.2.9";
 const PROXY_SETTINGS = Object.freeze(["TRUSTED_PROXIES", "MOBILYNET_EDGE_ADDRESSES"]);
-// Each editor's folder, which its test's end removes whole.
-const editorRoots = [];
 const COMPOSED = Object.freeze({
   authRequired: false,
   local: false,
@@ -35,10 +33,10 @@ const COMPOSED = Object.freeze({
  */
 async function editorWith(t, settings) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-editor-proxies-"));
-  editorRoots.push(root);
   const before = Object.fromEntries(PROXY_SETTINGS.map((name) => [name, process.env[name]]));
   let app = null;
-  // One hook, in this order: the editor writes its run's record below its folder until it has stopped.
+  // One hook, in this order: the editor writes its run's record below its folder as it starts and again as it stops,
+  // so removing the folder before it stopped raced those writes (ENOTEMPTY on a busy host) and left the folder behind.
   t.after(async () => {
     await app?.close();
     for (const [name, value] of Object.entries(before)) {
@@ -46,6 +44,9 @@ async function editorWith(t, settings) {
       else process.env[name] = value;
     }
     await rm(root, { force: true, recursive: true });
+    // A write the stopped editor still had queued would land after the removal: none does, a turn later.
+    await new Promise((resolve) => setImmediate(resolve));
+    await assert.rejects(stat(root), { code: "ENOENT" }, `the editor's folder ${root} is gone once it has stopped`);
   });
   for (const name of PROXY_SETTINGS) delete process.env[name];
   Object.assign(process.env, settings);
@@ -98,11 +99,4 @@ test("TRUSTED_PROXIES, the app owner's choice, wins over the edge mobilynet name
 
 test("an edge address that is not one plain address stops the editor's start, naming MOBILYNET_EDGE_ADDRESSES", async (t) => {
   await assert.rejects(editorWith(t, { MOBILYNET_EDGE_ADDRESSES: "10.64.0.0/16" }), /MOBILYNET_EDGE_ADDRESSES/u);
-});
-
-// The editor writes its run's record below its folder as it starts and again as it stops, so a test that removed the
-// folder before the editor stopped raced those writes (ENOTEMPTY on a busy host) and left the folder behind.
-test("each editor's folder is gone once its test has ended", async () => {
-  assert.ok(editorRoots.length > 0);
-  for (const root of editorRoots) await assert.rejects(stat(root), { code: "ENOENT" }, root);
 });

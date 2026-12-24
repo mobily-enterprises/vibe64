@@ -83,10 +83,11 @@ async function syncMadeFolders(folder, made) {
 
 /**
  * Refuses, in the check before an apply's first change, an apply whose writes do not fit: what each pending upgrade's
- * check says its apply copies into its backups (upgradeWrites, each changed file before and after), and the most any
- * one of them stages again in the temporary folder, against the free space statfs reports on each filesystem.
- * Otherwise a full disk would stop the apply after it has begun, every rerun the same.
- * @param {{ backupRoot: string, backupBytes: number, stagedBytes: number }[]} upgradeWrites
+ * check says its apply copies into its backups (upgradeWrites, each changed file before and after), what its
+ * publication adds to the state (publishedBytes: what its files grow by, and the largest copy it writes beside the
+ * file it replaces), and the most any one of them stages again in the temporary folder, against the free space statfs
+ * reports on each filesystem. Otherwise a full disk would stop the apply after it has begun, every rerun the same.
+ * @param {{ backupRoot: string, backupBytes: number, stagedBytes: number, stateRoot?: string, publishedBytes?: number }[]} upgradeWrites
  */
 export async function refuseShortSpace(upgradeWrites) {
   const needs = new Map();
@@ -102,14 +103,17 @@ export async function refuseShortSpace(upgradeWrites) {
     need.bytes += bytes;
     needs.set(dev, need);
   };
-  for (const { backupRoot, backupBytes } of upgradeWrites) await add(backupRoot, backupBytes);
+  for (const { backupRoot, backupBytes, stateRoot, publishedBytes } of upgradeWrites) {
+    await add(backupRoot, backupBytes);
+    if (stateRoot) await add(stateRoot, publishedBytes);
+  }
   await add(os.tmpdir(), Math.max(0, ...upgradeWrites.map((write) => write.stagedBytes)));
   const mib = (bytes) => Math.ceil(bytes / (1024 * 1024));
   for (const { folder, bytes } of needs.values()) {
     const { bavail, bsize } = await statfs(folder);
     const free = Number(bavail) * Number(bsize);
     if (free < bytes) {
-      throw new Error(`Not enough free space for this apply: its backups and staged files need ${mib(bytes)} MiB on the ` +
+      throw new Error(`Not enough free space for this apply: its backups, staged files and published state need ${mib(bytes)} MiB on the ` +
         `filesystem of ${folder}, which has ${mib(free)} MiB free. Free space there before upgrading.`);
     }
   }
@@ -118,18 +122,6 @@ export async function refuseShortSpace(upgradeWrites) {
 // The file holding the begun time of the apply whose backups a folder holds (stateUpgradeRunBackupRoots).
 const BEGUN_MARK = "begun-at";
 
-/**
- * This run's backup folder and the earlier runs' ones, for an upgrade that prepares again from what the state holds
- * whenever it runs: backupRoot the first time. An apply marks its folder with its begun time (begunAt, the ledger's
- * begun entry the runner gives it) before its first copy; a rerun of that begun apply, its check and its apply, resumes
- * in that folder, keeping the copies it made, since no earlier release starts on state an apply has begun. A folder
- * without that mark (a run before the ledger recorded begun entries, which the previous release, put back by a
- * rollout's rollback, may have made stale by writing since) or with another apply's mark is kept as it is, and the run
- * takes a new retry-N folder inside backupRoot. A check marks nothing.
- * @param {string} backupRoot
- * @param {{ begunAt?: string | null, apply?: boolean }} [run]
- * @returns {Promise<{ current: string, earlier: string[], resumed: boolean }>}
- */
 /**
  * An update that holds none of a file's text, for an upgrade whose files together are too big to hold: its contents
  * written to temporaryRoot now when the preparation is staged, or left unstaged for a check that publishes nothing,
@@ -145,6 +137,18 @@ export async function stagedUpgradeFile({ temporaryRoot, stage, filePath, origin
   return { filePath, originalDigest, replacementPath };
 }
 
+/**
+ * This run's backup folder and the earlier runs' ones, for an upgrade that prepares again from what the state holds
+ * whenever it runs: backupRoot the first time. An apply marks its folder with its begun time (begunAt, the ledger's
+ * begun entry the runner gives it) before its first copy; a rerun of that begun apply, its check and its apply, resumes
+ * in that folder, keeping the copies it made, since no earlier release starts on state an apply has begun. A folder
+ * without that mark (a run before the ledger recorded begun entries, which the previous release, put back by a
+ * rollout's rollback, may have made stale by writing since) or with another apply's mark is kept as it is, and the run
+ * takes a new retry-N folder inside backupRoot. A check marks nothing.
+ * @param {string} backupRoot
+ * @param {{ begunAt?: string | null, apply?: boolean }} [run]
+ * @returns {Promise<{ current: string, earlier: string[], resumed: boolean }>}
+ */
 export async function stateUpgradeRunBackupRoots(backupRoot, { begunAt = null, apply = false } = {}) {
   const earlier = [];
   let resumed = null;
@@ -278,9 +282,13 @@ export async function publishStateUpgradeFiles({
       }
       report("info", `${changed.length} state file(s) to change.`);
       // What the apply copies into backupRoot (each file before and after) and stages again if it prepares again: an
-      // unstaged replacement (an archive a check does not repack) counts as big as the file it replaces.
+      // unstaged replacement (an archive a check does not repack) counts as big as the file it replaces. Its publication
+      // then adds to the state what each published file grows by (all of a new one), and a full copy of the file it
+      // is publishing beside the one it replaces until the rename frees that.
       let backupBytes = 0;
       let stagedBytes = 0;
+      let publishedBytes = 0;
+      let publishingBytes = 0;
       for (const update of changed) {
         const before = Number((await lstat(update.filePath).catch((error) => {
           if (error.code === "ENOENT") return null;
@@ -290,6 +298,8 @@ export async function publishStateUpgradeFiles({
           : update.unstaged ? before : update.contents === null ? 0 : Buffer.byteLength(update.contents);
         backupBytes += before + after;
         stagedBytes += after;
+        publishedBytes += Math.max(0, after - before);
+        publishingBytes = Math.max(publishingBytes, Math.min(before, after));
       }
       for (const update of changed) {
         update.relative = relativeFile(update.filePath);
@@ -308,7 +318,9 @@ export async function publishStateUpgradeFiles({
           throw new Error(`State backup differs from the original: ${update.relative}. Inspect it before retrying.`);
         }
       }
-      return { changed, fingerprint: read, reusable: reusable !== false, temporaryRoot, backupBytes, stagedBytes };
+      const published = publishedBytes + publishingBytes;
+      const usable = reusable !== false;
+      return { changed, fingerprint: read, reusable: usable, temporaryRoot, backupBytes, stagedBytes, publishedBytes: published };
     } catch (error) {
       await removeTree(temporaryRoot);
       throw error;
@@ -330,7 +342,10 @@ export async function publishStateUpgradeFiles({
     }
     preparation ||= await prepare(handsOver && !apply);
     const { changed, temporaryRoot } = preparation;
-    if (!apply) upgradeWrites?.push({ backupRoot, backupBytes: preparation.backupBytes, stagedBytes: preparation.stagedBytes });
+    if (!apply) {
+      const { backupBytes, stagedBytes, publishedBytes } = preparation;
+      upgradeWrites?.push({ backupRoot, backupBytes, stagedBytes, stateRoot: systemRoot, publishedBytes });
+    }
     try {
       if (!apply && handsOver && preparation.reusable) {
         // Each file's digest stands for what the check read of it from here on.

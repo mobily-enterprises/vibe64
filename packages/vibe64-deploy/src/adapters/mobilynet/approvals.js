@@ -37,7 +37,7 @@ const RUN_APPROVE = "run mn approve on your computer (or ask an owner or admin o
  * @param {string | undefined} reason
  */
 function approvalRefusedWords(reason) {
-  const why = APPROVAL_WHY[reason] ?? `mobilynet refused its approval${reason ? ` (${reason})` : ""}`;
+  const why = Object.hasOwn(APPROVAL_WHY, String(reason)) ? APPROVAL_WHY[reason] : `mobilynet refused its approval${reason ? ` (${reason})` : ""}`;
   return reason === "refused"
     ? `This key needs approval for each request, and ${why}: ask the approver why before trying again.`
     : `This key needs approval for each request, and ${why}: ${RUN_APPROVE}, then try again.`;
@@ -88,7 +88,9 @@ async function approvalOf(asked, read) {
     const approval = (await read(`${APPROVALS_PATH}${encodeURIComponent(asked.id)}`, APPROVAL_WAIT_SECONDS))?.approval;
     if (approval?.state === "approved") return { approved: asked.id };
     if (approval?.state !== "waiting") {
-      reason = approval?.reason ?? (approval?.state === "ended" ? "ended" : "refused");
+      // Its reason, else its state where that is a reason of its own (ended, refused); never the approver's no for a
+      // read that names none, or a state that isn't it, so only an approver who said no is asked why.
+      reason = approval?.reason ?? approval?.state ?? null;
       break;
     }
   }

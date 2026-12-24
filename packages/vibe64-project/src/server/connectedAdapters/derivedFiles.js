@@ -17,6 +17,7 @@ import {
 } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { writeManagedGitExcludes } from "../projectEnvironmentFiles.js";
+import { commandFailure } from "./commandOutput.js";
 
 // What the adapters read, write and remove in a session tree, the session can change, links included:
 // each goes through filesBeneath, so a link is followed only while it stays inside the tree.
@@ -88,7 +89,10 @@ async function refuseTracked({ connection, tree, paths, runCommand }) {
   if (!paths.length) return;
   const tracked = await runCommand({ command: "git", args: ["ls-files", "-z", "--", ...paths], cwd: tree, timeout: 60_000 });
   if (tracked?.ok !== true) {
-    throw vibe64Error(`Connected ${connection.name}: Git could not say whether ${tree} tracks ${paths.join(", ")}.`, "vibe64_connected_git_unavailable");
+    throw vibe64Error(
+      commandFailure(`Connected ${connection.name}: Git could not say whether ${tree} tracks ${paths.join(", ")}.`, tracked),
+      "vibe64_connected_git_unavailable"
+    );
   }
   const first = String(tracked.stdout || "").split("\0").find(Boolean);
   if (first) {

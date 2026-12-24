@@ -56,6 +56,8 @@ const OPERATIONS = [
     required: ["messageId", "turnId", "stage", "decision", "explanation", "progress"], send: plan("outcome"),
     base: { messageId: "request-1", turnId: "turn-1", stage: "implementation", decision: "continue", explanation: "Saved.", progress: true } },
   { name: "plan start", fields: [], send: plan("start") },
+  // An item's check is refused before the session is read or its check runner is called.
+  { name: "plan check", fields: ["item"], base: { item: 4 }, send: plan("check") },
   { name: "session list-project", fields: ["projectSlug"], required: ["projectSlug"], base: { projectSlug: "alpha" },
     send: session("listProject") },
   { name: "session message-project", fields: ["projectSlug", "message", "messageId", "destinationSessionId"],
@@ -85,7 +87,16 @@ const OPERATIONS = [
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-unread-fields-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // The session's command service, which this fixture opens below, closes before the folder is removed (node:test
+  // runs after hooks in the order they were added, this one first).
+  const closers = [];
+  t.after(async () => {
+    try {
+      for (const close of closers) await close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   const sessionId = "test-session";
   const sessionRoot = path.join(root, sessionId);
   const source = path.join(root, "sessions", "active", sessionId, "source");
@@ -115,7 +126,7 @@ async function fixture(t) {
   readProblemReports: () => ({ raise: called("problemRaise") }),
   readSecretQuestions: () => ({ ask: called("secretAsk"), forget: called("secretForget"), list: called("secretList") }),
   readHelperCommandGroups: () => [{ name: "inventory", summary: "Count the stock", help: "Usage: vibe64-helper inventory count", run: called("inventory", { exit: 0 }) }] });
-  t.after(() => service.closeAllForSession(sessionId));
+  closers.push(() => service.closeAllForSession(sessionId));
   await service.bindSession(sessionId, { wrapperHostDir: path.join(root, "commands") });
   await manageWorkPlan(context, { operation: "new", text: PLAN }, "senior");
   const preview = createAgentPreviewCommandService({ logger: silentLogger, publishSessionChanged: called("publishSessionChanged"),

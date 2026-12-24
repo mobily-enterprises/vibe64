@@ -18,6 +18,13 @@ Each session keeps the results of its newest twenty successful builds, up to
 2 GB in total; a new build removes older ones. Download a result you want to
 keep before running many more builds, or rebuild it if it is gone.
 
+One download can be at most 256 MB, and one build's downloads at most 512 MB
+together. A declared download that is larger, missing, a link, or that resolves
+outside the session source keeps none of that build's results: the download
+button reads **Build results need attention**, and its **Build results** menu
+says why. Make the file smaller, or declare fewer or smaller downloads, then run
+the build again.
+
 If a build fails, inspect its output and prerequisites before retrying. No offered
 result can mean the target declares none or the build has not produced it yet.
 An offered link is not proof your browser saved a file. Do not infer a completed

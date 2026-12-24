@@ -180,7 +180,7 @@ describe("approval queue reader", () => {
     const scope = effectScope();
     const app = createApp({});
     const value = app.runWithContext(() => scope.run(() => useVibe64MainChatApprovals({
-      projectSlug: "chat-test", projectLabel: "Hello Node", sessionId: "session-1", sessionsApiPath: "/api/sessions", onReview: vi.fn(), ...options
+      projectSlug: "chat-test", projectLabel: "Hello Node", sessionId: "session-1", sessionsApiPath: "/api/sessions", onReview: vi.fn(), onReveal: vi.fn(), ...options
     })));
     return { value, scope };
   }
@@ -229,6 +229,20 @@ describe("approval queue reader", () => {
     scope.stop();
   });
 
+  it("shows each decided message once, recent by its decision time, older decisions behind Show earlier", () => {
+    const day = 24 * 60 * 60 * 1000;
+    const ago = (ms) => new Date(Date.now() - ms).toISOString();
+    // The older message waited for days and was approved today; the newer one was declined two days ago.
+    mocks.data.value = { ok: true, owner: true, viewer: tony, ownerName: "Tony", entries: [
+      waiting({ id: "approved-today", status: "sent", createdAt: ago(4 * day), decidedAt: ago(60_000) }),
+      waiting({ id: "declined-earlier", status: "declined", createdAt: ago(3 * day), decidedAt: ago(2 * day) })
+    ] };
+    const { value, scope } = reader();
+    expect(value.recentDecided.value.map((entry) => entry.id)).toEqual(["approved-today"]);
+    expect(value.earlierDecided.value.map((entry) => entry.id)).toEqual(["declined-earlier"]);
+    scope.stop();
+  });
+
   it("tells the sender when the owner decides", async () => {
     mocks.data.value = { ok: true, owner: false, viewer: ana, ownerName: "Tony", entries: [waiting()] };
     const { scope } = reader();
@@ -264,6 +278,37 @@ describe("approval queue reader", () => {
     expect(value.canChangeQueue.value).toBe(true);
     scope.stop();
     expect(document.title).toBe("Hello Node");
+  });
+
+  // Review on another session's snackbar selected that session, then revealed the approvals of the host that showed the
+  // snackbar, which had just become hidden: the reviewed chat's messages were never brought into view.
+  it("reveals the reviewed chat's messages in that chat's own host, wherever Review was pressed", async () => {
+    mocks.data.value = { ok: true, owner: true, viewer: tony, ownerName: "Tony", entries: [waiting()] };
+    const selected = ref("session-1");
+    const hosts = ["session-1", "session-2"].map((sessionId) => {
+      const onReveal = vi.fn();
+      const host = reader({ sessionId, active: () => selected.value === sessionId, onReveal,
+        onReview: (reviewed) => { selected.value = reviewed; } });
+      return { ...host, onReveal };
+    });
+    await nextTick();
+    const notices = mocks.realtime.filter((options) => options.event === "vibe64.session.summary.changed");
+    expect(notices.map((notice) => notice.enabled.value), "only the shown host hears the project's notices").toEqual([true, false]);
+    notices[0].onEvent({ payload: { sessionId: "session-2", approvalSender: "Ana", approvalId: "approval-3" } });
+    mocks.feedback.report.mock.calls.at(-1)[0].action.handler();
+    await nextTick();
+    expect(selected.value).toBe("session-2");
+    expect(hosts.map(({ onReveal }) => onReveal.mock.calls.length)).toEqual([0, 1]);
+
+    // Review for the chat already shown reveals it there, once per press.
+    notices[1].onEvent({ payload: { sessionId: "session-2", approvalSender: "Ana", approvalId: "approval-4" } });
+    mocks.feedback.report.mock.calls.at(-1)[0].action.handler();
+    await nextTick();
+    expect(hosts.map(({ onReveal }) => onReveal.mock.calls.length)).toEqual([0, 2]);
+    selected.value = "session-1";
+    await nextTick();
+    expect(hosts.map(({ onReveal }) => onReveal.mock.calls.length), "a Review already answered is never answered again").toEqual([0, 2]);
+    for (const { scope } of hosts) scope.stop();
   });
 });
 

@@ -18,14 +18,17 @@ function useDatabaseDiagramLayout({ active, saveLayout, sessionId, state }) {
   let disposed = false;
   let diagramSaveQueue = Promise.resolve();
   let diagramSaveRevision = 0;
-  // The last revision the server acknowledged, which each save is sent on: the server refuses a save based on one it
-  // no longer holds, so two saves in a row never refuse each other, and one that missed another's change is refused.
+  // The revision each save is sent on: the last this workspace's layout is built on, the one it took from the server or
+  // the server acknowledged for its own save. The server refuses a save based on one it no longer holds, so two saves
+  // in a row never refuse each other, and one that missed another's change is refused.
   let acknowledgedRevision = 0;
 
   watch([() => state.value?.layout, active, diagramSavesPending], ([layout, isActive, pending]) => {
-    if (layout && layout.revision > acknowledgedRevision) acknowledgedRevision = layout.revision;
+    // A newer layout seen while a save is pending is not taken, so neither is its revision: the saves waiting were
+    // built without it, and are refused rather than sent over it.
     if (isActive && !pending && layout && layout.revision > (erdLayout.value.revision || 0)) {
       erdLayout.value = layout;
+      acknowledgedRevision = Math.max(acknowledgedRevision, layout.revision);
     }
   }, { immediate: true });
 

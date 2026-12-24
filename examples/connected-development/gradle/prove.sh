@@ -7,7 +7,7 @@
 # proof fails when the wiring is removed or the checkout's module does not match, and on Save a
 # version the build's repository publishes moves into the build script while an unpublished one does not.
 #
-# Requirements: a full JDK (javac; Gradle refuses a JRE), gradle (9.x tested), node and git on PATH.
+# Requirements: a full JDK (javac; Gradle refuses a JRE), gradle (9.x tested), node, git and python3 on PATH.
 # PROOF_CACHE_DIR  persistent cache: the default GRADLE_USER_HOME and the Maven repository mavenLocal()
 #                  reads, standing in for the published library. Nothing is downloaded from the
 #                  internet: a localhost repository stands in for a remote one.
@@ -203,11 +203,13 @@ out="$("${G[@]}" run)"
 echo "$out"
 grep -qx "APP USES LIBRARY-MARKER-RELEASED-1.1.0" <<<"$out" || fail "without the init script the build did not use the published 1.1.0"
 sed -i 's/version = "1.1.0"/version = "1.2.0"/' "$LIB/build.gradle.kts"
+# The build file as the published 1.1.0 left it: still uncommitted, so a diff against HEAD cannot tell 1.1.0 from 1.2.0.
+cp build.gradle.kts "$WORK/build.gradle.kts.at-1.1.0"
 connected bump | tee "$WORK/bump-unpublished.log"
 grep -qx "\[Connected\] Library: com.example:library 1.2.0 is not published; Staging and Production keep 1.1.0." "$WORK/bump-unpublished.log" &&
   grep -qx "\[Connected\] Library: this session runs the connected com.example:library; Staging and Production use the published 1.1.0 until 1.2.0 is published, which Save then moves this project to." "$WORK/bump-unpublished.log" ||
   fail "bump took a version nothing publishes"
-[[ "$(git diff --unified=0 -- build.gradle.kts | grep -c '^+ ')" == 1 ]] || fail "an unpublished version moved the build script"
+cmp -s build.gradle.kts "$WORK/build.gradle.kts.at-1.1.0" || { diff "$WORK/build.gradle.kts.at-1.1.0" build.gradle.kts || true; fail "an unpublished version moved the build script"; }
 git checkout -q -- build.gradle.kts
 # Read first: inside [[ ]] a git status that failed read as a clean tree.
 changes="$(git status --porcelain --untracked-files=all)"

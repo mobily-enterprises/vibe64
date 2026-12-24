@@ -34,6 +34,13 @@ listed below chat. **Resume** restarts a paused watch, and **Cancel** removes it
 watch without stopping the agent. Close this view to return to the same chat and
 draft. On phone, use **Close watches and assignments** in its header. Ask
 Colleague to list, cancel or resume watches if you prefer.
+You can keep up to 16 watches at a time in each Colleague conversation,
+conversation and state watches together: your Develop conversation has its own
+16, and so does each lesson's teacher. Paused watches, and watches that have fired but not yet reported,
+count toward the limit; finished and cancelled ones do not. A 17th is refused
+with “Cancel an existing watch before adding another; up to 16 can be
+retained.” Press **Cancel** on a watch you no longer need (or ask Colleague to
+cancel it), then ask again.
 
 Colleague never watches lessons or decides steps. In the Learning environment
 your own step actions (an answer, **Done**, or an automatic check from your App

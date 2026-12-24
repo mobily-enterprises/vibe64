@@ -282,13 +282,14 @@ function createServicesCommandGroup({ serviceControl, readProblemReports, logger
   async function act(request, call, parsed, action) {
     const listed = await actedOn(call, parsed, action);
     const problem = listed?.shared === true ? await raised(request, call, parsed, listed, action) : null;
+    const serviceId = listed?.id || parsed.serviceId;
     const done = await serviceControl.controlService({
       ...call,
-      serviceId: listed?.id || parsed.serviceId,
+      serviceId,
       action,
       ...(problem ? { problem: { reference: String(problem.reference || "") } } : {})
     });
-    const message = String(done.message || `${parsed.serviceId}: ${done.outcome || "done"}.`);
+    const message = String(done.message || `${serviceId}: ${done.outcome || "done"}.`);
     const told = problem
       ? `\nRaised as problem ${problem.reference || "(no reference given)"}${problem.link ? ` (${problem.link})` : ""}: tell the person in your reply.`
       : "";

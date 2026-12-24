@@ -114,12 +114,15 @@ beforeEach(() => {
     observe(target) { this.target = target; }
     disconnect() { this.disconnected = true; }
   };
-  server = { current: null, requests: [], routes: {} };
+  // How far the server's clock is ahead of this browser's.
+  server = { current: null, requests: [], routes: {}, clockAheadMs: 0 };
   configureHttpWebClient({
     request(path, options = {}) {
       const route = `${options.method} ${path.replace(BASE, "")}`;
       server.requests.push(route);
-      if (route === "GET /current") return Promise.resolve({ recording: server.current, serverTime: new Date().toISOString() });
+      if (route === "GET /current") {
+        return Promise.resolve({ recording: server.current, serverTime: new Date(Date.now() + server.clockAheadMs).toISOString() });
+      }
       const response = server.routes[route];
       return response ? Promise.resolve(response()) : Promise.reject(Object.assign(new Error("Not found."), { status: 404 }));
     }
@@ -277,6 +280,21 @@ it("says Stopping… until the server confirms, with Stop still sending the stop
   server.current = STATES.stopped;
   await view.emit("vibe64.usage-recording.changed", changed({ state: "stopped", stoppedAt: STATES.stopped.stoppedAt }));
   expect(view.pill()).toBe("Recording ready · 37 requests");
+});
+
+it.each([
+  ["behind", -15 * 60_000],
+  ["ahead of", 15 * 60_000]
+])("keeps a finished recording ten minutes by the server's clock with the server %s the browser", async (_where, clockAheadMs) => {
+  server.clockAheadMs = clockAheadMs;
+  // Stopped one minute ago on the server's clock.
+  const stoppedAt = new Date(NOW + clockAheadMs - 60_000).toISOString();
+  const view = await mountIndicator({ recording: { ...STATES.stopped, stoppedAt } });
+  expect(view.pill()).toBe("Recording ready · 37 requests");
+  await vi.advanceTimersByTimeAsync(9 * 60_000 - 1000);
+  expect(view.pill()).toBe("Recording ready · 37 requests");
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(view.pill()).toBe("");
 });
 
 it("keeps a dismissed recording dismissed across remounts", async () => {

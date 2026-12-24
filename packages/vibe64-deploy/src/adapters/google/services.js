@@ -161,6 +161,19 @@ function createGoogleServices(g) {
     }));
   }
 
+  /**
+   * Refuses a release that changes a group's health path. The group's one health check judges every machine of it, for
+   * autohealing and for its load balancer, the machines still serving the release before included: moved to the new
+   * path as the group rolled, it failed those (their release answers the old one) before any new machine was ready.
+   */
+  async function assertHealthPath(name, healthPath) {
+    const asked = (await compute("GET", `global/healthChecks/${name}-health`)).httpHealthCheck?.requestPath;
+    if (asked === healthPath) return;
+    throw failed(`${name}'s Ready when path changes from ${asked} to ${healthPath}. One health check judges its machines, those `
+      + "serving now and the new ones alike, so it can't move while they serve: keep "
+      + `${asked} in genesis/stack.md, or take the app offline, then deploy to production.`, "service_health_path_changed");
+  }
+
   /** A group's template made again with a change (its machine, image or settings), and the group rolled onto it. */
   async function changeGroup(id, change) {
     const name = last(id);
@@ -179,6 +192,58 @@ function createGoogleServices(g) {
     await rollGroup(name, group.instanceTemplate, made);
   }
 
+  /** A Cloud Run service as the plan and steps read it, its connections from the project's firewall rules. */
+  function runThing(one, firewalls) {
+    const name = last(one.name);
+    const container = one.template?.containers?.[0] ?? {};
+    const limits = container.resources?.limits ?? {};
+    const instances = one.scaling?.minInstanceCount ?? 0;
+    const exposure = one.ingress === "INGRESS_TRAFFIC_INTERNAL_ONLY" ? "internal" : "public";
+    const working = Boolean(one.reconciling) || (one.observedGeneration !== undefined && String(one.observedGeneration) !== String(one.generation));
+    const ready = one.terminalCondition?.state === "CONDITION_SUCCEEDED" && one.latestReadyRevision === one.latestCreatedRevision;
+    const version = String(container.image ?? "").split(":").pop() || null;
+    return {
+      id: ids.run(name), name, kind: "service", labels: engineLabels(one.labels),
+      size: SHAPES.find((shape) => String(shape.vcpus) === String(limits.cpu) && `${shape.memoryGib}Gi` === limits.memory)?.name ?? `cpu-${limits.cpu}-${limits.memory}`,
+      instances, exposure, state: working ? "updating" : ready ? "running" : "failed",
+      version,
+      refresh: working ? rolloutOf(version) : null,
+      healthy: ready && !working ? instances : 0,
+      internalName: one.uri ? new URL(one.uri).host : null,
+      internalUrl: exposure === "internal" && one.uri ? one.uri : null,
+      connections: connectionsOf(name, firewalls),
+      secretRevisions: secretRevisionsOf(container.env, one.labels?.[LABEL.deployment]),
+      lastError: !working && one.terminalCondition?.state === "CONDITION_FAILED" ? { message: one.terminalCondition.message ?? "Cloud Run gave no reason." } : null
+    };
+  }
+
+  /** A managed instance group as the plan and steps read it, from its current template and its machines. */
+  async function groupThing(group, template, firewalls) {
+    const name = group.name;
+    const labels = template?.properties?.labels ?? {};
+    // A group Vibe64 did not make is named, so a service of the same name waits for it, and read no further.
+    if (!labels[LABEL.deployment]) {
+      return { id: ids.group(name), name, kind: "service", labels: {}, size: null, instances: group.targetSize, exposure: null, state: "running", refresh: null, healthy: 0, secretRevisions: {} };
+    }
+    const { managedInstances = [] } = await compute("POST", `regions/${region}/instanceGroupManagers/${name}/listManagedInstances`);
+    const errors = managedInstances.flatMap((instance) => instance.lastAttempt?.errors?.errors ?? []);
+    const current = managedInstances.filter((instance) => last(instance.version?.instanceTemplate) === last(group.instanceTemplate));
+    const working = !group.status?.isStable || group.status?.versionTarget?.isReached === false || current.length < managedInstances.length;
+    const healthy = current.filter((instance) => instance.instanceStatus === "RUNNING" && instance.currentAction === "NONE"
+      && (instance.instanceHealth ?? []).every((health) => health.detailedHealthState === "HEALTHY")).length;
+    // The template's own two labels (its exposure, its release) are the adapter's, not the deployment's.
+    const { "vibe64-exposure": exposure = null, "vibe64-version": version = null, ...own } = labels;
+    return {
+      id: ids.group(name), name, kind: "service", labels: engineLabels(own), size: last(template.properties?.machineType), instances: group.targetSize,
+      exposure, state: errors.length > 0 ? "failed" : working ? "updating" : "running", version,
+      refresh: working && errors.length === 0 ? rolloutOf(version) : null, healthy,
+      internalName: exposure === "internal" ? internalNameOf(name) : null,
+      connections: connectionsOf(name, firewalls),
+      secretRevisions: secretRevisionsOf(readTemplate(template).env, own[LABEL.deployment]),
+      lastError: errors.length > 0 ? { message: `A machine of ${name} did not start: ${errors[0].message}` } : null
+    };
+  }
+
   /** Every Cloud Run service and managed instance group of the region, as the plan and steps read them. */
   async function servicesNow() {
     const [services, groups, firewalls] = await Promise.all([
@@ -186,64 +251,30 @@ function createGoogleServices(g) {
       listAll("compute", `compute/v1/${P}/regions/${region}/instanceGroupManagers`, "items", {}, { pageSize: "maxResults" }),
       listAll("compute", `compute/v1/${P}/global/firewalls`, "items", {}, { pageSize: "maxResults" })
     ]);
-    const things = services.map((one) => {
-      const name = last(one.name);
-      const container = one.template?.containers?.[0] ?? {};
-      const limits = container.resources?.limits ?? {};
-      const instances = one.scaling?.minInstanceCount ?? 0;
-      const exposure = one.ingress === "INGRESS_TRAFFIC_INTERNAL_ONLY" ? "internal" : "public";
-      const working = Boolean(one.reconciling) || (one.observedGeneration !== undefined && String(one.observedGeneration) !== String(one.generation));
-      const ready = one.terminalCondition?.state === "CONDITION_SUCCEEDED" && one.latestReadyRevision === one.latestCreatedRevision;
-      const version = String(container.image ?? "").split(":").pop() || null;
-      return {
-        id: ids.run(name), name, kind: "service", labels: engineLabels(one.labels),
-        size: SHAPES.find((shape) => String(shape.vcpus) === String(limits.cpu) && `${shape.memoryGib}Gi` === limits.memory)?.name ?? `cpu-${limits.cpu}-${limits.memory}`,
-        instances, exposure, state: working ? "updating" : ready ? "running" : "failed",
-        version,
-        refresh: working ? rolloutOf(version) : null,
-        healthy: ready && !working ? instances : 0,
-        internalName: one.uri ? new URL(one.uri).host : null,
-        internalUrl: exposure === "internal" && one.uri ? one.uri : null,
-        connections: connectionsOf(name, firewalls),
-        secretRevisions: secretRevisionsOf(container.env, one.labels?.[LABEL.deployment]),
-        lastError: !working && one.terminalCondition?.state === "CONDITION_FAILED" ? { message: one.terminalCondition.message ?? "Cloud Run gave no reason." } : null
-      };
-    });
+    const things = services.map((one) => runThing(one, firewalls));
     const templates = new Map((groups.length > 0 ? await templatesOf() : []).map((template) => [template.name, template]));
-    for (const group of groups) {
-      const name = group.name;
-      const template = templates.get(last(group.instanceTemplate));
-      const labels = template?.properties?.labels ?? {};
-      // A group Vibe64 did not make is named, so a service of the same name waits for it, and read no further.
-      if (!labels[LABEL.deployment]) {
-        things.push({ id: ids.group(name), name, kind: "service", labels: {}, size: null, instances: group.targetSize, exposure: null, state: "running", refresh: null, healthy: 0, secretRevisions: {} });
-        continue;
-      }
-      const { managedInstances = [] } = await compute("POST", `regions/${region}/instanceGroupManagers/${name}/listManagedInstances`);
-      const errors = managedInstances.flatMap((instance) => instance.lastAttempt?.errors?.errors ?? []);
-      const current = managedInstances.filter((instance) => last(instance.version?.instanceTemplate) === last(group.instanceTemplate));
-      const working = !group.status?.isStable || group.status?.versionTarget?.isReached === false || current.length < managedInstances.length;
-      const healthy = current.filter((instance) => instance.instanceStatus === "RUNNING" && instance.currentAction === "NONE"
-        && (instance.instanceHealth ?? []).every((health) => health.detailedHealthState === "HEALTHY")).length;
-      // The template's own two labels (its exposure, its release) are the adapter's, not the deployment's.
-      const { "vibe64-exposure": exposure = null, "vibe64-version": version = null, ...own } = labels;
-      things.push({
-        id: ids.group(name), name, kind: "service", labels: engineLabels(own), size: last(template.properties?.machineType), instances: group.targetSize,
-        exposure, state: errors.length > 0 ? "failed" : working ? "updating" : "running", version,
-        refresh: working && errors.length === 0 ? rolloutOf(version) : null, healthy,
-        internalName: exposure === "internal" ? internalNameOf(name) : null,
-        connections: connectionsOf(name, firewalls),
-        secretRevisions: secretRevisionsOf(readTemplate(template).env, own[LABEL.deployment]),
-        lastError: errors.length > 0 ? { message: `A machine of ${name} did not start: ${errors[0].message}` } : null
-      });
-    }
+    for (const group of groups) things.push(await groupThing(group, templates.get(last(group.instanceTemplate)), firewalls));
     return things;
+  }
+
+  /**
+   * One service, read alone as servicesNow reads it (its connections, which only the plan reads, left out), or null
+   * once it is gone: what a step about that one service reads, whatever else the project holds.
+   */
+  async function serviceOf(id) {
+    if (kindOf(id) === "run") {
+      const one = await orNull(() => run("GET", id));
+      return one ? runThing(one, []) : null;
+    }
+    const group = await orNull(() => compute("GET", `regions/${region}/instanceGroupManagers/${last(id)}`));
+    if (!group) return null;
+    return groupThing(group, await orNull(() => compute("GET", `regions/${region}/instanceTemplates/${last(group.instanceTemplate)}`)), []);
   }
 
   /** A service's refresh as the engine reads it, from what Cloud Run or the group reports now. */
   async function readRefresh(id, refreshId) {
     const kind = String(refreshId).split(":")[0];
-    const thing = (await servicesNow()).find((one) => one.id === id);
+    const thing = await serviceOf(id);
     if (!thing) return { kind, state: "failed", error: { message: "the service is gone at Google Cloud." } };
     if (thing.refresh) return { kind, state: thing.refresh.state };
     if (thing.lastError) return { kind, state: "failed", error: thing.lastError };
@@ -292,13 +323,15 @@ function createGoogleServices(g) {
   /**
    * Hands a service a new release: its image once built, the resources its release needs, and `values`, its own
    * settings and secrets (Production's as `values.secretRefs`' versions) in place of those it has, in the same rollout
-   * (without them it keeps its own). `{ version, refreshId }`.
+   * (without them it keeps its own). `idempotencyKey`, its Deploy's, tells a build this release started and saw fail
+   * from one an earlier Deploy did (releases.js). `{ version, refreshId }`.
    */
-  async function releaseService(id, upload, { values = null } = {}) {
+  async function releaseService(id, upload, { values = null, idempotencyKey = null } = {}) {
     const app = upload.declaration.name;
-    const { version } = await uploadRelease(app, upload);
-    const image = await builtImage(app, version);
     const name = last(id);
+    if (kindOf(id) === "group") await assertHealthPath(name, upload.declaration.healthPath);
+    const { version } = await uploadRelease(app, upload, { attempt: idempotencyKey });
+    const image = await builtImage(app, version);
     const email = emailOf(name);
     if (kindOf(id) === "run") {
       const current = await run("GET", id);
@@ -371,11 +404,24 @@ function createGoogleServices(g) {
     return null;
   }
 
-  /** Deletes a service with its parts: its load balancer pieces, rule, secrets and account; its resources stay. */
+  /**
+   * Deletes a service with its parts: its secrets and bucket keys, its load balancer pieces, rule and account; its
+   * resources stay. The secrets go first, while the service still names its deployment: a delete tried again after a
+   * failure past them, the service gone, finds none left.
+   */
   async function deleteService(id) {
     const name = last(id);
     const kind = kindOf(id);
-    const thing = (await servicesNow()).find((one) => one.id === id);
+    const thing = await serviceOf(id);
+    if (thing?.labels?.[LABEL.deployment]) {
+      const written = googleLabels(thing.labels);
+      for (const secret of await secretsOf(written)) await orNull(() => secrets("DELETE", `/${last(secret.name)}`));
+      // The bucket keys its account held go with it: an account made again under its name is another, and its keys new.
+      const keys = await listAll("secretmanager", `v1/${P}/secrets`, "secrets", {
+        filter: `labels.${LABEL.deployment}=${written[LABEL.deployment]} AND labels.${CONSUMER_LABEL}=${name}`
+      });
+      for (const key of keys) await deleteBucketKey(key);
+    }
     if (thing?.exposure === "public") await deleteFrontend(name);
     if (kind === "group") {
       await deleteCompute(`regions/${region}/forwardingRules/${name}-internal`);
@@ -390,15 +436,6 @@ function createGoogleServices(g) {
       await orNull(() => run("DELETE", id));
     }
     await putReaches(name, [], kind === "run");
-    if (thing?.labels?.[LABEL.deployment]) {
-      const written = googleLabels(thing.labels);
-      for (const secret of await secretsOf(written)) await orNull(() => secrets("DELETE", `/${last(secret.name)}`));
-      // The bucket keys its account held go with it: an account made again under its name is another, and its keys new.
-      const keys = await listAll("secretmanager", `v1/${P}/secrets`, "secrets", {
-        filter: `labels.${LABEL.deployment}=${written[LABEL.deployment]} AND labels.${CONSUMER_LABEL}=${name}`
-      });
-      for (const key of keys) await deleteBucketKey(key);
-    }
     await orNull(() => call("iam", "DELETE", `v1/${P}/serviceAccounts/${emailOf(name)}`));
     return { removed: true };
   }

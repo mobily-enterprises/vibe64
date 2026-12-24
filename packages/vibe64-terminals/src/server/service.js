@@ -36,7 +36,7 @@ import { createServiceMainConversationHost } from "./serviceMainConversationHost
 import { createServiceAgentConversations } from "./serviceAgentConversations.js";
 import { createProblemReportSessionReader } from "./problemReport/problemReportSession.js";
 import { createServiceSessionWork } from "./serviceSessionWork.js";
-import { createMainChatNote, MAIN_CHAT_NOTE_METADATA_KEY, messageWithMainChatNote, pendingMainChatNote } from "./mainChatNote.js";
+import { clearDeliveredMainChatNote, createMainChatNote, messageWithMainChatNote, pendingMainChatNote } from "./mainChatNote.js";
 import { prepareConnectedRepositories } from "./serviceSessionConnectedCopies.js";
 import { sendWithPersonActs } from "./personActs.js";
 import { createServiceSessionWorkInspection } from "./serviceSessionWorkInspection.js";
@@ -537,12 +537,9 @@ function createService({
       // A send no browser request carries (a workflow's next step, a turn resumed after a restart, a plan's pass, a
       // project message) is Vibe64's, for the person who started the work: its tools act as them.
       const sendContext = context.browserAuthority ? context
-        : { ...context, browserAuthority: await turnAuthorityFor(sessionId, context.vibe64User) };
+        : { ...context, ...await turnAuthorityFor(sessionId, context.vibe64User) };
       const result = requireOwnDeliveryResult(await sessionAgent.sendMessage(sessionId, noted || input, sendContext), input.messageId);
-      if (noted && result?.delivered === true &&
-        await context.runtime.store.readMetadataValue(sessionId, MAIN_CHAT_NOTE_METADATA_KEY) === note) {
-        await context.runtime.store.deleteMetadataValue(sessionId, MAIN_CHAT_NOTE_METADATA_KEY);
-      }
+      if (noted && result?.delivered === true) await clearDeliveredMainChatNote(context.runtime.store, sessionId, note);
       return result;
     }
   });
@@ -706,7 +703,7 @@ function createService({
   const terminalControls = createTerminalControls({
     readAgentScreen: (sessionId, terminalSessionId, options) => terminals.readAgentTerminal(sessionId, terminalSessionId, options),
     writeAgentInput: (sessionId, terminalSessionId, data, input) => terminals.writeAgentTerminal(sessionId, terminalSessionId, data, input),
-    readGlobalScreen: (terminalSessionId) => terminals.readGlobalCodexTerminal(terminalSessionId),
+    readGlobalScreen: (terminalSessionId, options) => terminals.readGlobalCodexTerminal(terminalSessionId, options),
     writeGlobalInput: (terminalSessionId, data, options) => terminals.writeGlobalCodexTerminal(terminalSessionId, data, options)
   });
 

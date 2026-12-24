@@ -183,6 +183,8 @@ const sentMessage = ref("");
 const sentLink = ref("");
 const consentChoices = reactive({});
 let collection = 0;
+// Each opening of the dialog: a send answered after the dialog closed belongs to an opening that is gone.
+let opening = 0;
 
 const consents = computed(() => (Array.isArray(delivery.value?.consents) ? delivery.value.consents : []));
 const withNote = computed(() => (bundle.value ? withProblemReportNote(bundle.value, note.value) : null));
@@ -234,6 +236,7 @@ async function collect() {
 
 function reset() {
   collection += 1;
+  opening += 1;
   note.value = "";
   bundle.value = null;
   draftId.value = "";
@@ -260,6 +263,10 @@ watch(open, (isOpen) => {
 watch(includeChatChoice, (_value, previous) => {
   if (open.value && previous !== undefined && bundle.value) void collect();
 });
+// Copied says the clipboard holds the report as shown: an edit to What went wrong changes it.
+watch(reportText, () => {
+  copied.value = false;
+});
 
 function close() {
   report.close();
@@ -282,18 +289,21 @@ async function copy() {
 
 async function send() {
   if (!draftId.value || sending.value) return;
+  const current = opening;
   sending.value = true;
   error.value = "";
   try {
     const answer = await sendProblemReport({ draftId: draftId.value, note: note.value, consents: { ...consentChoices } });
+    if (current !== opening) return;
     if (answer?.ok === false) throw new Error(answer.error || "The report could not be sent.");
     reference.value = String(answer.reference || "");
     sentMessage.value = String(answer.message || "");
     sentLink.value = /^https:\/\//u.test(String(answer.link || "")) ? String(answer.link) : "";
   } catch (failure) {
+    if (current !== opening) return;
     error.value = String(failure?.message || "") || "The report could not be sent. Download it instead, or try again.";
   } finally {
-    sending.value = false;
+    if (current === opening) sending.value = false;
   }
 }
 </script>

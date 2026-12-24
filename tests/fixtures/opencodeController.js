@@ -10,7 +10,7 @@ import {
   prepareSessionConversationActivity
 } from "../../packages/vibe64-terminals/src/server/mainConversationBinding.js";
 import { readSessionConversationContext } from "../../packages/vibe64-terminals/src/server/mainConversationContext.js";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { createConversationRuntime, createConversationStreams } from "@jskit-ai/assistant-core/server/conversation";
 import os from "node:os";
@@ -740,4 +740,22 @@ async function controllerHarness({
   };
 }
 
-export { agents, controllerHarness, providerDefinition };
+/**
+ * A harness test's teardown: closes each controller, then removes the harness's
+ * temporary folder even when a close is refused (an unconfirmed Stop), and
+ * rethrows the first refusal so the test still fails for it.
+ */
+async function closeControllerHarness(harness, controllers = [harness.controller]) {
+  const refusals = [];
+  for (const controller of controllers) {
+    try {
+      await controller?.closeAllForProject();
+    } catch (error) {
+      refusals.push(error);
+    }
+  }
+  await rm(harness.root, { force: true, recursive: true });
+  if (refusals.length) throw refusals[0];
+}
+
+export { agents, closeControllerHarness, controllerHarness, providerDefinition };

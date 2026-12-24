@@ -1,5 +1,6 @@
-import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
 import stripAnsi from "strip-ansi";
+import { serializeByKey, writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { previewDiagnosticsSessionRoot, previewLastPath, previewLogPath } from "./previewDiagnosticFiles.js";
@@ -8,8 +9,75 @@ import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 // The diagnostic record of each Preview launch step, written to the session's
 // latest-launch file and appended to its launch log, and the latest record
 // read back.
+//
+// The latest-launch file is replaced whole (writeFileAtomic), so a read never
+// finds it empty or torn, and in call order: a running app's every output chunk
+// rewrites it without waiting, so while one write is on its way only the newest
+// record waits for the next, and the record the process's end writes after them
+// stays. The launch log keeps its newest records within PREVIEW_LOG_LIMIT_BYTES:
+// once an append takes it past that, it is cut to its newest whole records within
+// half of it, so a long session's runs cannot grow it without end. Neither is
+// written in a session folder that is gone (an archived session's).
 
 const PREVIEW_OUTPUT_TAIL_LIMIT = 12000;
+const PREVIEW_LOG_LIMIT_BYTES = 2 * 1024 * 1024;
+const PREVIEW_LOG_KEPT_BYTES = PREVIEW_LOG_LIMIT_BYTES / 2;
+// readable-check: allow no-process-state - per-process: this process's write on its way and newest waiting record for each session's latest-launch file; only this process writes a session's Preview diagnostics
+const latestRecordWrites = new Map();
+// readable-check: allow no-process-state - per-process: this process's queue of appends to each session's launch log, so a cut never loses an append; only this process writes a session's Preview diagnostics
+const previewLogAppends = new Map();
+
+/**
+ * Replaces the latest-launch file with `text` once the write on its way ends; a
+ * newer text given meanwhile replaces this one, which is then never written.
+ * Resolves once the newest text given so far is written; rejects with the
+ * newest write's failure.
+ */
+function writeLatestRecord(filePath, text) {
+  const pending = latestRecordWrites.get(filePath);
+  if (pending) {
+    pending.next = text;
+    return pending.done;
+  }
+  const writer = { done: null, next: text };
+  latestRecordWrites.set(filePath, writer);
+  writer.done = (async () => {
+    let failure = null;
+    try {
+      while (writer.next !== null) {
+        const content = writer.next;
+        writer.next = null;
+        failure = await writeFileAtomic(filePath, content, { createDirectory: false, durable: false })
+          .then(() => null, (error) => error);
+      }
+    } finally {
+      latestRecordWrites.delete(filePath);
+    }
+    if (failure) {
+      throw failure;
+    }
+  })();
+  return writer.done;
+}
+
+function appendPreviewLog(filePath, line) {
+  return serializeByKey(previewLogAppends, filePath, async () => {
+    const handle = await open(filePath, "a");
+    let size;
+    try {
+      await handle.writeFile(line, "utf8");
+      ({ size } = await handle.stat());
+    } finally {
+      await handle.close();
+    }
+    if (size <= PREVIEW_LOG_LIMIT_BYTES) {
+      return;
+    }
+    const log = await readFile(filePath);
+    const cut = log.indexOf(0x0a, log.length - PREVIEW_LOG_KEPT_BYTES);
+    await writeFileAtomic(filePath, cut < 0 ? log : log.subarray(cut + 1), { createDirectory: false, durable: false });
+  });
+}
 
 function previewDiagnosticOutputTail(output = "") {
   const text = stripAnsi(String(output || ""));
@@ -64,10 +132,10 @@ async function writePreviewDiagnostic(session = {}, record = {}, options = {}) {
   };
   try {
     if (latest) {
-      await writeFile(previewLastPath(session), `${JSON.stringify(normalizedRecord, null, 2)}\n`, "utf8");
+      await writeLatestRecord(previewLastPath(session), `${JSON.stringify(normalizedRecord, null, 2)}\n`);
     }
     if (append) {
-      await appendFile(previewLogPath(session), `${JSON.stringify(normalizedRecord)}\n`, "utf8");
+      await appendPreviewLog(previewLogPath(session), `${JSON.stringify(normalizedRecord)}\n`);
     }
   } catch (error) {
     vibe64SessionDebugLog("server.outputTargetTerminal.previewDiagnostics.error", {

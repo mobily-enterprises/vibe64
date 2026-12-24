@@ -10,7 +10,7 @@
 and, on the model below: "This makes so much more sense..."
 
 On 14 Dec 2026 the bar said a plan had stopped while its work was done (the
-whs2 case), and the owner found Retry, Fix it and "reply, then press Retry" one
+reported case), and the owner found Retry, Fix it and "reply, then press Retry" one
 way on too many ("It's insane that it asks me to retry"). Since 15 Dec 2026 a
 plan is on until the person pauses it.
 
@@ -63,7 +63,11 @@ What the person sees is derived from the record, top wins: **Done**, then
 **Paused** (`on` false, which hides why it waited; it shows again on Resume),
 then **Waiting for you: <why>** (or **Waiting for: <what>** for the AI's wait
 outside the chat), then **Checking**, then **Working**. There is no Stopped
-state, no Retry and no Fix it.
+state and no Fix it. Since 21 Dec 2026 a waiting plan's card shows its reason
+and **Retry**, which is the server's Resume of the waiting plan: it goes on
+with the plan's next step at once, and is held while a turn still runs beside
+the wait. Nothing the AI or Colleague reads about a plan names Retry; for them
+the person's next message carries a waiting plan on.
 
 ### The two decision points
 
@@ -107,8 +111,14 @@ again. A second failure leaves the plan waiting for the person ("the final
 check still fails after one fix"), still on, and their next message is one more
 fix and check, their words first; that message gives the plan its one automatic
 fix back, so a failure after it gets the automatic fix again before the plan
-waits once more. A paused plan gets no automatic fix, and a
-Custom chat's one model only reads a plan.
+waits once more. A paused plan gets no automatic fix, and neither does a
+Custom chat's, where Vibe64 starts no building turn (a failed final check
+there is only run again). A fix, or a report turn (below),
+its delivery refuses because another turn runs in the chat is owed
+(`waiting.owed`), as one a person's turn ran beside is, and that turn's end
+sends it; never a pending step, which is prepared afresh and would lose what
+failed. Any other refused fix leaves the plan waiting with the failure, and the
+chat says the fix couldn't start.
 
 When a host's check runner leaves the plan waiting, Vibe64 gives the AI one
 report turn ("What failed in the final check?", or "Why couldn't the final
@@ -168,7 +178,9 @@ message because of the plan's state.
 On 15 Dec 2026: the Stopped state and its eight reasons as states, Retry, Fix
 it, "reply, then press Retry", the stop a message caused, buttons pressed by
 typing their words, Retry joining a running turn, Colleague's Retry tool and
-every "Retry the plan" text.
+every "Retry the plan" text. On 21 Dec 2026 the owner gave a waiting plan's
+card Retry again, as the Resume of that waiting plan (above); the AI's and
+Colleague's texts still never name it.
 
 The Program (`genesis/program/conversation/direct-chat.md`) describes the
 machine; in `packages/vibe64-terminals/src/`, `shared/planState.js` (the record

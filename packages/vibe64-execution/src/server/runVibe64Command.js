@@ -303,7 +303,8 @@ async function runVibe64Command(input = {}) {
           resolveEnv,
           runLocal: local
         });
-        // A detached start answers its command, as without a provider; the provider answers its unit's runner.
+        // A detached start answers its command, as without a provider; the provider answers its unit's runner. A runner
+        // that ran no command in time leaves the start ok with pid null: its execution id still stops and inspects it.
         return await annotated(request.mode === "detached" && result?.ok === true && result.pid
           ? { ...result, pid: await managedDetachedCommandPid(result.pid) }
           : result);

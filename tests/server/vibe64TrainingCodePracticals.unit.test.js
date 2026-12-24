@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -12,6 +12,7 @@ import { createInstalledTrainingContent } from "../../packages/vibe64-training/s
 import { createTrainingLearnerState } from "../../packages/vibe64-training/src/server/learnerState.js";
 import { createTrainingDeclaredCheckOwner } from "../../packages/vibe64-training/src/server/declaredCheck.js";
 import { createTrainingCodeAuthorship } from "../../packages/vibe64-training/src/server/codeAuthorship.js";
+import { createLearnerCodeLedgers } from "../../packages/vibe64-training/src/server/learnerCodeLedgers.js";
 import { createTrainingStepChecks } from "../../packages/vibe64-training/src/server/stepChecks.js";
 import { v2Content } from "./vibe64TrainingV2LessonStub.js";
 import { createTrainingCodeSaveOwner } from "../../packages/vibe64-training/src/server/codeSaveOwner.js";
@@ -396,4 +397,94 @@ test("a new attempt never counts code from an earlier one: its ledger ends with 
   assert.notEqual(redo.attempt.projectSlug, f.projectSlug, "a redo gets its own practice project");
   assert.deepEqual(await f.learners.activeAttemptForProject({ actor: f.actor, attemptId: redo.attempt.attemptId }), redo.attempt);
   assert.equal(await f.learners.readCodeLedger({ actor: f.actor, attemptId: redo.attempt.attemptId }), null, "and starts with no recorded code");
+});
+
+// A link of the save log: a learner save of one tracked file, as the ledger records it.
+const ledgerLink = (filePath, actorId, hash) => ({ path: filePath, baseHash: hash, savedHash: hash, intendedHash: hash, actorId,
+  at: new Date().toISOString(), saves: 1 });
+const ledgerBytes = ledger => Buffer.byteLength(`${JSON.stringify(ledger, null, 2)}\n`);
+const MAX_LEDGER_BYTES = 256 * 1024;
+
+test("a full code ledger refuses only a save that needs an entry of its own; other files and extending saves still save", async t => {
+  const f = await fixture(t, entered);
+  const ids = { actor: f.actor, attemptId: f.attemptId };
+  const start = sha256(await readFile(f.learnerFile));
+  // 255 entries, the last the learner's own clean save of notes.mjs.
+  await f.learners.updateCodeLedger(ids, async current => ({ ledger: { ...current,
+    entries: [...Array.from({ length: 254 }, (_, index) => ledgerLink("notes.mjs", index % 2 ? "7" : "8", start)), ledgerLink("notes.mjs", "42", start)] } }));
+  let plain = 0;
+  const other = await f.authorship.saveLearnerFile({ ...ids, input: { sessionId: f.sessionId, path: "other.mjs", baseHash: "", text: "// mine\n" },
+    async save() { plain++; return { ok: true, file: { path: "other.mjs", hash: sha256(Buffer.from("// mine\n")) } }; } });
+  assert.equal(other.ok, true);
+  assert.equal(plain, 1, "a file no step tracks saves as the editor's plain save");
+  await f.learnerSave(solved);
+  const ledger = await f.learners.readCodeLedger(ids);
+  assert.equal(ledger.entries.length, 255);
+  assert.deepEqual([ledger.entries.at(-1).saves, ledger.entries.at(-1).savedHash], [2, sha256(Buffer.from(solved))],
+    "a save extending the last entry is recorded in it");
+  await writeFile(f.learnerFile, `${solved}// another writer\n`);
+  const before = await readFile(f.learnerFile);
+  await assert.rejects(f.learnerSave(`${solved}// mine\n`), { code: "VIBE64_TRAINING_CODE_LEDGER_FULL" });
+  assert.deepEqual(await readFile(f.learnerFile), before, "a refused save writes nothing");
+});
+
+test("a code ledger never grows past its byte bound: an oversized write is refused, and a save that needs one never writes", async t => {
+  const f = await fixture(t, entered);
+  const ids = { actor: f.actor, attemptId: f.attemptId };
+  const start = sha256(await readFile(f.learnerFile));
+  const current = await f.learners.readCodeLedger(ids);
+  // 31 more steps tracking 8 long paths each (the schema allows 512 characters), and saves of them.
+  const long = (step, file) => `${"d/".repeat(250)}${step}-${file}.mjs`;
+  const steps = [...current.steps, ...Array.from({ length: 31 }, (_, step) => ({ stepId: `pad-${step}`, enteredRevision: 0, entryStart: 0,
+    baseline: Array.from({ length: 8 }, (_, file) => ({ path: long(step, file), sha256: start })) }))];
+  const ledger = { ...current, steps, entries: [] };
+  const fits = link => ledgerBytes({ ...ledger, entries: [...ledger.entries, link] }) <= MAX_LEDGER_BYTES;
+  for (let index = 0; fits(ledgerLink(long(index % 31, index % 8), "x", start)); index++) {
+    ledger.entries.push(ledgerLink(long(index % 31, index % 8), "x", start));
+  }
+  while (fits(ledgerLink("notes.mjs", "x", start))) ledger.entries.push(ledgerLink("notes.mjs", "x", start));
+  assert.ok(ledger.entries.length < 255, "the byte bound, not the entry count, is what is full");
+  const oversized = { ...ledger, entries: [...ledger.entries, ledgerLink("notes.mjs", "x", start)] };
+  await assert.rejects(f.learners.updateCodeLedger(ids, async () => ({ ledger: oversized })), { code: "VIBE64_TRAINING_CODE_LEDGER_FULL" });
+  assert.deepEqual(await f.learners.readCodeLedger(ids), current, "the refused write leaves the saved ledger readable and unchanged");
+  await f.learners.updateCodeLedger(ids, async () => ({ ledger }));
+  const before = await readFile(f.learnerFile);
+  await assert.rejects(f.learnerSave(solved), { code: "VIBE64_TRAINING_CODE_LEDGER_FULL" });
+  assert.deepEqual(await readFile(f.learnerFile), before, "a save the ledger has no room for writes nothing");
+  assert.equal((await f.learners.readCodeLedger(ids)).entries.length, ledger.entries.length);
+});
+
+test("a code ledger write checks under its lock that the attempt is still in progress", async t => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "vibe64-code-ledger-race-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const attemptId = randomUUID();
+  const paths = { learner: { id: "42" }, codeLedgers: path.join(root, "code-ledgers"), codeLedgerLock: path.join(root, "code-ledger.lock") };
+  let ended = false;
+  const ledgers = createLearnerCodeLedgers({
+    activeAttemptForProject: async () => ended ? null : { attemptId },
+    // The attempt ends while the save is on its way to the ledger's lock.
+    createNamespace: async () => { ended = true; },
+    loadState: async () => ({}),
+    userPaths: () => paths
+  });
+  const step = { stepId: "refuse-empty", enteredRevision: 0, entryStart: 0, baseline: [{ path: "notes.mjs", sha256: "a".repeat(64) }] };
+  await assert.rejects(ledgers.updateCodeLedger({ actor: {}, attemptId }, async () => ({ ledger: { steps: [step], entries: [] } })),
+    { code: "VIBE64_TRAINING_ATTEMPT_MISSING" });
+  await assert.rejects(readFile(path.join(paths.codeLedgers, `${attemptId}.json`)), { code: "ENOENT" });
+});
+
+test("an attempt that ends while a save holds its ledger's lock keeps no ledger once that save finishes", async t => {
+  const f = await fixture(t, entered);
+  const ids = { actor: f.actor, attemptId: f.attemptId };
+  let open, held;
+  const gate = new Promise(resolve => { open = resolve; });
+  const holding = new Promise(resolve => { held = resolve; });
+  const saving = f.learners.updateCodeLedger(ids, async current => { held(); await gate; return { ledger: current }; });
+  await holding;
+  const { revision } = await f.learners.readState({ actor: f.actor });
+  // The end cannot take the ledger's lock to forget it, so it leaves that to the save.
+  await f.learners.endAttempt({ ...ids, expectedRevision: revision, requestId: "end-while-saving", reason: "archived" });
+  open();
+  await saving;
+  await assert.rejects(readFile(path.join(f.systemRoot, "training/users/NDI/code-ledgers", `${f.attemptId}.json`)), { code: "ENOENT" });
 });

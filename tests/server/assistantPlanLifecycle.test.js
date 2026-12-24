@@ -114,7 +114,8 @@ test("Junior updates verified checklist ticks and changes the scope as Senior do
   assert.equal(verified.status, "active", "Ticks do not substitute for Senior completion");
   const reopenedItem = await f.change("write", "junior", { text: allChecked.replace("[X] Prove", "[ ] Prove") });
   assert.equal(reopenedItem.checked, 3);
-  // A turn without plan rights (here a Custom chat's) archives nothing.
+  // A role without plan rights (one no writer has: a Custom chat's turn writes as Senior, assistantPlanRole) archives
+  // nothing.
   await assert.rejects(f.change("archive", "custom"), { code: "vibe64_work_plan_read_only" });
   await assert.rejects(f.change("complete", "review"), { code: "vibe64_work_plan_items_unproven" });
   await f.change("write", "junior", { text: allChecked });
@@ -322,7 +323,7 @@ test("the installed plan command uses the admitted role, emits live changes and 
     "-c", "user.email=vibe64@example.test", ...args])).stdout.trim();
   await git("init", "--quiet");
   const commit = async () => { await git("commit", "--quiet", "--allow-empty", "-m", "Session work"); return git("rev-parse", "HEAD"); };
-  // E71, 8 Dec 2026: a base an earlier plan recorded (whs2's, 29 Nov, 258 saved commits behind the session's HEAD after
+  // E71, 8 Dec 2026: a base an earlier plan recorded (a project's, 29 Nov, 258 saved commits behind the session's HEAD after
   // its Update) stayed the new plan's, so its Review read nine days of others' work. A new plan starts at HEAD.
   const staleBase = await commit();
   const startHead = await commit();
@@ -338,92 +339,97 @@ test("the installed plan command uses the admitted role, emits live changes and 
     createSessionStore: async () => store, readCurrentProject: async () => ({ slug: "project", projectRoot: f.root }),
     runInProjectContext: async (_slug, callback) => callback()
   }, publishSessionChanged: async (_id, event) => events.push(event), startPlan: async () => ({ ok: true, state: "building", started: true }) });
-  t.after(() => service.closeAllForSession(f.context.session.sessionId));
-  const wrapperHostDir = path.join(f.root, "commands");
-  const prepared = await prepareAgentSessionCommand({ commandService: service, sessionId: f.context.session.sessionId, wrapperHostDir });
-  const command = (operation, input = {}) => new Promise((resolve, reject) => {
-    const child = execFile(path.join(wrapperHostDir, "vibe64-plan"), [operation, ...(["read", "history"].includes(operation) && Object.keys(input).length ? ["--input"] : [])], { env: { ...process.env, ...prepared.env }, timeout: 5000 },
-      (error, stdout, stderr) => error ? reject(new Error(stderr)) : resolve(JSON.parse(stdout)));
-    if (!["read", "history", "act"].includes(operation) || Object.keys(input).length) child.stdin.end(JSON.stringify(input));
-  });
-  const help = await new Promise((resolve, reject) => execFile(path.join(wrapperHostDir, "vibe64-plan"), ["--help"],
-    { env: { ...process.env, ...prepared.env }, timeout: 5000 }, (error, stdout) => error ? reject(error) : resolve(stdout)));
-  assert.match(help, /progress-write requires progressText: the whole new Progress, under the name read returns it\./u);
-  const first = await command("new", { text: openText });
-  assert.equal(metadata.get("after_plan_base"), startHead, "a new plan records where its changes start, the session's HEAD, which its Review and Deslop reads");
-  assert.equal(first.status, "active");
-  request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "junior" };
-  // The person's Implement plan started it: only then does Junior's tick mark its items built.
-  await writePlanState(f.context, { on: true, phase: "building" });
-  // A forged role is never read: the command refuses the field, and takes the role from the admitted turn.
-  await assert.rejects(command("complete", { role: "senior", expectedRevision: first.revision }), /plan complete does not read role: nothing changed/);
-  // A whole-document write carries the readThrough of what it was built from: here each answer, which fits one page.
-  const ticked = await command("progress-write", { progressText: checkedText, expectedRevision: first.revision, expectedProgressRevision: first.progressRevision,
-    readThrough: first.readThrough });
-  assert.equal(ticked.checked, 0);
-  // A write's printed answer gives its revisions and readThrough, never the text: the read below shows what it saved.
-  assert.equal(ticked.progressText, undefined);
-  const proven = await command("write", { text: handProvenText, expectedRevision: ticked.revision, expectedProgressRevision: ticked.progressRevision,
-    readThrough: ticked.readThrough });
-  assert.equal(proven.checked, 2);
-  // Through the installed helper too, Progress under a name the command does not read (text, the Plan's name) is
-  // refused, never accepted empty; the control fields the helper adds are not the agent's.
-  await assert.rejects(command("progress-write", { text: "# Progress\nKept nowhere.\n", expectedRevision: proven.revision,
-    expectedProgressRevision: proven.progressRevision }), /plan progress-write does not read text: nothing changed\. It takes progressText, expectedRevision, expectedProgressRevision, readThrough\./u);
-  assert.equal((await command("read")).progressText, checkedText);
-  // A Junior chat's own review (one upgraded in flight) records Progress but leaves the plan active for its Review and Deslop.
-  request = { schemaVersion: 8, status: "working", delivery: "accepted", stage: "review", followup: {}, mode: "junior", resolvedMode: "junior" };
-  await assert.rejects(command("complete", { expectedRevision: proven.revision, expectedProgressRevision: proven.progressRevision }), /Only the plan's Review and Deslop completes a plan/);
-  const reviewed = await command("progress-write", { progressText: withItemCoverage(handProvenText, `${checkedText}Review found no gaps.\n`),
-    expectedRevision: proven.revision, expectedProgressRevision: proven.progressRevision, readThrough: proven.readThrough });
-  assert.equal((await command("read")).status, "active");
-  // The plan's Review and Deslop completes it.
-  request = { schemaVersion: 8, status: "working", delivery: "accepted", stage: "review", planReview: true, followup: {}, mode: "auto", resolvedMode: "junior" };
-  assert.equal((await command("complete", { expectedRevision: reviewed.revision, expectedProgressRevision: reviewed.progressRevision })).status, "completed");
-  // A pass the person started on its own never reopens a plan, and says so.
-  request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "senior", task: "deslop" };
-  await assert.rejects(command("reopen", { expectedRevision: (await command("read")).revision }),
-    /This turn runs Deslop, which the person started on its own, outside the plan, so it can update ticks, State lines and Progress but can't make, reopen or archive a plan/u);
-  assert.equal(events.filter(event => event.reason === "work-plan-changed").length, 5);
-  assert.deepEqual((await command("history")).history, [], "read-only commands finish even with stdin open");
-  // There is no plan handoff to Senior any more (the owner, 22 Dec 2026): the helper refuses the operation.
-  request = { schemaVersion: 8, status: "working", delivery: "accepted", mode: "junior", resolvedMode: "junior" };
-  await assert.rejects(command("handoff"), /Use vibe64-helper plan --help\./u);
-  // Nor an act handoff: every turn does what the person asked itself (the owner, 22 Dec 2026).
-  assert.doesNotMatch(help, /act \(no input\)|plan act/u);
-  request = { schemaVersion: 8, status: "working", delivery: "accepted", mode: "auto", resolvedMode: "junior",
-    stage: "implementation", messageId: "request-1", turnId: "turn-1" };
-  await assert.rejects(command("act"), /Use vibe64-helper plan --help\./u);
-  const laterHead = await commit();
-  metadata.delete("after_plan_base");
-  request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "senior" };
-  const reopened = await command("reopen", { expectedRevision: (await command("read")).revision,
-    expectedProgressRevision: (await command("read")).progressRevision });
-  assert.equal(metadata.get("after_plan_base"), laterHead, "a plan reopened with no base recorded records one");
-  request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "junior" };
-  const expectedProgress = "# Progress\n" + "native helper evidence 🙂\n".repeat(1200);
-  await command("progress-write", { progressText: expectedProgress, expectedRevision: reopened.revision, expectedProgressRevision: reopened.progressRevision,
-    readThrough: reopened.readThrough });
-  let page = await command("read"); const readRevision = page.revision; const progressRevision = page.progressRevision;
-  let allPlan = page.text; let allProgress = page.progressText;
-  while (page.hasMore) {
-    page = await command("read", { offset: page.nextOffset, expectedRevision: readRevision, expectedProgressRevision: progressRevision });
-    allPlan += page.text; allProgress += page.progressText;
-  }
-  assert.equal(allPlan, (await readWorkPlan(f.context)).text);
-  assert.equal(allProgress, expectedProgress, "The actual helper supplies companion beyond the first page before work/review");
-  // A whole read gives the pair in one answer; a readThrough of an earlier pair is refused, naming the fix (23 Dec 2026:
-  // a write needs only the current revisions, and a readThrough that is given is still checked).
-  // all: true given as input reads as --all does: the pair in two files, their paths in the answer.
-  const whole = await command("read", { all: true });
-  assert.deepEqual([await readFile(whole.planFile, "utf8"), await readFile(whole.progressFile, "utf8"), whole.hasMore, whole.readThrough],
-    [allPlan, allProgress, false, page.readThrough]);
-  await assert.rejects(command("progress-write", { progressText: `${allProgress}Security found nothing.\n`, expectedRevision: readRevision,
-    expectedProgressRevision: progressRevision, readThrough: reopened.readThrough }), /plan progress-write replaces the whole Progress, and its readThrough is not the current one's/u);
-  await command("progress-write", { progressText: `${allProgress}Security found nothing.\n`, expectedRevision: readRevision,
-    expectedProgressRevision: progressRevision, readThrough: page.readThrough });
-  assert.equal((await readWorkPlan(f.context)).progressText, `${expectedProgress}Security found nothing.\n`, "read through, nothing is cut");
+  // The session's command service closes in the finally, before the after hooks remove the test's folder
+  // (node:test runs after hooks in the order they were added).
+  try {
+    const wrapperHostDir = path.join(f.root, "commands");
+    const prepared = await prepareAgentSessionCommand({ commandService: service, sessionId: f.context.session.sessionId, wrapperHostDir });
+    const command = (operation, input = {}) => new Promise((resolve, reject) => {
+      const child = execFile(path.join(wrapperHostDir, "vibe64-plan"), [operation, ...(["read", "history"].includes(operation) && Object.keys(input).length ? ["--input"] : [])], { env: { ...process.env, ...prepared.env }, timeout: 5000 },
+        (error, stdout, stderr) => error ? reject(new Error(stderr)) : resolve(JSON.parse(stdout)));
+      if (!["read", "history", "act"].includes(operation) || Object.keys(input).length) child.stdin.end(JSON.stringify(input));
+    });
+    const help = await new Promise((resolve, reject) => execFile(path.join(wrapperHostDir, "vibe64-plan"), ["--help"],
+      { env: { ...process.env, ...prepared.env }, timeout: 5000 }, (error, stdout) => error ? reject(error) : resolve(stdout)));
+    assert.match(help, /progress-write requires progressText: the whole new Progress, under the name read returns it\./u);
+    const first = await command("new", { text: openText });
+    assert.equal(metadata.get("after_plan_base"), startHead, "a new plan records where its changes start, the session's HEAD, which its Review and Deslop reads");
+    assert.equal(first.status, "active");
+    request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "junior" };
+    // The person's Implement plan started it: only then does Junior's tick mark its items built.
+    await writePlanState(f.context, { on: true, phase: "building" });
+    // A forged role is never read: the command refuses the field, and takes the role from the admitted turn.
+    await assert.rejects(command("complete", { role: "senior", expectedRevision: first.revision }), /plan complete does not read role: nothing changed/);
+    // A whole-document write carries the readThrough of what it was built from: here each answer, which fits one page.
+    const ticked = await command("progress-write", { progressText: checkedText, expectedRevision: first.revision, expectedProgressRevision: first.progressRevision,
+      readThrough: first.readThrough });
+    assert.equal(ticked.checked, 0);
+    // A write's printed answer gives its revisions and readThrough, never the text: the read below shows what it saved.
+    assert.equal(ticked.progressText, undefined);
+    const proven = await command("write", { text: handProvenText, expectedRevision: ticked.revision, expectedProgressRevision: ticked.progressRevision,
+      readThrough: ticked.readThrough });
+    assert.equal(proven.checked, 2);
+    // Through the installed helper too, Progress under a name the command does not read (text, the Plan's name) is
+    // refused, never accepted empty; the control fields the helper adds are not the agent's.
+    await assert.rejects(command("progress-write", { text: "# Progress\nKept nowhere.\n", expectedRevision: proven.revision,
+      expectedProgressRevision: proven.progressRevision }), /plan progress-write does not read text: nothing changed\. It takes progressText, expectedRevision, expectedProgressRevision, readThrough\./u);
+    assert.equal((await command("read")).progressText, checkedText);
+    // A Junior chat's own review (one upgraded in flight) records Progress but leaves the plan active for its Review and Deslop.
+    request = { schemaVersion: 8, status: "working", delivery: "accepted", stage: "review", followup: {}, mode: "junior", resolvedMode: "junior" };
+    await assert.rejects(command("complete", { expectedRevision: proven.revision, expectedProgressRevision: proven.progressRevision }), /Only the plan's Review and Deslop completes a plan/);
+    const reviewed = await command("progress-write", { progressText: withItemCoverage(handProvenText, `${checkedText}Review found no gaps.\n`),
+      expectedRevision: proven.revision, expectedProgressRevision: proven.progressRevision, readThrough: proven.readThrough });
+    assert.equal((await command("read")).status, "active");
+    // The plan's Review and Deslop completes it.
+    request = { schemaVersion: 8, status: "working", delivery: "accepted", stage: "review", planReview: true, followup: {}, mode: "auto", resolvedMode: "junior" };
+    assert.equal((await command("complete", { expectedRevision: reviewed.revision, expectedProgressRevision: reviewed.progressRevision })).status, "completed");
+    // A pass the person started on its own never reopens a plan, and says so.
+    request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "senior", task: "deslop" };
+    await assert.rejects(command("reopen", { expectedRevision: (await command("read")).revision }),
+      /This turn runs Deslop, which the person started on its own, outside the plan, so it can update ticks, State lines and Progress but can't make, reopen or archive a plan/u);
+    assert.equal(events.filter(event => event.reason === "work-plan-changed").length, 5);
+    assert.deepEqual((await command("history")).history, [], "read-only commands finish even with stdin open");
+    // There is no plan handoff to Senior any more (the owner, 22 Dec 2026): the helper refuses the operation.
+    request = { schemaVersion: 8, status: "working", delivery: "accepted", mode: "junior", resolvedMode: "junior" };
+    await assert.rejects(command("handoff"), /Use vibe64-helper plan --help\./u);
+    // Nor an act handoff: every turn does what the person asked itself (the owner, 22 Dec 2026).
+    assert.doesNotMatch(help, /act \(no input\)|plan act/u);
+    request = { schemaVersion: 8, status: "working", delivery: "accepted", mode: "auto", resolvedMode: "junior",
+      stage: "implementation", messageId: "request-1", turnId: "turn-1" };
+    await assert.rejects(command("act"), /Use vibe64-helper plan --help\./u);
+    const laterHead = await commit();
+    metadata.delete("after_plan_base");
+    request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "senior" };
+    const reopened = await command("reopen", { expectedRevision: (await command("read")).revision,
+      expectedProgressRevision: (await command("read")).progressRevision });
+    assert.equal(metadata.get("after_plan_base"), laterHead, "a plan reopened with no base recorded records one");
+    request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "junior" };
+    const expectedProgress = "# Progress\n" + "native helper evidence 🙂\n".repeat(1200);
+    await command("progress-write", { progressText: expectedProgress, expectedRevision: reopened.revision, expectedProgressRevision: reopened.progressRevision,
+      readThrough: reopened.readThrough });
+    let page = await command("read"); const readRevision = page.revision; const progressRevision = page.progressRevision;
+    let allPlan = page.text; let allProgress = page.progressText;
+    while (page.hasMore) {
+      page = await command("read", { offset: page.nextOffset, expectedRevision: readRevision, expectedProgressRevision: progressRevision });
+      allPlan += page.text; allProgress += page.progressText;
+    }
+    assert.equal(allPlan, (await readWorkPlan(f.context)).text);
+    assert.equal(allProgress, expectedProgress, "The actual helper supplies companion beyond the first page before work/review");
+    // A whole read gives the pair in one answer; a readThrough of an earlier pair is refused, naming the fix (23 Dec 2026:
+    // a write needs only the current revisions, and a readThrough that is given is still checked).
+    // all: true given as input reads as --all does: the pair in two files, their paths in the answer.
+    const whole = await command("read", { all: true });
+    assert.deepEqual([await readFile(whole.planFile, "utf8"), await readFile(whole.progressFile, "utf8"), whole.hasMore, whole.readThrough],
+      [allPlan, allProgress, false, page.readThrough]);
+    await assert.rejects(command("progress-write", { progressText: `${allProgress}Security found nothing.\n`, expectedRevision: readRevision,
+      expectedProgressRevision: progressRevision, readThrough: reopened.readThrough }), /plan progress-write replaces the whole Progress, and its readThrough is not the current one's/u);
+    await command("progress-write", { progressText: `${allProgress}Security found nothing.\n`, expectedRevision: readRevision,
+      expectedProgressRevision: progressRevision, readThrough: page.readThrough });
+    assert.equal((await readWorkPlan(f.context)).progressText, `${expectedProgress}Security found nothing.\n`, "read through, nothing is cut");
 
+  } finally {
+    await service.closeAllForSession(f.context.session.sessionId);
+  }
 });
 
 test("upgrade uses explicit file completion rather than a successful-turn snapshot", () => {

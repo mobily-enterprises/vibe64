@@ -40,13 +40,16 @@ function sessionUpdateFirst({ updateCheck = null, updateOperation = null } = {})
   if (!reason) return null;
   const conflictPaths = reason === "failed" && Array.isArray(operation.conflictPaths)
     ? operation.conflictPaths.map(normalizeText).filter(Boolean).slice(0, 20) : [];
+  // The repository the newer saved work is in: the session's own, else the first connected copy behind its main.
+  const source = newerSavedSource(check) || check;
   return {
     reason,
-    behind: check?.behind || 0,
-    branch: check?.branch || "main",
-    canonicalCommit: check?.canonicalCommit || normalizeText(operation?.conflictRecovery?.canonicalCommit),
+    behind: source?.behind || 0,
+    branch: source?.branch || "main",
+    canonicalCommit: source?.canonicalCommit || normalizeText(operation?.conflictRecovery?.canonicalCommit),
+    ...(source?.repository ? { repository: source.repository } : {}),
     // Who saved each, only as Save recorded it, so the AI answers from it and never guesses from the commits.
-    incomingVersions: (check?.incomingVersions || []).map(({ shortCommit, message, savedBy }) => ({
+    incomingVersions: (source?.incomingVersions || []).map(({ shortCommit, message, savedBy }) => ({
       shortCommit,
       message,
       ...(savedBy ? {
@@ -54,14 +57,14 @@ function sessionUpdateFirst({ updateCheck = null, updateOperation = null } = {})
         savedBy: savedBy.sessionName || `session ${savedBy.sessionId.replace(/^\d{4}-/u, "")}`
       } : {})
     })),
-    incomingVersionsTruncated: check?.incomingVersionsTruncated === true,
+    incomingVersionsTruncated: source?.incomingVersionsTruncated === true,
     conflictPaths,
     error: reason === "failed" ? normalizeText(operation.error || operation.message).slice(0, 1000) : "",
     message: reason === "failed"
       ? "This session's Update needs repair first. Use Fix it with AI on the Update notice; setup is checked again once Update succeeds."
       : reason === "running"
         ? "This session is updating. Setup is checked again once Update finishes."
-        : `${newerSavedMessage(newerSavedFacts(newerSavedSource(check) || check), { unsaved: null })} ` +
+        : `${newerSavedMessage(newerSavedFacts(source), { unsaved: null })} ` +
           "Setup is checked again against the updated session."
   };
 }
@@ -93,14 +96,17 @@ function sessionUpdateFirstRepairBrief(state, { updateRepair = false } = {}) {
   const more = state.incomingVersionsTruncated && state.behind > versions.length
     ? [`- …and ${state.behind - versions.length} more`] : [];
   const where = state.canonicalCommit ? ` (${state.canonicalCommit.slice(0, 8)})` : "";
+  // Newer saved work only in a connected repository is looked up in this session's copy of it.
+  const behindWhat = state.repository ? `This session's copy of connected repository ${state.repository} is` : "This session is";
+  const inCopy = state.repository ? `, in this session's copy of ${state.repository} (its sourceRoot in .development/connected.json)` : "";
   return [
     "[Vibe64 saved version]",
     state.reason === "failed"
       ? `This session's Update failed${state.conflictPaths.length ? ` on: ${state.conflictPaths.join(", ")}` : ""}.${state.error ? ` ${state.error}` : ""}`
       : state.reason === "running" ? "This session's Update is running."
-        : `This session is ${state.behind || "some"} version${state.behind === 1 ? "" : "s"} behind ${state.branch}${where}.`,
+        : `${behindWhat} ${state.behind || "some"} version${state.behind === 1 ? "" : "s"} behind ${state.branch}${where}.`,
     ...(versions.length ? [`Incoming saved versions${where}:`, ...versions, ...more] : []),
-    "Before changing dependencies or porting code, check read-only whether the saved version already contains that change " +
+    `Before changing dependencies or porting code, check read-only whether the saved version already contains that change${inCopy} ` +
       `(\`git log HEAD..${state.canonicalCommit ? state.canonicalCommit.slice(0, 12) : "<saved commit>"}\`, \`git show <saved commit>:<path>\`). ` +
       "Never redo upstream work here: the saved version arrives with Update.",
     "Local work the saved version supersedes, such as a stale or partial dependency bump it completes, is resolved by taking the saved version. " +

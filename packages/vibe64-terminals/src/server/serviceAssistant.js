@@ -84,9 +84,11 @@ function logMessageDeliveryFailed(logger, fields) {
 /**
  * Stop: the goal's next turn, the saved request, and the running answer. A request not yet sent (a step owed until
  * another answer ends, say), or one waiting for the person's answer, has no turn of its own to interrupt: it is
- * stopped, and the answer then running, if any, is interrupted too, so one Stop ends both; with reason
- * `cancel-routing` (the next-step card's "Don't start it") only that request is stopped. The person's Stop also
- * pauses their goal, held for their Continue alone (pauseGoalOnStop).
+ * stopped, and the answer then running, if any, is interrupted too, so one Stop ends both. With reason
+ * `cancel-routing` only that request is stopped, and the goal is not paused: the editor sends it no longer (its
+ * control, the next-step card's "Don't start it", went on 7 Dec 2026; the page's every Stop is the conversation's
+ * own), but a caller of the session action may. The person's Stop also pauses their goal, held for their Continue
+ * alone (pauseGoalOnStop).
  */
 async function stopSessionWork({ assistantContext, assistantRouting, goals, sessionAgent }, sessionId, input, options) {
   const sessionOptions = await assistantContext.assistantSessionOptions(sessionId, options);
@@ -548,8 +550,8 @@ function createServiceAssistant({
             sessionId
           }, "Session naming could not start.");
         }
-        // The person's message continues an active goal "Don't start it" left without continuation; never one the
-        // person stopped or paused, which waits for their Continue.
+        // The person's message continues an active goal a `cancel-routing` Stop left without continuation; never one
+        // the person stopped or paused, which waits for their Continue.
         if (result.delivered === true) await goals.continueGoalIntentAfterMessage(sessionId, options);
       }
       if (result?.ok === false) {

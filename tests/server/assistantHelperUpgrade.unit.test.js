@@ -117,6 +117,12 @@ test("interrupted publication resumes from verified backups without selecting a 
   assert.equal(JSON.parse(await f.store.readMetadataValue("active", "assistant_routing")).mode, "intern");
   await f.run(true);
   assert.equal(JSON.parse(await f.store.readMetadataValue("active", "assistant_routing")).mode, "junior");
+  // The resumed run keeps the saved choices: Helper is the former third role's model, and the router is untouched.
+  const saved = JSON.parse(await readFile(f.file, "utf8"));
+  assert.deepEqual(saved.orchestrators.codex.helper, configuration.orchestrators.codex.intern);
+  assert.equal(Object.hasOwn(saved.orchestrators.codex, "intern"), false);
+  assert.deepEqual(saved.orchestrators.codex.router, configuration.orchestrators.codex.router);
+  assert.equal(saved.revision, configuration.revision);
 });
 
 test("ownership moves to the Helper ledger before the original is retired", async t => {
@@ -171,10 +177,15 @@ test("accepted third-role work retains its model, actor and unconfirmed receipt"
 });
 
 test("conflicting settings, corrupt JSON and symlinks stop before changing state", async t => {
-  for (const source of ["{broken", JSON.stringify({ ...configuration, schemaVersion: 9 }), JSON.stringify({ ...configuration,
-    orchestrators: { codex: { intern: selection, helper: selection } } })]) {
+  // Each stored state is refused for its own reason.
+  for (const [source, refusal] of [
+    ["{broken", { name: "SyntaxError" }],
+    [JSON.stringify({ ...configuration, schemaVersion: 9 }), /^Error: Run the preceding model-routing upgrades before upgrading Helper settings\.$/u],
+    [JSON.stringify({ ...configuration, orchestrators: { codex: { intern: selection, helper: selection } } }),
+      /^Error: Both previous and current Helper assignments exist\. Resolve the conflict before upgrading\.$/u]
+  ]) {
     const f = await fixture(t); await f.config(); await writeFile(f.file, source);
-    await assert.rejects(f.run(true));
+    await assert.rejects(f.run(true), refusal);
     assert.equal(await readFile(f.file, "utf8"), source);
     await assert.rejects(stat(f.backupRoot), { code: "ENOENT" });
   }
@@ -223,8 +234,15 @@ test("current Custom routing keeps its destination, receipts and untouched bytes
   assert.deepEqual(migrated.configuration.orchestrators.codex.helper, configuration.orchestrators.codex.intern);
   const attribution = { requestedMode: "custom", resolvedMode: "custom", destination: selection };
   assert.deepEqual(upgradeAssistantHelperTurn({ assistantRouting: attribution }), { assistantRouting: attribution });
-  for (const patch of [{ status: "unknown" }, { assignments: { intern: selection } }, { configuration }, { assignments: {} }]) {
-    assert.throws(() => upgradeAssistantHelperSession({ metadata: { assistant_routing_request: JSON.stringify({ ...request, ...patch }) }, conversations: [] }));
+  const unsupportedRequest = /^Error: Saved routing has an unsupported routing request\. Inspect it before upgrading\.$/u;
+  for (const [patch, refusal] of [
+    [{ status: "unknown" }, unsupportedRequest],
+    [{ assignments: { intern: selection } }, /^Error: Saved routing contains an unknown assignment role\.$/u],
+    [{ configuration }, /^Error: Saved model routing has an unsupported shape\./u],
+    [{ assignments: {} }, unsupportedRequest]
+  ]) {
+    assert.throws(() => upgradeAssistantHelperSession({ metadata: { assistant_routing_request: JSON.stringify({ ...request, ...patch }) }, conversations: [] }),
+      refusal);
   }
 });
 

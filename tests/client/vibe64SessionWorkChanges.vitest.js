@@ -1,5 +1,11 @@
-import { readFile } from "node:fs/promises";
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { compile } from "@vue/compiler-dom";
+import { compileScript, parse } from "@vue/compiler-sfc";
+import { renderToString } from "@vue/server-renderer";
+import * as VueRuntime from "vue";
+import { createSSRApp, defineComponent, h, ref } from "vue";
+import { describe, expect, it, vi } from "vitest";
 import {
   changesEmptyState,
   changesUnsaved,
@@ -14,6 +20,50 @@ import {
   sessionArchiveWorkNotice,
   sessionRepositoryWorkState
 } from "../../src/lib/vibe64SessionRepositoryWorkState.js";
+
+vi.mock("@local/vibe64-ai-tasks/client", () => ({ VIBE64_AI_TASKS_KEY: "vibe64-ai-tasks" }));
+vi.mock("../../src/components/studio/vibe64-session/Vibe64SessionSaveTarget.vue", () => ({ default: { render: () => null } }));
+
+import Vibe64AutopilotDialogs from "../../src/components/studio/vibe64-session/Vibe64AutopilotDialogs.vue";
+
+// Save's review, rendered as the server renders it, with each Vuetify part as a plain element around its content.
+const dialogsPath = path.resolve("src/components/studio/vibe64-session/Vibe64AutopilotDialogs.vue");
+const { descriptor } = parse(readFileSync(dialogsPath, "utf8"), { filename: dialogsPath });
+const dialogsScript = compileScript(descriptor, { id: "vibe64-autopilot-dialogs-test" });
+// Its server build renders Vuetify's own parts; this test renders the template with the plain ones below.
+const SaveDialogs = {
+  ...Vibe64AutopilotDialogs,
+  ssrRender: undefined,
+  render: new Function("Vue", compile(descriptor.template.content, {
+    bindingMetadata: dialogsScript.bindings,
+    mode: "function",
+    prefixIdentifiers: true
+  }).code)(VueRuntime)
+};
+
+function passthrough(tag) {
+  return defineComponent({
+    inheritAttrs: false,
+    setup: (_props, { slots }) => () => h(tag, slots.default?.())
+  });
+}
+
+function renderSaveReview(workState) {
+  const app = createSSRApp(SaveDialogs, { view: {
+    agentActive: ref(false), applyResolvedUpdate: vi.fn(), cancelSaveWork: vi.fn(), confirmSaveWork: vi.fn(),
+    contextFullFailure: ref(null), createPullRequestOpen: ref(false), githubProject: ref(false),
+    props: { projectContext: null, workState }, resolvedUpdateReview: ref(null), retryContextFull: vi.fn(),
+    saveWorkConfirmOpen: ref(true), saveWorkDisabled: ref(false), saveWorkReview: ref(null), saveWorkSending: ref(false),
+    saveWorkTitle: ref(""), selectSessionTool: vi.fn(), sessionPullRequest: ref(null),
+    sourceOperationsSuspended: ref(false), updateWorkDisabled: ref(false)
+  } });
+  for (const [name, tag] of Object.entries({
+    VBtn: "button", VCard: "section", VCardActions: "footer", VCardText: "div", VCardTitle: "header", VDialog: "div",
+    VSheet: "div", VSpacer: "span"
+  })) app.component(name, passthrough(tag));
+  app.provide("vibe64-ai-tasks", {});
+  return renderToString(app);
+}
 
 // A connections-lock pin Save would move is a change that can be saved: a session whose only change is one keeps
 // Unsaved changes and its red Save, and every count (the session tab, Save's review and its button, the Changes page,
@@ -47,11 +97,10 @@ describe("a pin Save would move is a change", () => {
 
   it("names the pin in Save's title and its review", async () => {
     expect(saveWorkReadyTitle(pinOnly)).toBe(`Review changes and choose where to commit them. Save moves ${PIN}.`);
-    const dialogs = await readFile(new URL("../../src/components/studio/vibe64-session/Vibe64AutopilotDialogs.vue", import.meta.url), "utf8");
     // The review says what Save saves, from the one count every surface reads, never its own count of files.
-    expect(dialogs).toContain("{{ saveWorkChanges }}");
-    expect(dialogs).toContain("sessionWorkChanges(props.workState).text");
-    expect(dialogs).not.toMatch(/changedPaths\?\.length/u);
+    expect(await renderSaveReview(pinOnly)).toContain(`<span>1 change: ${PIN}</span>`);
+    const withFiles = { ...pinOnly, changedPaths: ["a.js"], connected: [{ changedPathCount: 2, name: "shop" }] };
+    expect(await renderSaveReview(withFiles)).toContain(`<span>4 changes: 3 changed files and ${PIN}</span>`);
   });
 
   it("warns before archiving a session whose change is a pin, naming it", () => {

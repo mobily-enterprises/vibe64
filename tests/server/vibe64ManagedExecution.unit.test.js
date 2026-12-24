@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 
 import {
   installVibe64ManagedExecutionProvider,
+  managedDetachedCommandPid,
   stopVibe64Execution,
   stopVibe64OwnedExecutions,
   vibe64CapacityRejectedResult
@@ -359,7 +360,7 @@ test("execution descriptors carry intent without accepting controller policy", (
   }, {
     mode: "detached",
     project: {
-      slug: "dogandgroom"
+      slug: "shop"
     },
     session: {
       sessionId: "2026-08-17_13-05-55"
@@ -377,7 +378,7 @@ test("execution descriptors carry intent without accepting controller policy", (
     operationId: "turn-1",
     ownerId: "session-1",
     parentExecutionId: "",
-    projectSlug: "dogandgroom",
+    projectSlug: "shop",
     sessionId: "2026-08-17_13-05-55"
   });
   assert.equal(Object.isFrozen(descriptor), true);
@@ -594,7 +595,12 @@ test("isolated managed commands exclude the daemon environment and own their XDG
 
 test("standalone detached execution stops and drains its exact process group", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-owned-detached-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  let executionId = "";
+  t.after(async () => {
+    // A check that fails before the test's own stop leaves its detached group running: it stops before its folder goes.
+    if (executionId) await stopVibe64Execution(executionId);
+    await rm(root, { recursive: true, force: true });
+  });
   const markerPath = path.join(root, "started.txt");
   const result = await runVibe64Command({
     args: [
@@ -611,16 +617,15 @@ test("standalone detached execution stops and drains its exact process group", a
     mode: "detached",
     runtimes: []
   });
+  executionId = result.execution?.id || "";
 
   assert.equal(result.ok, true, result.output);
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    try {
-      if (await readFile(markerPath, "utf8") === "started") {
-        break;
-      }
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+  // The child writes its marker once Node has started, which a busy test machine can take seconds to do: the deadline,
+  // inside the test's own time limit, only ends a hang, and every read that finds no marker yet (none, or an empty file
+  // mid-write) waits before the next.
+  const readMarker = () => readFile(markerPath, "utf8").catch(() => "");
+  for (const deadline = Date.now() + 8_000; await readMarker() !== "started" && Date.now() < deadline;) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.equal(await readFile(markerPath, "utf8"), "started");
 
@@ -820,7 +825,7 @@ test("standalone finite execution drains descendants before reporting completion
   assert.equal(processRuns(childPid), false, `descendant ${childPid} still runs`);
 });
 
-test("standalone PTY execution closes and drains by execution id", async () => {
+test("standalone PTY execution closes and drains by execution id", async (t) => {
   const namespace = `v64-owned-pty-${Date.now()}`;
   const result = await runVibe64Command({
     args: [
@@ -839,6 +844,8 @@ test("standalone PTY execution closes and drains by execution id", async () => {
       namespace
     }
   });
+  // A check that fails before the test's own stop leaves the terminal's process running: teardown stops it.
+  if (result.execution?.id) t.after(() => stopVibe64Execution(result.execution.id));
 
   assert.equal(result.ok, true, result.error);
   const stopped = await stopVibe64Execution(result.execution.id);
@@ -1099,4 +1106,51 @@ test("an execution declares its workers, 1 to 64, as a browser-test suite with s
   for (const workers of [0, -1, 65, 1.5, "2", null, Number.NaN]) {
     assert.throws(() => normalizeExecutionDescriptor({ workers }), { code: "vibe64_execution_workers_invalid" }, String(workers));
   }
+});
+
+// A managed host's provider answers a detached start with its unit's runner, the init of the execution's own process
+// space; the start answers the runner's command instead, the child it started as the leader of a group of its own, the
+// first of them (lowest in the space), as a start without a provider answers the child it spawned.
+test("a managed detached start answers its runner's command: the first child leading its own group, else as given or none", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-managed-command-pid-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const procRoot = path.join(root, "proc");
+  const cgroupRoot = path.join(root, "cgroup");
+  const unit = "vibe64.slice/vibe64-exec-ws-0123abcd.service";
+  const statText = (pid, { parent, group, state = "S" }) =>
+    `${pid} (node) ${[state, parent, group, group, "0", "-1", "0", ...Array(10).fill("0"), "1", "0", "4242", "0"].join(" ")}\n`;
+  async function proc(pid, { spaces, parent = 1, group = pid, state, cgroup = unit } = {}) {
+    await mkdir(path.join(procRoot, String(pid)), { recursive: true });
+    await writeFile(path.join(procRoot, String(pid), "status"), `Name:\tnode\nNSpid:\t${spaces.join("\t")}\n`);
+    await writeFile(path.join(procRoot, String(pid), "stat"), statText(pid, { parent, group, state }));
+    await writeFile(path.join(procRoot, String(pid), "cgroup"), `0::/${cgroup}\n`);
+  }
+  const roots = { procRoot, cgroupRoot };
+  await mkdir(path.join(cgroupRoot, unit), { recursive: true });
+  // The runner, its space's init, and in its unit: a later command, the first one, a child in the runner's own group,
+  // a process another parent started, and a first child that has ended.
+  await proc(500, { spaces: [500, 1], group: 400 });
+  await proc(501, { spaces: [501, 7], parent: 500 });
+  await proc(502, { spaces: [502, 3], parent: 500 });
+  await proc(503, { spaces: [503, 2], parent: 500, group: 400 });
+  await proc(504, { spaces: [504, 2], parent: 1 });
+  await proc(505, { spaces: [505, 2], parent: 500, state: "Z" });
+  await writeFile(path.join(cgroupRoot, unit, "cgroup.procs"), "500\n501\n502\n503\n504\n505\n");
+  assert.equal(await managedDetachedCommandPid(500, roots), 502);
+  assert.equal(await managedDetachedCommandPid("500", roots), 502);
+
+  // A pid that is no process space's init, one that cannot be read, and no pid at all are answered as given.
+  await proc(600, { spaces: [600] });
+  await proc(601, { spaces: [601, 5] });
+  assert.equal(await managedDetachedCommandPid(600, roots), 600);
+  assert.equal(await managedDetachedCommandPid(601, roots), 601);
+  assert.equal(await managedDetachedCommandPid(999, roots), 999);
+  assert.equal(await managedDetachedCommandPid(null, roots), null);
+  assert.equal(await managedDetachedCommandPid(1, roots), 1);
+
+  // A runner that ended with no command running ran none.
+  await proc(700, { spaces: [700, 1], state: "Z", cgroup: `${unit}-ended` });
+  await mkdir(path.join(cgroupRoot, `${unit}-ended`), { recursive: true });
+  await writeFile(path.join(cgroupRoot, `${unit}-ended`, "cgroup.procs"), "700\n");
+  assert.equal(await managedDetachedCommandPid(700, roots), null);
 });

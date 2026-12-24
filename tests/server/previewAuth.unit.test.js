@@ -157,7 +157,7 @@ test("managed app identities normalize named app-owned selectors without a Vibe6
     {
       name: "you",
       type: PREVIEW_IDENTITY_SELECTOR_LOGIN,
-      value: "merc"
+      value: "kim"
     }
   ]), {
     code: "vibe64_invalid_application_identities_config",
@@ -186,7 +186,7 @@ test("managed app identities normalize named app-owned selectors without a Vibe6
       name: "admin",
       type: PREVIEW_IDENTITY_SELECTOR_EMAIL,
       value: "ada@example.com",
-      vibe64User: "merc"
+      vibe64User: "kim"
     }
   ]), { message: /^Managed app identity 1 \("admin"\) is not valid\. It has fields Vibe64 does not use \(vibe64User\)/u });
   assert.throws(() => normalizePreviewApplicationIdentities([

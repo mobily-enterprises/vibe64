@@ -10,6 +10,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   createVibe64ConversationExecution,
+  endVibe64Execution,
+  inspectVibe64Service,
   processGroupHasLiveMember,
   runVibe64Command,
   stopVibe64Execution,
@@ -133,6 +135,35 @@ test("the server's detached reaper exists only while a detached execution runs",
   } finally {
     // A failed assertion must not leave the command running.
     if (result?.execution?.id) await stopVibe64Execution(result.execution.id);
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+// Without a provider this server keeps a record of each detached execution it started, and an agent session command,
+// of which a Review pass runs 12-20 a minute, ends through endVibe64Execution, never a stop: every one of them stayed
+// in memory, with its ChildProcess, until its session closed. One its caller saw end leaves none, whether its process
+// had already exited or exits later.
+test("a detached execution its caller saw end leaves no record behind, whether its command had exited or not", { skip: !posix }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-ended-"));
+  const started = [];
+  try {
+    for (const endsBeforeItsCaller of [true, false]) {
+      const result = await runVibe64Command({
+        command: process.execPath, args: ["-e", endsBeforeItsCaller ? "" : "setTimeout(() => {}, 300);"], cwd: root,
+        mode: "detached", purpose: "codex", execution: { ownerId: "ended-test" }
+      });
+      assert.equal(result.ok, true, result.output);
+      started.push(result);
+      const exited = async () => !groupExists(result.pid) && (await inspectVibe64Service(result.execution.id)).running === false;
+      if (endsBeforeItsCaller) assert.equal(await waitFor(exited, 5_000), true, "the command did not exit");
+      assert.deepEqual(await endVibe64Execution(result.execution.id, { exitCode: 0 }), { ok: true, closed: false });
+      assert.equal(await waitFor(exited, 5_000), true, "the command did not exit");
+      const stopped = await stopVibe64Execution(result.execution.id);
+      assert.equal(stopped.code, "vibe64_execution_not_found",
+        `the ended execution's record stayed (${endsBeforeItsCaller ? "it exited before" : "it exited after"} its caller saw it end)`);
+    }
+  } finally {
+    for (const result of started) if (groupExists(result.pid)) process.kill(-result.pid, "SIGKILL");
     await rm(root, { force: true, recursive: true });
   }
 });

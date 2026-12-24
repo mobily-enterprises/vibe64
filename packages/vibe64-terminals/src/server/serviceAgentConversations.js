@@ -549,12 +549,6 @@ function createServiceAgentConversations({
   }
 
   /**
-   * The person accepts a deep run's part as it is, from the plan, with a reason the plan shows. Agents have no such
-   * action: a part's tick is otherwise Vibe64's proof that its files were read in full.
-   * @param {string} sessionId
-   * @param {{ item: number, reason: string, expectedRevision: string, expectedProgressRevision: string }} input
-   */
-  /**
    * Read coverage for the editor: which files the session's agents read in full, partly or not at all, as they are at
    * a commit or in the working tree. Read only.
    * @param {string} sessionId

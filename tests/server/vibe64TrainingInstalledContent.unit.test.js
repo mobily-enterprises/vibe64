@@ -706,8 +706,10 @@ test("conversation admission verifies selected identity while content use retain
 test("conversation admission refuses changed pins, manifests, draft selection and descriptor aliases", async t => {
   const f = await fixture(t);
   const input = { ...f.installed.pin, lessonCode: "LESSON-01", lessonHash: f.installed.bundle.lessons[0].hash };
-  for (const change of [{ topicHash: "f".repeat(64) }, { lessonHash: "f".repeat(64) }, { topicId: "../escape" }]) {
-    await assert.rejects(() => f.reader.readAdmissionIdentity({ ...input, ...change }));
+  for (const [change, expected] of [[{ topicHash: "f".repeat(64) }, { code: "VIBE64_TRAINING_CONTENT_INVALID", message: /differs from the trusted/u }],
+    [{ lessonHash: "f".repeat(64) }, { code: "VIBE64_TRAINING_CONTENT_INVALID", message: /Installed lesson manifest differs from the trusted content hash/u }],
+    [{ topicId: "../escape" }, /Choose an exact pinned topic and lesson identity/u]]) {
+    await assert.rejects(() => f.reader.readAdmissionIdentity({ ...input, ...change }), expected, JSON.stringify(change));
   }
   await assert.rejects(() => f.reader.readAdmissionIdentity({ ...input, lessonCode: "LESSON-02",
     lessonHash: f.installed.bundle.lessons[1].hash }), /draft/u);
@@ -908,7 +910,8 @@ test("an absent exercise retains its message and typed missing-exercise refusal"
   assert.deepEqual(await treeState(f.systemRoot), before);
 });
 
-// Lesson format v2: install the shared steps fixture exactly as the CLI does.
+// Lesson format v3 (v2's steps plus its stage): install the shared steps
+// fixture exactly as the CLI does.
 async function stepsFixture(t, { status = "published" } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-installed-steps-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -922,7 +925,7 @@ async function stepsFixture(t, { status = "published" } = {}) {
   const lesson = JSON.parse(await readFile(path.join(source, "lesson.json"), "utf8"));
   const git = (...args) => execFileSync("git", ["-C", source, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
     "-c", "user.name=Training fixture", "-c", "user.email=training@example.invalid", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  git("init", "-b", "main"); git("add", "."); git("commit", "-m", "v2 fixture");
+  git("init", "-b", "main"); git("add", "."); git("commit", "-m", "Steps fixture");
   const sourcePin = await readPinnedTopic(source);
   const snapshotRoot = path.join(systemRoot, "training", "content", sourcePin.topicId, sourcePin.commit);
   await mkdir(path.dirname(snapshotRoot), { recursive: true });
@@ -936,7 +939,7 @@ async function stepsFixture(t, { status = "published" } = {}) {
 
 const hasAnswer = value => JSON.stringify(value).includes('"answer"');
 
-test("a v2 lesson reads steps with body text and notes, without a document, rubrics or choice answers", async t => {
+test("a stepped lesson reads steps with body text and notes, without a document, rubrics or choice answers", async t => {
   const f = await stepsFixture(t);
   const before = await treeState(f.systemRoot);
   const lesson = await f.reader.readLesson(f.input);
@@ -960,7 +963,7 @@ test("a v2 lesson reads steps with body text and notes, without a document, rubr
   assert.deepEqual(await treeState(f.systemRoot), before);
 });
 
-test("only the server comparator accessor reads a v2 choice answer", async t => {
+test("only the server comparator accessor reads a stepped lesson's choice answer", async t => {
   const f = await stepsFixture(t);
   const answer = await f.reader.readChoiceAnswer({ ...f.input, stepId: "which-side" });
   assert.deepEqual(answer, { pin: f.pin, lessonCode: "STEPS-ONE", lessonHash: f.input.lessonHash, stepId: "which-side", answer: [1] });
@@ -986,11 +989,11 @@ test("v1 lessons have no choice answers and keep their original document project
   assert.equal(lesson.document.text, f.teachingText);
 });
 
-test("v2 visual, check and exercise reads use the same pinned owners", async t => {
+test("stepped lesson visual, check and exercise reads use the same pinned owners", async t => {
   const f = await stepsFixture(t);
   const visual = await f.reader.readVisual({ ...f.input, visualId: "flow" });
   assert.equal(visual.svg.bytes.toString(), await readFile(path.join(f.source, "visuals/flow/diagram.svg"), "utf8"));
-  assert.match(visual.controller.bytes.toString(), /export function send/u);
+  assert.equal(visual.controller.bytes.toString(), await readFile(path.join(f.source, "visuals/flow/controller.js"), "utf8"));
   const check = await f.reader.readCheck({ ...f.input, checkId: "notes-title-required" });
   assert.equal(check.check.kind, "code");
   assert.match(check.file.bytes.toString(), /isValidTitle/u);
@@ -1001,7 +1004,7 @@ test("v2 visual, check and exercise reads use the same pinned owners", async t =
   await assert.rejects(() => f.reader.readLesson(f.input), { code: "VIBE64_TRAINING_CONTENT_INVALID" });
 });
 
-test("a v2 draft lesson is readable only through the trusted author-preview construction", async t => {
+test("a stepped draft lesson is readable only through the trusted author-preview construction", async t => {
   const f = await stepsFixture(t, { status: "draft" });
   await assert.rejects(() => f.reader.readLesson(f.input), /draft and cannot be taught/u);
   await assert.rejects(() => f.reader.readChoiceAnswer({ ...f.input, stepId: "which-side" }), /draft and cannot be taught/u);

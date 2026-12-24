@@ -10,8 +10,11 @@ import { learnerIdentity } from "./learnerState.js";
  * deleted, "steps" after a step result or reader position, "practice" after
  * an archived lesson is deleted and "notes" after a teacher notes change
  * (the last two without an attempt). The event goes to every connected
- * client like the session notices; each host's realtime authorization admits
- * it only for the learner it names. A notification failure never changes or
+ * client like the session notices, and public Vibe64 applies no per-learner
+ * filter of its own: on its own it serves one person, the computer's user
+ * behind its access key, who is every learner it has. A host that signs in
+ * several people must admit the event, in its realtime authorization, only
+ * for the learner its payload names. A notification failure never changes or
  * repeats the saved operation.
  * @param {RuntimeEvents} events
  */

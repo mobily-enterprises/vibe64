@@ -172,6 +172,11 @@ function useVibe64SourceEditor({
         sessionId: currentSessionId.value,
         transient: error.transient === true
       });
+      // A fatal error ends the observation until the file, session or activity changes. Reading the file once
+      // shows the person why (a file that is gone or can no longer be read) or brings in its latest text.
+      if (error.fatal === true) {
+        void file.revalidateSelectedFile();
+      }
     },
     onReady: () => {
       void file.revalidateSelectedFile();

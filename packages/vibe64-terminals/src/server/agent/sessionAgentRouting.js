@@ -8,6 +8,7 @@ import {
   needsMainChatApproval
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import {
+  PURPOSES_THAT_CODE,
   recommendedRoutingAssignments,
   routingAssignmentSelection,
   routingModelChoices,
@@ -16,6 +17,7 @@ import {
 } from "@local/vibe64-runtime/shared/assistantRoutingAssignments";
 import {
   canUseVibe64Assistant,
+  unavailableAssistantError,
   VIBE64_AGENT_PROVIDERS,
   defineVibe64AssistantAccess,
   defineVibe64AssistantCapabilities,
@@ -316,8 +318,8 @@ function createSessionAgentRouting({
               throw new Error("Team members can't use personal plans. Choose a Workspace-use model.");
             }
             const choice = choices.find((row) => routeKey(row) === routeKey(value));
-            if (!choice?.available) throw new Error("The selected AI connection is unavailable.");
-            if (["junior", "fix"].includes(role) && choice.capabilities?.toolcall === false) {
+            if (!choice?.available) throw unavailableAssistantError(fact);
+            if (PURPOSES_THAT_CODE.includes(purpose) && choice.capabilities?.toolcall === false) {
               throw new Error("Choose a model that supports coding tools.");
             }
             if (role === "junior" && values.senior?.schema && values.senior.engineId !== value.engineId) {

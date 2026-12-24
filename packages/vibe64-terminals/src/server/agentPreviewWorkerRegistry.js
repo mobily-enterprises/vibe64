@@ -3,6 +3,7 @@ import {
   stopRegisteredBrowserWorker,
   stopRegisteredBrowserWorkerForInput
 } from "./agentPreviewBrowserWorker.js";
+import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
 /** @typedef {import("./types.js").AgentPreviewCommandState} AgentPreviewCommandState */
@@ -34,13 +35,41 @@ function createAgentPreviewWorkerRegistry({
   stopOwnedExecutions
 }) {
   /**
-   * The project that prepared the session's assistant commands. A browser
-   * test's changes name it, because its command can arrive outside any
-   * request, as after a restart.
+   * The project a session's Preview command acts in: the one named (the project its control was prepared in, which a
+   * command through that control carries); else the one project whose browser workers are registered for the id; else,
+   * none or two projects' sessions of the id having registered some, the request's; "" when none is known (a session's
+   * id is unique only in its project: the catch-up review, 23 Dec 2026, found blog's commands taking shop's project, the
+   * first registered). A browser test's changes name it, because its command can arrive outside any request, as after a
+   * restart.
+   * @param {string} sessionId
+   * @param {string} [projectSlug]
    */
-  function sessionProjectSlug(sessionId) {
-    const projectRecord = [...(state.browserWorkers.get(sessionId)?.values() || [])][0]?.project;
-    return normalizeText(projectRecord?.slug || projectRecord?.name);
+  function sessionProjectSlug(sessionId, projectSlug = "") {
+    const named = normalizeText(projectSlug);
+    if (named) return named;
+    const requested = normalizeText(currentProjectRequestContext()?.slug);
+    const registered = [...new Set([...(state.browserWorkers.get(normalizeText(sessionId))?.values() || [])]
+      .map(workerProjectSlug).filter(Boolean))];
+    return registered.length === 1 ? registered[0] : requested;
+  }
+
+  function workerProjectSlug(descriptor) {
+    return normalizeText(descriptor?.project?.slug || descriptor?.project?.name);
+  }
+
+  // Whether a worker or browser test run of project `slug` belongs to `projectSlug`'s session of the id: every one when
+  // no project is named, and one of no project to every project.
+  const ofProject = (slug, projectSlug) => !projectSlug || !slug || slug === projectSlug;
+
+  /** The session's registered workers of the project, by socket path. */
+  function projectWorkers(sessionId, projectSlug) {
+    return new Map([...(state.browserWorkers.get(sessionId) || new Map())]
+      .filter(([, descriptor]) => ofProject(workerProjectSlug(descriptor), projectSlug)));
+  }
+
+  /** The session's browser test runs of the project (one, unless no project is named). */
+  function projectTestRuns(sessionId, projectSlug) {
+    return [...state.browserTestRuns.values()].filter((run) => run.sessionId === sessionId && ofProject(run.projectSlug, projectSlug));
   }
 
   /**
@@ -72,7 +101,9 @@ function createAgentPreviewWorkerRegistry({
     const sessionWorkers = state.browserWorkers.get(normalizedSessionId) || new Map();
     const existing = sessionWorkers.get(socketPath);
     const sameGeneration = normalizeText(existing?.token) === normalizeText(descriptor.token);
-    if (existing && !sameGeneration) state.browserTestRuns.get(normalizedSessionId)?.interrupt();
+    if (existing && !sameGeneration) {
+      for (const run of projectTestRuns(normalizedSessionId, workerProjectSlug(descriptor))) run.interrupt();
+    }
     sessionWorkers.set(socketPath, {
       ...descriptor,
       executionId: sameGeneration ? normalizeText(existing?.executionId) : "",
@@ -91,42 +122,67 @@ function createAgentPreviewWorkerRegistry({
 
   /**
    * Interrupts a pending browser test, stops every registered worker and
-   * closes the session's command servers; returns the worker count.
+   * closes the session's command servers. Answers how many workers stopped,
+   * or the first one's failure; a forgotten session keeps each worker that did
+   * not stop, so the next teardown stops it again. A session's id is unique
+   * only in its project: run in a project's request, it tears down that
+   * project's workers and servers (and any of no project), never another
+   * project's session of the same id.
    */
   async function teardownSession(sessionId = "", options = {}) {
     const { forget = false, reason = "" } = options;
     const normalizedSessionId = normalizeText(sessionId);
-    const pending = state.browserTestRuns.get(normalizedSessionId);
-    pending?.interrupt();
-    await pending?.completion;
-    const sessionWorkers = state.browserWorkers.get(normalizedSessionId) || new Map();
+    const projectSlug = normalizeText(currentProjectRequestContext()?.slug);
+    const pending = projectTestRuns(normalizedSessionId, projectSlug);
+    for (const run of pending) run.interrupt();
+    await Promise.all(pending.map((run) => run.completion));
+    const registered = state.browserWorkers.get(normalizedSessionId) || new Map();
+    const sessionWorkers = projectWorkers(normalizedSessionId, projectSlug);
     if (forget) {
-      state.browserWorkers.delete(normalizedSessionId);
+      for (const socketPath of sessionWorkers.keys()) registered.delete(socketPath);
+      if (registered.size === 0) state.browserWorkers.delete(normalizedSessionId);
     }
     let closed = 0;
-    for (const descriptor of sessionWorkers.values()) {
-      await stopRegisteredBrowserWorker(descriptor, {
+    let failure = null;
+    const unstopped = new Map();
+    for (const [socketPath, descriptor] of sessionWorkers) {
+      const result = await stopRegisteredBrowserWorker(descriptor, {
         reason,
         stopExecution: stopManagedExecution,
         stopOwnedExecutions
       });
-      closed += 1;
+      if (result?.ok === false) {
+        failure ||= result;
+        unstopped.set(socketPath, descriptor);
+      } else {
+        closed += 1;
+      }
     }
-    await commandServers.closeForSession(normalizedSessionId);
-    return closed;
+    if (forget && unstopped.size) {
+      // A generation registered meanwhile retires the one that did not stop, as registerBrowserWorker does.
+      const current = state.browserWorkers.get(normalizedSessionId) || new Map();
+      for (const [socketPath, descriptor] of unstopped) {
+        const replacement = current.get(socketPath);
+        if (replacement) replacement.retiredDescriptors = [...(replacement.retiredDescriptors || []), descriptor];
+        else current.set(socketPath, descriptor);
+      }
+      state.browserWorkers.set(normalizedSessionId, current);
+    }
+    await commandServers.closeForSession(normalizedSessionId, { projectSlug });
+    return failure ? { ...failure, closed } : { closed, ok: true };
   }
 
-  async function closeAllForSession(sessionId = "") {
-    const closed = await teardownSession(sessionId, { forget: true, reason: "session-close" });
-    return {
-      closed,
-      ok: true
-    };
+  function closeAllForSession(sessionId = "") {
+    return teardownSession(sessionId, { forget: true, reason: "session-close" });
   }
 
+  /**
+   * Stops the session's browsers: run in a project's request, that project's (and any of no project), never another
+   * project's session of the same id.
+   */
   async function stopBrowsersForSession(sessionId = "") {
-    const sessionWorkers = state.browserWorkers.get(normalizeText(sessionId));
-    if (!sessionWorkers) return { ok: true, closed: 0 };
+    const sessionWorkers = projectWorkers(normalizeText(sessionId), normalizeText(currentProjectRequestContext()?.slug));
+    if (!sessionWorkers.size) return { ok: true, closed: 0 };
     let closed = 0;
     for (const descriptor of sessionWorkers.values()) {
       const result = await stopRegisteredBrowserWorker(descriptor, {
@@ -143,10 +199,8 @@ function createAgentPreviewWorkerRegistry({
   }
 
   async function releaseControlForSession(sessionId = "") {
-    await teardownSession(sessionId, { reason: "control-release" });
-    return {
-      ok: true
-    };
+    const result = await teardownSession(sessionId, { reason: "control-release" });
+    return result.ok === false ? result : { ok: true };
   }
 
   function browserStart(sessionId, input) {

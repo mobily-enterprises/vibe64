@@ -150,13 +150,25 @@ test("explicit project identity still wins over the person's Git config", async 
   assert.equal(identity.authorEmail, "bot@example.test");
 });
 
-test("without git on PATH the lookup quietly finds nothing", async (t) => {
-  const { env, root } = await freshHome(t);
-  const identity = await resolveIdentity({
-    gitConfig: { env: { ...env, PATH: path.join(root, "empty") } },
-    userKey: "ana"
-  });
-  assert.equal(isFallbackGitIdentityEmail(identity.authorEmail), true);
+// The read finds git on the server's own PATH (never the command's), so that is the PATH without git here.
+test("without git on the server's PATH the lookup quietly finds nothing, and the miss is not remembered", async (t) => {
+  const { env, gitConfig, root } = await freshHome(t);
+  await gitConfig(["--global", "user.name", "Ana Diaz"]);
+  await gitConfig(["--global", "user.email", "ana@example.test"]);
+  const serverBin = path.join(root, "server-bin");
+  await mkdir(serverBin);
+  const previousPath = process.env.PATH;
+  process.env.PATH = serverBin;
+  t.after(() => { process.env.PATH = previousPath; });
+  assert.equal(await readPersonIdentity({ env }), null);
+  assert.equal(readPersonIdentitySync({ env }), null);
+  const identity = await resolveIdentity({ gitConfig: { env }, userKey: "ana" });
+  assert.equal(identity.authorEmail, "ana@local.users.vibe64.invalid");
+  // Git installed where the same PATH looks: the very next read (same directories and env, so the same memo key)
+  // finds the identity, whichever of the two reads above would have kept its miss.
+  await symlink(REAL_GIT, path.join(serverBin, "git"));
+  assert.equal((await readPersonIdentity({ env }))?.authorEmail, "ana@example.test");
+  assert.equal(readPersonIdentitySync({ env })?.authorEmail, "ana@example.test");
 });
 
 // Incident 2026-10-24: an agent's PATH starts with Vibe64's git shim,

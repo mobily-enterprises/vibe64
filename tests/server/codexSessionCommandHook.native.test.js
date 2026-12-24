@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import test from "../fixtures/codexNativeNetwork.js";
+import test, { codexOfflineFeatureArguments } from "../fixtures/codexNativeNetwork.js";
+import { stopProcessGroup } from "../fixtures/processGroupMembers.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { gunzipSync, zstdDecompressSync } from "node:zlib";
 import { CodexAppServerJsonRpcClient } from "@jskit-ai/assistant-core/testing/native-codex";
@@ -62,11 +62,7 @@ test("native Codex code-mode commands enter the session execution wrapper", {
   await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
   t.after(async () => {
     client?.close();
-    if (child?.exitCode === null && child.signalCode === null) {
-      const exited = once(child, "exit");
-      process.kill(-child.pid, "SIGTERM");
-      await exited;
-    }
+    await stopProcessGroup(child);
     api.closeAllConnections();
     await new Promise((resolve) => api.close(resolve));
     await rm(root, { recursive: true, force: true });
@@ -88,7 +84,7 @@ test("native Codex code-mode commands enter the session execution wrapper", {
       throw captured;
     }
   }), (error) => error === captured);
-  child = spawn("codex", [...nativeArgs, "-c", "features.remote_control=false", "-c", "features.plugins=false", "-c", "features.remote_plugin=false"], {
+  child = spawn("codex", [...nativeArgs, ...codexOfflineFeatureArguments], {
     cwd, env: { PATH: process.env.PATH, HOME: home, CODEX_HOME: home, LANG: "C.UTF-8" }, stdio: ["ignore", "ignore", "pipe"], detached: true
   });
   child.stderr.on("data", (chunk) => { stderr += chunk; });

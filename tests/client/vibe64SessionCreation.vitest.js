@@ -844,6 +844,28 @@ describe("background session archive selection", () => {
     scope.stop();
   });
 
+  it("gives a failed archive's session back only in the project it began in", async () => {
+    creationHarness.queryData.value.sessions = [{ sessionId: "session-a", status: "active" }];
+    creationHarness.selectedId.value = "session-a";
+    const pending = deferred();
+    creationHarness.archiveRun.mockReturnValue(pending.promise);
+    const { scope, sessionData } = mountSessionData();
+    sessionData.archive.request();
+    const result = sessionData.archive.confirm();
+    expect(sessionData.selectedSessionId.value).toBe("");
+    // The person opens another project, with no sessions, while the archive is still on its way.
+    creationHarness.projectSlug.value = "project-b";
+    creationHarness.queryData.value = { ...creationHarness.queryData.value, sessions: [] };
+    await nextTick();
+    creationHarness.select.mockClear();
+    pending.reject(new Error("Cleanup failed"));
+    expect(await result).toBe(false);
+    await nextTick();
+    expect(creationHarness.select).not.toHaveBeenCalled();
+    expect(sessionData.selectedSessionId.value).toBe("");
+    scope.stop();
+  });
+
   it("restores the only session when another tab reports archive failure", async () => {
     creationHarness.queryData.value.sessions = [{ sessionId: "session-a", status: "active" }];
     creationHarness.selectedId.value = "session-a";

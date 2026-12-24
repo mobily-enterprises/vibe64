@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
+import { createGoogleBase } from "../../packages/vibe64-deploy/src/adapters/google/base.js";
+import { createGoogleClient } from "../../packages/vibe64-deploy/src/adapters/google/client.js";
+import { createGoogleFrontends } from "../../packages/vibe64-deploy/src/adapters/google/frontends.js";
+import { createGoogleStandIn } from "../../packages/vibe64-deploy/src/adapters/google/standIn.js";
 import { setInstances } from "../../packages/vibe64-deploy/src/instances.js";
 import { LABEL, labelsFor } from "../../packages/vibe64-deploy/src/record.js";
 import { deleteResource, takeOffline } from "../../packages/vibe64-deploy/src/offline.js";
 import { WORKERS_RESOURCES, workersStack } from "../fixtures/deployWorkersApp.js";
-import { DOMAIN, googleWorld } from "./deployGoogleHelpers.js";
+import { DOMAIN, googleWorld, releaseOf } from "./deployGoogleHelpers.js";
 
 // The two-service app deployed to Google Cloud through the engine alone, against Google's stand-in: web on Cloud Run
 // behind the external load balancer, workers (gVisor and FUSE sandboxes, reached at each instance) as a managed
@@ -57,7 +61,7 @@ test("a two-service deploy runs web on Cloud Run and workers on machines of thei
   const metadata = standIn.compute.metadataOf("shop-workers");
   assert.match(metadata["startup-script"], /--security-opt seccomp=unconfined --security-opt apparmor=unconfined/u);
   assert.match(metadata["startup-script"], /--device \/dev\/fuse --cap-add SYS_ADMIN/u);
-  assert.match(metadata["startup-script"], /\nproject="\$\(md project\/project-id\)"\nexport V64_INSTANCE_URL="http:\/\/\$instance\.\$\{zone##\*\/\}\.c\.\$project\.internal:3000"/u);
+  assert.match(metadata["startup-script"], /\nproject="\$\(md project\/project-id\)"\ngiven\+=\("V64_INSTANCE_URL=http:\/\/\$instance\.\$\{zone##\*\/\}\.c\.\$project\.internal:3000"\)/u);
   const template = standIn.compute.parts("instanceTemplates")[0];
   assert.deepEqual([template.properties.machineType, template.properties.disks[0].initializeParams.diskType], ["e2-standard-4", "pd-balanced"]);
   assert.deepEqual(standIn.compute.parts("forwardingRules").filter((rule) => rule.loadBalancingScheme === "INTERNAL").map((rule) => rule.serviceName),
@@ -130,7 +134,7 @@ test("a two-service deploy runs web on Cloud Run and workers on machines of thei
   assert.equal(standIn.run.service("hand-made").generation, "1");
 });
 
-test("a second deploy rolls each service onto its new image; its old machines and templates go once the new are healthy", async () => {
+test("a second deploy rolls each service onto its new image; its old machines go once the new are healthy", async () => {
   const { standIn, run, record } = googleWorld();
   const first = await run({ record, commit: "c1" });
   assert.equal(first.outcome, "live", first.message);
@@ -147,14 +151,52 @@ test("a second deploy rolls each service onto its new image; its old machines an
   assert.notEqual(standIn.run.service("shop-web").template.containers[0].image, image);
   assert.equal(standIn.run.service("shop-web").latestReadyRevision, standIn.run.service("shop-web").latestCreatedRevision);
   assert.equal(standIn.environmentOf("shop-web").MAIL_PASSWORD, "mail-2");
-  // workers' machines are new ones, all on the group's one template; the templates before it were deleted.
+  // workers' machines are new ones, all on the group's one template; the one it ran until now is kept, for the next roll
+  // to delete.
   const now = standIn.compute.machines("shop-workers");
   assert.equal(now.length, 2);
   assert.deepEqual(now.filter((machine) => machines.includes(machine.name)), []);
   const group = standIn.compute.group("shop-workers");
   assert.deepEqual([...new Set(now.map((machine) => machine.template))], [group.instanceTemplate.split("/").pop()]);
-  assert.ok(standIn.compute.parts("instanceTemplates").length <= 2);
+  assert.equal(standIn.compute.parts("instanceTemplates").length, 2);
   assert.match(standIn.compute.metadataOf("shop-workers")["startup-script"], new RegExp(`docker pull \\S+/shop-workers:${second.record.run.services.workers.version}\\n`, "u"));
+});
+
+test("a group's roll deletes its templates before the one it ran, and keeps one Google says a machine still uses until a later roll", async () => {
+  // Google refuses to delete a template a machine still runs on (400 resourceInUseByAnotherResource); the stand-in's
+  // machines never hold one, so a template named in `held` answers that refusal here.
+  const held = new Set();
+  const { standIn, run, record } = googleWorld({
+    answering: (google) => async (input, init = {}) => {
+      const name = new URL(String(input)).pathname.split("/instanceTemplates/")[1];
+      if (String(init.method ?? "GET").toUpperCase() === "DELETE" && held.has(name)) {
+        const message = `The instanceTemplate resource '${name}' is already being used by a machine of shop-workers`;
+        return Response.json({ error: { code: 400, message, errors: [{ message, domain: "global", reason: "resourceInUseByAnotherResource" }] } }, { status: 400 });
+      }
+      return google(input, init);
+    }
+  });
+  const running = () => standIn.compute.group("shop-workers").instanceTemplate.split("/").pop();
+  const templates = () => standIn.compute.parts("instanceTemplates").map((one) => one.name).sort();
+  let current = record;
+  const ran = [];
+  const deploy = async (commit) => {
+    const result = await run({ record: current, commit });
+    assert.equal(result.outcome, "live", `${commit}: ${result.message}`);
+    current = result.record;
+    ran.push(running());
+  };
+  await deploy("c1");
+  await deploy("c2");
+  await deploy("c3");
+  assert.equal(new Set(ran).size, 3, "each commit rolls the group onto a template of its own");
+  assert.deepEqual(templates(), [ran[1], ran[2]].sort(), "the third roll deleted the first template");
+  held.add(ran[1]);
+  await deploy("c4");
+  assert.deepEqual(templates(), [ran[1], ran[2], ran[3]].sort(), "a template still in use is kept, and the roll goes on");
+  held.clear();
+  await deploy("c5");
+  assert.deepEqual(templates(), [ran[3], ran[4]].sort(), "the template kept is deleted by the next roll");
 });
 
 test("changed counts and sizes: setInstances changes Cloud Run's count in place, no revision and no new image, and resizes the group at once; a bigger machine rolls it in a Deploy", async () => {
@@ -253,4 +295,90 @@ test("a resource name another deployment or another Google customer holds is ref
   await adapter.resizeResource(made.id, "db-custom-2-7680");
   const busy = await adapter.resizeResource(made.id, "db-custom-4-15360").catch((error) => error);
   assert.deepEqual([busy.status, busy.retryable], [409, true]);
+});
+
+// A group's one health check judges every machine of it, and its load balancer's backend, the machines serving now
+// included. Moved to a new release's path as the group began to roll, it failed the machines still serving (their
+// release answers the old path) before any new one was ready: the stand-in, which now judges every running machine at
+// each step, showed them unhealthy from the release's first step on.
+test("a release that changes a group's health path is refused before it changes anything, and the machines serving keep passing their check", async () => {
+  const { standIn, run, record } = googleWorld();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const serving = standIn.compute.machines("shop-workers").map((machine) => machine.name);
+  const template = standIn.compute.group("shop-workers").instanceTemplate;
+  const ready = (lines) => {
+    const at = lines.indexOf("- Ready when: `GET` `/api/health` returns `200`", lines.findIndex((line) => line.startsWith("### Service `workers`")));
+    return lines.map((line, index) => (index === at ? "- Ready when: `GET` `/api/ready` returns `200`" : line));
+  };
+  const failing = [];
+  const pause = () => {
+    standIn.advance();
+    for (const machine of standIn.compute.machines("shop-workers")) {
+      if (serving.includes(machine.name) && !machine.healthy) failing.push(`${machine.name}: ${machine.problems.join("; ")}`);
+    }
+  };
+  const second = await run({ stack: workersStack(ready), record: first.record, commit: "c1", maxSteps: 120, pause });
+  assert.deepEqual(failing, [], "a machine serving the release before failed its health check while the group rolled");
+  assert.equal(second.outcome, "failed", second.message);
+  assert.match(second.message, /shop-workers's Ready when path changes from \/api\/health to \/api\/ready\. .*keep \/api\/health in genesis\/stack\.md, or take the app offline, then deploy to production\./u);
+  assert.equal(standIn.compute.part(`projects/${standIn.project}/global/healthChecks/shop-workers-health`).httpHealthCheck.requestPath, "/api/health");
+  assert.equal(standIn.compute.group("shop-workers").instanceTemplate, template);
+  assert.deepEqual(standIn.compute.machines("shop-workers").map((machine) => [machine.name, machine.healthy]), serving.map((name) => [name, true]));
+});
+
+test("a project whose policy holds a conditional binding keeps it when a group's account is given log writing", async () => {
+  const { standIn, client, run, record } = googleWorld();
+  const condition = { title: "until 2027", expression: "request.time < timestamp('2027-01-01T00:00:00Z')" };
+  const kept = { role: "roles/storage.objectViewer", members: ["user:ops@example.com"], condition };
+  await client.call("cloudresourcemanager", "POST", `v1/projects/${standIn.project}:setIamPolicy`, { body: { policy: { version: 3, bindings: [kept] } } });
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const { bindings } = standIn.policy(`projects/${standIn.project}`);
+  assert.deepEqual(bindings.filter((binding) => binding.condition), [kept]);
+  assert.ok(bindings.some((binding) => binding.role === "roles/logging.logWriter" && !binding.condition && binding.members.some((member) => member.includes("v64-shop-workers"))), JSON.stringify(bindings));
+});
+
+test("each region's subnets get ranges of their own on the project's one network, and a Cloud Run service's rule names its own region's", async () => {
+  const standIn = createGoogleStandIn({ regions: ["us-central1", "europe-west1"] });
+  const client = createGoogleClient({ credential: standIn.token(), fetch: standIn.fetch });
+  const baseOf = (region) => createGoogleBase({ client, project: standIn.project, region, pause: async () => standIn.advance() });
+  for (const region of ["us-central1", "europe-west1"]) await baseOf(region).network();
+  assert.deepEqual(standIn.compute.parts("subnetworks").map((one) => [one.name, one.ipCidrRange]), [
+    ["vibe64-us-central1", "10.64.0.0/20"], ["vibe64-us-central1-run", "10.64.16.0/20"], ["vibe64-europe-west1", "10.64.32.0/20"], ["vibe64-europe-west1-run", "10.64.48.0/20"]
+  ]);
+  await createGoogleFrontends(baseOf("europe-west1")).putReaches("shop-web", [{ to: `projects/${standIn.project}/regions/europe-west1/instanceGroupManagers/shop-workers`, port: 3000 }], true);
+  assert.deepEqual(standIn.compute.part(`projects/${standIn.project}/global/firewalls/shop-web-reaches`).sourceRanges, ["10.64.48.0/20"]);
+});
+
+test("reading one service's rollout, or linking and unlinking one resource, reads only that thing, however much else the project holds; a release reads the project's resources once", async () => {
+  const { standIn, client, adapter, run, record } = googleWorld();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const { items } = first.record;
+  const asked = async (act) => {
+    const before = standIn.requests().length;
+    await act();
+    return standIn.requests().length - before;
+  };
+  const counts = async () => ({
+    web: await asked(() => adapter.readRefresh(items["service.web"].id, "release:r-1")),
+    workers: await asked(() => adapter.readRefresh(items["service.workers"].id, "release:r-1")),
+    unlink: await asked(() => adapter.unlinkResource(items["resource.files"].id, items["resource.files"].links.web)),
+    link: await asked(() => adapter.linkResource(items["resource.files"].id, items["service.web"].id, adapter.needOf("files"))),
+    database: await asked(() => adapter.linkResource(items["resource.database"].id, items["service.web"].id, adapter.needOf("database")))
+  });
+  const alone = await counts();
+  // A release's settings find each resource it needs (web needs two) in one reading of the project's resources.
+  const release = releaseOf("c1", workersStack());
+  const before = standIn.requests().length;
+  await adapter.releaseService(items["service.web"].id, adapter.serviceUpload(release.archive, release.declarations.web));
+  assert.equal(standIn.requests().slice(before).filter((request) => request.method === "GET" && request.path === "storage/v1/b").length, 1);
+  // More of everything than one page of each listing holds, none of it this deployment's.
+  for (let one = 0; one < 501; one += 1) {
+    await client.call("run", "POST", `v2/projects/${standIn.project}/locations/${standIn.region}/services`, { query: { serviceId: `other-${one}` }, body: { template: { containers: [{ image: "us-docker.pkg.dev/cloudrun/container/hello" }] } } });
+    await client.call("storage", "POST", "storage/v1/b", { query: { project: standIn.project }, body: { name: `other-bucket-${one}` } });
+    await client.call("sqladmin", "POST", `v1/projects/${standIn.project}/instances`, { body: { name: `other-${one}`, region: standIn.region, databaseVersion: "MYSQL_8_4", settings: { tier: "db-custom-1-3840", edition: "ENTERPRISE" } } });
+  }
+  assert.deepEqual(await counts(), alone);
 });

@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { usePageActivity } from "@/lib/vibe64PageActivity.js";
 import {
@@ -103,6 +104,8 @@ function useVibe64SourceEditorFile({
 }) {
   // What the person did here, for a lesson's do beats.
   const reportActivity = usePageActivity();
+  // A refused save of a session the editor no longer shows: no editor shows it, but the person is still on the page.
+  const leftSessionFeedback = useUiFeedback({ source: "vibe64.source-editor.left-session-save" });
   const text = ref("");
   const savedHash = ref("");
   const interpretations = ref([]);
@@ -124,6 +127,24 @@ function useVibe64SourceEditorFile({
   let pendingFileRevalidation = false;
   let savePromise = null;
   let textAtUnmount = null;
+  // The session the selected file was read from, which its saves go to even once the editor shows another session.
+  let selectedFileSession = { projectSlug: "", sessionId: "", sessionsApiPath: "" };
+  // Edits a session change left behind while a save of the same file was in flight, sent once that save answers.
+  let leftBehindEdits = null;
+
+  /**
+   * Waits for the save in flight, if any, before a file opens or is created. It answers false when that save failed
+   * for the file still shown (its refusal stays on screen), or when the session changed while it waited: the file
+   * was asked for in a session no longer shown.
+   */
+  async function readyToSelect() {
+    const sessionsApiPathAtRequest = currentSessionsApiPath.value;
+    const sessionIdAtRequest = currentSessionId.value;
+    if ((dirty.value || saving.value) && !await saveNow()) {
+      return false;
+    }
+    return currentSessionsApiPath.value === sessionsApiPathAtRequest && currentSessionId.value === sessionIdAtRequest;
+  }
 
   function clearAutosave() {
     if (autosaveTimer) {
@@ -144,6 +165,11 @@ function useVibe64SourceEditorFile({
       return false;
     }
     selectedPath.value = filePath;
+    selectedFileSession = {
+      projectSlug: currentProjectSlug.value,
+      sessionId: currentSessionId.value,
+      sessionsApiPath: currentSessionsApiPath.value
+    };
     downloadOnlyFile.value = null;
     tree.revealSelectedFile(response.revealTree);
     text.value = String(file.text || "");
@@ -170,10 +196,7 @@ function useVibe64SourceEditorFile({
 
   async function openFile(filePath = "", options = {}) {
     const normalizedPath = normalizeSourceEditorPath(filePath);
-    if (!normalizedPath || !canLoad.value) {
-      return false;
-    }
-    if ((dirty.value || saving.value) && !await saveNow()) {
+    if (!normalizedPath || !canLoad.value || !await readyToSelect()) {
       return false;
     }
     const requestId = fileRequestId + 1;
@@ -235,10 +258,7 @@ function useVibe64SourceEditorFile({
 
   async function createFile(filePath = "") {
     const normalizedPath = normalizeSourceEditorPath(filePath);
-    if (!normalizedPath || !canLoad.value || creatingFile.value) {
-      return false;
-    }
-    if ((dirty.value || saving.value) && !await saveNow()) {
+    if (!normalizedPath || !canLoad.value || creatingFile.value || !await readyToSelect()) {
       return false;
     }
     const createRequestId = createFileRequestId + 1;
@@ -455,37 +475,78 @@ function useVibe64SourceEditorFile({
     return String(readCurrentText() ?? "");
   }
 
+  function putSourceFile({ baseHash, path, session, text: fileText }) {
+    return sourceEditorRequest(vibe64SourceEditorFilePath(session.sessionsApiPath, session.sessionId), {
+      body: { baseHash, originId, path, projectSlug: session.projectSlug, text: fileText },
+      method: "PUT"
+    });
+  }
+
+  /**
+   * Tells the person that their edits to a file of a session the editor no longer shows were refused, and why: those
+   * edits are gone (the catch-up review, 23 Dec 2026: they went with no word), while the editor shown stays clear of it.
+   */
+  function reportLeftSessionRefusal(path, session, error) {
+    const unsaved = `Your edits to ${path} in session ${session.sessionId} were not saved`;
+    const reason = String(error?.message || error || "").trim();
+    leftSessionFeedback.error(new Error(reason ? `${unsaved}: ${reason}` : `${unsaved}.`), `${unsaved}.`);
+  }
+
+  // Sends the edits left behind for the file a save just stored, on top of what that save stored.
+  async function saveLeftBehindEdits(path, session, savedText, hash) {
+    const edits = leftBehindEdits;
+    if (!edits || edits.path !== path || edits.session !== session) {
+      return;
+    }
+    leftBehindEdits = null;
+    if (edits.text === savedText) {
+      return;
+    }
+    try {
+      await putSourceFile({ baseHash: hash, path, session, text: edits.text });
+    } catch (error) {
+      // Like any save of a session no longer shown, a refusal has no editor to show it in; the shown file saves on.
+      reportLeftSessionRefusal(path, session, error);
+    }
+  }
+
   async function saveDirtyBuffers() {
     while (selectedPath.value && dirty.value) {
       const pathAtSave = selectedPath.value;
+      const sessionAtSave = selectedFileSession;
       const textAtSave = currentText();
       const baseHashAtSave = savedHash.value;
+      // The answer belongs to the file still open only when neither the file nor its session changed meanwhile.
+      const stillSelected = () => selectedPath.value === pathAtSave && selectedFileSession.sessionId === sessionAtSave.sessionId &&
+        selectedFileSession.sessionsApiPath === sessionAtSave.sessionsApiPath;
       saving.value = true;
       saveError.value = "";
       try {
-        const response = await sourceEditorRequest(vibe64SourceEditorFilePath(
-          currentSessionsApiPath.value,
-          currentSessionId.value
-        ), {
-          body: {
-            baseHash: baseHashAtSave,
-            originId,
-            path: pathAtSave,
-            projectSlug: currentProjectSlug.value,
-            text: textAtSave
-          },
-          method: "PUT"
+        const response = await putSourceFile({
+          baseHash: baseHashAtSave,
+          path: pathAtSave,
+          session: sessionAtSave,
+          text: textAtSave
         });
-        if (selectedPath.value === pathAtSave) {
+        if (stillSelected()) {
           savedHash.value = String(response.file?.hash || "");
           text.value = textAtSave;
           dirty.value = currentText() !== textAtSave;
+        } else {
+          await saveLeftBehindEdits(pathAtSave, sessionAtSave, textAtSave, String(response.file?.hash || ""));
         }
       } catch (error) {
-        if (selectedPath.value === pathAtSave) {
+        if (stillSelected()) {
           saveError.value = String(error?.message || error || "Source file could not be saved.");
+          return false;
         }
-        return false;
+        // A refused save of a file no longer shown, as when its session was archived, has no editor to show it in and
+        // holds back nothing shown now: the edits left behind with it go too, the person is told, and the shown file
+        // saves on.
+        if (leftBehindEdits?.session === sessionAtSave) {
+          leftBehindEdits = null;
+        }
+        reportLeftSessionRefusal(pathAtSave, sessionAtSave, error);
       } finally {
         saving.value = false;
       }
@@ -525,8 +586,20 @@ function useVibe64SourceEditorFile({
     });
   }
 
-  /** Forgets the selected file and every read of it still in flight, when the session changes. */
+  /**
+   * Forgets the selected file and every read of it still in flight, when the session changes, first sending its edits
+   * still waiting for autosave to the session it came from, as opening another file does; edits typed while a save of
+   * it is in flight follow that save.
+   */
   function resetSelectedFile() {
+    if (selectedPath.value && dirty.value) {
+      if (savePromise) {
+        leftBehindEdits = { path: selectedPath.value, session: selectedFileSession, text: currentText() };
+      } else {
+        void saveNow();
+      }
+    }
+    clearAutosave();
     fileRequestId += 1;
     loadingFile.value = false;
     loadingPath.value = "";

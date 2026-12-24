@@ -114,11 +114,6 @@ function createAgentPreviewCommandLine({
   previewOpenTimeoutMs,
   readSessionUiState
 }) {
-  /** The project of the session's editor or managed browser, when known. */
-  function sessionProjectSlug(sessionId) {
-    return workerRegistry.sessionProjectSlug(sessionId) || normalizeText(readSessionUiState(sessionId)?.projectSlug);
-  }
-
   /**
    * A grant for the managed browser's sign-in as `identity`, on app server `worker` of a browser-test run's target (0,
    * the only one, for every other Preview).
@@ -150,7 +145,7 @@ function createAgentPreviewCommandLine({
    * Managed app identities belong to the project; the session's bound project
    * and source scope every read and save, never a caller-supplied target.
    */
-  async function previewIdentities(sessionId = "", args = [], stdin = "") {
+  async function previewIdentities(sessionId = "", projectSlug = "", args = [], stdin = "") {
     const words = (Array.isArray(args) ? args : []).map(normalizeText).filter(Boolean);
     const subcommand = words[1] || "";
     if (words[0] !== "identities" || words.length > (subcommand === "save" ? 2 : 1) || (subcommand && subcommand !== "save")) {
@@ -160,7 +155,6 @@ function createAgentPreviewCommandLine({
         { exitCode: 64 }
       );
     }
-    const projectSlug = workerRegistry.sessionProjectSlug(sessionId);
     if (!projectSlug) {
       return commandFailure(
         "Managed app identities are not bound to this session's project. Reconnect the assistant.",
@@ -231,21 +225,21 @@ function createAgentPreviewCommandLine({
   }
 
   /**
-   * The Preview state the session's editor last synced.
+   * The Preview state the session's editor last synced, in the session's project.
    */
-  function previewState(sessionId = "") {
-    return readSessionUiState(sessionId)?.preview || null;
+  function previewState(sessionId = "", projectSlug = "") {
+    return readSessionUiState({ projectSlug, sessionId })?.preview || null;
   }
 
-  function statusSummary(status = {}, sessionId = "") {
+  function statusSummary(status = {}, sessionId = "", projectSlug = "") {
     return previewStatusSummary(status, {
-      previewState: previewState(sessionId)
+      previewState: previewState(sessionId, projectSlug)
     });
   }
 
-  function inspectionUrl(status = {}, sessionId = "") {
+  function inspectionUrl(status = {}, sessionId = "", projectSlug = "") {
     return previewInspectionUrl(status, {
-      previewState: previewState(sessionId)
+      previewState: previewState(sessionId, projectSlug)
     });
   }
 
@@ -254,7 +248,7 @@ function createAgentPreviewCommandLine({
    * their address box would, through the session's editors; reports how many
    * moved. Only a path inside the app is sent.
    */
-  async function openPreviewPage(sessionId = "", args = [], json = false) {
+  async function openPreviewPage(sessionId = "", projectSlug = "", args = [], json = false) {
     const words = (Array.isArray(args) ? args : []).map(normalizeText).filter((word) => word && word !== "--json");
     if (words.length !== 2 || words[0] !== "open") {
       return commandFailure(PREVIEW_OPEN_USAGE, "vibe64_agent_preview_open_usage", { exitCode: 64 });
@@ -266,14 +260,13 @@ function createAgentPreviewCommandLine({
     }
     const status = await launchTarget.launchStatus(sessionId);
     if (status?.ok === false) return failedStatusResult(status, "Vibe64 preview status failed.");
-    if (!inspectionUrl(status, sessionId)) {
+    if (!inspectionUrl(status, sessionId, projectSlug)) {
       return commandFailure(
         "The Preview is not running, so it cannot show a page; nothing moved. Start it deliberately with vibe64-helper preview ensure --wait if the person wants it running.",
         "vibe64_agent_preview_open_not_running",
         { exitCode: 1 }
       );
     }
-    const projectSlug = sessionProjectSlug(sessionId);
     const answers = projectSlug
       ? await collectSessionPreviewOpenAnswers({
         projectSlug,
@@ -293,7 +286,12 @@ function createAgentPreviewCommandLine({
     }, json);
   }
 
-  async function run(input = {}) {
+  /**
+   * @param {object} input the command as the session's wrapper sent it
+   * @param {{ projectSlug?: string }} [options] projectSlug: the project the session's control was prepared in, which the
+   *   command acts in (a session's id is unique only in its project); never a project the input names
+   */
+  async function run(input = {}, options = {}) {
     const startedAtMs = Date.now();
     const parsed = parsePreviewCommandArgs(input.args);
     const sessionId = normalizeText(input.sessionId);
@@ -313,6 +311,7 @@ function createAgentPreviewCommandLine({
     if (!sessionId) {
       return finish(commandFailure("Vibe64 preview command session id is required.", "vibe64_agent_preview_command_session_required"));
     }
+    const projectSlug = workerRegistry.sessionProjectSlug(sessionId, options.projectSlug);
     if (parsed.error) return finish(commandFailure(parsed.error, "vibe64_preview_target_invalid"));
     if (!parsed.command || parsed.command === "help" || parsed.command === "--help" || parsed.command === "-h") {
       return finish({
@@ -348,7 +347,7 @@ function createAgentPreviewCommandLine({
       return finish({
         exitCode: 0,
         ok: true,
-        stdout: statusStdout(statusSummary(status, sessionId), {
+        stdout: statusStdout(statusSummary(status, sessionId, projectSlug), {
           json: parsed.json
         })
       });
@@ -356,7 +355,7 @@ function createAgentPreviewCommandLine({
     if (parsed.command === "inspect-url") {
       const status = await launchTarget.launchStatus(sessionId);
       if (status?.ok === false) return finish(failedStatusResult(status, "Vibe64 preview status failed."));
-      const url = inspectionUrl(status, sessionId);
+      const url = inspectionUrl(status, sessionId, projectSlug);
       if (!url) {
         return finish(commandFailure(
           "Managed preview inspection URL is unavailable. Run vibe64-helper preview ensure --wait --json first.",
@@ -391,7 +390,7 @@ function createAgentPreviewCommandLine({
       if (stopped?.ok === false) return finish({ ...stopped, exitCode: 1, stderr: `${stopped.error}\n` });
       const status = await launchTarget.launchStatus(sessionId);
       if (status?.ok === false) return finish({ ...status, exitCode: 1, stderr: `${status.error}\n` });
-      const summary = statusSummary(status, sessionId);
+      const summary = statusSummary(status, sessionId, projectSlug);
       return finish({
         ok: true,
         exitCode: 0,
@@ -401,10 +400,10 @@ function createAgentPreviewCommandLine({
       });
     }
     if (parsed.command === "open") {
-      return finish(await openPreviewPage(sessionId, input.args, parsed.json));
+      return finish(await openPreviewPage(sessionId, projectSlug, input.args, parsed.json));
     }
     if (parsed.command === "identities") {
-      const result = await previewIdentities(sessionId, input.args, input.stdin);
+      const result = await previewIdentities(sessionId, projectSlug, input.args, input.stdin);
       return finish(result?.ok === false
         ? { ...result, exitCode: result.exitCode || 1, stderr: `${result.error || "Managed app identities failed."}\n` }
         : result);
@@ -436,7 +435,7 @@ function createAgentPreviewCommandLine({
     // Open editor tabs hear of this start as of one made in the editor, so none keeps showing the run
     // before it, or Stop's "Start preview", and starts again over it.
     await publishSessionChanged(sessionId, {
-      projectSlug: sessionProjectSlug(sessionId),
+      projectSlug,
       reason: "output-target-started"
     });
     let status = await launchTarget.launchStatus(sessionId);
@@ -448,7 +447,7 @@ function createAgentPreviewCommandLine({
       status = waited.status || status;
       if (!waited.ok) {
         const timedOut = waited.timeout === true;
-        const summary = statusSummary(status || {}, sessionId);
+        const summary = statusSummary(status || {}, sessionId, projectSlug);
         return finish(commandFailure(
           timedOut
             ? "Timed out waiting for Vibe64 preview to become ready."
@@ -471,7 +470,7 @@ function createAgentPreviewCommandLine({
       exitCode: 0,
       ok: true,
       stdout: previewStartStdout({
-        ...statusSummary(status || {}, sessionId),
+        ...statusSummary(status || {}, sessionId, projectSlug),
         ...(started?.waitedForPrepare ? { waitedForPrepare: true } : {}),
         ...(started?.prepareCut ? { prepareCut: true } : {})
       }, {

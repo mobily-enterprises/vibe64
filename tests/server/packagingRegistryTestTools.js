@@ -2,15 +2,17 @@
 // registry and a pypiserver Python index, each on a free loopback port with its
 // storage in a temp folder, stopped and removed when the test ends. The tools
 // themselves are installed once into the checkout's own cache (never system-wide,
-// nor in a run's home, which each run makes anew).
+// nor in a run's home, which each run makes anew), each install into a folder of
+// its own that a pointer names once it is ready (preparedTool).
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { portBelowEphemeralRange } from "../fixtures/portBelowEphemeralRange.js";
+import { stopProcessGroup } from "../fixtures/processGroupMembers.js";
 
 const run = promisify(execFile);
 const TEST_TOOLS_ROOT = fileURLToPath(new URL("../../node_modules/.cache/vibe64-test-tools", import.meta.url));
@@ -30,12 +32,7 @@ async function startServer(t, { command, args, cwd, env = process.env, url, labe
   let output = "";
   child.stdout.on("data", (chunk) => { output = (output + chunk).slice(-8000); });
   child.stderr.on("data", (chunk) => { output = (output + chunk).slice(-8000); });
-  const stop = () => new Promise((resolve) => {
-    if (child.exitCode !== null || child.signalCode !== null) return resolve();
-    child.once("exit", () => resolve());
-    try { process.kill(-child.pid, "SIGTERM"); } catch { resolve(); }
-    setTimeout(() => { try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ } }, 5000).unref();
-  });
+  const stop = () => stopProcessGroup(child, { graceMs: 5000 });
   t.after(stop);
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
@@ -50,18 +47,110 @@ async function startServer(t, { command, args, cwd, env = process.env, url, labe
   throw new Error(`${label} did not start:\n${output}`);
 }
 
-async function verdaccioBinary() {
-  const root = path.join(TEST_TOOLS_ROOT, `verdaccio-${VERDACCIO_VERSION}`);
-  const binary = path.join(root, "node_modules", ".bin", "verdaccio");
-  if (!await exists(binary)) {
-    await mkdir(root, { recursive: true });
-    await writeFile(path.join(root, "package.json"), "{\"private\":true}\n");
-    // The npm running these tests: on a managed host the `npm` first on PATH
-    // is a guard that refuses commands which declared no runtime.
-    if (!process.env.npm_execpath) throw new Error("Run this test through npm test so its npm entry point is supplied.");
-    await run(process.execPath, [process.env.npm_execpath, "install", "--no-audit", "--no-fund", "--loglevel=error", `verdaccio@${VERDACCIO_VERSION}`], { cwd: root, timeout: 300_000 });
+// Only one run at a time decides which install the pointer names: the lock is held for that alone, never for an install.
+// A lock older than this was left by a run stopped while it held it.
+const POINTER_LOCK_STALE_MS = 10_000;
+// An install nothing names is removed once it is older than any install takes, so one under way is never touched.
+const UNNAMED_INSTALL_STALE_MS = 24 * 60 * 60 * 1000;
+
+async function withPointerLock(pointer, work) {
+  const lock = `${pointer}.lock`;
+  for (;;) {
+    try {
+      await writeFile(lock, `${process.pid}\n`, { flag: "wx" });
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const held = await stat(lock).then((stats) => Date.now() - stats.mtimeMs, () => 0);
+      if (held > POINTER_LOCK_STALE_MS) await rm(lock, { force: true });
+      else await new Promise((resolve) => setTimeout(resolve, 20));
+    }
   }
-  return binary;
+  try {
+    return await work();
+  } finally {
+    await rm(lock, { force: true });
+  }
+}
+
+const escapedPattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
+/**
+ * Removes what of a tool nothing names: the folder the layout before the pointer kept (named as the tool is), and its
+ * installs other than `named` older than UNNAMED_INSTALL_STALE_MS (one stopped too hard to remove itself).
+ */
+async function removeUnnamedInstalls(toolsRoot, name, named) {
+  const install = new RegExp(`^${escapedPattern(name)}-[0-9a-f]{12}$`, "u");
+  for (const entry of await readdir(toolsRoot)) {
+    if (entry === named || (entry !== name && !install.test(entry))) continue;
+    const folder = path.join(toolsRoot, entry);
+    const age = await stat(folder).then((stats) => Date.now() - stats.mtimeMs, () => 0);
+    if (entry === name || age > UNNAMED_INSTALL_STALE_MS) await rm(folder, { recursive: true, force: true });
+  }
+}
+
+/**
+ * A tool installed once into the tools folder: each install goes into a folder of its own, and a pointer file
+ * (`<name>.current`), replaced by rename once the install is proven ready, names the folder runs use. An install
+ * stopped half way (a venv whose python exists but whose pip never ran) is removed, never used; two runs installing at
+ * once each finish their own, and the second to finish uses the first's and removes its own, which nothing named; a
+ * tool that stopped being ready is installed again, and the install it replaced is removed. What nothing names is
+ * removed (removeUnnamedInstalls), so the tools folder holds one install of each tool.
+ * @param {string} toolsRoot
+ * @param {string} name
+ * @param {{ ready: (folder: string) => Promise<boolean>, install: (folder: string) => Promise<void> }} tool
+ * @returns {Promise<string>} the ready tool's folder
+ */
+async function preparedTool(toolsRoot, name, { ready, install }) {
+  const pointer = path.join(toolsRoot, `${name}.current`);
+  const namedFolder = async () => {
+    const named = (await readFile(pointer, "utf8").catch(() => "")).trim();
+    return /^[\w.-]+$/u.test(named) ? named : "";
+  };
+  const named = await namedFolder();
+  if (named && await ready(path.join(toolsRoot, named))) {
+    await removeUnnamedInstalls(toolsRoot, name, named);
+    return path.join(toolsRoot, named);
+  }
+  const folderName = `${name}-${randomBytes(6).toString("hex")}`;
+  const folder = path.join(toolsRoot, folderName);
+  await mkdir(folder, { recursive: true });
+  try {
+    await install(folder);
+    if (!await ready(folder)) throw new Error(`${name} was installed but is not ready.`);
+  } catch (error) {
+    await rm(folder, { recursive: true, force: true });
+    throw error;
+  }
+  const chosen = await withPointerLock(pointer, async () => {
+    const now = await namedFolder();
+    if (now && now !== named && await ready(path.join(toolsRoot, now))) return now;
+    const next = `${pointer}.${randomBytes(6).toString("hex")}`;
+    await writeFile(next, `${folderName}\n`);
+    await rename(next, pointer);
+    // The install it replaces stopped being ready, so no run uses it.
+    if (now) await rm(path.join(toolsRoot, now), { recursive: true, force: true });
+    return folderName;
+  });
+  if (chosen !== folderName) await rm(folder, { recursive: true, force: true });
+  await removeUnnamedInstalls(toolsRoot, name, chosen);
+  return path.join(toolsRoot, chosen);
+}
+
+const verdaccioIn = (folder) => path.join(folder, "node_modules", ".bin", "verdaccio");
+
+async function verdaccioBinary() {
+  const folder = await preparedTool(TEST_TOOLS_ROOT, `verdaccio-${VERDACCIO_VERSION}`, {
+    ready: (candidate) => exists(verdaccioIn(candidate)),
+    async install(candidate) {
+      await writeFile(path.join(candidate, "package.json"), "{\"private\":true}\n");
+      // The npm running these tests: on a managed host the `npm` first on PATH
+      // is a guard that refuses commands which declared no runtime.
+      if (!process.env.npm_execpath) throw new Error("Run this test through npm test so its npm entry point is supplied.");
+      await run(process.execPath, [process.env.npm_execpath, "install", "--no-audit", "--no-fund", "--loglevel=error", `verdaccio@${VERDACCIO_VERSION}`], { cwd: candidate, timeout: 300_000 });
+    }
+  });
+  return verdaccioIn(folder);
 }
 
 // A Verdaccio registry with no uplinks; returns its URL and a signed-in user's token.
@@ -104,18 +193,17 @@ async function startVerdaccio(t) {
 }
 
 async function pythonTools() {
-  const root = path.join(TEST_TOOLS_ROOT, "python-registry");
-  const python = path.join(root, "bin", "python");
-  // The standard library's venv and pip, so CI needs no extra Python tooling.
-  if (!await exists(python)) {
-    await run("python3", ["-m", "venv", root], { timeout: 120_000 });
-  }
-  try {
-    await run(python, ["-c", "import pypiserver, twine, build, passlib"], { timeout: 60_000 });
-  } catch {
-    await run(python, ["-m", "pip", "install", "-q", ...PYTHON_PACKAGES], { timeout: 300_000 });
-  }
-  return { python, bin: path.join(root, "bin") };
+  const pythonIn = (folder) => path.join(folder, "bin", "python");
+  const root = await preparedTool(TEST_TOOLS_ROOT, "python-registry", {
+    ready: (candidate) => run(pythonIn(candidate), ["-c", "import pypiserver, twine, build, passlib"], { timeout: 60_000 }).then(() => true, () => false),
+    // The standard library's venv and pip, so CI needs no extra Python tooling. The venv is made where it stays: a
+    // venv's scripts name its folder, so it is never moved.
+    async install(candidate) {
+      await run("python3", ["-m", "venv", candidate], { timeout: 120_000 });
+      await run(pythonIn(candidate), ["-m", "pip", "install", "-q", ...PYTHON_PACKAGES], { timeout: 300_000 });
+    }
+  });
+  return { python: pythonIn(root), bin: path.join(root, "bin") };
 }
 
 // A pypiserver index that accepts uploads from one user with a random password.
@@ -167,4 +255,4 @@ async function commitFiles(root, files, message) {
   return { commit: stdout.trim() };
 }
 
-export { commitFiles, gitProject, startPypiServer, startVerdaccio, temporaryFolder, TEST_TOOLS_ROOT };
+export { commitFiles, gitProject, preparedTool, startPypiServer, startVerdaccio, temporaryFolder, TEST_TOOLS_ROOT };

@@ -11,9 +11,10 @@ import {
  * one tool is enough, so a missing second one is not worth a warning.
  * @param {RuntimeEnv} env the server's environment, where the tools are looked up
  * @param {(text: string) => void} [write]
+ * @param {typeof resolveOperatorCli} [resolve] the lookup, which also searches the machine's own folders
  */
-function warnMissingOperatorClis(env, write = (line) => process.stderr.write(`${line}\n`)) {
-  if (Object.keys(OPERATOR_CLIS).some((tool) => resolveOperatorCli(tool, { env }).installed)) return;
+function warnMissingOperatorClis(env, write = (line) => process.stderr.write(`${line}\n`), resolve = resolveOperatorCli) {
+  if (Object.keys(OPERATOR_CLIS).some((tool) => resolve(tool, { env }).installed)) return;
   write([
     "No AI tool is installed on this computer yet. Vibe64 needs one.",
     `To install Claude Code, run: ${operatorCliInstall("claude")}`,

@@ -7,7 +7,7 @@ import { planRunState, planWaiting } from "../../packages/vibe64-terminals/src/s
 import { requestView } from "@local/vibe64-runtime/shared/assistantRequestState";
 
 // A plan the person approves by asking in chat is Building as soon as the turn starts it, as Implement plan makes it.
-// 11 Dec 2026, whs2 on pass: the person said "go ahead with Plan B" in chat, the AI started four helpers on its first
+// 11 Dec 2026, a project on pass: the person said "go ahead with Plan B" in chat, the AI started four helpers on its first
 // items and said "Plan B has started", and the plan bar said "Plan not started yet" for the whole turn, because the plan
 // was marked Building only when the turn ended.
 const asked = { messageId: "request-1", message: "Go ahead with the plan", submissionKind: "send" };
@@ -38,7 +38,7 @@ test("a plan the person asks for in chat is Building from the moment the turn st
   assert.match(f.sends[0].input.message, /When the person asks in chat to build or implement the plan \(rather than with Implement plan\), run vibe64-helper plan start before any work on it/u,
     "the implementing turn is told to start the plan");
   assert.equal(await readPlanState(f.context), null);
-  assert.match(await barLine(f), /^Plan not started yet/u, "before the start, as on whs2");
+  assert.match(await barLine(f), /^Plan not started yet/u, "before the start, as on that project");
   const { plan } = await planCommands(f);
   const started = await plan({ operation: "start" });
   assert.deepEqual([started.ok, started.state, started.started, started.message], [true, "building", true, "The plan is Building: start every ready item."]);
@@ -104,6 +104,42 @@ test("a turn that is not the running request's starts no plan", async t => {
     return true;
   });
   assert.equal(await readPlanState(f.context), null);
+});
+
+// A Genesis pass builds its own plan, so its own turn starts it; so do Deslop and the UI pass run by name from Passes,
+// whose deep run's checklist is the plan (the catch-up review, 23 Dec 2026). Typed on their own they stay outside the
+// plan, and their turn's plan start changes nothing.
+test("a Genesis pass's own turn starts its plan, Deslop and the UI pass run from Passes too; typed ones start none", async t => {
+  const pass = await fixture(t, { mode: "senior" });
+  await pass.service.send("session-1", { ...asked, genesisTask: "quality-pass", message: "Quality pass the whole app." }, pass.context);
+  const passState = pass.state();
+  assert.equal(passState.task, "quality-pass");
+  pass.agent.sessionState = async () => ({ turn: { active: true, id: passState.turnId } });
+  const started = await pass.service.startPlan("session-1", { messageId: passState.messageId, turnId: passState.turnId }, pass.context);
+  assert.deepEqual([started.ok, started.started, started.state], [true, true, "building"]);
+  assert.equal(await runState(pass), "working");
+
+  for (const [genesisTask, message] of [["deslop", "Deslop the whole app."], ["ui-pass", "Run the UI pass on the whole app."]]) {
+    const f = await fixture(t, { mode: "senior" });
+    await f.service.send("session-1", { ...asked, genesisTask, message }, f.context);
+    const state = f.state();
+    assert.equal(state.task, genesisTask);
+    f.agent.sessionState = async () => ({ turn: { active: true, id: state.turnId } });
+    const run = await f.service.startPlan("session-1", { messageId: state.messageId, turnId: state.turnId }, f.context);
+    assert.deepEqual([run.ok, run.started, run.state], [true, true, "building"], genesisTask);
+  }
+  for (const [task, message] of [["deslop", "Deslop"], ["ui-pass", "UI pass"]]) {
+    const f = await fixture(t, { mode: "senior" });
+    await f.service.send("session-1", { ...asked, message }, f.context);
+    const state = f.state();
+    assert.equal(state.task, task);
+    f.agent.sessionState = async () => ({ turn: { active: true, id: state.turnId } });
+    await assert.rejects(f.service.startPlan("session-1", { messageId: state.messageId, turnId: state.turnId }, f.context), {
+      code: "vibe64_assistant_plan_start_task",
+      message: "Deslop or the UI pass typed on its own does not start the plan: nothing changed."
+    }, task);
+    assert.equal(await readPlanState(f.context), null, task);
+  }
 });
 
 // 11 Dec 2026, a person on a workspace: in a Senior chat (every request an implementation workflow), "Make a small plan
@@ -182,7 +218,7 @@ test("asked only to add an item to a ready plan, the turn's complete is accepted
 });
 
 // Only an explicit start builds a plan (23 Dec 2026): a tick that marks an item built on a plan nothing started is
-// refused before it is saved, naming plan start; the turn the person asked in chat to build it (whs2, 11 Dec 2026, which
+// refused before it is saved, naming plan start; the turn the person asked in chat to build it (a project, 11 Dec 2026, which
 // built Plan B without starting it) starts it, and its plan is Building from that first tick, as the backstop had it.
 test("a turn's tick that marks an item built on a plan nothing started is refused, naming plan start; once started it saves", async t => {
   const f = await fixture(t, { mode: "auto" });
@@ -276,7 +312,7 @@ test("an amendment while the plan is Building is the building turn's own, and th
   assert.equal(await barLine(f), "Plan: working · 1 of 2 built", "the bar counts as Junior ticks");
 });
 
-// 11 Dec 2026, daniela: "Make a plan with two items ... and build it straight away"; the AI saved the plan and started
+// 11 Dec 2026, a project: "Make a plan with two items ... and build it straight away"; the AI saved the plan and started
 // it, the bar said "Plan: building · 0 of 2 built", and the person's Stop ended the request but left the plan Building,
 // with nothing running and no Retry: the request's own fields said it wasn't the plan's. The plan's state decides
 // (worksPlan): Building, the chat's request is the plan's, and plan start marks it so (`planInvolved`), so it stays the

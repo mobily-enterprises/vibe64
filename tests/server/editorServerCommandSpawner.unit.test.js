@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -9,6 +9,7 @@ import { execFileCommand } from "../../packages/vibe64-execution/src/server/engi
 import { createServer } from "../../server.js";
 
 const env = { PATH: process.env.PATH };
+const ON_LINUX = process.platform === "linux";
 
 /** The process that started a command: the parent of a shell it runs. */
 async function commandParent() {
@@ -18,9 +19,10 @@ async function commandParent() {
 
 // The editor grows large, and a command it started by forking itself would hold its main thread for a copy of its whole
 // heap (commandSpawner.js). So its server sends every command to a spawner from its boot, before it accepts requests.
-test("the editor server's boot sends every later command to its spawner, before the server accepts requests", { skip: process.platform !== "linux" }, async () => {
+// The editor writes its run's record below its folder as it starts and again as it stops: its folder is removed once it
+// has stopped, by the end of its test, never left for the process's exit, which a stopped file never reaches.
+test("the editor server's boot sends every later command to its spawner, before the server accepts requests", { skip: !ON_LINUX }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-server-spawner-"));
-  process.once("exit", () => rmSync(root, { force: true, recursive: true }));
   const previousNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = `server-spawner-${process.pid}`;
   let app = null;
@@ -36,8 +38,13 @@ test("the editor server's boot sends every later command to its spawner, before 
     assert.notEqual(parent, process.pid);
     assert.match(readFileSync(`/proc/${parent}/cmdline`, "utf8"), /commandSpawnerProcess\.js/u);
   } finally {
+    // In this order: the editor writes its run's record below its folder until it has stopped.
     await app?.close();
     if (previousNamespace === undefined) delete process.env.VIBE64_RUNTIME_NAMESPACE;
     else process.env.VIBE64_RUNTIME_NAMESPACE = previousNamespace;
+    await rm(root, { force: true, recursive: true });
   }
+  // A write the stopped editor still had queued would land after its folder's removal: none does, a turn later.
+  await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(stat(root), { code: "ENOENT" }, `the editor's folder ${root} is gone once it has stopped`);
 });

@@ -21,18 +21,18 @@ async function prepareExampleProject(projectRoot) {
     if (error.code !== "ENOENT") throw error;
   }
   await mkdir(path.dirname(projectRoot), { recursive: true });
-  const staging = await mkdtemp(path.join(path.dirname(projectRoot), ".example-"));
+  const incoming = await mkdtemp(path.join(path.dirname(projectRoot), ".example-"));
   try {
-    await cp(path.join(appRoot, "examples", "hello-node"), staging, { recursive: true });
-    await run("git", ["init", "--initial-branch=main", staging]);
+    await cp(path.join(appRoot, "examples", "hello-node"), incoming, { recursive: true });
+    await run("git", ["init", "--initial-branch=main", incoming]);
     const { initializeGenesisProject } = await import("@local/vibe64-genesis/server");
-    await initializeGenesisProject({ projectRoot: staging });
-    await run("git", ["-C", staging, "add", "."]);
-    await run("git", ["-C", staging, "-c", "user.name=Vibe64 Example", "-c",
+    await initializeGenesisProject({ projectRoot: incoming });
+    await run("git", ["-C", incoming, "add", "."]);
+    await run("git", ["-C", incoming, "-c", "user.name=Vibe64 Example", "-c",
       "user.email=example@localhost", "-c", "commit.gpgSign=false", "commit", "-m", "Create Node example"]);
-    await rename(staging, projectRoot);
+    await rename(incoming, projectRoot);
   } finally {
-    await rm(staging, { recursive: true, force: true });
+    await rm(incoming, { recursive: true, force: true });
   }
 }
 

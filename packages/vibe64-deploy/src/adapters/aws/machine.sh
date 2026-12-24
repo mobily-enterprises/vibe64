@@ -25,37 +25,66 @@ names_image="$(field namesImage)"
 group="$(field group)"
 V64_INSTANCE_ID="$(imds meta-data/instance-id)"
 V64_PRIVATE_ADDRESS="$(imds meta-data/local-ipv4)"
-export V64_INSTANCE_ID V64_PRIVATE_ADDRESS
-export V64_INSTANCE_URL="http://$V64_PRIVATE_ADDRESS:$port"
-export V64_WORK_DIR=/srv/work
+work_dir=/srv/work
 # Two lines, so a failed mkdir stops the script: left of an && set -e ignored it.
-mkdir -p "$V64_WORK_DIR"
-chown 10001:10001 "$V64_WORK_DIR"
-names=(V64_INSTANCE_ID V64_PRIVATE_ADDRESS V64_INSTANCE_URL V64_WORK_DIR)
+mkdir -p "$work_dir"
+chown 10001:10001 "$work_dir"
+# What the container is given, each NAME=value: the instance facts, then the spec's settings and secrets. They reach
+# the container alone, through env in front of its docker run, never this script's own shell: exported here, a setting
+# named as one of the script's variables (image, port) ran another image or waited on another port, PATH lost jq and
+# aws, and the app's own AWS key (AWS_ACCESS_KEY_ID, AWS_PROFILE) signed the machine's calls instead of its role.
+given=("V64_INSTANCE_ID=$V64_INSTANCE_ID" "V64_PRIVATE_ADDRESS=$V64_PRIVATE_ADDRESS" "V64_INSTANCE_URL=http://$V64_PRIVATE_ADDRESS:$port"
+  "V64_WORK_DIR=$work_dir")
 # Each list is read first, so jq's failure stops the script: read as the loop's < <( ), it was an empty list.
 setting_names="$(jq -r '.env | keys[]' <<<"$spec")"
+# $( ) drops a value's trailing newlines (a PEM key's), which AWS's own services keep: each value is written with no
+# newline of jq's (-j), then an x after a read that succeeded keeps its own, and goes.
 while IFS= read -r name; do
   [ -n "$name" ] || continue
-  value="$(jq -r --arg name "$name" '.env[$name]' <<<"$spec")"
-  export "$name=$value"
-  names+=("$name")
+  value="$(jq -j --arg name "$name" '.env[$name]' <<<"$spec" && printf x)"
+  value="${value%x}"
+  given+=("$name=$value")
 done <<<"$setting_names"
 # Each secret: a key of a JSON secret, or (its key empty) the whole of one. Fields are split on \x1f, which bash never
 # merges as it merges tabs, so an empty key stays in its place.
 secret_lines="$(jq -r '.secrets | to_entries[] | [.key, .value.arn, (.value.key // ""), (.value.versionId // "")] | join("\u001f")' <<<"$spec")"
 while IFS=$'\x1f' read -r name arn key version; do
   [ -n "$name" ] || continue
+  # The CLI's text ends with one newline of its own, which goes; the value's own stay.
   value="$(aws secretsmanager get-secret-value --region "$region" --secret-id "$arn" ${version:+--version-id "$version"} \
-    --query SecretString --output text)"
-  if [ -n "$key" ]; then value="$(jq -er --arg key "$key" '.[$key]' <<<"$value")"; fi
-  export "$name=$value"
-  names+=("$name")
+    --query SecretString --output text && printf x)"
+  value="${value%x}"
+  value="${value%$'\n'}"
+  if [ -n "$key" ]; then
+    value="$(jq -ej --arg key "$key" '.[$key]' <<<"$value" && printf x)"
+    value="${value%x}"
+  fi
+  given+=("$name=$value")
 done <<<"$secret_lines"
 aws ecr get-login-password --region "$region" | docker login --username AWS --password-stdin "${image%%/*}"
+# Pulled with this script's environment, so a setting of the container's (HOME, DOCKER_CONFIG) never hides the sign-in.
+docker pull "$image"
 flags=()
 if [ "$privileged" = true ]; then flags+=(--privileged); fi
-for name in "${names[@]}"; do flags+=(-e "$name"); done
-docker run -d --name app --restart unless-stopped --network host -v /srv/work:/srv/work "${flags[@]}" \
+# The Docker CLI reads its own settings from its environment: there, a DOCKER_* of the container's (DOCKER_HOST for its
+# sandbox's daemon, DOCKER_CONTEXT, DOCKER_CONFIG, DOCKER_TLS_VERIFY) sent docker run to another daemon, context or TLS.
+# Those reach the container through an env file read from a pipe instead, never written to disk; it holds one line a
+# setting, so one whose value has a line break stays in the environment. Each other setting is named with -e, its value
+# in docker run's environment.
+passed=()
+own=()
+for pair in "${given[@]}"; do
+  if [[ "$pair" == DOCKER_* && "${pair#*=}" != *[$'\n\r']* ]]; then
+    own+=("$pair")
+  else
+    passed+=("$pair")
+    flags+=(-e "${pair%%=*}")
+  fi
+done
+# Docker found here, as a PATH among the settings is the container's.
+docker="$(command -v docker)"
+env -- "${passed[@]}" "$docker" run -d --name app --restart unless-stopped --network host -v /srv/work:/srv/work "${flags[@]}" \
+  --env-file <(printf '%s\n' "${own[@]}") \
   --log-driver awslogs --log-opt "awslogs-region=$region" --log-opt "awslogs-group=$log_group" \
   --log-opt "awslogs-stream=$service/$V64_INSTANCE_ID" "$image"
 until curl -fsS -o /dev/null "http://127.0.0.1:$port$health_path"; do sleep 5; done

@@ -1,6 +1,24 @@
+<script>
+import DOMPurify from "dompurify";
+
+// One sanitizer for every rendered body. A link to another site, an attachment's included, opens in a new tab like every
+// other GitHub link in the editor, so following one keeps the open issue and an unsent comment; a link inside the editor
+// (lesson text uses this renderer too) stays in place.
+const purify = DOMPurify();
+if (purify.isSupported) {
+  purify.addHook("afterSanitizeAttributes", (node) => {
+    if (node.tagName !== "A" || !node.hasAttribute("href")) return;
+    let url;
+    try { url = new URL(node.getAttribute("href"), window.location.href); } catch { return; }
+    if (!/^https?:$/u.test(url.protocol) || url.origin === window.location.origin) return;
+    node.setAttribute("target", "_blank");
+    node.setAttribute("rel", "noopener noreferrer");
+  });
+}
+</script>
+
 <script setup>
 import { computed } from "vue";
-import DOMPurify from "dompurify";
 import { LongTextPreviewBlocks } from "@jskit-ai/assistant-core/client/conversation";
 import { parseLongTextReviewBlocks } from "@jskit-ai/assistant-core/shared/conversation";
 
@@ -10,7 +28,7 @@ const props = defineProps({
 });
 // GitHub's authenticated rendering includes signed URLs for private attachments.
 // Keep the original Markdown for editing and for comments still awaiting GitHub.
-const sanitizedHtml = computed(() => DOMPurify.sanitize(props.html, {
+const sanitizedHtml = computed(() => purify.sanitize(props.html, {
   ALLOWED_TAGS: ["a", "b", "blockquote", "br", "code", "del", "details", "div", "em",
     "h1", "h2", "h3", "h4", "h5", "h6", "hr", "img", "li", "ol", "p", "pre", "s",
     "span", "strong", "sub", "summary", "sup", "table", "tbody", "td", "th", "thead", "tr", "ul"],

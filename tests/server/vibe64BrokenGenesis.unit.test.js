@@ -197,3 +197,32 @@ test("a Genesis hook that cannot load Genesis exits cleanly so the conversation 
     assert.match(result.stderr, /Genesis cannot be loaded\.[\s\S]*The Genesis hook failed \(exit 1\); the conversation continues without its guidance\./u);
   });
 });
+
+test("a Genesis hook whose conversation check fails exits cleanly so the conversation goes on", {
+  skip: process.platform === "win32"
+}, async () => {
+  await withTemporaryRoot(async (root) => {
+    const projectRoot = await initializedProject(root);
+    const registry = await createVibe64HostContextRegistry();
+    try {
+      await registry.register("removed-worktree", PROMPT_CONTEXT, path.join(root, "removed"));
+      const resolverData = JSON.stringify({ registryPath: registry.registryPath });
+      const input = JSON.stringify({ session_id: "removed-worktree" });
+      // The registry folder gone, a malformed hook input, a registered worktree since removed, malformed resolver data.
+      for (const [env, failure] of [
+        [{ GENESIS_HOST_CONTEXT_INPUT: input,
+          GENESIS_HOST_CONTEXT_RESOLVER_DATA: JSON.stringify({ registryPath: path.join(root, "gone", "sessions.json") }) }, /ENOENT/u],
+        [{ GENESIS_HOST_CONTEXT_INPUT: "{", GENESIS_HOST_CONTEXT_RESOLVER_DATA: resolverData }, /SyntaxError/u],
+        [{ GENESIS_HOST_CONTEXT_INPUT: input, GENESIS_HOST_CONTEXT_RESOLVER_DATA: resolverData }, /ENOENT[\s\S]*removed/u],
+        [{ GENESIS_HOST_CONTEXT_INPUT: input, GENESIS_HOST_CONTEXT_RESOLVER_DATA: "{" }, /SyntaxError/u]
+      ]) {
+        const result = await execFileAsync(process.execPath, [
+          "--import", await noCompilerLoader(root), path.join(genesisCommandShimDirectory(), "genesis"), "hook", "session"
+        ], { cwd: projectRoot, env: { ...process.env, GENESIS_HOST_CONTEXT_RESOLVER: vibe64HostContextResolverPath(), ...env } });
+        assert.equal(result.stdout, "");
+        assert.match(result.stderr, failure);
+        assert.match(result.stderr, /The Genesis hook failed \(exit 1\); the conversation continues without its guidance\./u);
+      }
+    } finally { await registry.close(); }
+  });
+});

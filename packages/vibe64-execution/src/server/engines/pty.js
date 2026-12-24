@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -43,6 +43,10 @@ function ptyHelperPayloadPath(root = "") {
 /**
  * A terminal gets the env its caller resolved; only an env factory goes through
  * the gateway's resolver, once per terminal id, with the execution id stamp.
+ * A real user's terminal hands the helper its command, env included, in a
+ * payload file; `removePayload` removes it once the terminal has ended or
+ * never started, since a helper that never ran (sudo -n refused, or no
+ * terminal) never took it.
  */
 function terminalSessionInputForRequest(request, options) {
   const {
@@ -58,12 +62,14 @@ function terminalSessionInputForRequest(request, options) {
       args: request.args,
       command: request.command,
       cwd,
-      env
+      env,
+      removePayload: noCloseStep
     };
   }
+  let payloadPath = "";
   return {
     args: (input = {}) => {
-      const payloadPath = ptyHelperPayloadPath(terminal.helperPayloadRoot);
+      payloadPath = ptyHelperPayloadPath(terminal.helperPayloadRoot);
       // readable-check: allow method-probe - input validation: arguments are a list or a function of the terminal input
       const payloadArgs = typeof request.args === "function"
         ? request.args(input)
@@ -91,7 +97,10 @@ function terminalSessionInputForRequest(request, options) {
     command: "sudo",
     cwd: terminal.helperPayloadRoot,
     // The command's env travels in the payload; sudo itself needs only PATH.
-    env: { PATH: process.env.PATH || DEFAULT_SYSTEM_PATH }
+    env: { PATH: process.env.PATH || DEFAULT_SYSTEM_PATH },
+    removePayload: () => {
+      if (payloadPath) rmSync(payloadPath, { force: true });
+    }
   };
 }
 
@@ -102,11 +111,12 @@ async function runPtyCommand(request = {}, options = {}) {
     env,
     resolveEnv
   } = options;
+  let sessionInput = null;
   try {
     const terminal = request.terminal || {};
     const { onClose = noCloseStep } = terminal;
     const executionId = request.execution?.id || "";
-    const sessionInput = terminalSessionInputForRequest(request, {
+    sessionInput = terminalSessionInputForRequest(request, {
       actor,
       cwd,
       env,
@@ -127,6 +137,7 @@ async function runPtyCommand(request = {}, options = {}) {
         try {
           await onClose(input);
         } finally {
+          sessionInput.removePayload();
           if (executionId) {
             ptyExecutions.set(executionId, {
               id: input.id,
@@ -154,6 +165,8 @@ async function runPtyCommand(request = {}, options = {}) {
         }
       : result;
   } catch (error) {
+    // A terminal that never started has no close step to remove its payload.
+    sessionInput?.removePayload();
     return commandErrorResult(
       error?.message || "Vibe64 PTY command failed.",
       error?.code || "vibe64_command_pty_failed",

@@ -234,12 +234,12 @@ test("in local Studio, with nobody signed in, the plan is queued as its local ow
 });
 
 test("a member's plan queue in this session is refused when queued, as across sessions: only the owner starts work here", async (t) => {
-  t.after(registerWorkspaceTeamReader(async () => ({ available: true, ownerName: "Merc", memberCount: 1 })));
+  t.after(registerWorkspaceTeamReader(async () => ({ available: true, ownerName: "Kim", memberCount: 1 })));
   const { f, queue } = await runningTurn(t, { planState: BUILDING });
   f.metadata.assistant_routing_request = JSON.stringify({ ...f.state(), submittedBy: MEMBER });
   await assert.rejects(queue("Registers, part 2"), {
     code: "vibe64_plan_queue_owner_only",
-    message: "Only Merc can queue plans in session-1: a queued plan starts work there without Merc's approval, so nothing " +
+    message: "Only Kim can queue plans in session-1: a queued plan starts work there without Kim's approval, so nothing " +
       "changed. Say the plan was not queued."
   });
   assert.deepEqual((await queueList(f.context)).entries, []);

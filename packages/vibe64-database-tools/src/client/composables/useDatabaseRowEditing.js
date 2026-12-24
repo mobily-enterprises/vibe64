@@ -35,6 +35,8 @@ function useDatabaseRowEditing({ changed, deleteRow, insertRow, queryResult, sea
   const insertIncluded = reactive({});
   const insertValidationError = ref("");
   let lookupTimer = null;
+  // The latest lookup search for the open cell: a reply to any earlier one, or to another cell's, is dropped.
+  let lookupRequest = 0;
 
   const editingColumn = computed(() => editingCell.value ? queryResult.value?.columns?.[editingCell.value.columnIndex] : null);
   const insertColumns = computed(() => (selectedTable.value?.columns || []).filter((column) => !column.immutable));
@@ -74,6 +76,7 @@ function useDatabaseRowEditing({ changed, deleteRow, insertRow, queryResult, sea
     editingNull.value = value === null;
     editingText.value = value == null ? "" : (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value));
     cellValidationError.value = "";
+    lookupRequest += 1;
     lookupItems.value = [];
     lookupSearch.value = "";
     selectedLookupItem.value = null;
@@ -83,8 +86,9 @@ function useDatabaseRowEditing({ changed, deleteRow, insertRow, queryResult, sea
   async function loadLookup() {
     const lookup = editingColumn.value?.lookup;
     if (!lookup) return;
+    const request = ++lookupRequest;
     const result = await searchLookup({ relationshipId: lookup.relationshipId, search: lookupSearch.value });
-    lookupItems.value = result?.items || [];
+    if (request === lookupRequest) lookupItems.value = result?.items || [];
   }
 
   async function saveCell() {

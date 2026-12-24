@@ -13,12 +13,12 @@ process.env.APP_ENV = withTestAppEnvironment(process.env).APP_ENV;
 
 // JSKIT's browser-test harness: it builds the app once (reused while its
 // sources are unchanged) and starts one app server per worker on
-// PLAYWRIGHT_PORT + N (4173 by default), each through the single-server harness
-// with its own throwaway state, so tests running at once never share a server.
-// With PLAYWRIGHT_BASE_URL, the tests use that running target instead, one
-// worker at a time, with the login state its host supplies in
-// PLAYWRIGHT_STORAGE_STATE. VIBE64_E2E_EXISTING_SERVER=1 makes a Vibe64 server the person
-// started on PLAYWRIGHT_PORT that target.
+// PLAYWRIGHT_PORT + N (free ports it takes when PLAYWRIGHT_PORT is unset), each
+// through the single-server harness with its own throwaway state, so tests
+// running at once never share a server. With PLAYWRIGHT_BASE_URL, the tests use
+// that running target instead, one worker at a time, with the login state its
+// host supplies in PLAYWRIGHT_STORAGE_STATE. VIBE64_E2E_EXISTING_SERVER=1 makes a
+// Vibe64 server the person started on PLAYWRIGHT_PORT (4173 when unset) that target.
 if (process.env.VIBE64_E2E_EXISTING_SERVER === "1" && !String(process.env.PLAYWRIGHT_BASE_URL || "").trim()) {
   process.env.PLAYWRIGHT_BASE_URL = `http://127.0.0.1:${String(process.env.PLAYWRIGHT_PORT || "").trim() || 4173}`;
 }

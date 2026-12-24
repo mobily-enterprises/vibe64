@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -32,15 +32,16 @@ async function fixture(t) {
   };
 }
 
+// Searches once the index is ready: a search that starts a refresh is followed by one after that refresh ends.
 async function ready(index, context, query, limit = 120) {
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline) {
-    const result = await index.search(context, { query, limit });
+  let result = await index.search(context, { query, limit });
+  if (result.index.state !== "ready") {
     assert.notEqual(result.index.state, "error", result.index.error);
-    if (result.index.state === "ready") return result;
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await index.idle();
+    result = await index.search(context, { query, limit });
   }
-  assert.fail("The content index did not finish.");
+  assert.equal(result.index.state, "ready", result.index.error);
+  return result;
 }
 
 test("content index persists across services and incrementally refreshes ignored creates, edits and deletes", async (t) => {
@@ -162,4 +163,52 @@ test("failed refreshes stop reporting progress and explicit refresh retries them
   assert.ok(failed.index.error);
   index.invalidate(f.context.sourceRoot);
   assert.equal((await ready(index, f.context, "needle")).results.length, 1);
+});
+
+test("an unreadable folder or file in the source is skipped, and the rest is still searchable", async (t) => {
+  if (process.getuid?.() === 0) return t.skip("root reads a folder whatever its permissions");
+  const f = await fixture(t);
+  await f.put("visible.txt", "needle");
+  await f.put("volume/data.txt", "needle");
+  await f.put("private.txt", "needle");
+  const locked = [path.join(f.context.sourceRoot, "volume"), path.join(f.context.sourceRoot, "private.txt")];
+  for (const item of locked) await chmod(item, 0o000);
+  try {
+    assert.deepEqual((await ready(f.index(), f.context, "needle")).results.map((r) => r.path), ["visible.txt"]);
+  } finally {
+    await Promise.all(locked.map((item) => chmod(item, 0o755)));
+  }
+});
+
+test("a change's invalidation outlasts other sources' bookkeeping until the next search uses it", async (t) => {
+  const f = await fixture(t);
+  const index = f.index();
+  await f.put("notes.txt", "old words\n");
+  await ready(index, f.context, "words");
+  await f.put("notes.txt", "new phrase\n");
+  index.invalidate(f.context.sourceRoot);
+  // Other sessions' saves fill the service's bookkeeping past its bound.
+  for (let other = 0; other < 9; other += 1) index.invalidate(path.join(f.context.sourceRoot, `other-${other}`));
+  assert.deepEqual((await ready(index, f.context, "phrase")).results.map((r) => r.path), ["notes.txt"]);
+});
+
+// Every save invalidates its session's index, and a session that is then archived is never searched again. Once an
+// invalidation and its source's last refresh are older than the index's age limit, the index's status is stale and
+// the next search refreshes anyway, so the bookkeeping does not grow with the sessions the editor has served.
+test("invalidations of sources never searched again stop counting once the index's age limit has passed", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  async function trackedAfterIdleInvalidations(count) {
+    const index = createSourceEditorSearchIndex();
+    for (let archived = 0; archived < count; archived += 1) index.invalidate(`/archived-${count}-${archived}`);
+    t.mock.timers.tick(30_000);
+    index.invalidate("/open");
+    const tracked = index.size;
+    await index.close();
+    return tracked;
+  }
+  const small = await trackedAfterIdleInvalidations(10);
+  const large = await trackedAfterIdleInvalidations(1_000);
+  assert.equal(typeof small, "number");
+  assert.equal(large, small, `tracked sources after 10 idle invalidations: ${small}; after 1000: ${large}`);
+  assert.ok(small <= 8, `tracked sources: ${small}`);
 });

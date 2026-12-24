@@ -41,6 +41,7 @@ import {
   removeStaleIncoming,
   repoIncomingFolder,
   incomingItem,
+  leaveForSweep,
   withAreaFolder,
   withIncoming
 } from "./fileAreaIncoming.js";
@@ -51,26 +52,29 @@ import { SOURCE_EDITOR_FILES } from "./sourceEditorPaths.js";
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 
 // Files areas: authorization, area-to-root resolution, locking and the
-// per-operation file actions. Staging is in fileAreaIncoming.js and server-side
-// move and copy between areas in fileAreaTransfer.js.
+// per-operation file actions. The incoming folders an item arrives through are
+// fileAreaIncoming.js's, and server-side move and copy between areas is in
+// fileAreaTransfer.js.
 // Repo's own browsing and editing belong to the source editor; Files reaches
 // Repo only to list destination folders, upload, and move or copy items.
+// Each area's label is the name the person reads for it in Files.
 const FILE_AREAS = Object.freeze({
-  repo: { scope: "session", operations: ["tree", "conflicts", "upload", "transfer"] },
-  "drop-zone": { scope: "session" },
-  session: { scope: "session", ownerOnly: true, readOnly: true },
-  "project-drop-zone": { scope: "project" },
-  backups: { scope: "project" }
+  repo: { label: "Repo", scope: "session", operations: ["tree", "conflicts", "upload", "transfer"] },
+  "drop-zone": { label: "Session Dropzone", scope: "session" },
+  session: { label: "Session", scope: "session", ownerOnly: true, readOnly: true },
+  "project-drop-zone": { label: "Project Dropzone", scope: "project" },
+  backups: { label: "Project Backups", scope: "project" }
 });
 const WRITES = ["upload", "create", "save", "rename", "delete", "mkdir", "transfer"];
 // A finished Repo upload waits this long for Save, Update or another source
 // change to let go of the exclusive write before it reports busy.
 const REPO_PUBLISH_WAIT_MS = 30_000;
 const CONFLICT_NAMES_MAX = 500;
+const SESSION_DROP_ZONE_FOLDER = "drop-zone";
 
 /** A live session's Session Dropzone folder, "" once the session has no folder of its own. */
 function sessionDropZoneRoot(session) {
-  return session?.sessionRoot ? path.join(session.sessionRoot, "drop-zone") : "";
+  return session?.sessionRoot ? path.join(session.sessionRoot, SESSION_DROP_ZONE_FOLDER) : "";
 }
 
 /**
@@ -102,9 +106,13 @@ function createFileArea(project, { repoChanged }) {
       throw sourceEditorError("Choose a session for this file area.", "vibe64_files_session_required", {}, 400);
     }
     const key = definition.scope === "session" ? `${area}:${session.sessionId}` : area;
+    // Files' own unfinished items: the area's incoming folder, and in Session also
+    // the Session Dropzone's, which Session holds as its drop-zone folder.
+    const incomingFolders = area === "session" ? [INCOMING_FOLDER, `${SESSION_DROP_ZONE_FOLDER}/${INCOMING_FOLDER}`] : [INCOMING_FOLDER];
     const policy = area === "repo" ? sourceEditorFilePolicy() : {
       ...sourceEditorFilePolicy(),
-      exclude: [`${INCOMING_FOLDER}/**`],
+      exclude: incomingFolders.map((folder) => `${folder}/**`),
+      incomingFolders,
       protectSourceContract: false,
       maxTreeDepth: Infinity,
       maxTreeEntries: Infinity
@@ -199,32 +207,59 @@ function createFileArea(project, { repoChanged }) {
       throw sourceEditorError("This session's Drop Zone has expired.", "vibe64_files_expired", {}, 410);
     }
     const liveRoot = sessionDropZoneRoot(session);
-    return {
-      key,
-      session,
-      run: async (perform) => {
-        if (!write) {
+    const closingMessage = "The Drop Zone is unavailable while this session closes.";
+    const closingError = () => sourceEditorError(closingMessage, "vibe64_files_drop_zone_closing", {}, 409);
+    const assertOpen = (current) => {
+      if (sessionClosingReason(current) || current.status === "archived") throw closingError();
+    };
+    const run = async (perform) => {
+      if (!write) {
         // Normal reads do not mutate session metadata. Older live sessions get
         // their missing Drop Zone once, under the same archival mutation lease.
-          try {
-            await lstat(liveRoot);
-            return perform(context(liveRoot, { location: liveRoot }));
-          } catch (error) {
-            if (!isMissingPathError(error)) throw error;
-          }
+        try {
+          await lstat(liveRoot);
+          return perform(context(liveRoot, { location: liveRoot }));
+        } catch (error) {
+          if (!isMissingPathError(error)) throw error;
         }
-        return runtime.store.mutateSession(sessionId, async (sessionPaths) => {
-          const current = await runtime.store.readSessionSummary(sessionId);
-          if (sessionClosingReason(current) || current.status === "archived") {
-            throw sourceEditorError("The Drop Zone is unavailable while this session closes.", "vibe64_files_drop_zone_closing", {}, 409);
-          }
-          await mkdir(sessionPaths.dropZoneRoot, { recursive: true });
-          const dropZone = context(sessionPaths.dropZoneRoot, { location: sessionPaths.dropZoneRoot, incoming: INCOMING_FOLDER });
-          if (write) await removeStaleIncoming(dropZone);
-          return perform(dropZone);
-        });
+      }
+      return runtime.store.mutateSession(sessionId, async (sessionPaths) => {
+        assertOpen(await runtime.store.readSessionSummary(sessionId));
+        await mkdir(sessionPaths.dropZoneRoot, { recursive: true });
+        const dropZone = context(sessionPaths.dropZoneRoot, { location: sessionPaths.dropZoneRoot, incoming: INCOMING_FOLDER });
+        if (write) await removeStaleIncoming(dropZone);
+        return perform(dropZone);
+      });
+    };
+    if (!write) return { key, session, run };
+    /**
+     * An upload streams into the Drop Zone's incoming folder without the
+     * session's mutation lease, which every other writer of the session
+     * shares; it takes the lease only to publish, once the session is still
+     * open. An older session without its Drop Zone gets it first, under the lease.
+     * Archive may therefore run to its end while an upload streams in: it
+     * removes the Drop Zone, staged item and all, and the upload's publish is
+     * refused as closing.
+     */
+    const publish = async (perform) => {
+      try {
+        return await run(perform);
+      } catch (error) {
+        if (error?.code === "vibe64_session_archived") throw closingError();
+        throw error;
       }
     };
+    const receive = async (perform) => {
+      assertOpen(session);
+      try {
+        await lstat(liveRoot);
+      } catch (error) {
+        if (!isMissingPathError(error)) throw error;
+        await run(async () => {});
+      }
+      return perform({ ...context(liveRoot, { location: liveRoot, incoming: INCOMING_FOLDER }), publish });
+    };
+    return { key, session, run, receive };
   }
 
   /**
@@ -232,6 +267,9 @@ function createFileArea(project, { repoChanged }) {
    * Operations receive resolved roots; neither HTTP bodies nor callers select them.
    */
   async function runFileArea(input, operation, readUpload) {
+    // A path gone is named as gone from its area; a move or copy, between two areas, names neither.
+    const label = operation === "transfer" ? "" : FILE_AREAS[String(input.area || "")]?.label;
+    const pathGone = `That file or folder is no longer ${label ? `in ${label}` : "there"}. Refresh and try again.`;
     return runSourceEditorOperation(async () => {
       const requestContext = currentProjectRequestContext();
       if (!requestContext) {
@@ -301,7 +339,7 @@ function createFileArea(project, { repoChanged }) {
       // Areas that can receive an upload before taking their lock do so.
       const enter = operation === "upload" && opened.receive ? opened.receive : opened.run;
       return enter((context) => areaOperation(operation, context, input, readUpload));
-    });
+    }, { pathGone });
   }
 
   /**
@@ -549,7 +587,7 @@ async function createAreaTextFile(context, input) {
       await writeFile(staged, content, { flag: "wx", mode: vibe64SharedModes().file });
       await placeIncoming(context, incoming, staged, destination.at(path.posix.basename(relativePath)));
     } finally {
-      await rm(staged, { force: true });
+      await rm(staged, { force: true }).catch(leaveForSweep);
     }
   }));
   return { ok: true, file: await readSourceEditorFile(context, relativePath) };
@@ -600,7 +638,7 @@ async function receiveUpload(context, incoming, input, readUpload, requested) {
     }
     throw error;
   } finally {
-    await rm(staged, { force: true });
+    await rm(staged, { force: true }).catch(leaveForSweep);
   }
 }
 

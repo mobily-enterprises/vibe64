@@ -2,11 +2,17 @@ import { computed, onScopeDispose, ref, watch } from "vue";
 import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
 import { useVibe64AttachmentCommands } from "@/composables/useVibe64AttachmentCommands.js";
 import { useAgentAttachments } from "@/composables/useAgentAttachments.js";
+import { conversationAttachmentContentType } from "@local/vibe64-runtime/shared";
 import { labelComposerAttachments, updateComposerAttachmentReferences } from "@/lib/vibe64PromptAttachments.js";
 
 // The server deletes an unsent upload half an hour after its upload, or its last renewal, and at restart.
 const ATTACHMENT_RENEW_INTERVAL_MS = 10 * 60_000;
-const MISSING_ATTACHMENT_MESSAGE = "This screenshot is no longer available: remove it and attach it again.";
+
+/** What a held upload the server no longer has says: an image is called an image, anything else a file. */
+function missingAttachmentMessage(fileName) {
+  const kind = conversationAttachmentContentType(fileName).startsWith("image/") ? "image" : "file";
+  return `This ${kind} is no longer available: remove it and attach it again.`;
+}
 
 /**
  * A prompt's attachments: the saved draft's files and new uploads in one
@@ -70,7 +76,7 @@ function useVibe64PromptAttachments(props, emit, { queueResizeTextarea, textarea
     ...attachments.queueItems.value
   ].map((row) => ({
     ...row,
-    ...(missingIds.value.has(row.attachmentId) ? { error: MISSING_ATTACHMENT_MESSAGE, failureStage: "renew", phase: "failed" } : {}),
+    ...(missingIds.value.has(row.attachmentId) ? { error: missingAttachmentMessage(row.fileName || row.receipt?.fileName), failureStage: "renew", phase: "failed" } : {}),
     receipt: uploadedAttachments.value.find((file) => file.attachmentId === row.attachmentId) || row.receipt
   })));
   const availableSlots = computed(() => Math.max(0, attachments.maxItems - queueItems.value.filter((row) => row.phase !== "cancelled").length));

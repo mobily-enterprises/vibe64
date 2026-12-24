@@ -1,4 +1,6 @@
 import { embeddedFunctions } from "@local/vibe64-execution/shared/embeddedFunctions";
+import { visualText as text } from "../shared/visualText.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_COMMAND_IDS = 64;
@@ -14,12 +16,6 @@ function object(value) {
 function exactKeys(value, names) {
   return object(value) && Object.keys(value).length === names.length
     && names.every(name => Object.hasOwn(value, name));
-}
-
-function text(value, maximum, multiline = false) {
-  return typeof value === "string" && Boolean(value.trim()) && value.length <= maximum
-    // eslint-disable-next-line no-control-regex -- Deliberately reject control characters in learner input.
-    && !(multiline ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u : /[\u0000-\u001f\u007f]/u).test(value);
 }
 
 function identity(value) {
@@ -237,7 +233,7 @@ function createTrainingVisualPlayer({
   }
 
   function snapshot() {
-    const requestId = view.crypto.randomUUID();
+    const requestId = pageRandomUUID(view);
     return request("snapshot", requestId, { type: "snapshot", requestId });
   }
 
@@ -331,7 +327,7 @@ function createTrainingVisualPlayer({
     const semantic = value === undefined ? undefined : semanticSnapshot(value, states);
     reducedMotion = motion;
     retire(new Error("The diagram instance changed; unfinished commands were not replayed."));
-    const instance = { id: view.crypto.randomUUID(), token: view.crypto.randomUUID(), ready: false,
+    const instance = { id: pageRandomUUID(view), token: pageRandomUUID(view), ready: false,
       initialState: semantic?.state ?? visual.initialState };
     const ready = new Promise((resolve, reject) => { instance.resolveReady = resolve; instance.rejectReady = reject; });
     // Presentation-only consumers can observe failed state without awaiting ready.

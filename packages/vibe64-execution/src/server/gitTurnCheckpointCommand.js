@@ -24,8 +24,10 @@ function runLocalCommand(request = {}) {
 
 async function readInput() {
   let serialized = "";
+  // Decoded as one text: a pipe read can end inside a character of several bytes.
+  process.stdin.setEncoding("utf8");
   for await (const chunk of process.stdin) {
-    serialized += String(chunk || "");
+    serialized += chunk;
     if (Buffer.byteLength(serialized) > MAX_INPUT_BYTES) {
       throw new Error("Checkpoint input is too large.");
     }

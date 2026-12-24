@@ -3,14 +3,8 @@ import {
   readLocalStorageJson,
   writeLocalStorageJson
 } from "@/lib/browserLocalStorage.js";
+import { writeClipboardText } from "@/lib/clipboard.js";
 import { launchPreviewLocationStorageKey } from "@/lib/vibe64LaunchBrowserWindow.js";
-import {
-  previewRouteHasParams,
-  previewRouteInitialFormValues,
-  previewRouteParams,
-  previewRoutePath,
-  previewRoutesForTarget
-} from "@/lib/vibe64PreviewRoutes.js";
 import { previewAppPathError } from "@local/vibe64-terminals/shared/launchPreviewProtocol";
 import {
   launchPreviewAddressNavigationUrl,
@@ -23,16 +17,15 @@ import {
 
 /**
  * The embedded Preview's address bar: the address it shows, typing a new one,
- * the declared routes (asking for their parameters), going back, and the page
- * remembered for the project's Preview window. Navigating loads the frame.
+ * going back, copying the address, and the page remembered for the project's
+ * Preview window. Navigating loads the frame.
  * @param {{
  *   frame: import("@/types.js").Vibe64PreviewFrame,
  *   projectSlug: import("vue").Ref<string>,
- *   props: { embeddedPreview?: boolean, session?: object | null },
- *   targets: import("@/types.js").Vibe64PreviewTargets
+ *   props: { embeddedPreview?: boolean, session?: object | null }
  * }} options
  */
-function useVibe64PreviewAddress({ frame, projectSlug, props, targets }) {
+function useVibe64PreviewAddress({ frame, projectSlug, props }) {
   const {
     previewBaseUrl,
     previewDebugLog,
@@ -42,30 +35,15 @@ function useVibe64PreviewAddress({ frame, projectSlug, props, targets }) {
     previewVisitedUrl,
     requestPreviewFrame
   } = frame;
-  const { previewContextTarget } = targets;
   const previewAddressDraft = ref("");
   const previewAddressError = ref("");
   const previewAddressFocused = ref(false);
+  const previewCopyNotice = ref({ color: "", text: "" });
+  const previewCopyNoticeVisible = ref(false);
   const previewHistory = ref([]);
-  const previewRouteDialogVisible = ref(false);
-  const previewRouteDialogError = ref("");
-  const previewRouteFormValues = ref({});
-  const previewRouteSelection = ref(null);
   const previewLocationStorageKey = computed(() => props.embeddedPreview && props.session
     ? launchPreviewLocationStorageKey(props.session, projectSlug.value)
     : "");
-  const previewRoutes = computed(() => previewRoutesForTarget(previewContextTarget.value));
-  const previewRoutesAvailable = computed(() => previewRoutes.value.length > 0);
-  const previewRouteDialogPath = computed(() => {
-    const route = previewRouteSelection.value;
-    if (!route) {
-      return "";
-    }
-    return previewRoutePath(route, previewRouteFormValues.value).path;
-  });
-  const previewRouteDialogParams = computed(() => previewRouteSelection.value
-    ? previewRouteParams(previewRouteSelection.value)
-    : []);
   const previewDisplayedUrl = computed(() => (
     previewVisitedUrl.value ||
     previewDisplayBaseUrl.value ||
@@ -77,12 +55,23 @@ function useVibe64PreviewAddress({ frame, projectSlug, props, targets }) {
   }));
   const previewBackAvailable = computed(() => previewHistory.value.length > 1);
 
+  /** Copies the address shown and says whether it reached the clipboard; whether it did. */
   async function copyPreviewUrl() {
-    if (!previewDisplayedAddress.value || typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+    if (!previewDisplayedAddress.value) {
       return false;
     }
-    await navigator.clipboard.writeText(previewDisplayedAddress.value);
-    return true;
+    let copied = false;
+    try {
+      copied = await writeClipboardText(previewDisplayedAddress.value);
+    } catch {
+      // The browser refuses while the page is not focused or without the person's permission, and a page served
+      // over plain HTTP to another machine has no clipboard API.
+    }
+    previewCopyNotice.value = copied
+      ? { color: "success", text: "Preview URL copied." }
+      : { color: "error", text: "The browser would not copy the Preview URL. Select it in the address field and copy it." };
+    previewCopyNoticeVisible.value = true;
+    return copied;
   }
 
   function resetPreviewAddressDraft() {
@@ -247,40 +236,6 @@ function useVibe64PreviewAddress({ frame, projectSlug, props, targets }) {
     return navigatePreviewToDisplayUrl(previewAddressDraft.value);
   }
 
-  function openPreviewRoute(route = {}) {
-    if (!route.pathTemplate) {
-      return false;
-    }
-    if (!previewRouteHasParams(route)) {
-      return navigatePreviewToDisplayUrl(route.pathTemplate);
-    }
-    previewRouteSelection.value = route;
-    previewRouteFormValues.value = previewRouteInitialFormValues(route);
-    previewRouteDialogError.value = "";
-    previewRouteDialogVisible.value = true;
-    return true;
-  }
-
-  function submitPreviewRouteDialog() {
-    const route = previewRouteSelection.value;
-    if (!route) {
-      previewRouteDialogVisible.value = false;
-      return false;
-    }
-    const result = previewRoutePath(route, previewRouteFormValues.value);
-    if (!result.ok) {
-      previewRouteDialogError.value = result.missingParam
-        ? `Enter ${result.missingParam}.`
-        : "Preview route is invalid.";
-      return false;
-    }
-    const navigated = navigatePreviewToDisplayUrl(result.path);
-    if (navigated) {
-      previewRouteDialogVisible.value = false;
-    }
-    return navigated;
-  }
-
   function goPreviewBack() {
     if (!previewBackAvailable.value) {
       return false;
@@ -339,27 +294,19 @@ function useVibe64PreviewAddress({ frame, projectSlug, props, targets }) {
   return {
     copyPreviewUrl,
     goPreviewBack,
-    openPreviewRoute,
     previewAddressBlur,
     previewAddressDraft,
     previewAddressError,
     previewAddressFocus,
     previewBackAvailable,
+    previewCopyNotice,
+    previewCopyNoticeVisible,
     previewDisplayedAddress,
     previewDisplayedUrl,
-    previewRouteDialogError,
-    previewRouteDialogParams,
-    previewRouteDialogPath,
-    previewRouteDialogVisible,
-    previewRouteFormValues,
-    previewRouteSelection,
-    previewRoutes,
-    previewRoutesAvailable,
     openPreviewPath,
     resetPreviewAddressDraft,
     recordPreviewVisit,
-    submitPreviewAddress,
-    submitPreviewRouteDialog
+    submitPreviewAddress
   };
 }
 

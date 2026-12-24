@@ -231,16 +231,16 @@ function createAssistantRoutingPlanFinish({
   }
 
   /**
-   * An ended Master pass request (endedMasterPass): Genesis records what it did in its passes, once, and the chat says
-   * what was recorded, or why not, with Retry when Genesis failed. Then the Master pass's work is saved once, as
-   * automatic save saves a finished plan's (saveFinished: Update then Save when Save needs it), its pass plans having
-   * saved nothing: after the record, whose commit Save keeps, and with the request already saved as ended, so Save's
-   * own Master pass refusal no longer applies. A record that failed saves nothing (its Retry records, then saves), and
-   * a kept record answered again saves nothing more. Never fails its caller; a failure is logged.
-   * @returns {Promise<object | null>} the finish, or null when another call is making it
+   * Records an ended Master pass request in its passes (finishMasterPass), one call at a time each, and the chat says
+   * what was recorded, or why not. Then the Master pass's work is saved once, as automatic save saves a finished plan's
+   * (saveFinished: Update then Save when Save needs it), its pass plans having saved nothing: after the record, whose
+   * commit Save keeps, and with the request already saved as ended, so Save's own Master pass refusal no longer applies.
+   * A record that failed saves nothing (its Retry records, then saves), and a kept record answered again saves nothing
+   * more. A chat line or save that can't be made is logged: the record stands. Fails when the record does.
+   * @returns {Promise<{ running: true } | { finish: object | null }>} running: another call is making it now
    */
-  async function masterPassEnded(context, state) {
-    if (!endedMasterPass(state) || recording.has(state.messageId)) return null;
+  async function recordEnded(context, state) {
+    if (recording.has(state.messageId)) return { running: true };
     recording.add(state.messageId);
     try {
       const request = String(state.input?.message || "");
@@ -249,21 +249,41 @@ function createAssistantRoutingPlanFinish({
         await records.writeNotice(context, state, {
           messageId: `assistant-master-pass-recorded:${noticeKey(state)}:${Date.now()}`,
           text: masterPassRecordNote(finish, state)
+        }).catch((error) => {
+          logger.warn({ sessionId: context.session.sessionId, error: error?.message }, "An ended Master pass was recorded, but the chat could not say so.");
         });
         const save = savesAutomatically(context.session.metadata);
-        if (!finish.error) await saveFinished(context.session.sessionId, { context, state, save, masterPass: true });
+        if (!finish.error) {
+          await saveFinished(context.session.sessionId, { context, state, save, masterPass: true }).catch((error) => {
+            logger.warn({ sessionId: context.session.sessionId, error: error?.message }, "An ended Master pass was recorded, but its save failed.");
+          });
+        }
       }
-      return finish;
-    } catch (error) {
-      logger.warn({ sessionId: context.session.sessionId, error: error?.message }, "An ended Master pass could not be recorded.");
-      return null;
+      return { finish };
     } finally {
       recording.delete(state.messageId);
     }
   }
 
   /**
+   * An ended Master pass request (endedMasterPass): Genesis records what it did in its passes, once, and the chat says
+   * what was recorded, or why not, with Retry when Genesis failed, and its work is saved once (recordEnded). Never fails
+   * its caller; a failure is logged.
+   * @returns {Promise<object | null>} the finish, or null when another call is making it or it failed
+   */
+  async function masterPassEnded(context, state) {
+    if (!endedMasterPass(state)) return null;
+    try {
+      return (await recordEnded(context, state)).finish ?? null;
+    } catch (error) {
+      logger.warn({ sessionId: context.session.sessionId, error: error?.message }, "An ended Master pass could not be recorded.");
+      return null;
+    }
+  }
+
+  /**
    * The person's Retry of an ended Master pass's record that failed: the session's request, as it is now, recorded again.
+   * Refused, saying why: while another call makes the record, and when this one fails (never "being made now" then).
    * @param {object} context the session's context
    */
   async function retryMasterPassRecord(context) {
@@ -271,9 +291,17 @@ function createAssistantRoutingPlanFinish({
     if (!endedMasterPass(state)) {
       throw vibe64Error("This session's request is no ended Master pass: there is nothing to record.", "vibe64_master_pass_record_none", { status: 409 });
     }
-    const finish = await masterPassEnded(context, state);
-    if (!finish) throw vibe64Error("The Master pass's record is being made now.", "vibe64_master_pass_record_running", { status: 409 });
-    return { ...finish, note: masterPassRecordNote(finish, state) };
+    let made;
+    try {
+      made = await recordEnded(context, state);
+    } catch (error) {
+      throw vibe64Error(`The Master pass's record could not be made: ${error?.message || "it failed"}`, "vibe64_master_pass_record_failed", { status: 500 });
+    }
+    if (made.running) throw vibe64Error("The Master pass's record is being made now.", "vibe64_master_pass_record_running", { status: 409 });
+    if (!made.finish) {
+      throw vibe64Error("This editor records no Master pass in its passes: there is nothing to record.", "vibe64_master_pass_record_none", { status: 409 });
+    }
+    return { ...made.finish, note: masterPassRecordNote(made.finish, state) };
   }
 
   /**

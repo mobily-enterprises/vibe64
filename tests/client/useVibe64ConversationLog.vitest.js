@@ -2,16 +2,12 @@ import { computed, effectScope, nextTick, ref } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const httpRequest = vi.hoisted(() => vi.fn());
-const endpointMocks = vi.hoisted(() => ({
-  resource: null,
-  useEndpointResource: vi.fn()
+// The saved history the supplied binding below shows; each test sets its turns.
+const savedHistory = vi.hoisted(() => ({
+  resource: null
 }));
 const realtimeMocks = vi.hoisted(() => ({
   events: []
-}));
-
-vi.mock("@jskit-ai/http-web/client/composables/useEndpointResource", () => ({
-  useEndpointResource: endpointMocks.useEndpointResource
 }));
 
 vi.mock("@jskit-ai/http-web/client/lib/httpClient", () => ({
@@ -57,7 +53,7 @@ import {
 // Main chat's supplied binding over the mocked saved history: its turns follow
 // the resource data and Reload is the resource's reload.
 function suppliedConversation() {
-  const resource = endpointMocks.resource;
+  const resource = savedHistory.resource;
   return { turns: computed(() => normalizeConversationLog(resource.data.value)), error: ref(""), accessDenied: ref(false),
     snapshot: ref({ status: "ready" }), loading: ref(false), reload: (...args) => resource.reload(...args) };
 }
@@ -75,7 +71,7 @@ describe("useVibe64ConversationLog", () => {
     const scope = effectScope();
     const session = ref({ sessionId: "session-1" });
     const requestId = "a".repeat(64);
-    endpointMocks.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure Analytics" },
+    savedHistory.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure Analytics" },
       integrationSetup: { integrationId: "analytics", requestId, outcome: "pending" } }];
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     const request = { sessionId: "session-1", turnId: "000001", requestId };
@@ -89,14 +85,14 @@ describe("useVibe64ConversationLog", () => {
       ["/api/vibe64/sessions/session-1/integrations"]
     ]);
     expect(model.integrationConnections.value[requestId]).toEqual({ status: "configuration-only" });
-    expect(endpointMocks.resource.data.value.conversationLog[0].integrationSetup.outcome).toBe("pending");
+    expect(savedHistory.resource.data.value.conversationLog[0].integrationSetup.outcome).toBe("pending");
     scope.stop();
   });
   it("connects from chat and cancels the exact pending attempt while preserving an older grant", async () => {
     const scope = effectScope();
     const session = ref({ sessionId: "session-1" });
     const requestId = "a".repeat(64);
-    endpointMocks.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
+    savedHistory.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
       integrationSetup: { integrationId: "mail", requestId, outcome: "pending" } }];
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     const request = { sessionId: "session-1", turnId: "000001", requestId };
@@ -121,7 +117,7 @@ describe("useVibe64ConversationLog", () => {
     const scope = effectScope();
     const session = ref({ sessionId: "session-1" });
     const requestId = "a".repeat(64);
-    endpointMocks.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
+    savedHistory.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
       integrationSetup: { integrationId: "mail", requestId, outcome: "pending" } }];
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     httpRequest.mockResolvedValueOnce({ configuration: { integrations: { mail: { accountMode: "shared" } } }, baseHash: "hash" })
@@ -139,7 +135,7 @@ describe("useVibe64ConversationLog", () => {
     const scope = effectScope();
     const session = ref({ sessionId: "session-1" });
     const requestId = "a".repeat(64);
-    endpointMocks.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
+    savedHistory.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
       integrationSetup: { integrationId: "mail", requestId, outcome: "pending" } }];
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     const request = { sessionId: "session-1", turnId: "000001", requestId };
@@ -150,14 +146,14 @@ describe("useVibe64ConversationLog", () => {
     expect(await model.checkIntegrationRequest(request)).toBe(true);
     expect(await model.connectIntegrationRequest(request)).toBe(true);
     expect(await model.checkIntegrationRequest(request)).toBe(false);
-    expect(endpointMocks.resource.reload).not.toHaveBeenCalled();
+    expect(savedHistory.resource.reload).not.toHaveBeenCalled();
     httpRequest.mockResolvedValueOnce(config()).mockRejectedValueOnce(new Error("Status response lost"));
     expect(await model.checkIntegrationRequest(request)).toBe(false);
-    expect(endpointMocks.resource.reload).toHaveBeenCalledOnce();
+    expect(savedHistory.resource.reload).toHaveBeenCalledOnce();
     httpRequest.mockResolvedValueOnce(config()).mockResolvedValueOnce({ ok: true, status: "connected",
       integrationSetup: { outcome: "completed", continuation: { status: "accepted" } } });
     expect(await model.checkIntegrationRequest(request)).toBe(true);
-    expect(endpointMocks.resource.reload).toHaveBeenCalledTimes(2);
+    expect(savedHistory.resource.reload).toHaveBeenCalledTimes(2);
     scope.stop();
   });
 
@@ -165,7 +161,7 @@ describe("useVibe64ConversationLog", () => {
     const scope = effectScope();
     const session = ref({ sessionId: "session-1" });
     const requestId = "a".repeat(64);
-    endpointMocks.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
+    savedHistory.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
       integrationSetup: { integrationId: "mail", requestId, outcome: "pending" } }];
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     httpRequest.mockResolvedValueOnce({ configuration: { integrations: { mail: { accountMode: "shared" } } }, baseHash: "hash" })
@@ -174,7 +170,7 @@ describe("useVibe64ConversationLog", () => {
     expect(await model.connectIntegrationRequest({ sessionId: "session-1", turnId: "000001", requestId })).toBe(false);
     expect(model.integrationConnections.value[requestId].status).toBe("connected");
     expect(model.integrationActionError.value.message).toBe("Delivery unconfirmed");
-    expect(endpointMocks.resource.reload).toHaveBeenCalledOnce();
+    expect(savedHistory.resource.reload).toHaveBeenCalledOnce();
     expect(httpRequest).toHaveBeenLastCalledWith("/api/vibe64/sessions/session-1/integration-setup/resume", {
       method: "POST", body: { turnId: "000001", requestId }
     });
@@ -185,7 +181,7 @@ describe("useVibe64ConversationLog", () => {
     const scope = effectScope();
     const session = ref({ sessionId: "session-1" });
     const requestId = "a".repeat(64);
-    endpointMocks.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
+    savedHistory.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
       integrationSetup: { integrationId: "mail", requestId, outcome: "pending" } }];
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     let finish;
@@ -205,7 +201,7 @@ describe("useVibe64ConversationLog", () => {
     const scope = effectScope();
     const session = ref({ sessionId: "session-1" });
     const requestId = "a".repeat(64);
-    endpointMocks.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
+    savedHistory.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
       integrationSetup: { integrationId: "mail", requestId, outcome: "pending" } }];
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     let finish;
@@ -220,7 +216,7 @@ describe("useVibe64ConversationLog", () => {
     expect(httpRequest).toHaveBeenCalledTimes(2);
     expect(model.integrationConnections.value).toEqual({});
     expect(model.integrationActionError.value).toBeNull();
-    expect(endpointMocks.resource.reload).not.toHaveBeenCalled();
+    expect(savedHistory.resource.reload).not.toHaveBeenCalled();
     scope.stop();
   });
 
@@ -230,13 +226,13 @@ describe("useVibe64ConversationLog", () => {
     const requestId = "a".repeat(64);
     const turn = { turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
       integrationSetup: { integrationId: "mail", requestId, outcome: "pending" } };
-    endpointMocks.resource.data.value.conversationLog = [turn];
+    savedHistory.resource.data.value.conversationLog = [turn];
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     const request = { sessionId: "session-1", turnId: "000001", requestId };
     httpRequest.mockResolvedValueOnce({ configuration: { integrations: { mail: { accountMode: "shared" } } }, baseHash: "hash" })
       .mockRejectedValueOnce(new Error("Connection response lost"));
-    endpointMocks.resource.reload.mockImplementationOnce(async () => {
-      endpointMocks.resource.data.value = { conversationLog: [{ ...turn,
+    savedHistory.resource.reload.mockImplementationOnce(async () => {
+      savedHistory.resource.data.value = { conversationLog: [{ ...turn,
         integrationSetup: { ...turn.integrationSetup, outcome: "completed", continuation: { status: "pending" } }
       }] };
     });
@@ -259,7 +255,7 @@ describe("useVibe64ConversationLog", () => {
     const scope = effectScope();
     const session = ref({ sessionId: "session-1" });
     const requestId = "a".repeat(64);
-    endpointMocks.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
+    savedHistory.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
       integrationSetup: { integrationId: "mail", requestId, outcome: "completed", continuation: { status: "pending" } } }];
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     httpRequest.mockResolvedValueOnce({ ok: true, resuming: true, sessionId: "session-1", turnId: "000001", waitingFor: "workspace-setup" })
@@ -277,7 +273,7 @@ describe("useVibe64ConversationLog", () => {
     const scope = effectScope();
     const session = ref({ sessionId: "session-1" });
     const requestId = "a".repeat(64);
-    endpointMocks.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
+    savedHistory.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
       integrationSetup: { integrationId: "mail", requestId, outcome: "completed", continuation: { status: "pending" } } }];
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     vi.useFakeTimers({ toFake: ["setTimeout"] });
@@ -299,7 +295,7 @@ describe("useVibe64ConversationLog", () => {
     const scope = effectScope();
     const session = ref({ sessionId: "session-1" });
     const requestId = "a".repeat(64);
-    endpointMocks.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
+    savedHistory.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
       integrationSetup: { integrationId: "removed-slot", requestId, outcome: "completed", continuation: { status: "sending" } } }];
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     const request = { sessionId: "session-1", turnId: "000001", requestId };
@@ -311,7 +307,7 @@ describe("useVibe64ConversationLog", () => {
       method: "POST", body: { turnId: "000001", requestId }
     });
     expect(model.integrationActionError.value.message).toBe("Delivery remains unconfirmed.");
-    expect(endpointMocks.resource.reload).toHaveBeenCalledOnce();
+    expect(savedHistory.resource.reload).toHaveBeenCalledOnce();
     httpRequest.mockResolvedValueOnce({ ok: true });
     expect(await model.resumeIntegrationRequest(request)).toBe(true);
     expect(model.integrationActionPending.value).toBeNull();
@@ -323,7 +319,7 @@ describe("useVibe64ConversationLog", () => {
     const scope = effectScope();
     const session = ref({ sessionId: "session-1" });
     const requestId = "a".repeat(64);
-    endpointMocks.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
+    savedHistory.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
       integrationSetup: { integrationId: "mail", requestId, outcome: "pending" } }];
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     let finish;
@@ -336,10 +332,10 @@ describe("useVibe64ConversationLog", () => {
     expect(httpRequest).toHaveBeenCalledExactlyOnceWith("/api/vibe64/sessions/session-1/integration-setup/skip", {
       method: "POST", body: { turnId: "000001", requestId }
     });
-    expect(endpointMocks.resource.reload).not.toHaveBeenCalled();
+    expect(savedHistory.resource.reload).not.toHaveBeenCalled();
     finish({ ok: true });
     expect(await pending).toBe(true);
-    expect(endpointMocks.resource.reload).toHaveBeenCalledOnce();
+    expect(savedHistory.resource.reload).toHaveBeenCalledOnce();
     expect(model.integrationActionPending.value).toBeNull();
     expect(model.integrationActionError.value).toBeNull();
     scope.stop();
@@ -349,7 +345,7 @@ describe("useVibe64ConversationLog", () => {
     const scope = effectScope();
     const session = ref({ sessionId: "session-1" });
     const requestId = "a".repeat(64);
-    endpointMocks.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
+    savedHistory.resource.data.value.conversationLog = [{ turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
       integrationSetup: { integrationId: "mail", requestId, outcome: "pending" } }];
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     const request = { sessionId: "session-1", turnId: "000001", requestId };
@@ -371,7 +367,7 @@ describe("useVibe64ConversationLog", () => {
 
   beforeEach(() => {
     httpRequest.mockReset();
-    endpointMocks.resource = {
+    savedHistory.resource = {
       data: ref({
         conversationLog: [],
         ok: true
@@ -380,10 +376,23 @@ describe("useVibe64ConversationLog", () => {
       loadError: ref(""),
       reload: vi.fn(async () => null)
     };
-    endpointMocks.useEndpointResource.mockReset();
-    endpointMocks.useEndpointResource.mockReturnValue(endpointMocks.resource);
     realtimeMocks.events.length = 0;
   });
+  it("offers Reload for a load error only when the binding says access was not denied", () => {
+    const scope = effectScope();
+    try {
+      const model = accessDenied => scope.run(() => useVibe64ConversationLog({ session: ref({ sessionId: "session-1" }),
+        conversation: { ...suppliedConversation(), accessDenied } }));
+      const denied = ref(false);
+      const allowed = model(denied);
+      expect(allowed.errorReloadable.value).toBe(true);
+      denied.value = true;
+      expect(allowed.errorReloadable.value).toBe(false);
+      // A binding that does not say whether access was denied offers no Reload either.
+      expect(model(undefined).errorReloadable.value).toBe(false);
+    } finally { scope.stop(); }
+  });
+
   it("builds conversation-log page queries from the shared page limit", () => {
     expect(conversationLogReadQuery()).toEqual({
       limit: "10"
@@ -786,15 +795,15 @@ describe("useVibe64ConversationLog", () => {
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     const pendingTurn = { turnId: "000001", assistant: { role: "assistant", text: "Configure mail" },
       integrationSetup: { outcome: "pending", requestId: "a".repeat(64), integrationId: "mail" } };
-    endpointMocks.resource.data.value.conversationLog = [pendingTurn];
+    savedHistory.resource.data.value.conversationLog = [pendingTurn];
     const notification = { payload: { sessionId: "session-1", reason: "integration-setup-completed" } };
     const listener = realtimeMocks.events.find((entry) => entry.matches(notification));
     expect(listener).toBeDefined();
     expect(listener.matches({ payload: { ...notification.payload, sessionId: "other" } })).toBe(false);
     await listener.onEvent(notification);
-    expect(endpointMocks.resource.reload).toHaveBeenCalledTimes(1);
+    expect(savedHistory.resource.reload).toHaveBeenCalledTimes(1);
     expect(model.turns.value[0].integrationSetup.outcome).toBe("pending");
-    endpointMocks.resource.data.value = { ...endpointMocks.resource.data.value, conversationLog: [
+    savedHistory.resource.data.value = { ...savedHistory.resource.data.value, conversationLog: [
       { ...pendingTurn, integrationSetup: { ...pendingTurn.integrationSetup, outcome: "completed" } }
     ] };
     await nextTick();
@@ -810,7 +819,7 @@ describe("useVibe64ConversationLog", () => {
     const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
     const steered = { turnId: "001632", user: { role: "user", messageId: "m-1", text: "Why the weird name?" },
       metadata: { replyRequested: true } };
-    endpointMocks.resource.data.value.conversationLog = [steered];
+    savedHistory.resource.data.value.conversationLog = [steered];
     await nextTick();
     expect(model.turns.value[0].metadata.steerReply).toBeUndefined();
     const notification = { payload: { sessionId: "session-1", reason: "steer-reply-recorded", conversationTurnChanged: "001632" } };
@@ -826,14 +835,14 @@ describe("useVibe64ConversationLog", () => {
       .toBe(false);
     expect(listener.matches({ payload: { ...notification.payload, conversationId: "temporary-1" } })).toBe(false);
     expect(listener.matches({ payload: { sessionId: "session-1", reason: "project-message-changed" } })).toBe(false);
-    endpointMocks.resource.reload.mockImplementationOnce(async () => {
-      endpointMocks.resource.data.value = { ...endpointMocks.resource.data.value, conversationLog: [
+    savedHistory.resource.reload.mockImplementationOnce(async () => {
+      savedHistory.resource.data.value = { ...savedHistory.resource.data.value, conversationLog: [
         { ...steered, metadata: { ...steered.metadata, steerReply: { text: "The name was taken.", at: "2026-12-11T06:20:00.000Z" } } }
       ] };
     });
     await listener.onEvent(notification);
     await nextTick();
-    expect(endpointMocks.resource.reload).toHaveBeenCalledTimes(1);
+    expect(savedHistory.resource.reload).toHaveBeenCalledTimes(1);
     expect(model.turns.value[0].metadata.steerReply.text).toBe("The name was taken.");
     scope.stop();
   });
@@ -982,7 +991,6 @@ describe("useVibe64ConversationLog", () => {
       }) };
     try {
       const model = scope.run(() => useVibe64ConversationLog({ active, session, conversation }));
-      expect(endpointMocks.useEndpointResource).not.toHaveBeenCalled();
       expect(model.turns.value).toHaveLength(2);
       session.value = { sessionId: "session-1", revision: 8,
         agentSession: { turn: { active: false, id: "turn-1" } } };
@@ -1022,7 +1030,6 @@ describe("useVibe64ConversationLog", () => {
       session.value = payload;
       await nextTick();
       expect(conversation.reload).toHaveBeenCalledTimes(1);
-      expect(endpointMocks.useEndpointResource).not.toHaveBeenCalled();
       expect(httpRequest).not.toHaveBeenCalled();
     } finally { scope.stop(); }
   });

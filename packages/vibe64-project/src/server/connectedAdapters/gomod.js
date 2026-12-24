@@ -16,6 +16,7 @@ import path from "node:path";
 import semver from "semver";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { notUsed } from "./adapterResults.js";
+import { commandFailure, commandFailureReason, lastLinesSaid } from "./commandOutput.js";
 import { readDerivedFile, refuseTracked, removeDerivedFiles, removeTreeEntry, writeDerivedFiles, writeTreeFile } from "./derivedFiles.js";
 import { copyDiffersFromRevision } from "./publishedSource.js";
 
@@ -115,8 +116,7 @@ function ours(text) {
 async function go(runCommand, root, args) {
   const result = await runCommand({ command: "go", args, cwd: root, timeout: GO_TIMEOUT_MS });
   if (result?.ok === true) return { output: String(result.stdout || ""), failed: "" };
-  const detail = String(result?.stderr || result?.error || "").trim().split("\n").slice(-3).join(" ");
-  return { output: "", failed: `go ${args.join(" ")} failed${detail ? `: ${detail}` : ""}` };
+  return { output: "", failed: commandFailure(`go ${args.join(" ")} failed`, result, lastLinesSaid(3, { separator: " " })) };
 }
 
 /** Why the session uses the connected module nowhere, from its go.mod alone; "" when it requires it. */
@@ -308,10 +308,10 @@ async function bumpGomod(context) {
   });
   if (got?.ok !== true) {
     await putBack(root, saved);
-    const detail = (String(got?.stderr || got?.error || "").trim().split("\n").at(-1) || "go get failed").replace(/\.$/u, "");
-    return UNPUBLISHED.test(detail)
+    const said = lastLinesSaid(1);
+    return UNPUBLISHED.test(said(got))
       ? say(`${entry.package} ${version} is not published, so Staging and Production keep ${entry.locked}.`)
-      : say(`could not check whether ${entry.package} ${version} is published: ${detail}.`);
+      : say(`could not check whether ${entry.package} ${version} is published: ${(commandFailureReason(got, said) || "go get failed").replace(/\.$/u, "")}.`);
   }
   const lines = [`[Connected] ${connection.name}: Staging and Production now use the published ${entry.package} ${version}.`];
   // go get may raise go.mod's go line, which go.work follows.

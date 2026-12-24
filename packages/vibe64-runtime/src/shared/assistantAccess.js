@@ -42,19 +42,29 @@ function assertCanUseVibe64Assistant(accessValue = {}, vibe64User = null) {
       code: VIBE64_ASSISTANT_ACCESS_ERROR_CODES.RESTRICTED
     });
   }
-  if (access.missingAccountLabel) {
-    throw new AppError(409, `${access.missingAccountLabel} isn't connected. Reconnect it in AI Accounts or choose another model.`, {
+  throw unavailableAssistantError(access);
+}
+
+/**
+ * The refusal of a connection that can't be used now: it names the account the selection needs, as AI Accounts names
+ * it, when the access reader knows that account is what is not connected (signed out, or never connected).
+ */
+function unavailableAssistantError(accessValue = {}) {
+  const { missingAccountLabel } = defineVibe64AssistantAccess(accessValue);
+  if (missingAccountLabel) {
+    return new AppError(409, `${missingAccountLabel} isn't connected. Reconnect it in AI Accounts or choose another model.`, {
       code: VIBE64_ASSISTANT_ACCESS_ERROR_CODES.UNAVAILABLE,
       messageCode: "vibe64_assistant_account_not_connected",
-      messageParams: { accountLabel: access.missingAccountLabel }
+      messageParams: { accountLabel: missingAccountLabel }
     });
   }
-  throw new AppError(409, "The selected AI connection is unavailable.", { code: VIBE64_ASSISTANT_ACCESS_ERROR_CODES.UNAVAILABLE });
+  return new AppError(409, "The selected AI connection is unavailable.", { code: VIBE64_ASSISTANT_ACCESS_ERROR_CODES.UNAVAILABLE });
 }
 
 export {
   VIBE64_ASSISTANT_ACCESS_ERROR_CODES,
   assertCanUseVibe64Assistant,
   canUseVibe64Assistant,
-  defineVibe64AssistantAccess
+  defineVibe64AssistantAccess,
+  unavailableAssistantError
 };

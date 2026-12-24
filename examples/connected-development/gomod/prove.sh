@@ -2,12 +2,11 @@
 # Acceptance proof of Vibe64's gomod adapter: a Go consumer builds against an unpublished change in a
 # connected library checkout through an untracked go.work, without touching its tracked go.mod or
 # go.sum; on Save they move to the checkout's new version tag only once the module proxy has it.
-# Needs `go`, `git`, `zip` and `node` (with this repository's packages installed) on PATH. Offline.
+# Needs `go`, `git`, `zip`, `tar` and `node` (with this repository's packages installed) on PATH. Offline.
 set -euo pipefail
 
 FIXTURE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ADAPTER="$FIXTURE/../vibe64-adapter.mjs"
-ADAPTERS="$FIXTURE/../../../packages/vibe64-project/src/server/connectedAdapters"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/connected-gomod.XXXXXX")
 
 cleanup() {
@@ -32,40 +31,8 @@ PUBLISHED='library 1.0.0 published'
 MODIFIED='library 1.0.0 + unpublished connected change'
 PUBLISHED_11='library 1.1.0 published'
 
-# Save's step and the disconnection, as Vibe64 runs them: the adapter's locked and bump for each
-# connection, and the restore of connections that are gone.
-cat > "$WORK/save.mjs" <<'JS'
-import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-const [adapters, action, sourcesFile] = process.argv.slice(2);
-const sessionSourceRoot = process.cwd();
-if (action === "restore") {
-  const { restoreDisconnected } = await import(path.join(adapters, "index.js"));
-  for (const line of await restoreDisconnected({ repositories: [], sessionSourceRoot })) console.log(line);
-  process.exit(0);
-}
-const { gomodAdapter } = await import(path.join(adapters, "gomod.js"));
-const { writeManagedGitExcludes } = await import(path.join(adapters, "../projectEnvironmentFiles.js"));
-const { repositories } = JSON.parse(await readFile(sourcesFile, "utf8"));
-const connections = repositories.filter(entry => entry.relationship === "dependency" && entry.type === "gomod");
-const runCommand = ({ command, args, cwd, timeout, env }) => new Promise(resolve => execFile(command, args,
-  { cwd, timeout, env: { ...process.env, ...env } }, (error, stdout, stderr) => resolve(error
-    ? { ok: false, stdout, stderr, exitCode: error.code }
-    : { ok: true, stdout, stderr, exitCode: 0 })));
-for (const connection of connections) {
-  const context = {
-    connection, connections, sessionSourceRoot, runCommand,
-    trees: [sessionSourceRoot, ...connections.map(entry => entry.sourceRoot)],
-    writeGitExcludes: (tree, paths) => writeManagedGitExcludes(tree, paths, { section: "connected gomod packages" })
-  };
-  console.log(`locked: ${JSON.stringify(await gomodAdapter.locked({ ...context, runCommand: null }))}`);
-  const { bumped, lines } = await gomodAdapter.bump(context);
-  for (const line of lines) console.log(line);
-  console.log(`bumped: ${JSON.stringify(bumped)}`);
-}
-JS
-save() { node "$WORK/save.mjs" "$ADAPTERS" "$@"; }
+# Vibe64's own steps, run from the consumer checkout as preparation, Save and a disconnection run them.
+connected() { node "$ADAPTER" "$1" .development/connected.json; }
 
 # publish VERSION DIR: puts DIR's module into the file:// module proxy as example.com/library@VERSION.
 publish() {
@@ -122,15 +89,15 @@ cat > .development/connected.json <<JSON
 JSON
 
 say "apply (first)"
-node "$ADAPTER" apply .development/connected.json
+connected apply
 cp go.work "$WORK/go.work.first"
 say "apply (second, must be idempotent)"
-node "$ADAPTER" apply .development/connected.json
+connected apply
 cmp -s go.work "$WORK/go.work.first" || fail "second apply produced a different go.work"
 cat go.work
 
 say "proof"
-node "$ADAPTER" proof .development/connected.json
+connected proof
 
 say "run the consumer"
 out=$(go run .)
@@ -146,7 +113,7 @@ echo "git status --porcelain --untracked-files=all: clean"
 
 say "the proof must fail without the connection"
 mv go.work "$WORK/go.work.saved"
-if node "$ADAPTER" proof .development/connected.json 2>"$WORK/neg.err"; then
+if connected proof 2>"$WORK/neg.err"; then
   fail "the proof passed without go.work"
 fi
 echo "proof refused: $(tail -n1 "$WORK/neg.err")"
@@ -156,18 +123,23 @@ say "Save: the checkout's new tag v1.1.0 is not published yet, so go.mod stays"
 sed -i "s/$MODIFIED/$PUBLISHED_11/" "$WORK/library/library.go"
 git_q -C "$WORK/library" commit -qam "library v1.1.0"
 git -C "$WORK/library" tag v1.1.0
-GOPROXY="file://$WORK/proxy" save bump .development/connected.json | tee "$WORK/save1.log"
-grep -q "example.com/library v1.1.0 is not published" "$WORK/save1.log" || fail "an unpublished tag was not reported"
+GOPROXY="file://$WORK/proxy" connected bump | tee "$WORK/save1.log"
+grep -qx "\[Connected\] Library: example.com/library v1.1.0 is not published, so Staging and Production keep v1.0.0." "$WORK/save1.log" ||
+  fail "an unpublished tag was not reported"
+grep -qx "\[Connected\] Library: this session runs the connected example.com/library; Staging and Production use the published v1.0.0." "$WORK/save1.log" ||
+  fail "Save did not say what Staging and Production use"
 git diff --exit-code HEAD -- go.mod go.sum >/dev/null || fail "go.mod or go.sum moved to an unpublished version"
 
 say "Save once v1.1.0 is published: go.mod and go.sum move to it, and the connection stays in effect"
 publish v1.1.0 "$WORK/library"
-GOPROXY="file://$WORK/proxy" save bump .development/connected.json | tee "$WORK/save2.log"
-grep -q "Staging and Production now use the published example.com/library v1.1.0" "$WORK/save2.log" || fail "no bump reported"
+GOPROXY="file://$WORK/proxy" connected bump | tee "$WORK/save2.log"
+grep -qx "\[Connected\] Library: Staging and Production now use the published example.com/library v1.1.0." "$WORK/save2.log" || fail "no bump reported"
+grep -qx "\[Connected\] Library: this session runs the connected example.com/library; Staging and Production use the published v1.1.0." "$WORK/save2.log" ||
+  fail "Save did not say what Staging and Production now use"
 grep -q '^require example.com/library v1.1.0$' go.mod || fail "go.mod does not require v1.1.0"
 grep -q '^example.com/library v1.1.0 h1:' go.sum || fail "go.sum has no checksum of v1.1.0"
 [ "$(git status --porcelain --untracked-files=all)" = "$(printf ' M go.mod\n M go.sum')" ] || { git status --porcelain; fail "the bump changed more than go.mod and go.sum"; }
-node "$ADAPTER" proof .development/connected.json
+connected proof
 LIVE='library 1.1.0 + a change after the tag'
 sed -i "s/$PUBLISHED_11/$LIVE/" "$WORK/library/library.go"
 out=$(go run .)
@@ -175,11 +147,14 @@ out=$(go run .)
 out=$(GOWORK=off GOPROXY="file://$WORK/proxy" go run .)
 echo "Staging's view (GOWORK=off, published modules only): $out"
 [ "$out" = "$PUBLISHED_11" ] || fail "the tracked go.mod built '$out', want '$PUBLISHED_11'"
-GOPROXY="file://$WORK/proxy" save bump .development/connected.json > "$WORK/save3.log"
-grep -q '^bumped: \[\]$' "$WORK/save3.log" || fail "a second Save bumped again"
+GOPROXY="file://$WORK/proxy" connected bump | tee "$WORK/save3.log"
+if grep -q "now use the published" "$WORK/save3.log"; then fail "a second Save bumped again"; fi
+grep -qx "\[Connected\] Library: this session runs the connected example.com/library; Staging and Production use the published v1.1.0, and the connected copy has unreleased changes at the same version: publish a new version, which Save then moves this project to." "$WORK/save3.log" ||
+  fail "Save did not show the change made after the published tag"
 
-say "disconnect: Vibe64's restore removes go.work"
-save restore
+say "disconnect: the next preparation's restore removes go.work"
+printf '{"schema":"vibe64.connected-sources.v2","sessionId":"proof-session","repositories":[]}\n' > .development/connected.json
+connected restore
 [ ! -e go.work ] || fail "go.work is still there"
 out=$(go run .)
 echo "disconnected output: $out"

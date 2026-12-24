@@ -176,7 +176,7 @@ function useColleagueConversation({
   function waitForConversation(timeoutMs = 10000) {
     return new Promise((resolve, reject) => {
       let stop = null;
-      const timer = setTimeout(() => finish(new Error(connectionError.value || "Colleague is not connected yet. Press Teach me again.")), timeoutMs);
+      const timer = setTimeout(() => finish(new Error(connectionError.value || "Colleague is not connected yet. Try again.")), timeoutMs);
       function finish(error, target) {
         clearTimeout(timer);
         if (stop) stop();

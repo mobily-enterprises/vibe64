@@ -18,7 +18,8 @@ for (const engineId of ["codex", "opencode"] as const) {
     page.on("pageerror", (error) => pageErrors.push(error.message));
     const workspace = page.getByRole("region", { name: "Temporary AI workspace" });
     const composer = workspace.getByRole("textbox", { name: "Message temporary AI" });
-    const working = workspace.getByLabel("Assistant working");
+    // The chat's tab names its working assistant (its dot is decoration).
+    const working = workspace.getByRole("button", { name: /: assistant working$/u });
     const openTemporaryAi = async () => {
       await page.getByRole("button", { name: "Open temporary AI", exact: true }).click();
       await expect(composer).toBeVisible();

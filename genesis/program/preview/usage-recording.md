@@ -10,6 +10,10 @@ follows it on every pane.
 
 - Main: `packages/vibe64-usage-recording/src/server/service.js`
 - `packages/vibe64-usage-recording/src/server/recordingResults.js`
+- `packages/vibe64-usage-recording/src/server/recordingRecords.js`
+- `packages/vibe64-usage-recording/src/server/recordingTargets.js`
+- `packages/vibe64-usage-recording/src/server/recordingError.js`
+- `packages/vibe64-usage-recording/src/server/types.js`
 - `packages/vibe64-usage-recording/src/server/Vibe64UsageRecordingFeature.js`
 - `packages/vibe64-usage-recording/src/server/usageRecordingRuntime.js`
 - `packages/vibe64-usage-recording/src/server/sourceIdentity.js`
@@ -68,7 +72,11 @@ click, Enter or submit, with an optional component file). Editor clients send
 interactions from the Preview page bridge while the recording runs. Each
 interaction number is accepted once: a repeat is refused with the next free
 number, and a recording names its highest accepted number so a page opened
-later continues after it. Results
+later continues after it. A recording accepts at most 500 interactions
+(`USAGE_RECORDING_LIMITS.interactions`); a later one is refused with
+`vibe64_usage_recording_interaction_limit`, and its requests are still
+recorded, without it. The Preview proxy logs at most 20,000 requests per
+recording (`proxyRequestLines`); later ones mark the request log full. Results
 name project files, functions, positions and counts, never values.
 
 ## Recording lifecycle
@@ -111,6 +119,10 @@ announces changes to the session's viewers. Stop always succeeds and is safe to
 repeat: it tells tracers to stop through `control.json`, waits for the log
 lines queued before it (lines that queue while a write runs are appended
 together, in order, one append per log), then writes an index of the results.
+It never fails, whoever starts it (a person, a limit, an exiting target, a
+closing session): a `control.json` or record it cannot replace, which the
+recorded application can cause since it writes in the recording's folder, is
+logged and the recording still ends.
 A recording's state changes one at a time, in order, and `recording.json`
 changes before the state anyone reads, so a recording reads as stopped only
 once its files are final (`changeState` in `recordingRecords.js`). No reader
@@ -119,6 +131,9 @@ line is skipped or kept for the next read, and the writer's temporary files are
 never read. Recordings also stop at their time, request and size limits,
 when a terminal target exits, when the session closes, and after a read error.
 A recording left running by an earlier server process ends as an error.
+Deleting a recording that still runs stops it and waits until that stop has
+written its last files before removing its folder, so no late write lands in a
+folder that is gone or brings it back.
 
 ## Results
 
@@ -162,4 +177,10 @@ recordings; readers can view them. Assistant tools cannot use these actions.
 Recordings never contain headers, cookies, bodies, query strings, arguments or
 values. Tracers open no port or socket. The Node.js preload is accepted only
 from this package's runtime directory, by real path. A session keeps its 10
-newest recordings within 64 MiB and 7 days; archives exclude them.
+newest recordings within 64 MiB and 7 days; archives exclude them. A start
+applies that limit before its recording is registered, so a start that fails
+leaves nothing running, and an old recording that cannot be removed is logged
+and left for the next try, failing neither a start nor a read. One server
+process records for every project: a session sees and changes only the
+recordings in its own usage recordings folder, even when another project has a
+session of the same id.

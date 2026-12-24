@@ -51,11 +51,16 @@ if (sourceDevelopmentSelected()) {
     child.kill(signal);
   }
 
-  process.once("SIGINT", () => forwardSignal("SIGINT"));
-  process.once("SIGTERM", () => forwardSignal("SIGTERM"));
+  const forwardSigint = () => forwardSignal("SIGINT");
+  const forwardSigterm = () => forwardSignal("SIGTERM");
+  process.once("SIGINT", forwardSigint);
+  process.once("SIGTERM", forwardSigterm);
 
   child.on("exit", (code, signal) => {
     if (signal) {
+      // End as Vite ended: with the forwarding handlers still listening, the signal would run them instead.
+      process.off("SIGINT", forwardSigint);
+      process.off("SIGTERM", forwardSigterm);
       process.kill(process.pid, signal);
       return;
     }

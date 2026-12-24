@@ -37,6 +37,30 @@ function outputResultError(code, message, statusCode = 409) {
   return new AppError(statusCode, message, { code });
 }
 
+const MEGABYTE = 1024 * 1024;
+
+/**
+ * The refusal of a declared download of `size` bytes after `runBytes` of its run's earlier downloads, or null: each
+ * download has its own limit, and the run's downloads together have theirs.
+ * @param {number} size
+ * @param {number} runBytes
+ */
+function downloadSizeRefusal(size, runBytes = 0) {
+  if (size > OUTPUT_RESULT_MAX_BYTES) {
+    return outputResultError(
+      "vibe64_output_result_too_large",
+      `A declared download exceeds the ${OUTPUT_RESULT_MAX_BYTES / MEGABYTE} MB result limit.`
+    );
+  }
+  if (runBytes + size > OUTPUT_RUN_MAX_BYTES) {
+    return outputResultError(
+      "vibe64_output_result_too_large",
+      `This run's declared downloads exceed their ${OUTPUT_RUN_MAX_BYTES / MEGABYTE} MB total limit.`
+    );
+  }
+  return null;
+}
+
 function canonicalDeclaredPath(value = "") {
   const declaredPath = String(value || "").trim();
   return Boolean(declaredPath) &&
@@ -121,7 +145,7 @@ async function writeAll(fileHandle, buffer, length, position) {
 
 async function snapshotRegularFile(sourcePath = "", destinationPath = "", options = {}) {
   const {
-    maxBytes = OUTPUT_RESULT_MAX_BYTES,
+    runBytes = 0,
     sourceRoot = ""
   } = options;
   const sourceFlags = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | (fsConstants.O_CLOEXEC || 0);
@@ -141,11 +165,9 @@ async function snapshotRegularFile(sourcePath = "", destinationPath = "", option
         "A declared download must be one ordinary, non-linked file."
       );
     }
-    if (before.size > BigInt(maxBytes)) {
-      throw outputResultError(
-        "vibe64_output_result_too_large",
-        `A declared download exceeds the ${Math.floor(maxBytes / (1024 * 1024))} MB result limit.`
-      );
+    const tooLarge = downloadSizeRefusal(Number(before.size), runBytes);
+    if (tooLarge) {
+      throw tooLarge;
     }
     if (!await openedFileWithin(source, sourcePath, (openedPath) => pathInside(sourceRoot, openedPath))) {
       throw outputResultError(
@@ -163,11 +185,9 @@ async function snapshotRegularFile(sourcePath = "", destinationPath = "", option
         break;
       }
       position += bytesRead;
-      if (position > maxBytes) {
-        throw outputResultError(
-          "vibe64_output_result_too_large",
-          `A declared download exceeds the ${Math.floor(maxBytes / (1024 * 1024))} MB result limit.`
-        );
+      const grown = downloadSizeRefusal(position, runBytes);
+      if (grown) {
+        throw grown;
       }
       hash.update(buffer.subarray(0, bytesRead));
       await writeAll(destination, buffer, bytesRead, position - bytesRead);
@@ -294,7 +314,7 @@ async function snapshotDeclaredOutputResults({
           sourcePath,
           path.join(stagedDirectory, storageName),
           {
-            maxBytes: Math.min(OUTPUT_RESULT_MAX_BYTES, OUTPUT_RUN_MAX_BYTES - runBytes),
+            runBytes,
             sourceRoot
           }
         );
@@ -442,8 +462,11 @@ async function removeOutputResults(session = {}) {
 }
 
 const __testables = Object.freeze({
+  OUTPUT_RESULT_MAX_BYTES,
   OUTPUT_RESULTS_RETAINED_MAX_BYTES,
   OUTPUT_RESULTS_RETAINED_RUNS,
+  OUTPUT_RUN_MAX_BYTES,
+  downloadSizeRefusal,
   outputResultsRoot,
   retainedOutputRuns
 });

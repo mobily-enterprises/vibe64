@@ -45,6 +45,7 @@ import {
   normalizeProjectDeletion
 } from "../../packages/vibe64-core/src/server/projectDeletion.js";
 import { projectServiceCollaborators } from "./vibe64TestHelpers.js";
+import { linuxAclToolsPresent } from "./linuxAclTestHelpers.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -147,9 +148,13 @@ test("Studio project context starts without a selected project when no explicit 
   });
 });
 
-test("Studio project context uses visibly local-editor roots in local mode", async () => {
+test("Studio project context uses visibly local-editor roots in local mode", async (t) => {
+  // The person's own state folder depends on the system the editor runs on, so the test names it.
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  const onPlatform = (value) => Object.defineProperty(process, "platform", { ...platform, value });
   await withTemporaryRoot(async (root) => {
-    const context = createStudioProjectContext({
+    const localContext = () => createStudioProjectContext({
       env: {},
       home: root,
       runtimeProfile: {
@@ -157,6 +162,10 @@ test("Studio project context uses visibly local-editor roots in local mode", asy
         mode: "local"
       }
     });
+    onPlatform("darwin");
+    assert.equal(localContext().systemRoot, path.join(root, "Library", "Application Support", "Vibe64"));
+    onPlatform("linux");
+    const context = localContext();
 
     assert.equal(context.systemRoot, path.join(root, ".local", "state", "vibe64"));
     assert.equal(context.managedSourceRoot, path.join(root, "Vibe64"));
@@ -805,6 +814,10 @@ test("Studio project listing is read-only; startup maintenance removes private s
     await context.createWorkspaceProjectRecord({
       slug: "removed-project"
     });
+    // A project still in the root proves it is the real projects root.
+    await context.createWorkspaceProjectRecord({
+      slug: "still-here"
+    });
     const projectRoot = path.join(projectsRoot, "removed-project");
     const runtimeRoot = context.projectRuntimeRootForSlug("removed-project");
     await writeTestFile(path.join(runtimeRoot, "sessions", "stale.txt"), "stale\n");
@@ -814,7 +827,7 @@ test("Studio project listing is read-only; startup maintenance removes private s
 
     const listed = await context.listWorkspaceProjects();
 
-    assert.deepEqual(listed.projects, []);
+    assert.deepEqual(listed.projects.map((project) => project.slug), ["still-here"]);
     assert.equal(await readFile(path.join(runtimeRoot, "sessions", "stale.txt"), "utf8"), "stale\n");
     assert.deepEqual(await context.sweepOrphanProjectRuntimeRoots(), ["removed-project"]);
     await assert.rejects(() => access(runtimeRoot), {
@@ -825,6 +838,96 @@ test("Studio project listing is read-only; startup maintenance removes private s
       slug: "removed-project"
     });
     assert.equal(recreated.project.slug, "removed-project");
+  });
+});
+
+// A projects root that holds none of the records' projects (missing, an empty folder the project list made in its
+// place, or an unmounted mount point, which is an empty folder too) says nothing about any one project, so the sweep
+// keeps every project's private state instead of taking each record as an orphan. The state lives apart from the
+// projects root here, as an explicit system root keeps it.
+for (const [rootState, unmount] of [
+  ["missing", async () => {}],
+  ["missing, then made by the project list", async (context) => {
+    await context.listWorkspaceProjects();
+  }],
+  ["an empty folder (an unmounted mount point)", async (_context, projectsRoot) => {
+    await mkdir(projectsRoot);
+  }]
+]) {
+  test(`startup maintenance keeps every project's private state while the projects root is ${rootState}`, async () => {
+    await withTemporaryRoot(async (root) => {
+      const projectsRoot = path.join(root, "projects");
+      const context = createStudioProjectContext({
+        explicitProjectsRoot: projectsRoot,
+        explicitSystemRoot: path.join(root, "system"),
+        env: {},
+        home: root
+      });
+      const kept = [];
+      for (const slug of ["alpha", "beta"]) {
+        await context.createWorkspaceProjectRecord({ slug });
+        const stale = path.join(context.projectRuntimeRootForSlug(slug), "sessions", "kept.txt");
+        await writeTestFile(stale, `${slug}\n`);
+        kept.push([stale, `${slug}\n`]);
+      }
+      await rename(projectsRoot, path.join(root, "projects-unmounted"));
+      await unmount(context, projectsRoot);
+
+      assert.deepEqual(await context.sweepOrphanProjectRuntimeRoots(), []);
+      // A later start keeps it too, until the root holds the projects again.
+      assert.deepEqual(await context.sweepOrphanProjectRuntimeRoots(), []);
+      for (const [stale, text] of kept) assert.equal(await readFile(stale, "utf8"), text);
+    });
+  });
+}
+
+// The person's own Delete stopped after it removed the project's folder: removing the rest is what they asked for, so
+// the sweep needs no other project to prove the root, and the name can be taken again.
+test("startup maintenance removes the private state of the only project whose deletion stopped after its folder went", async () => {
+  await withTemporaryRoot(async (root) => {
+    const projectsRoot = path.join(root, "projects");
+    const context = createStudioProjectContext({
+      explicitProjectsRoot: projectsRoot,
+      explicitSystemRoot: path.join(root, "system"),
+      env: {},
+      home: root
+    });
+    await context.createWorkspaceProjectRecord({ slug: "solo" });
+    const runtimeRoot = context.projectRuntimeRootForSlug("solo");
+    await writeTestFile(path.join(runtimeRoot, "sessions", "stale.txt"), "stale\n");
+    await context.beginWorkspaceProjectDeletion({ slug: "solo" });
+    await rm(path.join(projectsRoot, "solo"), { recursive: true });
+
+    assert.deepEqual(await context.sweepOrphanProjectRuntimeRoots(), ["solo"]);
+    await assert.rejects(() => access(runtimeRoot), { code: "ENOENT" });
+    const recreated = await context.createWorkspaceProjectRecord({ slug: "solo" });
+    assert.equal(recreated.project.slug, "solo");
+  });
+});
+
+// A record that cannot be read cannot say a deletion began, so it keeps its state while the root is unproven; once
+// another recorded project proves the root, its project is an orphan like any other and its state goes.
+test("startup maintenance keeps an unreadable record's state until the projects root is proven, then removes it", async () => {
+  await withTemporaryRoot(async (root) => {
+    const projectsRoot = path.join(root, "projects");
+    const context = createStudioProjectContext({
+      explicitProjectsRoot: projectsRoot,
+      explicitSystemRoot: path.join(root, "system"),
+      env: {},
+      home: root
+    });
+    await context.createWorkspaceProjectRecord({ slug: "unreadable" });
+    const runtimeRoot = context.projectRuntimeRootForSlug("unreadable");
+    await writeTestFile(path.join(runtimeRoot, "sessions", "stale.txt"), "stale\n");
+    await writeFile(context.projectRecordPathForSlug("unreadable"), "{ not json");
+    await rm(path.join(projectsRoot, "unreadable"), { recursive: true });
+
+    assert.deepEqual(await context.sweepOrphanProjectRuntimeRoots(), []);
+    assert.equal(await readFile(path.join(runtimeRoot, "sessions", "stale.txt"), "utf8"), "stale\n");
+
+    await context.createWorkspaceProjectRecord({ slug: "still-here" });
+    assert.deepEqual(await context.sweepOrphanProjectRuntimeRoots(), ["unreadable"]);
+    await assert.rejects(() => access(runtimeRoot), { code: "ENOENT" });
   });
 });
 
@@ -875,6 +978,8 @@ for (const selectionSource of ["workspace", "explicit"]) {
       assert.equal(context.hasSelection(), false);
       assert.throws(() => context.requireSelectedTargetRoot(), { code: "vibe64_project_not_selected", status: 409 });
       await access(staleSessionPath);
+      // A project still in the root proves it is the real projects root.
+      await context.createWorkspaceProjectRecord({ slug: "still-here" });
       assert.deepEqual(await context.sweepOrphanProjectRuntimeRoots(), [slug]);
       await assert.rejects(() => access(runtimeRoot), { code: "ENOENT" });
 
@@ -884,7 +989,7 @@ for (const selectionSource of ["workspace", "explicit"]) {
       assert.equal(recreated.hasSelection, true);
       assert.equal(context.targetRoot, projectRoot);
       assert.equal(context.selectionSource, "workspace");
-      assert.deepEqual(recreated.projects.map((project) => project.slug), [slug]);
+      assert.deepEqual(recreated.projects.map((project) => project.slug), [slug, "still-here"]);
       await access(context.projectRecordPathForSlug(slug));
       await assert.rejects(() => access(staleSessionPath), { code: "ENOENT" });
     });
@@ -1765,9 +1870,27 @@ function practiceSlugOf(training) {
 async function localPracticeContext(root) {
   const working = path.join(root, "working");
   await mkdir(working, { recursive: true });
-  return createStudioProjectContext({ env: process.env, explicitTargetRoot: working, explicitSystemRoot: path.join(root, "system"),
+  return createStudioProjectContext({ env: {}, explicitTargetRoot: working, explicitSystemRoot: path.join(root, "system"),
     explicitManagedSourceRoot: path.join(root, "managed-source"), home: root, runtimeProfile: { local: true } });
 }
+
+test("the local practice context takes every root from its own folder, whatever the host's environment names", async (t) => {
+  const hostRoots = { VIBE64_SERVICE_DATA_ROOT: "/host/services", VIBE64_PROJECTS_ROOT: "/host/projects", VIBE64_TARGET_ROOT: "/host/target" };
+  const saved = Object.fromEntries(Object.keys(hostRoots).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, hostRoots);
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  await withTemporaryRoot(async (root) => {
+    const context = await localPracticeContext(root);
+    for (const name of ["systemRoot", "serviceDataRoot", "managedSourceRoot", "slugProjectsRoot", "targetRoot"]) {
+      assert.ok(context[name].startsWith(`${root}${path.sep}`), `${name} ${context[name]} is inside ${root}`);
+    }
+  });
+});
 
 // A host configuration: the space lives inside the managed projects root.
 function hostedPracticeContext(root) {
@@ -1922,10 +2045,13 @@ test("a practice runtime root survives the catalogue sweep and bad learning-spac
     await writeTestFile(retainedSession, "retained practice session\n");
     const orphan = await context.createWorkspaceProjectRecord({ slug: "ordinary-orphan" });
     await rm(orphan.project.projectRoot, { recursive: true });
+    // A catalogue project still in the root proves it is the real projects root.
+    await context.createWorkspaceProjectRecord({ slug: "still-here" });
     // A marked runtime root with no learning-space project: kept, never removed.
     const misleading = "training-22345678123442348234123456789abc";
     await writeTestFile(context.projectRecordPathForSlug(misleading), JSON.stringify({ training: { schemaVersion: 1 } }));
-    assert.deepEqual((await context.listWorkspaceProjects()).projects, [], "practice is never listed by the catalogue");
+    assert.deepEqual((await context.listWorkspaceProjects()).projects.map(project => project.slug), ["still-here"],
+      "practice is never listed by the catalogue");
     await access(context.projectRuntimeRootForSlug("ordinary-orphan"));
     assert.deepEqual(await context.sweepOrphanProjectRuntimeRoots(), ["ordinary-orphan"]);
     await assert.rejects(() => access(context.projectRuntimeRootForSlug("ordinary-orphan")), { code: "ENOENT" });
@@ -1953,7 +2079,7 @@ test("a practice runtime root survives the catalogue sweep and bad learning-spac
     await rm(practice.projectRoot, { recursive: true });
     await fs.promises.symlink(path.join(root, "projects"), practice.projectRoot);
     assert.deepEqual(await context.listLearningSpaceProjects(), [], "an aliased namespace is skipped");
-    assert.deepEqual((await context.listWorkspaceProjects()).projects, []);
+    assert.deepEqual((await context.listWorkspaceProjects()).projects.map(project => project.slug), ["still-here"]);
     assert.ok(warn.mock.callCount() > calls);
     assert.deepEqual(await readFile(practice.projectRecordPath), recordBefore, "an unsafe alias cannot authorize destructive cleanup");
     assert.equal(await readFile(retainedSession, "utf8"), "retained practice session\n");
@@ -1963,14 +2089,36 @@ test("a practice runtime root survives the catalogue sweep and bad learning-spac
   });
 });
 
+test("a link above the learning space and the system root is the host's: practice under it is listed and runs", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  await withTemporaryRoot(async root => {
+    // A host whose home folder is a link (/home -> /data/home).
+    await mkdir(path.join(root, "data"));
+    const home = path.join(root, "home");
+    await fs.promises.symlink(path.join(root, "data"), home);
+    const context = hostedPracticeContext(home);
+    const training = trainingProvenance();
+    const slug = practiceSlugOf(training);
+    const practice = await createPracticeProject(context, training);
+    assert.equal(practice.projectRoot, path.join(home, "projects", ".learning", "NDI", training.practiceId, slug));
+    assert.deepEqual((await context.listLearningSpaceProjects()).map(project => project.slug), [slug]);
+    await context.runWithPracticeProjectScope({ actor: learner, training }, async () => {
+      assert.equal((await context.readWorkspaceProjectState({ slug })).metadata.training.practiceId, training.practiceId);
+    });
+    // A link inside the space is still refused.
+    await rm(practice.projectRoot, { recursive: true });
+    await fs.promises.symlink(path.join(home, "projects"), practice.projectRoot);
+    assert.deepEqual(await context.listLearningSpaceProjects(), [], "an aliased namespace is skipped");
+    await assert.rejects(() => context.runWithPracticeProjectScope({ actor: learner, training }, () => assert.fail()),
+      { code: "vibe64_practice_path_unsafe" });
+  });
+});
+
 test("practice space directories inherit the managed-source ACL contract", async (t) => {
-  if (process.platform !== "linux") {
+  // Off Linux there is nothing to prove; on Linux a missing getfacl or setfacl fails here, naming it.
+  if (!await linuxAclToolsPresent()) {
     t.skip("Managed ACL verification requires Linux ACL semantics.");
     return;
-  }
-  for (const command of ["getfacl", "setfacl"]) {
-    try { await execFileAsync(command, ["--version"]); }
-    catch { t.skip(`Managed ACL verification requires ${command}.`); return; }
   }
   await withTemporaryRoot(async root => {
     const projectsRoot = path.join(root, "projects");

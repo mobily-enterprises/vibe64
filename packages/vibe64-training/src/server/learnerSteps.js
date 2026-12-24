@@ -180,7 +180,8 @@ function createLearnerSteps({
     const state = await loadState(paths);
     const attempt = state.progress.attempts.find(value => value.attemptId === attemptId);
     if (!attempt) throw failure("This learner has no matching saved attempt.", "VIBE64_TRAINING_ATTEMPT_MISSING", 404);
-    const lesson = await verifyInstalled(attempt.pin);
+    // The step's declaration needs the lesson's identity only, not the whole topic's bytes.
+    const lesson = await verifyInstalled(attempt.pin, { admissionOnly: true });
     if (!lessonSteps(lesson)?.some(step => step.id === stepId)) {
       throw failure("The step is not declared in this attempt's pinned lesson.", "VIBE64_TRAINING_STEP_MISSING", 404);
     }

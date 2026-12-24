@@ -146,6 +146,9 @@ const mainChatApprovals = reactive(useVibe64MainChatApprovals({
     if (reviewedSessionId && reviewedSessionId !== selectedAssistantSessionId.value) {
       props.sessionToolbar.selectSession(reviewedSessionId);
     }
+  },
+  // The reviewed chat's own host reveals its messages, once its list has rendered.
+  onReveal() {
     void nextTick(revealApprovals);
   }
 }));
@@ -211,7 +214,7 @@ const dashboardContext = computed(() => ({
   assistantFixAllowed: assistantFixAllowed.value,
   assistantFixRestrictionMessage: assistantFixRestrictionMessage.value,
   assistantRestrictionMessage: assistantRestrictionMessage.value,
-  requestAssistantDraft: (text) => prefillComposer(text, { append: true }),
+  requestAssistantDraft: (text) => prefillComposer(text),
   requestUpdateWork: props.updateSessionWork,
   sourceOperationsSuspended: sourceOperationsSuspended.value
 }));

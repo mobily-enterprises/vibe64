@@ -28,6 +28,7 @@ infrastructure or prove a delivered lesson.
 
 - `packages/vibe64-training/src/server/contentSchemas.js`
 - `packages/vibe64-training/src/server/content.js`
+- `packages/vibe64-training/src/shared/visualText.js`
 - `packages/vibe64-training/src/server/catalogue.js`
 - `packages/vibe64-training/src/server/installedCatalogue.js`
 - Main: `packages/vibe64-training/src/server/cli.js`
@@ -324,7 +325,9 @@ a later Vibe64 may no longer teach (`VIBE64_TRAINING_LESSON_UNUSABLE`), never
 blocks reading progress or the current lesson. Teaching reads, resume, step
 results, preparation and `finished` need the lesson teachable; closing it
 (`archived`, `deleted`, `readAttemptRecord`) needs only its verified identity
-(`readAdmissionIdentity`), so the learner can always leave such a lesson.
+(`readAdmissionIdentity`), so the learner can always leave such a lesson;
+`readState` reports it (unusable, or a retired format) with no `completion`
+rather than failing.
 Project/session effects and assessment evidence remain separate future operation
 responsibilities.
 
@@ -341,11 +344,12 @@ reconciles only missing or semantically identical stale valid summaries; corrupt
 state fails closed. Saved-summary and unconfirmed-progress errors distinguish
 durable reservation from uncertainty and require the same retry identity.
 
-`runPreparationExclusive({actor,attemptId,closing?},operation)` holds the same Kernel lock
+`runPreparationExclusive({actor,attemptId},operation)` holds the same Kernel lock
 facility on a distinct persistent per-user `preparation.lock`, after validating
-the saved attempt and installed pin (only its identity when `closing`, as the
-learning space's close passes). It rechecks them under that lock and awaits
-the admitted server operation with release in `finally`; competing preparations
+the saved attempt and its teachable installed lesson;
+`runClosingExclusive({actor,attemptId},operation)`, which the learning space's
+close uses, holds the same lock after validating only the lesson's identity.
+Each rechecks them under that lock and awaits the admitted server operation with release in `finally`; competing preparations
 receive a retryable 409. The pilot has one active attempt per user, so other
 learners remain independent. It never holds the short `state.lock` across effects;
 typed state operations stay usable inside it. Reads validate an optional existing
@@ -433,9 +437,10 @@ filesystem fixtures.
 
 The server-only `./server/preparation` export provides `createTrainingService`
 with the original catalogue, content, learner, project-context, project/repository,
-session and terminal owners supplied by its composition. It owns lesson
-start/resume/end and retained-pin continuation policy, not a new provisioner,
-session runtime, Git writer, execution gateway or state journal.
+session and terminal owners supplied by its composition. It owns the lesson
+operations start, resume (`prepareLesson`), restart, finish and delete, not a
+new provisioner, session runtime, Git writer, execution gateway or state
+journal.
 
 A new start checks the current enabled exact course and published lesson and
 reserves its immutable pin before effects. Preparation takes the original
@@ -451,14 +456,16 @@ exercise seed bytes. Workspace setup uses its original lifecycle, and a saved
 success is checked against its current recipe. Pending/failed setup is not ready.
 Preparation does not claim Preview liveness, delivery or an assessment pass.
 
-End excludes in-progress preparation. Retrying an already ended operation cannot
-take the independent successor's preparation lock. Explicit continuation derives
-its pin from that person's retained ended history, even after release disablement,
-and passes the original caller revision to the state writer. It refuses another
-active attempt and cannot adopt a racing same-pin successor. Bounded stable
-request identities, original errors, retry identities and all existing state
-schemas are retained unchanged. No source read or automatic course enablement
-is introduced.
+Restart, finish and delete, and a start with `archiveCurrent`, each close the
+attempt through `learningSpace.closeAttempt`, keyed by attemptId, which runs
+under the learner's closing barrier (`runClosingExclusive`) and so excludes
+in-progress preparation; a stopped close resumes on retry. Restart takes its
+pin from the attempt it archives and admits the new attempt like a start; an
+archived attempt is restarted only as the retry of that same request. Finish
+is refused until every required step passed. Bounded stable request
+identities, original errors, retry identities and all existing state schemas
+are retained unchanged. No source read or automatic course enablement is
+introduced.
 
 The original coordinator and its original twenty-one controlled-owner unit cases
 move together without changing bodies or assertions. Hosts retain their resource
@@ -485,13 +492,19 @@ progress, `{learnerId,revision,attemptId,lesson,results,receipts}`, at most 64.
 A new attempt starts fresh; a record naming another attempt is replaced on the
 next write. Completion of a lesson means every required step has passed in that
 attempt (`readState` `completion`), and `finished` adds `{code,hash,completedAt}`
-to `progress.completedLessons` (at most 256), which pruning never touches;
+to `progress.completedLessons`, which pruning attempts never touches; it keeps
+the latest 256, so the 257th completed lesson takes the oldest one's place;
 `lessonCompletions` reports those lessons as completed and the open lesson with
 its real counts. Code authorship ledgers belong to the attempt:
 `code-ledgers/<attemptId>.json` under one shared `code-ledger.lock`. Saves are
 ledgered only while that attempt is in progress in its practice project
 (`saveLearnerFile({actor,attemptId,input,save})`); otherwise they are the
-editor's plain save. Ending an attempt removes its step results and ledger.
+editor's plain save. Ending an attempt removes its step results and ledger; a
+ledger write rechecks the attempt under `code-ledger.lock` and again before it
+writes, and removes the ledger instead when the attempt ended meanwhile. A save
+of a tracked file is refused (`VIBE64_TRAINING_CODE_LEDGER_FULL`) before it
+writes only when the ledger has no room for its entry (255 separate entries, or
+256 KiB); other files and saves that extend the last entry still save.
 A `review` step result keeps `{reviewId,evidenceHash}` evidence and the
 reviewer's single-line `review:{comment,hint?,points?}`. One review runs at a
 time per learner (`review.lock`); its retained Helper lives under
@@ -505,8 +518,9 @@ state needs an upgrade.
 Learn mode is the separate `learning-mode.json` `{schemaVersion:2,learnerId,on}`
 (absent means off), written by `setLearningMode({actor,on})`, which never ends
 or changes the lesson. `readLearningMode` returns
-`{on,currentAttemptId,lessonCode,lessonTitle,practiceSlug}` with the attempt in
-progress as the current one. `activeAttemptForProject({actor,attemptId})`
+`{on,currentAttemptId,lessonCode,lessonTitle,lessonStage,practiceSlug}` with the
+attempt in progress as the current one; its title and stage come from the
+lesson's identity, never a whole-topic read. `activeAttemptForProject({actor,attemptId})`
 resolves a practice project's attempt while it is in progress.
 
 ## Learner teacher notes
@@ -537,8 +551,10 @@ accepts `reason: "finished" | "archived" | "deleted"`; `finished` is refused
 `{revision,attempt,active,replayed}` and adds immutable
 `ended:{requestId,revision,reason}` to that exact retained attempt. This records a
 learning retirement decision, not a Stop, archive, deletion or disposal receipt.
-The admitted host holds the original per-user `runPreparationExclusive` exclusion
-around any normal project/session lifecycle effects and the final typed end.
+The learning space's `closeAttempt` holds the per-user `runClosingExclusive`
+exclusion (the preparation lock, validating only the lesson's identity, so an
+unteachable lesson still closes) around the practice project's archive or
+removal and the final typed end.
 The store takes only the short `state.lock`, so that call does not nest preparation
 locks. A retry after a saved end uses the same typed end directly; active-only
 preparation must not be reacquired for an already ended attempt.

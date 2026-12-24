@@ -9,13 +9,48 @@ const hookPath = fileURLToPath(new URL(
 ));
 
 function runHook(input = {}) {
+  return runHookText(JSON.stringify(input));
+}
+
+function runHookText(text) {
   const result = spawnSync(process.execPath, [hookPath], {
     encoding: "utf8",
-    input: JSON.stringify(input)
+    input: text
   });
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
 }
+
+// A hook that fails, or allows by printing nothing, lets the agent run the original command outside the session's
+// wrapper: input it cannot read (a heredoc over its size limit, text that is not a JSON object) is refused instead.
+test("A shell command the hook cannot read is refused, never run outside the session's wrapper", () => {
+  const oversized = JSON.stringify({
+    hook_event_name: "PreToolUse",
+    tool_name: "Bash",
+    tool_input: { command: `cat > notes.txt <<'EOF'\n${"x".repeat(2 * 1024 * 1024)}\nEOF` }
+  });
+  for (const [label, text] of [["oversized", oversized], ["not JSON", "{\"tool_name\": \"Bash\""], ["not an object", "[]"]]) {
+    const output = runHookText(text);
+    assert.equal(output.hookSpecificOutput.permissionDecision, "deny", label);
+    assert.match(output.hookSpecificOutput.permissionDecisionReason, /could not read/u, label);
+  }
+});
+
+// Both engines register this hook only as PreToolUse on Bash (Claude Code's matcher "Bash", Codex's "^Bash$"), so
+// input it reads in that mode that is not a PreToolUse Bash call is a call it cannot bind: refused, never allowed by
+// printing nothing.
+test("A shell call whose hook input is not a PreToolUse Bash call is refused, never run outside the session's wrapper", () => {
+  for (const [label, input] of [
+    ["no event name", { tool_name: "Bash", tool_input: { command: "id" } }],
+    ["another event", { hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "id" } }],
+    ["no tool name", { hook_event_name: "PreToolUse", tool_input: { command: "id" } }],
+    ["empty object", {}]
+  ]) {
+    const output = runHook(input);
+    assert.equal(output.hookSpecificOutput.permissionDecision, "deny", label);
+    assert.match(output.hookSpecificOutput.permissionDecisionReason, /could not bind this shell command/u, label);
+  }
+});
 
 test("Codex rewrites every Bash tool command through the session-owned command wrapper", () => {
   const command = "/usr/bin/google-chrome --headless https://example.test >/tmp/chrome.log 2>&1 &";

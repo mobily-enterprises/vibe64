@@ -176,9 +176,13 @@ function connectionChangeBusy(engineId = "opencode", sessionIds = []) {
   });
 }
 
+/** Where the binding keys of a session's temporary chats begin. */
+function chatBindingKeyPrefix(sessionId) {
+  return `${toText(sessionId)}\0conversation\0`;
+}
+
 function bindingKey(sessionId, options = {}) {
-  const id = toText(sessionId);
-  return options.routingConversationId ? `${id}\0conversation\0${options.routingConversationId}` : id;
+  return options.routingConversationId ? `${chatBindingKeyPrefix(sessionId)}${options.routingConversationId}` : toText(sessionId);
 }
 
 function assistantUser(options = {}) {
@@ -189,6 +193,7 @@ export {
   agentOperationResult,
   assistantUser,
   bindingKey,
+  chatBindingKeyPrefix,
   connectionChangeBusy,
   defineEphemeralAssistantScope,
   providerBindingConflictError,

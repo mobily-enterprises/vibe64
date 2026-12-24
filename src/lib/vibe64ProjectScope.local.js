@@ -40,10 +40,14 @@ function projectListPath() {
   return "";
 }
 
+// An address whose escape cannot be read (typed, or a broken link; the router keeps it as written) names no project.
 function projectSlugFromPathname(pathname = "") {
   const match = /^\/app\/project\/([^/?#]+)/u.exec(String(pathname || ""));
-  const slug = decodeURIComponent(match?.[1] || "").trim();
-  return slug || "";
+  try {
+    return decodeURIComponent(match?.[1] || "").trim();
+  } catch {
+    return "";
+  }
 }
 
 function currentProjectSlugFromLocation(browserWindow = globalThis.window) {

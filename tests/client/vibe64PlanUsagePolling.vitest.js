@@ -41,12 +41,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function mountPlanUsage() {
+function mountPlanUsage(windows = () => []) {
   const requests = [];
   configureHttpWebClient({
     request(url) {
       requests.push(url);
-      return Promise.resolve({ status: "available", currentForMs: 420_000, checkedAt: Date.now(), windows: [] });
+      return Promise.resolve({ status: "available", currentForMs: 420_000, checkedAt: Date.now(), windows: windows() });
     }
   });
   const listeners = new Map();
@@ -83,9 +83,42 @@ function mountPlanUsage() {
   };
   return {
     requests,
+    state: app._instance.setupState,
     emit(event, payload) { for (const listener of listeners.get(event) || []) listener(payload); }
   };
 }
+
+// 23 Dec 2026: a shown allowance checked its reset time against Date.now() inside computeds that nothing re-ran, so
+// a window whose reset had passed stayed shown until a reading with different data arrived.
+it("stops showing an allowance once its reset passes, between reads, as the 15-second clock re-checks it", async () => {
+  vi.useFakeTimers();
+  const at = (ms) => Math.floor((Date.now() + ms) / 1000);
+  const weekly = { id: "seven_day", windowDurationMins: 10080, remainingPercent: 40, resetsAt: at(30_000) };
+  const view = mountPlanUsage(() => [weekly]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(view.state.available).toBeTruthy();
+  expect(view.state.summary).toBe("40%");
+  // Past the weekly reset, before the next minute's read.
+  await vi.advanceTimersByTimeAsync(45_000);
+  expect(view.requests).toHaveLength(1);
+  expect(view.state.available).toBeFalsy();
+  expect(view.state.summary).toBe("?%");
+});
+
+it("says the 5-hour allowance awaits its update once its reset passes, between reads", async () => {
+  vi.useFakeTimers();
+  const at = (ms) => Math.floor((Date.now() + ms) / 1000);
+  const windows = [
+    { id: "seven_day", windowDurationMins: 10080, remainingPercent: 40, resetsAt: at(3 * 86_400_000) },
+    { id: "five_hour", windowDurationMins: 300, remainingPercent: 10, resetsAt: at(30_000) }
+  ];
+  const view = mountPlanUsage(() => windows);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(view.state.details).toContain("5h allowance remaining: 10%.");
+  await vi.advanceTimersByTimeAsync(45_000);
+  expect(view.requests).toHaveLength(1);
+  expect(view.state.details).toContain("5h allowance: awaiting update.");
+});
 
 it("polls plan allowance once a minute only while the page is visible, without bursts on return", async () => {
   vi.useFakeTimers();

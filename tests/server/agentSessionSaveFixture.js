@@ -1,5 +1,6 @@
 // The two-session fixture of the real Save and Update tests (agentSessionSave.integration.test.js,
-// gitUpkeepSave.integration.test.js): two sessions of a project with no GitHub over a managed Git repository.
+// agentSessionSaveMessage.integration.test.js, gitUpkeepSave.integration.test.js): two sessions of a project with no
+// GitHub over a managed Git repository.
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";

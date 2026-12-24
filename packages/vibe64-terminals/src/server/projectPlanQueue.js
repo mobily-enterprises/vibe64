@@ -40,7 +40,8 @@ const sessionById = (runtime, sessionId) => runtime.getSessionWithoutSource(sess
  * @param {object} dependencies
  * @param {ProjectService} dependencies.project
  * @param {(actor: object | null, projectSlug: string) => Promise<object>} dependencies.authorize the host's project check
- * @param {(projectRecord: object) => void} dependencies.assertOpen
+ * @param {(projectRecord: object, refusal: () => Error) => void} dependencies.assertOpen refuses, with `refusal()`,
+ *   while the project's services are closing
  * @param {PublishSessionChanged} dependencies.publish
  * @param {(sessionId: string, turn: object, options: object) => Promise<{ submittedBy: object | null }>}
  *   dependencies.checkTurn routing's queueingTurn
@@ -57,14 +58,13 @@ async function queueProjectPlan(input, { project, authorize, assertOpen, publish
   const actor = await authorize(submittedBy || input.actor, projectSlug);
   return project.runInProjectContext(projectSlug, async () => {
     const projectRecord = await project.readCurrentProject();
-    if (projectRecord?.runtime?.open !== true) {
-      throw new AppError(
-        409,
-        `${projectSlug} is closed, so none of its sessions takes a queued plan: nothing changed.`,
-        { code: "vibe64_plan_queue_project_closed", params: { projectSlug } }
-      );
-    }
-    assertOpen(projectRecord);
+    const closed = (state) => new AppError(
+      409,
+      `${projectSlug} is ${state}, so none of its sessions takes a queued plan: nothing changed.`,
+      { code: "vibe64_plan_queue_project_closed", params: { projectSlug } }
+    );
+    if (projectRecord?.runtime?.open !== true) throw closed("closed");
+    assertOpen(projectRecord, () => closed("closing"));
     const runtime = await project.createRuntimeWithoutSource();
     const target = await addressedSession(runtime, projectSlug, address, sourceSession);
     if (target.sessionId === sourceSession) {

@@ -1,3 +1,4 @@
+import { vibe64ProjectSessionsRoom, vibe64SessionViewersRoom } from "@local/vibe64-core/server/sessionRealtimeEvents";
 import {
   VIBE64_SOURCE_EDITOR_FILE_CHANGED_EVENT,
   sourceEditorFileRealtimePayload
@@ -28,7 +29,11 @@ function sourceEditorFileChangedEvent(result, operation) {
     }),
     occurredAt: new Date().toISOString(),
     realtime: Object.freeze({
-      audience: "all_clients",
+      // Only pages watching the file's project (its sessions' status and
+      // settings) or its session (the editor) hear of it.
+      audience: Object.freeze({
+        rooms: Object.freeze([vibe64ProjectSessionsRoom(payload.projectSlug), vibe64SessionViewersRoom(payload.projectSlug, sessionId)])
+      }),
       event: VIBE64_SOURCE_EDITOR_FILE_CHANGED_EVENT,
       payload: Object.freeze(payload)
     })

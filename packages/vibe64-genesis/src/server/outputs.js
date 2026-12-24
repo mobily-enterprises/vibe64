@@ -607,7 +607,7 @@ function resourceReason(diagnostic, options = {}) {
   if (resourcesPreparing) {
     return `Vibe64 is still setting up this app's ${resource}. Preview can start when workspace setup finishes; then press Check again.`;
   }
-  return `This app needs its ${resource} before Preview can start: set ${alternatives.join(", or ")} in Env (in Dash, under Development), then press Check again.`;
+  return `This app needs its ${resource} before Preview can start: set ${alternatives.join(", or ")} in Dash → Dev Env, then press Check again.`;
 }
 
 /**

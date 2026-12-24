@@ -117,14 +117,31 @@ function normalizeRuntimeConfigTargets(targets = []) {
     .sort((left, right) => left.localeCompare(right));
 }
 
+/**
+ * Whether a key names a secret by one of its words, in any case: DB_PASSWORD, db_password and dbPassword alike. An
+ * acronym is a word of its own, so stripeAPIKey's words are STRIPE, API and KEY.
+ */
 function runtimeConfigKeyLooksSecret(key = "") {
-  const parts = toText(key).split(/[^A-Za-z0-9]+/u).filter(Boolean);
+  const parts = toText(key).replace(/([a-z0-9])(?=[A-Z])/gu, "$1_").replace(/([A-Z])(?=[A-Z][a-z])/gu, "$1_").toUpperCase()
+    .split(/[^A-Z0-9]+/u).filter(Boolean);
   return parts.includes("DATABASE") && parts.includes("URL") ||
     parts.some((part) => RUNTIME_CONFIG_SECRET_KEY_PARTS.has(part));
 }
 
 function runtimeConfigKeyIsVibe64Reserved(key = "") {
   return toText(key).startsWith(RUNTIME_CONFIG_VIBE64_RESERVED_PREFIX);
+}
+
+// Names a linked saved value never fills: NODE_OPTIONS, and those a host gives a process itself. APP_ENV names the
+// environment; SIDE_EFFECTS, which APP_ENV replaced, stops a JSKIT application from starting; STAGING_REACHES_REAL_PEOPLE
+// is a host's to give a Staging, and a development server refuses to start with it; V64_MACHINE_PROFILE names the
+// machine a session or a host's Staging runs on, which Vibe64 sets itself.
+const RUNTIME_CONFIG_UNLINKABLE_KEYS = new Set(["APP_ENV", "NODE_OPTIONS", "SIDE_EFFECTS", "STAGING_REACHES_REAL_PEOPLE",
+  "V64_MACHINE_PROFILE"]);
+
+/** Whether a linked saved value may never fill `key`: one of Vibe64's own (VIBE64_*) or a name a host sets itself. */
+function runtimeConfigKeyIsUnlinkable(key = "") {
+  return runtimeConfigKeyIsVibe64Reserved(key) || RUNTIME_CONFIG_UNLINKABLE_KEYS.has(toText(key));
 }
 
 /**
@@ -368,18 +385,36 @@ function runtimeConfigEnvViewModel(config = {}) {
 }
 
 /**
- * A .env value that npm dotenv, Node's parseEnv and Docker Compose read alike:
- * bare when plain; otherwise single-quoted, which every reader keeps literally;
- * only a value holding ' or a line break is double-quoted, with \n for breaks.
+ * How a value is written in a .env file, and whether npm dotenv, Node's parseEnv and Docker Compose all read it back
+ * exactly (composeReadsAlike). Where all three can, on one line: bare when plain; else single-quoted, which they keep
+ * literally, unless it holds ' or a line break, or ends with \ (which Compose reads as escaping the closing quote); else
+ * double-quoted with \n for each break, unless it holds " (where Node and dotenv end it), \ or $ (which Compose reads as
+ * an escape and a variable there); else single-quoted across lines. Any other value gets the quotes Node and dotenv keep
+ * literally (single, then backticks, then double), which Compose reads otherwise; one that none of them holds gets
+ * value null, and `holds` says why: a carriage return, which Node and dotenv turn into a line end or drop and Node has
+ * no escape for in any quoting, or ', ` and " or \ together.
+ * @param {string} text
+ * @returns {{ composeReadsAlike: boolean, value: string | null, holds?: string }}
  */
+function dotenvValueForm(text) {
+  const alike = (value) => ({ composeReadsAlike: true, value });
+  const nodeOnly = (value) => ({ composeReadsAlike: false, value });
+  const doubleQuoted = () => `"${text.replace(/\n/gu, "\\n")}"`;
+  const singleQuotable = !text.includes("'");
+  if (text.includes("\r")) return { composeReadsAlike: false, value: null, holds: "a carriage return" };
+  if (!text || DOTENV_PLAIN_VALUE_PATTERN.test(text)) return alike(text);
+  if (singleQuotable && !text.includes("\n") && !text.endsWith("\\")) return alike(`'${text}'`);
+  if (!/["\\$]/u.test(text)) return alike(doubleQuoted());
+  if (singleQuotable && !text.endsWith("\\")) return alike(`'${text}'`);
+  if (singleQuotable) return nodeOnly(`'${text}'`);
+  if (!text.includes("`")) return nodeOnly(`\`${text}\``);
+  if (!/["\\]/u.test(text)) return nodeOnly(doubleQuoted());
+  return { composeReadsAlike: false, value: null, holds: "', ` and \" or \\" };
+}
+
+/** A .env value as dotenvValueForm writes it; "" for one no .env reader holds. */
 function runtimeConfigDotenvValue(value = "") {
-  const text = String(value ?? "");
-  if (!text || DOTENV_PLAIN_VALUE_PATTERN.test(text)) {
-    return text;
-  }
-  return /['\n]/u.test(text)
-    ? `"${text.replace(/\n/gu, "\\n")}"`
-    : `'${text}'`;
+  return dotenvValueForm(String(value ?? "")).value ?? "";
 }
 
 function dotenvComment(text = "") {
@@ -389,7 +424,9 @@ function dotenvComment(text = "") {
 /**
  * The whole environment as one plain .env file: a short header, then the
  * person's values and the system values in the Env panel's grouping, each
- * record with its real value (KEY= when it has none).
+ * record with its real value (KEY= when it has none). A value Docker Compose
+ * reads otherwise, or that no .env reader holds (written KEY=), has a comment
+ * line above it saying so.
  */
 function runtimeConfigDotenvFile({
   downloadedAt = new Date(),
@@ -399,8 +436,15 @@ function runtimeConfigDotenvFile({
   records = [],
   values = {}
 } = {}) {
-  const assignment = (record) => `${normalizeRuntimeConfigKey(record.key)}=${
-    runtimeConfigDotenvValue(record.valuePresent === true ? values[record.key] : "")}`;
+  const assignment = (record) => {
+    const key = normalizeRuntimeConfigKey(record.key);
+    const form = dotenvValueForm(String((record.valuePresent === true ? values[record.key] : "") ?? ""));
+    const line = `${key}=${form.value ?? ""}`;
+    if (form.value === null) {
+      return `${dotenvComment(`No .env quoting keeps ${key}'s value (it holds ${form.holds}): set it by hand.`)}\n${line}`;
+    }
+    return form.composeReadsAlike ? line : `${dotenvComment(`Docker Compose reads ${key}'s value below otherwise.`)}\n${line}`;
+  };
   const groups = [
     ["User values", records.filter(isUserRecord)],
     ["System values", records.filter((record) => !isUserRecord(record))]
@@ -434,6 +478,7 @@ export {
   runtimeConfigDotenvFile,
   runtimeConfigEnv,
   runtimeConfigEnvViewModel,
+  runtimeConfigKeyIsUnlinkable,
   runtimeConfigKeyIsVibe64Reserved,
   runtimeConfigKeyLooksSecret,
   runtimeConfigRecordsForScope,

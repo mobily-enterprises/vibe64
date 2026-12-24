@@ -125,6 +125,27 @@ function createOutputTargetLaunchCoordination({
     }
   }
 
+  /**
+   * Announces a capture's outcome. Its result is already stored or refused, so a failed announcement is logged and
+   * never changes it.
+   */
+  async function publishOutputResults(context, reason) {
+    try {
+      await publishSessionChanged(context.session?.sessionId || "", {
+        projectSlug: context.projectSlug,
+        reason
+      });
+    } catch (error) {
+      vibe64SessionDebugLog("server.outputTargetTerminal.results.publicationError", {
+        error: vibe64SessionDebugError(error),
+        reason,
+        sessionId: context.session?.sessionId || ""
+      }, {
+        level: "warn"
+      });
+    }
+  }
+
   function captureOutputResults({
     context = {},
     outputTarget = {},
@@ -155,10 +176,7 @@ function createOutputTargetLaunchCoordination({
         outputResultsReady: true,
         outputRun: snapshot.run
       });
-      await publishSessionChanged(context.session?.sessionId || "", {
-        projectSlug: context.projectSlug,
-        reason: "output-results-ready"
-      });
+      await publishOutputResults(context, "output-results-ready");
       return {
         ...snapshot,
         ok: true
@@ -172,10 +190,7 @@ function createOutputTargetLaunchCoordination({
         outputResultError: outputResultFailure,
         outputResultsReady: false
       });
-      await publishSessionChanged(context.session?.sessionId || "", {
-        projectSlug: context.projectSlug,
-        reason: "output-results-failed"
-      }).catch(() => null);
+      await publishOutputResults(context, "output-results-failed");
       vibe64SessionDebugLog("server.outputTargetTerminal.results.error", {
         error: vibe64SessionDebugError(error),
         outputTargetId: outputTarget.id,

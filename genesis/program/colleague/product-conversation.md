@@ -57,10 +57,14 @@ registers current focus only, without replaying stale focus or resuming watches.
 - `packages/vibe64-colleague/src/server/colleagueConversations.js`
 - `packages/vibe64-colleague/src/server/colleagueWorker.js`
 - `packages/vibe64-colleague/src/server/colleagueWatches.js`
+- `packages/vibe64-colleague/src/server/watchSources.js`
+- `packages/vibe64-core/src/server/watchObservations.js`
 - `packages/vibe64-colleague/src/server/colleagueHistory.js`
 - `packages/vibe64-colleague/src/server/focusAndNavigation.js`
+- `packages/vibe64-colleague/src/server/navigationCoordination.js`
 - `packages/vibe64-colleague/src/server/browserConversations.js`
 - `packages/vibe64-colleague/src/server/colleagueTurns.js`
+- `packages/vibe64-colleague/src/server/colleagueTurnInputs.js`
 - `packages/vibe64-colleague/src/server/colleaguePresentation.js`
 - `packages/vibe64-colleague/src/server/colleagueFailure.js`
 - `packages/vibe64-colleague/src/server/attention.js`
@@ -75,6 +79,7 @@ registers current focus only, without replaying stale focus or resuming watches.
 - `packages/vibe64-core/src/server/learningMode.js`
 - `packages/vibe64-core/src/server/learnThreads.js`
 - `packages/vibe64-colleague/src/server/conversationRecord.js`
+- `packages/vibe64-colleague/src/server/parseConversationState.js`
 - `packages/vibe64-colleague/src/shared/learningFocus.js`
 - `packages/vibe64-colleague/src/shared/navigationPanes.js`
 - `packages/vibe64-colleague/src/client/Vibe64Colleague.vue`
@@ -414,7 +419,12 @@ currentTurnId. No old account digest is fabricated; normal fresh account checks 
 The private `conversation.json` remains the authoritative product record. JSKIT's
 record transactions commit its canonical transcript and runtime metadata through
 the existing atomic writer, together with watches and assignments. There is no
-reconstructed in-memory transcript. Turn metadata survives restart. The earlier schema-version-2 upgrade retains the old transcript and retires the previous native binding through the
+reconstructed in-memory transcript. Turn metadata survives restart. That one
+record holds the thread's retained previous conversations too, and nothing
+limits how many it keeps: each save (after each JSKIT transaction and each
+service change) serializes and atomically rewrites all of it, so a save costs
+the thread's whole retained history, not what it changed (a save whose text is
+unchanged is skipped). The earlier schema-version-2 upgrade retains the old transcript and retires the previous native binding through the
 numbered stopped-service upgrade `20261002-colleague-conversation`; opening a
 legacy record refuses to mutate it or run inference.
 Opening a genuinely missing record creates only a new in-memory chat until a
@@ -574,10 +584,12 @@ Its query actions `vibe64.colleague.usage.topics.read` and
 the application root's `docs/colleague-usage/`. The topic index is searchable and
 paged, and returns bounded metadata without guide bodies. A guide read returns
 one complete document of at most 48,000 Unicode characters (the owner raised it from
-24,000 on 30 Nov 2026 so that guides keep their detail, and to 48,000 on 11 Dec 2026
-when a guide passed 32,000; a guide that outgrows it means raising it again, never
-trimming the guide) and refuses a larger,
-untitled or unreadable guide. The index isolates such a refusal: it lists that
+24,000 to 32,000 on 30 Nov 2026 so that guides keep their detail, and to 48,000 on
+11 Dec 2026 when a guide passed 32,000; a guide that outgrows it means raising it
+again, never trimming or splitting the guide) and refuses a larger,
+untitled or unreadable guide. A larger guide's refusal says so: "The `<topic>` usage
+guide is longer than the 48,000 characters Colleague reads whole. Its application
+release needs a higher limit." The index isolates such a refusal: it lists that
 topic ID with its reason instead of a title, logs one warning naming the file
 and its size, and keeps every other guide available. Guides are never truncated;
 public's guide test fails when a shipped guide exceeds the limit. Topic IDs cannot
@@ -777,8 +789,12 @@ logical conversation, transcript and uncertain predecessor receipts remain;
 the next authored message uses the existing native history catch-up. The native
 account identity guard remains enforced rather than relabelling an old thread.
 
-Conversation watches are ordinary create/list/cancel/resume actions. Each user
-can retain up to 16 active or paused watches, with exact project/session and
+Conversation watches are ordinary create/list/cancel/resume actions. Each thread
+(the Develop thread, or one Learn attempt's thread), whose record holds its
+watches, can retain up to 16 active, paused or pending (fired, its report not yet
+delivered) watches, conversation and state watches together; the 17th is refused with
+`vibe64_colleague_watch_limit` ("Cancel an existing watch before adding another"),
+and cancelling one admits the next. Each watch has an exact project/session and
 optional temporary-conversation identity. Conditions cover completed replies,
 finished turns and explicit attention states; failures are reported for every
 condition. Ordinary reply watches accept canonical completed assistant/commentary
@@ -1215,9 +1231,10 @@ source access or preflighting later review/publication before delegation. This i
 coordination guidance, not another action, a larger tool budget or new authority;
 the original assignment receipts and later review/Save owners remain required.
 
-Usage discovery still reads each release-matched topic through its original
-16,000-character bound. The teaching guide is split into task topics rather than
-raising that limit or changing the reader. No new runtime action, state format,
-conversation loop or browser authoring control is introduced.
+Usage discovery reads each release-matched topic whole, through the guide read's
+48,000-character bound above. The teaching guide is split into task topics because
+each is its own task, not to fit that bound, and the reader is unchanged. No new
+runtime action, state format, conversation loop or browser authoring control is
+introduced.
 
 

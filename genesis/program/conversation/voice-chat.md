@@ -271,9 +271,9 @@ admission identity, model choice, delayed admission, provisional/live reply
 reconciliation and launcher gestures), tests/client/useVibe64ConversationRuntime.vitest.js
 (retained target, shared receipts, actor/access/archive fences and scoped cancel),
 and tests/server/vibe64Voice.unit.test.js (authorization and native proxy order).
-The original colleagueVoiceBrowser.integration.test.js retains its
-one-socket, draft, target-switch, review, minimized playback and cleanup guarantees
-when its old mode navigation is adapted by the host.
+The original browser proof of the one-socket, draft, target-switch, review,
+minimized playback and cleanup guarantees drives a host's composed app, so it
+stays in that host's own suite; this repository has no browser test of them.
 
 The public server proxy uses VIBE64_VOICE_ENDPOINT and
 VIBE64_VOICE_ACCESS_TOKEN_FILE; both stay server-side. A trusted browser origin

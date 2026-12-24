@@ -101,24 +101,44 @@ class Scope:
         return line
 
 
+def utf16_units(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
 class SourceFile:
-    """What a function line needs from one project file: def and lambda columns."""
-    __slots__ = ("index", "defs", "lambdas", "end")
+    """What a function line needs from one project file: def and lambda columns.
+
+    Python's code positions count a line's columns in UTF-8 bytes, while the call
+    web a recording joins counts them in UTF-16 code units, as JavaScript strings
+    do; column() turns one into the other on the lines that are not ASCII.
+    """
+    __slots__ = ("index", "defs", "lambdas", "end", "wide")
 
     def __init__(self, index, data):
         self.index = index
         lines = NEWLINE.split(data.decode("utf-8", "replace"))
         while len(lines) > 1 and not lines[-1].strip():
             lines.pop()
-        self.end = (len(lines), len(lines[-1].encode("utf-8")) + 1)
+        self.end = (len(lines), utf16_units(lines[-1]) + 1)
         self.defs = {}
         self.lambdas = {}
+        self.wide = {}
         for number, text in enumerate(lines, 1):
+            if not text.isascii():
+                self.wide[number] = text.encode("utf-8")
             match = DEF_LINE.match(text)
             if match:
                 self.defs.setdefault(match.group(2), []).append((number, len(match.group(1)) + 1))
             if "lambda" in text:
+                # In bytes, as code positions are, until column() reports one.
                 self.lambdas[number] = [len(text[:found.start()].encode("utf-8")) + 1 for found in LAMBDA.finditer(text)]
+
+    def column(self, line, byte_column):
+        """The 1-based column byte_column (1-based, in UTF-8 bytes) is in UTF-16 code units."""
+        data = self.wide.get(line)
+        if data is None:
+            return byte_column
+        return utf16_units(data[:byte_column - 1].decode("utf-8", "ignore")) + 1
 
 
 def function_position(code, source):
@@ -138,7 +158,7 @@ def function_position(code, source):
     for _, end_line, _, end_column in code.co_positions():
         if end_line is not None and end_column is not None and (end_line, end_column + 1) > end:
             end = (end_line, end_column + 1)
-    return name[:NAME_CHARS], start, end
+    return name[:NAME_CHARS], (start[0], source.column(*start)), (end[0], source.column(*end))
 
 
 def def_start(code, source, name):

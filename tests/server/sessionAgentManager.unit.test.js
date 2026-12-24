@@ -47,7 +47,8 @@ test("native replacement blocks terminal and goal bypass while permitting ordina
 function routingManagerFixture({
   resolveAssistantUser = sessionAgentManagerDefaults.resolveAssistantUser,
   disconnected = [],
-  withoutModels = []
+  withoutModels = [],
+  withoutToolCalls = []
 } = {}) {
   const selection = (engineId, modelProviderId, modelId) => ({ schema: "vibe64.assistant-selection.v1",
     engineId, agentId: engineId, modelProviderId, modelId, variantId: "", catalogRevision });
@@ -80,7 +81,8 @@ function routingManagerFixture({
           agents: [{ id, mode: "primary" }],
           modelProviders: [...new Set(choices.map((value) => value.modelProviderId))].map((providerId) => ({
             id: providerId, connected: !disconnected.includes(id), models: choices.filter((value) => value.modelProviderId === providerId && !withoutModels.includes(id))
-              .map((value) => ({ id: value.modelId, status: "available", variants: [], capabilities: { toolcall: true } }))
+              .map((value) => ({ id: value.modelId, status: "available", variants: [],
+                capabilities: { toolcall: !withoutToolCalls.includes(value.modelId) } }))
           })) };
       }
     }))
@@ -124,6 +126,25 @@ test("a personal team model is refused on the setup screen while the owner keeps
   assert.equal(view.setups.owner.roles.senior.error, "");
   const member = await f.manager.resolveAssistantPurpose({ purpose: "colleague" }, f.options);
   assert.deepEqual([member.available, member.reasonCode], [false, "vibe64_assistant_owner_required"]);
+});
+
+test("a saved model whose account is signed out names that account and AI Accounts, on the setup screen and when used", async () => {
+  const f = routingManagerFixture();
+  f.facts.set("gpt-6-astra", { available: false, ownerOnly: true, connectionIdentity: "", missingAccountLabel: "Codex (OpenAI)" });
+  const refusal = "Codex (OpenAI) isn't connected. Reconnect it in AI Accounts or choose another model.";
+  const view = await f.manager.inspectRoutingConfiguration(f.configuration, f.owner);
+  assert.equal(view.setups.owner.roles.senior.error, refusal);
+  const senior = await f.manager.resolveAssistantPurpose({ purpose: "senior" }, f.owner);
+  assert.deepEqual([senior.available, senior.reasonCode, senior.message], [false, "vibe64_assistant_connection_unavailable", refusal]);
+});
+
+// The owner, 22 Dec 2026: Senior implements as Junior does, so the setup screen refuses a Senior that cannot call tools.
+test("the setup screen refuses a Senior model without tool calls, as it does Junior's", async () => {
+  const f = routingManagerFixture({ withoutToolCalls: ["gpt-6-astra"] });
+  const view = await f.manager.inspectRoutingConfiguration(f.configuration, f.owner);
+  assert.equal(view.setups.owner.roles.senior.error, "Choose a model that supports coding tools.");
+  assert.equal(view.setups.owner.roles.junior.error, "");
+  assert.equal(view.setups.owner.preview.senior.reasonCode, "vibe64_assistant_capability_unavailable");
 });
 
 test("purpose resolution uses the current user role instead of its saved role", async () => {
@@ -1776,6 +1797,61 @@ test("native terminal input never adopts another actor's access, replacement key
     await input();
     assert.equal(writes, 3);
     assert.equal(starts, 3);
+  }
+});
+
+test("closing a terminal id from another session leaves the owning session's PTY binding and input in place", async () => {
+  const owner = { role: "owner", username: "owner" };
+  const selection = { schema: "vibe64.assistant-selection.v1", engineId: "opencode",
+    modelProviderId: "deepseek", modelId: "model-1", agentId: "build", variantId: "high", catalogRevision };
+  const closes = [];
+  let writes = 0;
+  const manager = createSessionAgentManager({ ...sessionAgentManagerDefaults, defaultProviderId: "opencode",
+    readAssistantAccess: async () => ({ available: true, ownerOnly: false, connectionIdentity: "key-1" }),
+    providers: [{ id: "opencode", transportId: "opencode_test",
+      async startTerminal() { return { ok: true, id: "terminal-1" }; },
+      async writeTerminal() { writes++; return { ok: true }; },
+      // The execution owner closes only an id it holds in the calling session's namespace.
+      async closeTerminal(context) {
+        closes.push(context.sessionId);
+        return { ok: true, closed: context.sessionId === "session-1" };
+      }
+    }]
+  });
+  const input = () => manager.writeTerminal("session-1", "terminal-1", "hello\n", {}, { vibe64User: owner });
+  await manager.startTerminal("session-1", {}, { assistantSelection: selection, vibe64User: owner });
+  // A browser holding a stale session and terminal pair closes the id from another session.
+  await manager.closeTerminal("other-session", { terminalSessionId: "terminal-1" }, { vibe64User: owner });
+  await input();
+  assert.equal(writes, 1, "the owning session's live PTY still takes input");
+  await manager.closeTerminal("session-1", { terminalSessionId: "terminal-1" }, { vibe64User: owner });
+  await assert.rejects(input(), { code: "vibe64_assistant_terminal_reopen_required" });
+  assert.deepEqual(closes, ["other-session", "session-1"]);
+});
+
+test("closing a session forgets every temporary chat's binding it made, however many chats it used", async () => {
+  for (const chats of [1, 4]) {
+    const manager = createSessionAgentManager({
+      ...sessionAgentManagerDefaults,
+      providers: [{
+        id: "codex",
+        transportId: "codex_app_server",
+        async readConversation() { return { ok: true }; },
+        async closeSession() { return { ok: true }; }
+      }]
+    });
+    const chatIds = Array.from({ length: chats }, (_, index) => `chat-${index + 1}`);
+    for (const routingConversationId of chatIds) {
+      await manager.readConversation("session-1", {}, { routingConversationId });
+    }
+    await manager.readConversation("session-2", {}, { routingConversationId: "chat-1" });
+    assert.deepEqual(chatIds.map((routingConversationId) => manager.binding("session-1", { routingConversationId })),
+      chatIds.map(() => "codex"));
+    await manager.closeSession("session-1");
+    assert.deepEqual(chatIds.map((routingConversationId) => manager.binding("session-1", { routingConversationId })),
+      chatIds.map(() => ""), `${chats} temporary chat bindings are released with their session`);
+    assert.equal(manager.binding("session-2", { routingConversationId: "chat-1" }), "codex",
+      "another session's chat of the same id keeps its binding");
   }
 });
 

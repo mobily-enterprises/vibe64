@@ -15,9 +15,10 @@ import { realpath } from "node:fs/promises";
 import path from "node:path";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { connectionError, notInEffect, notUsed } from "./adapterResults.js";
+import { commandFailure, commandFailureReason, commandLines, lastLinesSaid } from "./commandOutput.js";
 import { readDerivedFile, refuseTracked, removeDerivedFiles, writeDerivedFiles } from "./derivedFiles.js";
 import { copyDiffersFromRevision } from "./publishedSource.js";
-import { existingEntry, readJsonFile } from "./npmPackages.js";
+import { existingEntry } from "./npmPackages.js";
 
 const DERIVED_MANIFEST = "composer.connected.json";
 const DERIVED_LOCK = "composer.connected.lock";
@@ -29,11 +30,18 @@ const INSTALL_PATH_PROBE = [
   "echo \\Composer\\InstalledVersions::getInstallPath($argv[2]);"
 ].join(" ");
 
-async function optionalJson(filePath) {
-  if (!(await existingEntry(filePath))) return null;
-  return readJsonFile(filePath).catch(() => {
-    throw vibe64Error(`${filePath} is not valid JSON.`, "vibe64_connected_composer_manifest_invalid");
-  });
+/**
+ * A composer.json of the session source or of a connected copy, or null when there is none. The session can write
+ * both, and the manifest is copied whole into the derived one, so it is read only inside its tree (readDerivedFile).
+ */
+async function optionalJson(tree, relative) {
+  const text = await readDerivedFile(tree, relative);
+  if (text === null) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw vibe64Error(`${path.join(tree, relative)} is not valid JSON.`, "vibe64_connected_composer_manifest_invalid");
+  }
 }
 
 function lockedPackages(lock) {
@@ -59,8 +67,7 @@ async function realRoot(connection) {
  * @param {{ connections: Array<object>, sessionSourceRoot: string }} input
  */
 async function composerPlan({ connections, sessionSourceRoot }) {
-  const manifestPath = path.join(sessionSourceRoot, "composer.json");
-  const manifest = await optionalJson(manifestPath);
+  const manifest = await optionalJson(sessionSourceRoot, "composer.json");
   const unused = new Map();
   if (!manifest) {
     for (const connection of connections) {
@@ -75,7 +82,7 @@ async function composerPlan({ connections, sessionSourceRoot }) {
   const packages = [];
   for (const connection of connections) {
     const root = await realRoot(connection);
-    const own = await optionalJson(path.join(root, "composer.json"));
+    const own = await optionalJson(root, "composer.json");
     if (typeof own?.name !== "string" || !own.name) {
       throw connectionError(
         connection,
@@ -166,10 +173,9 @@ async function applyComposer({ connection, connections, sessionSourceRoot, runCo
     }
   });
   if (result?.ok !== true) {
-    const detail = String(result?.stderr || result?.error || "").trim().split("\n").slice(-8).join("\n");
     throw connectionError(
       connection,
-      `composer update could not take the connected packages. ${detail}`.trim(),
+      commandFailure("composer update could not take the connected packages.", result, lastLinesSaid(8)),
       "vibe64_connected_composer_update_failed"
     );
   }
@@ -224,7 +230,7 @@ async function proveComposer({ connection, connections, sessionSourceRoot, runCo
 async function restoreComposer({ connections, sessionSourceRoot, writeGitExcludes }) {
   if (connections.length) return [];
   const lockText = await readDerivedFile(sessionSourceRoot, DERIVED_LOCK);
-  const manifest = await optionalJson(path.join(sessionSourceRoot, "composer.json")).catch(() => null);
+  const manifest = await optionalJson(sessionSourceRoot, "composer.json").catch(() => null);
   const vendorDir = String(manifest?.config?.["vendor-dir"] || "vendor").replace(/\/+$/u, "");
   const paths = [];
   for (const relative of [DERIVED_MANIFEST, DERIVED_LOCK]) {
@@ -262,9 +268,9 @@ function normalVersion(version) {
  */
 async function lockedComposer({ connection, sessionSourceRoot, runCommand = null }) {
   const sourceDir = await realRoot(connection);
-  const own = await optionalJson(path.join(sourceDir, "composer.json"));
+  const own = await optionalJson(sourceDir, "composer.json");
   if (typeof own?.name !== "string" || !own.name) return [];
-  const manifest = await optionalJson(path.join(sessionSourceRoot, "composer.json"));
+  const manifest = await optionalJson(sessionSourceRoot, "composer.json");
   const lockText = await readDerivedFile(sessionSourceRoot, "composer.lock");
   const entry = lockedPackages(lockText === null ? null : JSON.parse(lockText)).find(candidate => candidate.name === own.name);
   const required = Object.hasOwn(manifest?.require || {}, own.name) || Object.hasOwn(manifest?.["require-dev"] || {}, own.name);
@@ -285,9 +291,7 @@ async function lockedComposer({ connection, sessionSourceRoot, runCommand = null
 
 /** Composer's own words for a failure: its first message line, past exception names and file locations. */
 function composerSaid(result) {
-  return `${result?.stderr || ""}\n${result?.stdout || ""}\n${result?.error || ""}`.split("\n")
-    .map(line => line.trim())
-    .filter(line => line && !/^\[[\w\\]+\]$|^In \S+ line \d+:$/u.test(line))[0] || "";
+  return commandLines(result).filter(line => !/^\[[\w\\]+\]$|^In \S+ line \d+:$/u.test(line))[0] || "";
 }
 
 /** Whether the registries the tracked composer.json names publish this version: true, false, or the reason it cannot tell. */
@@ -303,7 +307,7 @@ async function composerPublishes({ sessionSourceRoot, runCommand, name, version 
   if (shown?.ok !== true) {
     // The package itself is unknown there; a registry answering 404 is a failure to check, not this.
     if (/Package "?[\w./-]+"? not found/iu.test(`${shown?.stderr || ""}\n${shown?.stdout || ""}`)) return false;
-    return composerSaid(shown) || "composer show failed";
+    return commandFailureReason(shown, composerSaid) || "composer show failed";
   }
   let versions;
   try {
@@ -325,7 +329,7 @@ async function bumpComposer(context) {
   const lines = [];
   for (const entry of await lockedComposer(context)) {
     if (!entry.connected || entry.connected === entry.locked) continue;
-    const manifest = await optionalJson(path.join(sessionSourceRoot, "composer.json"));
+    const manifest = await optionalJson(sessionSourceRoot, "composer.json");
     const dev = Object.hasOwn(manifest?.["require-dev"] || {}, entry.package);
     if (!dev && !Object.hasOwn(manifest?.require || {}, entry.package)) {
       lines.push(`[Connected] ${connection.name}: ${entry.package} is not required by composer.json itself, `
@@ -359,7 +363,7 @@ async function bumpComposer(context) {
     });
     if (required?.ok !== true) {
       lines.push(`[Connected] ${connection.name}: could not move ${entry.package} to the published ${entry.connected}: `
-        + `${composerSaid(required).replace(/\.$/u, "")}.`);
+        + `${commandFailureReason(required, composerSaid).replace(/\.$/u, "")}.`);
       continue;
     }
     bumped.push({

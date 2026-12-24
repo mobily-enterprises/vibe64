@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { publishError } from "../errors.js";
 import { readProjectFile } from "../paths.js";
-import { compareSemver, isSemver, pep440FromSemver } from "./version.js";
+import { comparePep440, compareSemver, isSemver, pep440FromSemver } from "./version.js";
 
 const CHANGELOG = "CHANGELOG.md";
 const DATE = /^\d{4}-\d{2}-\d{2}$/u;
@@ -78,6 +78,8 @@ const SOURCES = Object.freeze({
       return manifest.version;
     },
     spell: (version) => version,
+    // Semantic Versioning's order, npm's; null for a current version that is none.
+    compare: (next, current) => (isSemver(current) ? compareSemver(next, current) : null),
     write(text, from, to) {
       const pattern = new RegExp(`("version"\\s*:\\s*")${from.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(")`, "u");
       const next = text.replace(pattern, `$1${to}$2`);
@@ -96,6 +98,8 @@ const SOURCES = Object.freeze({
     file: "pyproject.toml",
     read: (text) => pyprojectVersionLine(text).version,
     spell: pep440FromSemver,
+    // PEP 440's order, PyPI's, of the spellings: it differs from Semantic Versioning's for dev and post releases.
+    compare: comparePep440,
     write(text, from, to) {
       const found = pyprojectVersionLine(text);
       if (found.version !== from) {
@@ -142,6 +146,13 @@ function changelogHeading(version, date) {
   return `## ${version} - ${date}`;
 }
 
+/** Refuses a CHANGELOG.md (null when there is none) that already has an entry for this version. */
+function assertNoChangelogEntry(text, version) {
+  if (text !== null && new RegExp(`^##\\s+\\[?${escapeRegExp(version)}\\]?(?:\\s|$)`, "mu").test(text)) {
+    throw publishError("VIBE64_PUBLISH_PREPARE_CHANGELOG_ENTRY_EXISTS", `CHANGELOG.md already has an entry for ${version}.`);
+  }
+}
+
 /**
  * Inserts the new entry above the newest released entry (below an "Unreleased"
  * section and the title), or creates the file.
@@ -149,9 +160,7 @@ function changelogHeading(version, date) {
 function nextChangelog(text, { version, date, notes }) {
   const entry = `${changelogHeading(version, date)}\n\n${notes}\n`;
   if (text === null || !text.trim()) return `# Changelog\n\n${entry}`;
-  if (new RegExp(`^##\\s+\\[?${escapeRegExp(version)}\\]?(?:\\s|$)`, "mu").test(text)) {
-    throw publishError("VIBE64_PUBLISH_PREPARE_CHANGELOG_ENTRY_EXISTS", `CHANGELOG.md already has an entry for ${version}.`);
-  }
+  assertNoChangelogEntry(text, version);
   const lines = text.split("\n");
   const firstRelease = lines.findIndex((line) => /^##\s+\[?\d/u.test(line));
   if (firstRelease === -1) return `${text.replace(/\n*$/u, "")}\n\n${entry}`;
@@ -177,14 +186,15 @@ function cleanNotes(notes) {
 }
 
 /**
- * Computes the exact change without writing it: each file's current and next text.
+ * What every release change refuses before it computes any file: an external
+ * package, a missing version file, and a version that is not newer than the
+ * package's current one. Returns what the change is built from.
  */
-async function prepareReleaseChange({ projectRoot, entry, version, notes, date = new Date().toISOString().slice(0, 10) } = {}) {
+async function releaseChangeBase({ projectRoot, entry, version }) {
   if (!entry?.id) throw publishError("VIBE64_PUBLISH_PREPARE_PACKAGE_REQUIRED", "A release change needs the Packaging package.");
   if (!isSemver(version)) {
     throw publishError("VIBE64_PUBLISH_PREPARE_VERSION_INVALID", `Version ${version} is not a semantic version such as 1.5.0.`);
   }
-  if (!DATE.test(date)) throw publishError("VIBE64_PUBLISH_PREPARE_DATE_INVALID", "The release date must be YYYY-MM-DD.");
   const source = versionSource(entry);
   if (!source) {
     throw publishError(
@@ -203,13 +213,59 @@ async function prepareReleaseChange({ projectRoot, entry, version, notes, date =
   }
   const current = source.read(manifest);
   const spelled = source.spell(version);
-  const currentSemver = entry.versionFrom === "package.json" || /^\d+\.\d+\.\d+$/u.test(current) ? current : null;
-  if (currentSemver && isSemver(currentSemver) && compareSemver(version, currentSemver) <= 0) {
-    throw publishError("VIBE64_PUBLISH_PREPARE_VERSION_NOT_NEWER", `Version ${version} must be newer than the current ${currentSemver}.`);
+  const order = source.compare(spelled, current);
+  if (order !== null && order <= 0) {
+    throw publishError("VIBE64_PUBLISH_PREPARE_VERSION_NOT_NEWER", `Version ${version} must be newer than the current ${current}.`);
   }
-  if (!currentSemver && current === spelled) {
+  if (order === null && current === spelled) {
     throw publishError("VIBE64_PUBLISH_PREPARE_VERSION_CURRENT", `Version ${spelled} is already the current version.`);
   }
+  return { source, root, manifestPath, manifest, current, spelled };
+}
+
+/**
+ * Checks several packages' changes before any is written, so a refused one
+ * leaves the source as it was: each package's own refusals, the notes, two
+ * packages giving one CHANGELOG.md the same version's entry, and two packages
+ * reading one version file (an npm package and a phone app over one
+ * package.json), which hold one version: the second, written after the first,
+ * would be refused or would overwrite it.
+ * @param {{ projectRoot: string, packages: { entry: object, version: string }[], notes: string }} input
+ */
+async function checkReleaseChanges({ projectRoot, packages, notes }) {
+  cleanNotes(notes);
+  const entries = new Map(); // CHANGELOG.md path -> versions it gets
+  const versionFiles = new Map(); // version file path -> the package that writes it
+  for (const { entry, version } of packages) {
+    const { root, manifestPath } = await releaseChangeBase({ projectRoot, entry, version });
+    const changelogPath = path.join(root, CHANGELOG);
+    assertNoChangelogEntry(await readOptional(projectRoot, changelogPath), version);
+    const versions = entries.get(changelogPath) || new Set();
+    if (versions.has(version)) {
+      throw publishError(
+        "VIBE64_PUBLISH_PREPARE_CHANGELOG_ENTRY_EXISTS",
+        `${relativeTo(projectRoot, changelogPath)} would get two entries for ${version}.`
+      );
+    }
+    versions.add(version);
+    entries.set(changelogPath, versions);
+    const sharing = versionFiles.get(manifestPath);
+    if (sharing) {
+      throw publishError(
+        "VIBE64_PUBLISH_PREPARE_VERSION_FILE_SHARED",
+        `${sharing} and ${entry.id} share ${relativeTo(projectRoot, manifestPath)}, so they have one version: choose a version for one of them.`
+      );
+    }
+    versionFiles.set(manifestPath, entry.id);
+  }
+}
+
+/**
+ * Computes the exact change without writing it: each file's current and next text.
+ */
+async function prepareReleaseChange({ projectRoot, entry, version, notes, date = new Date().toISOString().slice(0, 10) } = {}) {
+  if (!DATE.test(date)) throw publishError("VIBE64_PUBLISH_PREPARE_DATE_INVALID", "The release date must be YYYY-MM-DD.");
+  const { source, root, manifestPath, manifest, current, spelled } = await releaseChangeBase({ projectRoot, entry, version });
   const files = [{ path: relativeTo(projectRoot, manifestPath), before: manifest, after: source.write(manifest, current, spelled) }];
   if (entry.versionFrom === "package.json") {
     const lockPath = path.join(root, "package-lock.json");
@@ -228,4 +284,4 @@ async function prepareReleaseChange({ projectRoot, entry, version, notes, date =
 
 const __testables = Object.freeze({ nextChangelog });
 
-export { prepareReleaseChange, readSourceVersion, __testables };
+export { checkReleaseChanges, prepareReleaseChange, readSourceVersion, __testables };

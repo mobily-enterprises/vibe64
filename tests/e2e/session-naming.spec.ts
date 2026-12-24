@@ -6,7 +6,7 @@ import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
 for (const viewport of [{ name: "desktop", width: 1440, height: 1000 }, { name: "mobile", width: 390, height: 844 }]) {
   test.describe(viewport.name, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.name === "mobile", isMobile: viewport.name === "mobile" });
-    test("rename from session details, save with Enter, and cancel with Escape", async ({ page }) => {
+    test("rename from session details, save with Enter, and cancel with Escape", async ({ page }, testInfo) => {
       await page.setViewportSize(viewport);
       await mockDirectChatSession(page);
       let sessionName = "Bookings";
@@ -53,7 +53,7 @@ for (const viewport of [{ name: "desktop", width: 1440, height: 1000 }, { name: 
       await expect(dialog).toBeHidden();
       expect(names).toEqual(["My bookings"]);
       await expect(tab).toContainText("My bookings");
-      await page.screenshot({ path: `/tmp/vibe64-session-rename-${viewport.name}.png` });
+      await page.screenshot({ path: testInfo.outputPath(`session-rename-${viewport.name}.png`) });
     });
   });
 }

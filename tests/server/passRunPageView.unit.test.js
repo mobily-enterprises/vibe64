@@ -4,7 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 // The pass-run page's view (passRunPage/view.js, which the page loads beside index.html): what it shows from Genesis's run
-// status, in the design beepollen's Master pass page showed (21 Dec 2026, version 66): what happens now first, with the
+// status, in the design one project's Master pass page showed (21 Dec 2026, version 66): what happens now first, with the
 // step running now in words, its pass marked in the list and that pass's own steps, each pass with its own
 // checklist and its catch-up runs inside it, what needs the person, the newest changes only, and, from Vibe64's first
 // page, passes undoing each other and the whole-suite question. It runs here as the page runs it, in a sandbox.
@@ -161,7 +161,7 @@ test("the running pass's steps say which step of five it is on and how far throu
 });
 
 test("a running pass whose checklist isn't known yet shows its steps without a checklist line, never \"0 of ?\"", () => {
-  // The run status gives no checklist and a run with no items yet, as beepollen's Speed pass had (21 Dec 2026).
+  // The run status gives no checklist and a run with no items yet, as a project's Speed pass had (21 Dec 2026).
   const unknown = { ...SPEED_RUNNING, checklists: {},
     passes: [...RECHECKING.passes, pass("speed-pass", "Speed pass", "running", [full({ endedAt: null, itemsDone: 0, itemsTotal: 0 })])] };
   const { now } = passRunView({ ...unknown, passSteps: STEPS });
@@ -214,7 +214,7 @@ test("the run log's count is every fix of the pass, its catch-ups' included, and
   assert.deepEqual(row.catchUps.map((entry) => entry.text), ["Round 1: bbb2222 → — · 1 items · 2 fixes"]);
 });
 
-// 21 Dec 2026, BeePollen: Security's catch-up hadn't started, yet its row and card read "11 of 11", the round before's
+// 21 Dec 2026, a project: Security's catch-up hadn't started, yet its row and card read "11 of 11", the round before's
 // ticks still in its checklist file. A catch-up not started yet shows no checklist and says so.
 test("a catch-up not started yet shows no checklist: its pass's file still holds the round before's ticks", () => {
   const stale = { checklist: { items: [item("Every way in", true), item("Every lock", true)] } };

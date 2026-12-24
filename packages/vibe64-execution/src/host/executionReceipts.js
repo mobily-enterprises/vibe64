@@ -177,47 +177,56 @@ function openManagedExecutionReceipts(directory = "", {
       }
     },
     // The receipt and the runner's command in it, handed to the target user;
-    // returns the receipt's path. A service (privateDirectory) also gets a
-    // private directory in its receipt, named to it as
+    // returns the receipt's path (pathOf's). A service (privateDirectory) also
+    // gets a private directory in its receipt, named to it as
     // VIBE64_EXECUTION_PRIVATE_DIR: whatever removes the receipt (Stop,
     // release-ended, a failed start) removes the state it keeps there, without
-    // knowing what that state is.
+    // knowing what that state is. A receipt it can't make whole is removed
+    // again, with whatever of its command it wrote; one already there (EEXIST)
+    // isn't its own and is left alone.
     create(executionId = "", targetUser = {}, runnerCommand = {}, { privateDirectory = false } = {}) {
       const id = managedExecutionId(executionId);
       const receiptPath = openedPath(descriptor, id);
       mkdirSync(receiptPath, { mode: 0o700 });
-      const receipt = openSync(receiptPath, DIRECTORY_NO_FOLLOW);
       try {
-        const env = { ...runnerCommand.env };
-        if (privateDirectory) {
-          mkdirSync(openedPath(receipt, "private"), { mode: 0o700 });
-          const directoryDescriptor = openSync(openedPath(receipt, "private"), DIRECTORY_NO_FOLLOW);
-          try {
-            fchownSync(directoryDescriptor, targetUser.uid, targetUser.gid);
-          } finally {
-            closeSync(directoryDescriptor);
-          }
-          env.VIBE64_EXECUTION_PRIVATE_DIR = path.join(directory, id, "private");
-        }
-        const command = openSync(openedPath(receipt, "command.json"), NEW_FILE_NO_FOLLOW, 0o600);
+        const receipt = openSync(receiptPath, DIRECTORY_NO_FOLLOW);
         try {
-          writeFileSync(command, `${JSON.stringify({
-            ...runnerCommand,
-            env,
-            schema: "vibe64.managed-execution.command",
-            schemaVersion: 1
-          })}\n`);
-          fchmodSync(command, 0o600);
-          fchownSync(command, targetUser.uid, targetUser.gid);
+          const env = { ...runnerCommand.env };
+          if (privateDirectory) {
+            mkdirSync(openedPath(receipt, "private"), { mode: 0o700 });
+            const directoryDescriptor = openSync(openedPath(receipt, "private"), DIRECTORY_NO_FOLLOW);
+            try {
+              fchownSync(directoryDescriptor, targetUser.uid, targetUser.gid);
+            } finally {
+              closeSync(directoryDescriptor);
+            }
+            env.VIBE64_EXECUTION_PRIVATE_DIR = path.join(directory, id, "private");
+          }
+          const command = openSync(openedPath(receipt, "command.json"), NEW_FILE_NO_FOLLOW, 0o600);
+          try {
+            writeFileSync(command, `${JSON.stringify({
+              ...runnerCommand,
+              env,
+              schema: "vibe64.managed-execution.command",
+              schemaVersion: 1
+            })}\n`);
+            fchmodSync(command, 0o600);
+            fchownSync(command, targetUser.uid, targetUser.gid);
+          } finally {
+            closeSync(command);
+          }
+          fchownSync(receipt, targetUser.uid, targetUser.gid);
         } finally {
-          closeSync(command);
+          closeSync(receipt);
         }
-        fchownSync(receipt, targetUser.uid, targetUser.gid);
-      } finally {
-        closeSync(receipt);
+      } catch (error) {
+        rmSync(receiptPath, { force: true, recursive: true });
+        throw error;
       }
       return path.join(directory, id);
-    }
+    },
+    // The receipt's path before it is made, which the unit's lines name.
+    pathOf: (executionId = "") => path.join(directory, managedExecutionId(executionId))
   };
 }
 

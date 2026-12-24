@@ -47,7 +47,7 @@ test("the line splits everything into the smallest pieces, one subagent each, wi
   assert.match(WORK_IN_PARALLEL_LINE, /^Work in parallel without compromising quality\. Before starting, split everything there is to do into its smallest independent pieces: reading and research by area, each part of the change, each test file or suite, each review lens, each proof\./u);
   assert.match(WORK_IN_PARALLEL_LINE, / Give each piece its own helper or subagent, as many as there are pieces, all at once; you only split, join and check\./u);
   const sharedState = "Pieces that share files, a database or test database, or a Preview or browser target, or that need another piece's result, still run one after another, or each in its own worktree where the source allows.";
-  // A helper still running when the turn ends is no longer the request's (whs2, 11 Dec 2026).
+  // A helper still running when the turn ends is no longer the request's (a project, 11 Dec 2026).
   const withinTurn = "Wait for every helper inside this turn: end your turn only once each one you started has finished and you have checked its work, since work still running when your turn ends is no longer this request's.";
   assert.ok(WORK_IN_PARALLEL_LINE.endsWith(` ${sharedState} Every required check still runs, and each test keeps its own data. Read and check each helper's work before it counts. ${withinTurn}`));
   // Each helper's brief carries the session guidance's rule for checks on test machines, where it has one (22 Dec 2026).
@@ -142,13 +142,14 @@ test("a steer goes out at once without asking the host's helper limit", async (t
   assert.equal(f.sends[1].input.workInParallel, true, "the chat's choice still goes with it");
 });
 
-// Two steers sent while a Save holds the lock go to the running turn without it, in the order they came.
-test("requests go out in the order they came: a later steer never overtakes an earlier one", async (t) => {
-  const held = Promise.withResolvers();
+// Two steers sent while a Save holds the lock go to the running turn without it, in the order they came. Neither asks
+// the host's helper limit (the test above), so neither waits on anything; requests that do wait keep their order too
+// (the next test, through createRequestDispatch).
+test("two steers sent while a Save holds the lock go to the running turn in the order they came", async (t) => {
   let asked = 0;
-  const helperConcurrency = () => {
+  const helperConcurrency = async () => {
     asked += 1;
-    return asked === 2 ? held.promise : Promise.resolve({ atOnce: 2 });
+    return { atOnce: 2 };
   };
   const f = await fixture(t, { mode: "senior" }, { checkRunner: { runWhole: async () => ({}), runNamedFiles: async () => ({}), helperConcurrency } });
   await f.service.send("session-1", { ...request, message: "Why does the signup page show a blank screen?" }, f.context);
@@ -157,16 +158,12 @@ test("requests go out in the order they came: a later steer never overtakes an e
   await lock.started;
   try {
     const steer = (messageId) => f.service.send("session-1", { messageId, message: `Steer ${messageId}`, submissionKind: "steer" }, f.context);
-    const first = steer("steer-1");
-    const second = steer("steer-2");
-    // Let the second steer go as far as it can before the host answers the first one's question, if it was asked.
-    for (let turn = 0; turn < 50 && f.sends.length < 3; turn += 1) await new Promise(setImmediate);
-    held.resolve({ atOnce: 2 });
-    await Promise.all([first, second]);
+    await Promise.all([steer("steer-1"), steer("steer-2")]);
   } finally {
     lock.release();
     await lock.ended;
   }
+  assert.equal(asked, 1, "only the first send asked the host");
   assert.deepEqual(f.sends.map(({ input }) => input.messageId), ["request-1", "steer-1", "steer-2"]);
 });
 

@@ -107,6 +107,24 @@ test("Stage 1 refuses credential-shaped build Environment and paths outside its 
   assert.equal(await exists(path.join(paths.store, "c".repeat(64), "sdk")), false, "a failed build leaves no artifacts");
 });
 
+test("Stage 1 makes its throwaway HOME in the caller's temporary folder, and removes it", async (t) => {
+  // A caller that owns its temporary folder can tell its own leftovers from another run's.
+  const paths = await workspace(t);
+  const tempRoot = path.join(paths.root, "temp");
+  await mkdir(tempRoot);
+  const homes = [];
+  await runBuildStage(buildInput(paths, { tempRoot }), {
+    runCommand: async (request) => {
+      homes.push(request.env.HOME);
+      return runPackagingTool(request);
+    }
+  });
+  assert.equal(homes.length, 1);
+  assert.equal(path.dirname(homes[0]), tempRoot);
+  assert.match(path.basename(homes[0]), /^vibe64-build-home-/u);
+  assert.equal(await exists(homes[0]), false, "the throwaway build HOME is removed");
+});
+
 test("a completed build is reused; changed bytes are refused", async (t) => {
   const paths = await workspace(t);
   const first = await runBuildStage(buildInput(paths));

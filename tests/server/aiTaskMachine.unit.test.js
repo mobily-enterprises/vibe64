@@ -64,8 +64,6 @@ const ROWS = [
     { phase: "needs_you", reason: "turn_failed", pending: null }],
   ["working: complete, check by Vibe64", taskIn("working"), event("turn_result", { kind: "complete", message: "m", report: "Merged.", id: "check-1" }),
     { phase: "checking", report: "Merged.", pending: { effect: "check", id: "check-1", reviewedConflictId: "", retryAi: true }, active: true }],
-  ["working: complete, check by agent", taskIn("working", {}, "agent"), event("turn_result", { kind: "complete", message: "m", report: "Did it." }),
-    { phase: "done", message: "Session updated.", report: "Did it.", active: false, pending: null, endedAt: AT }],
   ["working: turn ended, check by person", taskIn("working", {}, "person"), event("turn_ended"),
     { phase: "needs_you", reason: "your_turn", active: false }],
   ["working: question", taskIn("working"), event("turn_result", { kind: "question", message: "Which one?" }),

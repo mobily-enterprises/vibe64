@@ -25,6 +25,9 @@ import { isPracticeProjectSlug } from "@/lib/vibe64PracticeProjectName.js";
 import { VIBE64_LEARNING_MODE_PROJECT_CODE } from "@/lib/vibe64Learning.js";
 import { useVibe64Learning } from "@/composables/useVibe64Learning.js";
 
+// The last list each viewer saw for each project and mode, so a gate mounted again (another project's page, the
+// same page reopened) shows it while it reads again. Keyed by viewer and the read's own query key: a Learn list is
+// never shown in Develop or to another viewer, nor theirs here.
 const cachedProjectSelections = new Map();
 // The server's not-found code for a practice project deleted while its page is open.
 const PRACTICE_PROJECT_DELETED_CODE = "vibe64_practice_project_deleted";
@@ -51,18 +54,22 @@ function useProjectSelectionGate(emit, {
   // Learn mode (server-backed): the server lists no project of yours; the
   // picker says why and offers no project creation.
   const learning = useVibe64Learning();
-  const learnMode = computed(() => learning.learnMode === true);
+  const learnMode = computed(() => learning?.learnMode === true);
+
+  const selectionQueryKey = computed(() => projectSelectionGateQueryKey({
+    learnMode: learnMode.value,
+    ownershipFilter: ROUTE_VISIBILITY_PUBLIC,
+    projectSlug: projectSlug.value,
+    scopeSelectionToCurrentProject,
+    surfaceId: VIBE64_SURFACE_ID
+  }));
+  const selectionCacheKey = computed(() => JSON.stringify([String(learning?.state?.actorKey || ""),
+    ...selectionQueryKey.value]));
 
   const selectionResource = useEndpointResource({
     fallbackLoadError: "Projects could not load.",
     path: selectionPath,
-    queryKey: computed(() => projectSelectionGateQueryKey({
-      learnMode: learnMode.value,
-      ownershipFilter: ROUTE_VISIBILITY_PUBLIC,
-      projectSlug: projectSlug.value,
-      scopeSelectionToCurrentProject,
-      surfaceId: VIBE64_SURFACE_ID
-    })),
+    queryKey: selectionQueryKey,
     refreshOnPull: true,
     requestRecoveryLabel: "Projects",
     // A routed practice page also re-reads its selection on the learner's
@@ -147,7 +154,7 @@ function useProjectSelectionGate(emit, {
   const teamAiOwnerName = computed(() => teamAiBlocked.value
     ? String(selectionResource.query.error.value.details?.ownerName || "") : "");
 
-  const cachedProjectSelection = computed(() => cachedProjectSelections.get(projectSlug.value) || null);
+  const cachedProjectSelection = computed(() => cachedProjectSelections.get(selectionCacheKey.value) || null);
   const projectSelection = computed(() => projectSelectionView.record || cachedProjectSelection.value || {});
   const projects = computed(() => Array.isArray(projectSelection.value.projects) ? projectSelection.value.projects : []);
   const projectsRoot = computed(() => String(projectSelection.value.projectsRoot || "~/vibe64"));
@@ -182,13 +189,15 @@ function useProjectSelectionGate(emit, {
   watch([projectSelection, errorMessage, practiceDeleted, learningModeBlocked, teamAiBlocked], ([selection, error, deleted, blocked, teamBlocked]) => {
     if (blocked || teamBlocked) return;
     if (deleted) {
-      // The open practice project was deleted: no cached selection reopens it.
-      cachedProjectSelections.delete(projectSlug.value);
+      // The open practice project was deleted: no cached selection, in either mode, reopens it.
+      for (const key of [...cachedProjectSelections.keys()]) {
+        if (JSON.parse(key).includes(projectSlug.value)) cachedProjectSelections.delete(key);
+      }
       emit("deleted");
       return;
     }
     if (selection && Object.keys(selection).length > 0) {
-      cachedProjectSelections.set(projectSlug.value, selection);
+      cachedProjectSelections.set(selectionCacheKey.value, selection);
     }
     if (error) {
       emit("error", error);
@@ -242,13 +251,7 @@ function useProjectSelectionGate(emit, {
   }
 
   function selectionQueryHash() {
-    return JSON.stringify(projectSelectionGateQueryKey({
-      learnMode: learnMode.value,
-      ownershipFilter: ROUTE_VISIBILITY_PUBLIC,
-      projectSlug: projectSlug.value,
-      scopeSelectionToCurrentProject,
-      surfaceId: VIBE64_SURFACE_ID
-    }));
+    return JSON.stringify(selectionQueryKey.value);
   }
 
   async function loadProjectSelection() {

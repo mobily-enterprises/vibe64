@@ -91,6 +91,7 @@ const postgresConstraintsQuery = (knex) => knex.raw(`
   ORDER BY source_ns.nspname, source.relname, con.conname
 `);
 
+// An expression's place in an index (indkey 0) names no column, so it stays in `columns` as NULL.
 const postgresIndexesQuery = (knex) => knex.raw(`
   SELECT
     idx.oid::text AS index_id,
@@ -103,8 +104,7 @@ const postgresIndexesQuery = (knex) => knex.raw(`
     i.indisvalid AS is_valid,
     i.indisready AS is_ready,
     am.amname AS method,
-    array_agg(att.attname ORDER BY keys.ordinality)
-      FILTER (WHERE att.attname IS NOT NULL) AS columns,
+    array_agg(att.attname ORDER BY keys.ordinality) AS columns,
     pg_catalog.pg_get_expr(i.indpred, i.indrelid) AS predicate,
     pg_catalog.pg_get_indexdef(i.indexrelid) AS definition
   FROM pg_catalog.pg_index i
@@ -200,19 +200,12 @@ const mysqlReferentialRulesQuery = (knex) => knex.raw(`
   ORDER BY rc.TABLE_NAME, rc.CONSTRAINT_NAME
 `);
 
+// MariaDB names a CHECK per table and lists its TABLE_NAME; MySQL names it once per database and has no such column,
+// so the rows come whole and each is matched to its table where it names one (mysqlCheckDefinitions).
 const mysqlChecksQuery = (knex) => knex.raw(`
-  SELECT
-    tc.TABLE_SCHEMA AS schema_name,
-    tc.TABLE_NAME AS table_name,
-    tc.CONSTRAINT_NAME AS constraint_name,
-    cc.CHECK_CLAUSE AS definition
-  FROM information_schema.TABLE_CONSTRAINTS tc
-  JOIN information_schema.CHECK_CONSTRAINTS cc
-    ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
-    AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
-  WHERE tc.TABLE_SCHEMA = DATABASE()
-    AND tc.CONSTRAINT_TYPE = 'CHECK'
-  ORDER BY tc.TABLE_NAME, tc.CONSTRAINT_NAME
+  SELECT *
+  FROM information_schema.CHECK_CONSTRAINTS
+  WHERE CONSTRAINT_SCHEMA = DATABASE()
 `);
 
 const mysqlIndexesQuery = (knex) => knex.raw(`
@@ -307,19 +300,31 @@ function normalizedTable(record = {}, kind = "table") {
   };
 }
 
+/**
+ * The keys a cell edit or row delete may name a row by. A unique index with an expression part is unique only with
+ * that expression, so neither it nor a MySQL UNIQUE constraint of the same name (which lists only its plain columns)
+ * is one.
+ */
 function editableTableKeys(table = {}) {
+  const indexes = Array.isArray(table.indexes) ? table.indexes : [];
+  const expressionIndexes = new Set(indexes.filter((index) => index.expression === true).map((index) => index.name));
   const keys = (Array.isArray(table.constraints) ? table.constraints : [])
-    .filter((constraint) => ["primary-key", "unique"].includes(constraint.type) && constraint.columns.length > 0)
+    .filter((constraint) => (
+      ["primary-key", "unique"].includes(constraint.type) &&
+      constraint.columns.length > 0 &&
+      !expressionIndexes.has(constraint.name)
+    ))
     .map((constraint) => ({
       columns: constraint.columns,
       name: constraint.name,
       primary: constraint.type === "primary-key"
     }));
   const signatures = new Set(keys.map((key) => key.columns.join("\u0000")));
-  for (const index of Array.isArray(table.indexes) ? table.indexes : []) {
+  for (const index of indexes) {
     const signature = index.columns.join("\u0000");
     if (
       index.unique === true &&
+      index.expression !== true &&
       index.valid === true &&
       index.ready === true &&
       !index.predicate &&
@@ -460,10 +465,12 @@ async function inspectPostgresSchema(knex, connection = {}) {
     if (!table) {
       continue;
     }
+    const parts = Array.isArray(record.columns) ? record.columns.map(toText) : [];
     table.indexes.push({
-      columns: Array.isArray(record.columns) ? record.columns.map(toText).filter(Boolean) : [],
+      columns: parts.filter(Boolean),
       comment: "",
       definition: toText(record.definition),
+      expression: parts.some((part) => !part),
       id: toText(record.index_id),
       method: toText(record.method),
       name: toText(record.index_name),
@@ -503,6 +510,26 @@ function groupedRows(rows, keyFn) {
   return groups;
 }
 
+/**
+ * A CHECK's clause from information_schema.CHECK_CONSTRAINTS rows: by its table and name where the row names its
+ * table (MariaDB), otherwise by its name, which MySQL keeps unique in a database.
+ */
+function mysqlCheckDefinitions(rows = []) {
+  const field = (row, name) => toText(row[name] ?? row[name.toLowerCase()]);
+  const byTable = new Map();
+  const byName = new Map();
+  for (const row of rows) {
+    const schema = field(row, "CONSTRAINT_SCHEMA");
+    const name = field(row, "CONSTRAINT_NAME");
+    const table = field(row, "TABLE_NAME");
+    const clause = field(row, "CHECK_CLAUSE");
+    if (table) byTable.set(`${tableKey(schema, table)}\u0000${name}`, clause);
+    else byName.set(`${schema}\u0000${name}`, clause);
+  }
+  return (schema, table, name) => byTable.get(`${tableKey(schema, table)}\u0000${toText(name)}`) ??
+    byName.get(`${toText(schema)}\u0000${toText(name)}`) ?? "";
+}
+
 async function optionalRawRows(query) {
   try {
     return await rawRows(query);
@@ -537,7 +564,9 @@ async function inspectMysqlSchema(knex, connection = {}) {
     }
     const extra = toText(record.extra).toLowerCase();
     const generatedExpression = toText(record.generation_expression);
-    const generated = Boolean(generatedExpression || extra.includes("generated"));
+    // MySQL 8 marks a column whose default is an expression DEFAULT_GENERATED; only a VIRTUAL or STORED (MariaDB's
+    // PERSISTENT) GENERATED column is computed by the database.
+    const generated = Boolean(generatedExpression) || /\b(?:virtual|stored|persistent) generated\b/u.test(extra);
     const identity = extra.includes("auto_increment");
     table.columns.push({
       characterSet: toText(record.character_set),
@@ -565,10 +594,7 @@ async function inspectMysqlSchema(knex, connection = {}) {
     `${tableKey(row.schema_name, row.table_name)}\u0000${toText(row.constraint_name)}`,
     row
   ]));
-  const checks = new Map(checkRows.map((row) => [
-    `${tableKey(row.schema_name, row.table_name)}\u0000${toText(row.constraint_name)}`,
-    row
-  ]));
+  const checkDefinition = mysqlCheckDefinitions(checkRows);
   const constraintGroups = groupedRows(constraintColumnRows, (row) => (
     `${tableKey(row.schema_name, row.table_name)}\u0000${toText(row.constraint_name)}`
   ));
@@ -580,10 +606,11 @@ async function inspectMysqlSchema(knex, connection = {}) {
     }
     const sorted = [...records].sort((left, right) => Number(left.ordinal_position || 0) - Number(right.ordinal_position || 0));
     const rule = rules.get(constraintKey) || {};
-    const check = checks.get(constraintKey) || {};
     table.constraints.push({
       columns: sorted.map((record) => toText(record.column_name)).filter(Boolean),
-      definition: toText(check.definition),
+      definition: mysqlConstraintType(first.constraint_type) === "check"
+        ? checkDefinition(first.schema_name, first.table_name, first.constraint_name)
+        : "",
       deferrable: false,
       deleteAction: toText(rule.delete_rule),
       initiallyDeferred: false,
@@ -609,10 +636,13 @@ async function inspectMysqlSchema(knex, connection = {}) {
       continue;
     }
     const sorted = [...records].sort((left, right) => Number(left.sequence_in_index || 0) - Number(right.sequence_in_index || 0));
+    // A functional key part (MySQL 8.0.13 and later) names no column.
+    const parts = sorted.map((record) => toText(record.column_name));
     table.indexes.push({
-      columns: sorted.map((record) => toText(record.column_name)).filter(Boolean),
+      columns: parts.filter(Boolean),
       comment: toText(first.comment),
       definition: "",
+      expression: parts.some((part) => !part),
       id: `${table.qualifiedName}:${toText(first.index_name)}`,
       method: toText(first.method),
       name: toText(first.index_name),
@@ -631,28 +661,30 @@ async function inspectMysqlSchema(knex, connection = {}) {
   return finalSchema(connection, versionRows[0]?.version, tables);
 }
 
+// SQLite keeps its own tables under names that begin sqlite_ (in any case), which each query below leaves out by that
+// exact prefix: a project's sqlitelog is its own (in LIKE 'sqlite_%' the _ would match any character).
 async function inspectSqliteSchema(knex, connection = {}) {
   const rows = async (query) => (await query).rows;
   const version = (await rows(knex.raw("SELECT sqlite_version() AS version")))[0].version;
   const records = await rows(
-    knex.raw("SELECT name, type, sql FROM main.sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name")
+    knex.raw("SELECT name, type, sql FROM main.sqlite_schema WHERE type IN ('table', 'view') AND lower(substr(name, 1, 7)) <> 'sqlite_' ORDER BY name")
   );
   const tableList = await rows(knex.raw("PRAGMA main.table_list"));
   // Every table's columns, indexes, index columns and foreign keys come in one
   // query each, not a few round trips per table and per index.
   const columnRows = await rows(knex.raw(`SELECT m.name AS table_name, c.* FROM main.sqlite_schema AS m
     JOIN pragma_table_xinfo(m.name) AS c
-    WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%' ORDER BY m.name, c.cid`));
+    WHERE m.type IN ('table', 'view') AND lower(substr(m.name, 1, 7)) <> 'sqlite_' ORDER BY m.name, c.cid`));
   const indexRows = await rows(knex.raw(`SELECT m.name AS table_name, i.* FROM main.sqlite_schema AS m
     JOIN pragma_index_list(m.name) AS i
-    WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%' ORDER BY m.name, i.seq`));
+    WHERE m.type IN ('table', 'view') AND lower(substr(m.name, 1, 7)) <> 'sqlite_' ORDER BY m.name, i.seq`));
   const indexColumnRows = await rows(knex.raw(`SELECT i.name AS index_name, x.* FROM main.sqlite_schema AS m
     JOIN pragma_index_list(m.name) AS i JOIN pragma_index_xinfo(i.name) AS x
-    WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%' AND x.key = 1 ORDER BY i.name, x.seqno`));
+    WHERE m.type IN ('table', 'view') AND lower(substr(m.name, 1, 7)) <> 'sqlite_' AND x.key = 1 ORDER BY i.name, x.seqno`));
   const indexDefinitions = await rows(knex.raw("SELECT name, sql FROM main.sqlite_schema WHERE type = 'index'"));
   const foreignKeyRows = await rows(knex.raw(`SELECT m.name AS table_name, f.* FROM main.sqlite_schema AS m
     JOIN pragma_foreign_key_list(m.name) AS f
-    WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%' ORDER BY m.name, f.id, f.seq`));
+    WHERE m.type IN ('table', 'view') AND lower(substr(m.name, 1, 7)) <> 'sqlite_' ORDER BY m.name, f.id, f.seq`));
   const columnsOf = groupedRows(columnRows, (row) => row.table_name);
   const indexesOf = groupedRows(indexRows, (row) => row.table_name);
   const indexColumnsOf = groupedRows(indexColumnRows, (row) => row.index_name);
@@ -709,6 +741,8 @@ async function inspectSqliteSchema(knex, connection = {}) {
         name: index.name,
         columns: entries.map((entry) => entry.name).filter(Boolean),
         unique: Boolean(Number(index.unique)),
+        // An expression's place (cid -2) names no column.
+        expression: entries.some((entry) => Number(entry.cid) === -2),
         primary: index.origin === "pk",
         ready: true,
         valid: entries.every((entry) => Number(entry.cid) >= 0),

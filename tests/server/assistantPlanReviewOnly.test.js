@@ -142,7 +142,7 @@ test("a follow-up Vibe64 sends by itself is sent as Vibe64's, the person's own m
   assert.notEqual(own.input.turnMetadata?.actorId, "app", "the person's request is theirs");
   assert.deepEqual([review.input.turnMetadata.actorId, review.input.turnMetadata.actorDisplayName], ["app", "Vibe64"]);
   // However the chat entry's sender is reckoned from the person who sent the request, Vibe64's mark stands.
-  const person = await conversationActorMetadata({ vibe64User: { username: "merc", displayName: "Merc" } });
+  const person = await conversationActorMetadata({ vibe64User: { username: "kim", displayName: "Kim" } });
   assert.deepEqual({ ...person, ...conversationReviewActorMetadata({ actorId: "app" }) }, { actorId: "app", actorDisplayName: "Vibe64" });
   assert.deepEqual({ ...person, ...conversationReviewActorMetadata({}) }, person);
 });
@@ -151,7 +151,7 @@ test("a follow-up Vibe64 sends by itself is sent as Vibe64's, the person's own m
 // chat showed them as Vibe64's Status row: every turn routed as a review was reckoned the app's. A review is Vibe64's only
 // when Vibe64 sent it (its actorId "app"); the person's own message that a review runs on stays theirs.
 test("the person's own message that a plan's review runs on stays theirs", async () => {
-  const person = await conversationActorMetadata({ vibe64User: { username: "merc", displayName: "Merc" } });
+  const person = await conversationActorMetadata({ vibe64User: { username: "kim", displayName: "Kim" } });
   const review = { assistantRouting: { requestedMode: "senior", resolvedMode: "review", reason: "review", parentMessageId: "" } };
   assert.deepEqual({ ...person, ...conversationReviewActorMetadata(review) }, person);
   assert.deepEqual(conversationReviewActorMetadata({ ...review, actorId: "app" }), { actorId: "app", actorDisplayName: "Vibe64" });
@@ -479,7 +479,7 @@ test("the plan gaining items during its Review and Deslop refuses completion; th
   assert.equal(reviewSends(f).length, 2, "a fresh review after the next finish report");
 });
 
-// PR-C02JR2DT (daniela, 10 Dec 2026): a review rewrote the plan's items and completed it; complete was refused as a plan
+// PR-C02JR2DT (a project, 10 Dec 2026): a review rewrote the plan's items and completed it; complete was refused as a plan
 // change ("report continue"), and continue and handoff as "no longer active", so the turn could report nothing and the
 // plan stopped. The refusals name the way out: the review reopens the current plan, then reports continue.
 test("a Review and Deslop that changed the plan and completed it is told to reopen it, and once reopened its continue is accepted", async (t) => {

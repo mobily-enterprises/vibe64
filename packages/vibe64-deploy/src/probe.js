@@ -130,11 +130,14 @@ function ownNetworks() {
  */
 function internalAddressWhy(address) {
   const words = net.isIPv6(address) ? ipv6Words(address) : null;
-  // An IPv4 address inside IPv6, mapped (::ffff:a.b.c.d) or NAT64's (64:ff9b::a.b.c.d), is its IPv4 address.
+  // An IPv4 address inside IPv6, mapped (::ffff:a.b.c.d) or NAT64's (64:ff9b::a.b.c.d, and its local-use
+  // 64:ff9b:1::a.b.c.d, RFC 8215), is its IPv4 address. A local-use NAT64 may put it elsewhere in the address (RFC 6052's
+  // shorter prefixes), which can't be told from a public one: an address there that doesn't end in it is refused.
   const prefix = words ? words.slice(0, 6).join() : "";
-  if (prefix === "0,0,0,0,0,65535" || prefix === "100,65435,0,0,0,0") {
+  if (prefix === "0,0,0,0,0,65535" || prefix === "100,65435,0,0,0,0" || prefix === "100,65435,1,0,0,0") {
     return internalAddressWhy([words[6] >> 8, words[6] & 255, words[7] >> 8, words[7] & 255].join("."));
   }
+  if (words && words[0] === 0x64 && words[1] === 0xff9b && words[2] === 1) return "a local-use NAT64 address that doesn't end in its IPv4 address";
   const found = (net.isIPv4(address) ? INTERNAL_V4 : INTERNAL_V6).find(([base, prefix]) => inSubnet(address, base, prefix));
   if (found) return found[2];
   return ownNetworks().some(([base, prefix]) => inSubnet(address, base, prefix)) ? "an address of a network this machine is on" : "";

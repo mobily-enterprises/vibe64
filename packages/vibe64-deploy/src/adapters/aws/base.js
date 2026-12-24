@@ -200,17 +200,27 @@ async function ensureNetwork(ctx) {
   return { vpcId, subnets, balancerGroup };
 }
 
-/** The deployment's private DNS namespace, made once and waited for; its id and name. */
+/**
+ * The deployment's private DNS namespace, made once and waited for: its id, name and the Route 53 hosted zone its
+ * records are in. One of its name that isn't tagged as the deployment's (made by hand, perhaps for another VPC, where
+ * the private names would never answer) is refused.
+ */
 async function ensureNamespace(ctx, vpcId) {
   const name = `${ctx.nameOf("names")}.internal`;
   const listed = await ctx.client.json("servicediscovery", "ListNamespaces", { Filters: [{ Name: "TYPE", Values: ["DNS_PRIVATE"], Condition: "EQ" }] });
   const found = asList(listed.Namespaces).find((one) => one.Name === name);
-  if (found) return { id: found.Id, name };
+  if (found) {
+    if (!ctx.isOwn((await ctx.client.json("servicediscovery", "ListTagsForResource", { ResourceARN: found.Arn })).Tags)) throw notOurs("The Cloud Map namespace", name);
+    return { id: found.Id, name, hostedZone: found.Properties?.DnsProperties?.HostedZoneId };
+  }
   const { OperationId } = await ctx.client.json("servicediscovery", "CreatePrivateDnsNamespace", {
     Name: name, Vpc: vpcId, CreatorRequestId: `${ctx.own().id}-names`, Description: "Vibe64: the deployment's private names", Tags: keyValueTags(ctx.tagsFor("base.names"))
   });
   const { Operation } = await ctx.client.json("servicediscovery", "GetOperation", { OperationId });
-  if (Operation.Status === "SUCCESS") return { id: Operation.Targets.NAMESPACE, name };
+  if (Operation.Status === "SUCCESS") {
+    const { Namespace } = await ctx.client.json("servicediscovery", "GetNamespace", { Id: Operation.Targets.NAMESPACE });
+    return { id: Namespace.Id, name, hostedZone: Namespace.Properties?.DnsProperties?.HostedZoneId };
+  }
   if (Operation.Status === "FAIL") throw adapterError("aws_names_failed", `AWS could not make the deployment's private names: ${Operation.ErrorMessage ?? Operation.ErrorCode}`);
   throw adapterError("aws_names_pending", "AWS is still making the deployment's private names.", true);
 }
@@ -227,11 +237,16 @@ async function bucketTags(client, bucket) {
 }
 
 /**
- * A private bucket of this deployment in the region, made or found: every public access blocked, tagged. One under
- * the name that is someone else's, or this account's but not this deployment's, is refused.
+ * A private bucket of this deployment in the region, made or found: tagged, every public access blocked. One under the
+ * name that is someone else's, or this account's but not this deployment's, is refused. Its tags are read before it is
+ * made: in us-east-1 S3 answers a make of a bucket the account owns with 200 OK, as it answers a new one, so only the
+ * read tells this account's own bucket of the name apart (elsewhere S3 answers BucketAlreadyOwnedByYou). A bucket
+ * another account holds, or one in another region, answers that read with a refusal, and its make says which.
  */
 async function ensureBucket(ctx, name, tags) {
   const { client, region } = ctx;
+  const found = await unless(["NoSuchBucket", "AccessDenied", "PermanentRedirect"], async () => ({ tags: await bucketTags(client, name) }));
+  if (found && !ctx.isOwn(found.tags)) throw notOurs("The S3 bucket", name);
   try {
     await client.s3("PUT", name, "", {
       body: region === "us-east-1" ? undefined : `<CreateBucketConfiguration xmlns="${S3_NAMESPACE}"><LocationConstraint>${region}</LocationConstraint></CreateBucketConfiguration>`
@@ -241,12 +256,14 @@ async function ensureBucket(ctx, name, tags) {
     if (error?.code !== "BucketAlreadyOwnedByYou") throw error;
     if (!ctx.isOwn(await bucketTags(client, name))) throw notOurs("The S3 bucket", name);
   }
-  const block = `<PublicAccessBlockConfiguration xmlns="${S3_NAMESPACE}"><BlockPublicAcls>true</BlockPublicAcls>`
-    + "<IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>true</BlockPublicPolicy><RestrictPublicBuckets>true</RestrictPublicBuckets></PublicAccessBlockConfiguration>";
-  await client.s3("PUT", name, "", { query: { publicAccessBlock: "" }, body: block, md5: md5Of(block) });
+  // Tagged before its access block (S3 blocks a new bucket's public access already), so only a Deploy cut short between
+  // the make and the tag leaves a bucket it can't tell from another's.
   const tagging = `<Tagging xmlns="${S3_NAMESPACE}"><TagSet>${Object.entries(tags)
     .map(([key, value]) => `<Tag><Key>${escapeText(key)}</Key><Value>${escapeText(value)}</Value></Tag>`).join("")}</TagSet></Tagging>`;
   await client.s3("PUT", name, "", { query: { tagging: "" }, body: tagging, md5: md5Of(tagging) });
+  const block = `<PublicAccessBlockConfiguration xmlns="${S3_NAMESPACE}"><BlockPublicAcls>true</BlockPublicAcls>`
+    + "<IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>true</BlockPublicPolicy><RestrictPublicBuckets>true</RestrictPublicBuckets></PublicAccessBlockConfiguration>";
+  await client.s3("PUT", name, "", { query: { publicAccessBlock: "" }, body: block, md5: md5Of(block) });
 }
 
 /**
@@ -269,7 +286,15 @@ async function ensureBase(ctx) {
   })).cluster.clusterArn;
 
   const logGroup = `/vibe64/${app}/${environment}/${ctx.short}`;
-  await unless(["ResourceAlreadyExistsException"], () => client.json("logs", "CreateLogGroup", { logGroupName: logGroup, tags: ctx.tagsFor("base.logs") }));
+  const made = await unless(["ResourceAlreadyExistsException"], async () => {
+    await client.json("logs", "CreateLogGroup", { logGroupName: logGroup, tags: ctx.tagsFor("base.logs") });
+    return true;
+  });
+  if (!made) {
+    const found = asList((await client.json("logs", "DescribeLogGroups", { logGroupNamePrefix: logGroup })).logGroups).find((one) => one.logGroupName === logGroup);
+    const tags = found ? (await client.json("logs", "ListTagsForResource", { resourceArn: found.logGroupArn })).tags : null;
+    if (!ctx.isOwn(tags)) throw notOurs("The log group", logGroup);
+  }
   await client.json("logs", "PutRetentionPolicy", { logGroupName: logGroup, retentionInDays: LOG_RETENTION_DAYS });
 
   const bucket = ctx.nameOf("releases");
@@ -296,8 +321,11 @@ async function ensureBase(ctx) {
     execution: pull,
     machine: [
       ...pull,
-      { Effect: "Allow", Action: ["servicediscovery:RegisterInstance", "servicediscovery:DeregisterInstance"], Resource: `arn:aws:servicediscovery:${region}:*:service/*` },
-      { Effect: "Allow", Action: ["route53:ChangeResourceRecordSets", "route53:GetHealthCheck", "route53:CreateHealthCheck", "route53:UpdateHealthCheck", "route53:DeleteHealthCheck", "ec2:DescribeInstances"], Resource: "*" },
+      // Cloud Map changes the private names' records as the machine (its RegisterInstance asks these of the caller):
+      // those of the names' own hosted zone alone, as an app on the machine's network reaches its credentials. Its entry
+      // in the names (servicediscovery's) is the service's own (serviceRole).
+      { Effect: "Allow", Action: "route53:ChangeResourceRecordSets", Resource: `arn:aws:route53:::hostedzone/${namespace.hostedZone}` },
+      { Effect: "Allow", Action: ["route53:GetHealthCheck", "route53:CreateHealthCheck", "route53:UpdateHealthCheck", "route53:DeleteHealthCheck", "ec2:DescribeInstances"], Resource: "*" },
       { Effect: "Allow", Action: "autoscaling:CompleteLifecycleAction", Resource: `arn:aws:autoscaling:${region}:*:autoScalingGroup:*:autoScalingGroupName/${ctx.nameOf("")}*` }
     ]
   };
@@ -341,12 +369,18 @@ const settling = (ctx, created) => {
  * `arns` besides those it reads already: what the service runs now stays readable until the Deploy is live
  * (services.js narrowSecretReads). `{ arn, profile }`, the instance profile's ARN for machines. A role or instance
  * profile IAM made, or a role it added to the profile, less than IAM_SETTLE_MS ago is `aws_role_propagating`, to be
- * tried again, so nothing starts with one AWS's other services don't see yet.
+ * tried again, so nothing starts with one AWS's other services don't see yet. A machine's role adds and takes away its
+ * machines in the service's own entry of the private names (`namesService`, its Cloud Map service's id) alone.
  * @param {any} ctx @param {any} base ensureBase's @param {string} item @param {boolean} machine @param {string[]} arns
+ * @param {string} [namesService]
  */
-async function serviceRole(ctx, base, item, machine, arns) {
+async function serviceRole(ctx, base, item, machine, arns, namesService) {
   const statements = machine
-    ? [...base.rights.machine, { Effect: "Allow", Action: "s3:GetObject", Resource: `arn:aws:s3:::${base.bucket}/specs/${item}/*` }]
+    ? [
+      ...base.rights.machine,
+      { Effect: "Allow", Action: ["servicediscovery:RegisterInstance", "servicediscovery:DeregisterInstance"], Resource: `arn:aws:servicediscovery:${ctx.region}:*:service/${namesService}` },
+      { Effect: "Allow", Action: "s3:GetObject", Resource: `arn:aws:s3:::${base.bucket}/specs/${item}/*` }
+    ]
     : base.rights.execution;
   const role = await ensureRole(ctx, rolePart(item, machine), machine ? "ec2.amazonaws.com" : "ecs-tasks.amazonaws.com", statements, `service.${item}`, servicePath(ctx));
   await allowSecrets(ctx, role.name, arns, { room: ROLE_POLICIES_MOST - role.own });
@@ -388,7 +422,8 @@ async function allowSecrets(ctx, role, arns, { only = false, room = ROLE_POLICIE
     throw adapterError("aws_secret_reads_too_many", `AWS reads at most ${SECRET_READS_MOST} Production secrets per service: ${role} would read ${reads.length} secrets, `
       + "more than its role's policies hold. Give the service fewer Production secrets, then deploy to production.");
   }
-  await ctx.client.query("iam", "PutRolePolicy", { RoleName: role, PolicyName: SECRETS_POLICY, PolicyDocument: document });
+  // A service that runs on a shared role from before each had its own has none of its own: there is nothing to narrow.
+  await unless(["NoSuchEntity"], () => ctx.client.query("iam", "PutRolePolicy", { RoleName: role, PolicyName: SECRETS_POLICY, PolicyDocument: document }));
 }
 
 /** Deletes a role of the deployment and all it holds: its instance profile of its name (`profile`), its inline policies. */

@@ -362,8 +362,12 @@ describe("Preview project onboarding", () => {
     expect(html).toContain("STORAGE_TOKEN");
     expect(html).toContain('to="/app/project/project-a/dashboard/env"');
     expect(html).toContain("Normal outputs");
-    expect(await render("ready", {}, { missingKeys: [], warning: "" })).not.toContain("Open Development Env");
-    expect(await render("ready", { archived: true }, setup)).not.toContain("Open Development Env");
+    // Hidden means none of the card: its heading, key and link, which the shown card has.
+    for (const hidden of [await render("ready", {}, { missingKeys: [], warning: "" }), await render("ready", { archived: true }, setup)]) {
+      expect(hidden).not.toContain("Set up your project&#39;s environment");
+      expect(hidden).not.toContain("STORAGE_TOKEN");
+      expect(hidden).not.toContain('to="/app/project/project-a/dashboard/env"');
+    }
   });
   it("offers a starter only for empty projects and disables choices during source work", async () => {
     expect(await render("new")).toContain("Public starter");
@@ -487,15 +491,14 @@ describe("Preview project onboarding", () => {
 
       fixture.aiTasks.task = { id: "task-1", kind: "project-setup", phase: "working" };
       await Vue.nextTick();
-      const beingFixed = fixture.button("Being fixed…");
-      expect(beingFixed).not.toBeNull();
-      await fixture.click(beingFixed);
-      expect(fixture.aiTasks.show).toHaveBeenCalledOnce();
-      // Since e4bb66a23 (23 Dec 2026, "Fix it with AI counts the owner's press") a press on the open task's button shows
-      // it and still sends the person's press, which the server answers with that same task (service.js `start`,
-      // aiTaskMachine.js `pressed`; aiTaskButton.vitest.js). Expecting one start failed here from then on: "called once, but got 2 times".
+      const busy = fixture.button("Being fixed…");
+      expect(busy).not.toBeNull();
+      await fixture.click(busy);
+      // The open task's window shows, and the person's press reaches the server as a quiet start, which the server
+      // counts for the open task (Vibe64AiTaskButton.vue); the page reads no setup of its own.
+      expect(fixture.aiTasks.show).toHaveBeenCalledExactlyOnceWith(busy);
       expect(fixture.aiTasks.start).toHaveBeenCalledTimes(2);
-      expect(fixture.aiTasks.start).toHaveBeenLastCalledWith("project-setup", beingFixed, { mode: "repair" });
+      expect(fixture.aiTasks.start).toHaveBeenLastCalledWith("project-setup", busy, { mode: "repair" }, { quiet: true });
       expect(fixture.reads).toHaveLength(1);
 
       fixture.aiTasks.task = { ...fixture.aiTasks.task, phase: "done" };

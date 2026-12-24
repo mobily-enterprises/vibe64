@@ -29,6 +29,12 @@ An external model connection alone does not satisfy that native sign-in. Complet
 the offered account sign-in yourself, or close the terminal and continue in Main
 chat. Colleague can explain the steps, but cannot complete your sign-in.
 
+A terminal's **Copy** copies its selected text, or all of its output when
+nothing is selected. When the browser will not copy, a message says so: select
+the text in the terminal and copy it yourself. The same message appears for
+**Copy** on Save, Update and workspace preparation output, which says
+**Output copied.** once it worked.
+
 ## Leave a terminal on mobile
 
 AI Terminal fills small screens. Use **Exit full screen** in its header to

@@ -35,7 +35,8 @@ counts in every course that contains the same lesson.
 
 On a card, **Continue lesson** reopens your lesson in progress when it belongs
 to that course. Otherwise **Start lesson** starts the course's first published lesson
-that is not yet complete. **View course** opens the course page: a header with
+that is not yet complete and not in progress (another course can hold your lesson
+in progress too; it is never offered to start again there). **View course** opens the course page: a header with
 the cover and a ring of lessons complete, an **Up next** card, then its topics
 in order, each with its lessons, their title and code and a status of
 **Completed** (green tick), **In progress** (yellow; an open attempt or some
@@ -93,7 +94,10 @@ set up yet.** with **Set up your AI** (the AI setup screen). Once AI is set up,
 If a start is unconfirmed, Courses says **The last lesson start was not
 confirmed** and shows **Retry lesson start**, which repeats the same request,
 lesson and revision; do not substitute a different lesson. The retry is lost if
-the page unloads, so read saved progress before making another request.
+the page unloads, so read saved progress before making another request. A start
+Vibe64 refuses with a reason, such as saved lessons that changed in another tab,
+shows that reason and offers no retry: Courses rereads your saved lessons, and
+choosing the lesson again starts it from them.
 
 You have at most one lesson in progress. Starting a different lesson while one
 is in progress asks **Archive your lesson in progress?**, naming it. **Archive

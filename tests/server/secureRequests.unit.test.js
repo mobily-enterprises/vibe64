@@ -66,7 +66,7 @@ function ownerOnlyStore(label) {
   };
 }
 
-async function fixture(t, { production = true } = {}) {
+async function fixture(t, { production = true, developmentWrite = null } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-secure-"));
   const runtimeRoot = path.join(root, "runtime");
   const source = path.join(root, "sessions", "active", SESSION, "source");
@@ -99,7 +99,7 @@ async function fixture(t, { production = true } = {}) {
   });
   const project = {
     readEnv: async () => ({ ok: true, env: { records: [] } }),
-    saveEnvUserValues: async (input) => { developmentWrites.push(input); return { ok: true }; }
+    saveEnvUserValues: developmentWrite ?? (async (input) => { developmentWrites.push(input); return { ok: true }; })
   };
 
   const projectsRoot = path.join(root, "projects");
@@ -258,6 +258,69 @@ test("a secret goes to Development Env, Production secrets or the session AI's f
   const used = await f.answer(onCard.requestId, { decision: "give", value: "another" });
   assert.equal(used.statusCode, 409);
   assert.equal(body(used).code, "vibe64_secure_request_used");
+});
+
+// MCP's ask waits for the person's answer with the tool call's signal: a call cancelled before or while it waits ends the
+// wait at once, with the request as it is, which still ends for the person's answer.
+test("a wait for a request's outcome returns the request as it is when its signal aborts, one aborted before the wait included", async (t) => {
+  const f = await fixture(t);
+  const asked = await f.tool("vibe64.secure-requests.secret.request",
+    { name: "MAIL_PASSWORD", purpose: "The MAIL_PASSWORD the app needs", destination: "development" });
+  const already = await f.secureRequests.waitForOutcome(asked.requestId, { actor: OWNER, signal: AbortSignal.abort() });
+  assert.equal(already.request.state, "pending");
+  const controller = new AbortController();
+  const waiting = f.secureRequests.waitForOutcome(asked.requestId, { actor: OWNER, signal: controller.signal });
+  controller.abort();
+  assert.equal((await waiting).request.state, "pending");
+  const answered = body(await f.answer(asked.requestId, { decision: "give", value: `${SENTINEL}-dev` }));
+  assert.equal(answered.request.state, "set");
+});
+
+// Expiry ends a request, and its asker hears it. An answer in flight when the expiry timer fires holds the expiry back;
+// when that answer then fails, the request still ends expired by itself, without another read to sweep it.
+test("a request whose answer is in flight when its expiry timer fires ends expired once that answer fails, and its asker hears it", async (t) => {
+  let writing;
+  const started = new Promise((resolve) => { writing = resolve; });
+  let fail;
+  const failed = new Promise((_resolve, reject) => { fail = reject; });
+  const f = await fixture(t, { developmentWrite: () => { writing(); return failed; } });
+  // The request's own expiry timer, ticked by the test; the fixture's teardown runs on the real timers.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let request;
+  let waited;
+  let answering;
+  try {
+    ({ request } = await f.secureRequests.create({ kind: "secret", projectSlug: SLUG, purpose: "The MAIL_PASSWORD the app needs",
+      asker: { kind: "colleague" }, secret: { name: "MAIL_PASSWORD", destination: "development" } }, { actor: OWNER }));
+    waited = f.secureRequests.waitForOutcome(request.id, { actor: OWNER });
+    answering = f.secureRequests.answer(request.id, { decision: "give", value: SENTINEL }, { actor: OWNER, projectSlug: SLUG });
+    await started;
+    // The request's time runs out and its timer fires while the value is being written.
+    f.advance(SECURE_REQUEST_LIMITS.defaultTtlMs + 10);
+    t.mock.timers.tick(SECURE_REQUEST_LIMITS.defaultTtlMs + 10);
+  } finally {
+    t.mock.timers.reset();
+  }
+  fail(Object.assign(new Error("Development Env could not be saved: the disk is full."), { code: "ENOSPC" }));
+  await assert.rejects(answering, { code: "ENOSPC" });
+  const outcome = await Promise.race([waited, new Promise((resolve) => { setImmediate(() => resolve({ request: { state: "still waiting" } })); })]);
+  assert.equal(outcome.request.state, "expired", "the asker's wait hears the expiry");
+  assert.deepEqual(f.published.map(({ realtime }) => realtime.payload.state), ["pending", "expired"]);
+});
+
+// A decline writes nothing, so a session that no longer takes answers (closed or archived) doesn't keep its request up.
+test("the person declines a session's secret after the session is archived: the request ends declined and leaves their list", async (t) => {
+  const f = await fixture(t);
+  const asked = await f.tool("vibe64.secure-requests.secret.request",
+    { name: "TEST_ACCOUNT_PASSWORD", purpose: "The test account's password", destination: "session", sessionId: SESSION });
+  await f.store.writeStatus(SESSION, "archived");
+  const declined = await f.answer(asked.requestId, { decision: "decline" });
+  assert.equal(declined.statusCode, 200, declined.body);
+  assert.equal(body(declined).request.state, "declined");
+  assert.equal(body(declined).request.outcome, "The person declined TEST_ACCOUNT_PASSWORD.");
+  assert.deepEqual(await f.watch(asked.requestId),
+    { fingerprint: "declined", summary: "The person declined TEST_ACCOUNT_PASSWORD.", conditionsMet: ["answered"] });
+  assert.deepEqual(body(await f.list()).requests, []);
 });
 
 // The owner, 22 Dec 2026: Save is the person's own act, done by their typed yes to the session's Save question in its

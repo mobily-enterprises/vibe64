@@ -81,8 +81,26 @@ folder** creates an empty folder in the open folder. Use an item's **⋮** menu 
 **Rename** or **Delete**; confirm **Delete** to remove a file or a whole folder.
 
 In Repo, use **New file here** in a folder's **⋮** menu, or **New file at source
-root**.
+root**. A file's **⋮** menu in Repo also has **Ask the AI assistant about this
+file**: it adds a request about that file below anything already typed in the
+chat box and brings the chat forward (on a phone, the chat shows in place of
+Files); review it and send it as usual.
 Repo changes are session changes like any edit; publish them with **Save work**.
+Repo's editor saves as you type. **Undo** (Ctrl+Z, ⌘Z on a Mac, or **Undo** in
+the editor's bar) undoes only your own edits to the open file: opening another
+file, or the open file reloading after the AI or another window saved it,
+starts its Undo there, so Undo never brings back another file's text or the
+text before that save.
+If the open file is deleted or can no longer be read while you have it open, a
+note above the file says so.
+Edits not yet saved when you switch to another session are saved to the
+session you made them in. If that session refuses them (it was archived, or the
+file changed on disk meanwhile), a message says **Your edits to** the file **in
+session** its id **were not saved**, with the reason: those edits are not kept,
+so open that session's file again and redo them there.
+Folders you opened in Repo's file tree are open again, with their contents,
+when you come back to the session in this browser.
+This browser remembers them for the 50 sessions you used most recently.
 The Session area is read only: you can open, download and copy from it, but not
 create, edit, rename, move or delete.
 
@@ -102,7 +120,8 @@ writable) are in the file bar, which wraps below the name on a phone.
 **Previous image** and **Next image** (or the ← and → keys) step through the
 images in the same folder, and **Esc** goes back to the folder. In Repo, the
 editor's own toolbar keeps **Download**, and the file tree's **⋮** menu has
-**Move or copy…**.
+**Move or copy…** and **Copy path**, which says **Copied <path>.**, or that the
+browser would not copy it (allow this page to use the clipboard, then try again).
 
 SVG files are shown as pictures only; their markup never runs in the page. In
 Repo an SVG also has a toggle to switch between the picture and its source text.
@@ -196,7 +215,9 @@ Dropzone), `VIBE64_PROJECT_DROP_ZONE` (Project Dropzone) and
 `VIBE64_PROJECT_BACKUPS` (Project Backups). **Copy AI path** copies the open
 folder's path (the folder you are in, not only the area) so you can paste it
 into a message, for example "Read the CSV in <path> and import it". Files refreshes the open folder when the agent finishes
-a turn; **Refresh** reloads it at any time. Session Dropzone, Project Dropzone and Project
+a turn: an open file is read again at once and its folder listed again when you
+close it, and a file with unsaved changes waits until you save or discard them.
+**Refresh** reloads it at any time. Session Dropzone, Project Dropzone and Project
 Backups each keep unfinished uploads, copies and moves in a hidden
 `.vibe64-incoming` folder, which Files never shows and which nothing should
 change; Files clears what is left there after 7 days.

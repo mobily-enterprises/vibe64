@@ -76,18 +76,19 @@ test("installed catalogue rejects incomplete, reordered, extended or changed app
   const input = await catalogueInputs(f);
   const original = await treeState(f.systemRoot);
   const topic = input.lock.topics[0];
+  const inventory = /differs from the complete installed topic inventory/u;
   const invalid = [
-    { ...input, course: { ...input.course, lessons: ["INTRO-01"] } },
-    { ...input, course: { ...input.course, status: "released" } },
-    { ...input, lock: { ...input.lock, extra: "Not an approved lock field" } },
-    { ...input, lock: { ...input.lock, topics: [] } },
-    { ...input, lock: { ...input.lock, topics: [{ ...topic, lessons: [] }] } },
-    { ...input, lock: { ...input.lock, topics: [{ ...topic, lessons: [...topic.lessons, ...topic.lessons] }] } },
-    { ...input, lock: { ...input.lock, topics: [{ ...topic, lessons: [{ ...topic.lessons[0], hash: "f".repeat(64) }] }] } },
-    { ...input, lock: { ...input.lock, topics: [{ ...topic, repository: "examples/learn-other" }] } }
+    [{ ...input, course: { ...input.course, lessons: ["INTRO-01"] } }, /Schema validation failed/u],
+    [{ ...input, course: { ...input.course, status: "released" } }, /Released course requires a released topic/u],
+    [{ ...input, lock: { ...input.lock, extra: "Not an approved lock field" } }, inventory],
+    [{ ...input, lock: { ...input.lock, topics: [] } }, /must contain every selected whole topic in order/u],
+    [{ ...input, lock: { ...input.lock, topics: [{ ...topic, lessons: [] }] } }, inventory],
+    [{ ...input, lock: { ...input.lock, topics: [{ ...topic, lessons: [...topic.lessons, ...topic.lessons] }] } }, inventory],
+    [{ ...input, lock: { ...input.lock, topics: [{ ...topic, lessons: [{ ...topic.lessons[0], hash: "f".repeat(64) }] }] } }, inventory],
+    [{ ...input, lock: { ...input.lock, topics: [{ ...topic, repository: "examples/learn-other" }] } }, /Installed topic identity differs from the approved course lock/u]
   ];
-  for (const value of invalid) {
-    await assert.rejects(() => catalogue.enableCourse({ ...value, expectedRevision: 0 }));
+  for (const [value, expected] of invalid) {
+    await assert.rejects(() => catalogue.enableCourse({ ...value, expectedRevision: 0 }), expected);
     assert.deepEqual(await treeState(f.systemRoot), original);
   }
   // Retain one introductory lesson per topic while making topic order observable.

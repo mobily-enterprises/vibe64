@@ -1,4 +1,4 @@
-import { WORKSPACE_SLUG } from "./base-shell-data";
+import { WORKSPACE_SLUG } from "./base-shell-data.ts";
 
 /**
  * A project page showing a session (the address's ?session=) reads whether a browser is lent to it

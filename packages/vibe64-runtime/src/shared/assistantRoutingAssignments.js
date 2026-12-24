@@ -1,7 +1,7 @@
 import { CUSTOM_AI_PROVIDER_ID } from "@jskit-ai/assistant-core/shared/native-providers";
 import { curatedCodexModel } from "@local/vibe64-core/shared/curatedCodexProviders";
 import { VIBE64_AGENT_EXECUTION_WORKLOAD_IDS } from "./agentExecutionProfiles.js";
-import { canUseVibe64Assistant, VIBE64_ASSISTANT_ACCESS_ERROR_CODES } from "./assistantAccess.js";
+import { canUseVibe64Assistant, unavailableAssistantError, VIBE64_ASSISTANT_ACCESS_ERROR_CODES } from "./assistantAccess.js";
 import {
   ASSISTANT_SETUP_ROLES,
   ASSISTANT_ROLE_DEFAULT_FOLLOWS,
@@ -21,6 +21,14 @@ import { defineVibe64AssistantSelection, resolveVibe64AssistantSelection } from 
 
 // Which model each routing role can take, the recommended assignment for each role, and which assistant serves a
 // request's purpose.
+
+/**
+ * The roles recommended only a model that calls tools (Colleague acts through them too), and the request purposes
+ * refused one that cannot, since their model edits files and runs commands. Senior, Junior and Custom each do whatever
+ * the request asks (the owner, 22 Dec 2026: a level is only a choice of model).
+ */
+const ROLES_THAT_CODE = Object.freeze(["senior", "junior", "colleague"]);
+const PURPOSES_THAT_CODE = Object.freeze(["custom", "senior", "junior", "review", "deslop", "ui_pass", "pass", "fix"]);
 
 function hasConnectedAssistantModels(engine) {
   return engine?.modelProviders?.some((provider) => provider.connected && provider.models?.length > 0) === true;
@@ -131,7 +139,7 @@ function recommendedRoutingAssignments({ catalogs = [], setup = "owner", values 
     const seniorEngine = role === "junior" ? recommended.senior?.engineId : "";
     let choices = catalogs.flatMap((catalog) => routingModelChoices(catalog, { purpose }))
       .filter((choice) => !choice.compatibilityError && (!seniorEngine || choice.engineId === seniorEngine) &&
-        (!["junior", "colleague"].includes(role) || choice.capabilities?.toolcall !== false))
+        (!ROLES_THAT_CODE.includes(role) || choice.capabilities?.toolcall !== false))
       .filter((choice) => {
         const access = routingConnectionAccess(choice, connectionAccess);
         return access?.available !== false && (setup !== "nonOwner" || access?.ownerOnly === false);
@@ -292,8 +300,9 @@ function resolveAssistantPurpose({
       }
       const selection = defineVibe64AssistantSelection(value);
       const access = routingConnectionAccess(selection, connectionAccess);
+      // A signed-out account reports no identity: it is unavailable (validate names it), not unrecognised.
       if (!access || typeof access.ownerOnly !== "boolean" || typeof access.available !== "boolean" ||
-          typeof access.connectionIdentity !== "string" || !access.connectionIdentity.trim()) {
+          typeof access.connectionIdentity !== "string" || (access.available && !access.connectionIdentity.trim())) {
         throw routingError(
           "The chosen connection is no longer recognised. Review Models.",
           VIBE64_ASSISTANT_ACCESS_ERROR_CODES.UNAVAILABLE,
@@ -320,9 +329,7 @@ function resolveAssistantPurpose({
       return { selection, access };
     };
     const validate = (destination, instructionPurpose, requiredCapabilities = []) => {
-      if (destination.access.available === false) {
-        throw routingError("The selected AI connection is unavailable.", VIBE64_ASSISTANT_ACCESS_ERROR_CODES.UNAVAILABLE);
-      }
+      if (destination.access.available === false) throw unavailableAssistantError(destination.access);
       // Read-only mode choices need connection/access decisions, without
       // launching model discovery. Dispatch always validates the model catalogue.
       if (!validateModels) return destination;
@@ -330,7 +337,7 @@ function resolveAssistantPurpose({
       const selection = routingAssignmentSelection(engine, destination.selection, { purpose: instructionPurpose });
       const model = engine.modelProviders.find(({ id }) =>
         id === selection.modelProviderId).models.find(({ id }) => id === selection.modelId);
-      if (["junior", "review", "deslop", "ui_pass", "pass", "fix"].includes(instructionPurpose) && model.capabilities?.toolcall === false) {
+      if (PURPOSES_THAT_CODE.includes(instructionPurpose) && model.capabilities?.toolcall === false) {
         throw routingError("The selected model cannot perform coding or review tools.", "vibe64_assistant_capability_unavailable");
       }
       if (!Array.isArray(requiredCapabilities) || requiredCapabilities.some((name) => model.capabilities?.[name] !== true)) {
@@ -377,6 +384,7 @@ function resolveAssistantPurpose({
 const __testables = Object.freeze({ routingModelScore });
 
 export {
+  PURPOSES_THAT_CODE,
   hasConnectedAssistantModels,
   recommendedRoutingAssignments,
   resolveAssistantPurpose,

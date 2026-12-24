@@ -21,7 +21,8 @@
 // transcripts) are gathered once, by rename, into a fixed-name folder in the private state (.<store>-gathering), which is
 // renamed into place whole, so a store is there complete or not at all, and an apply stopped part way finishes the same
 // gathering. Before any rename every path that moves is checked by lstat: a link, a special file, a plain file with a
-// second name (a session holding it would reach the file once private) or one on another filesystem is refused, naming
+// second name (a session holding it would reach the file once private) or one on another filesystem, or another mount
+// of the same one (which a rename cannot cross either), is refused, naming
 // each, and nothing moves. Each moved folder and file then gets the editor's modes (0700, 0600), and both parents are
 // synced.
 //
@@ -36,14 +37,14 @@
 // practice archive bundle below the state root until 3 Dec 2026 (training/practice-archives/<learnerKey>/<attemptId>/
 // conversation.json), and keeps since at the same path in the editor's private state; the bundle's record and project
 // stay below the state root. 20261203-archived-learn-transcripts moves each one left there by rename, with the same
-// checks before anything moves (a link, a special file, a second name, another filesystem, or a place already taken is
+// checks before anything moves (a link, a special file, a second name, another filesystem or mount, or a place already taken is
 // refused, naming each), file by file: each is in one place or the other, and an apply stopped part way moves the rest.
 //
 // The person's publishing store: the folder Publishing kept below the state root until 3 Dec 2026 (publishing/, with
 // keys/keys.age, the npm, PyPI and GitHub tokens and Android signing keys sealed with the person's passphrase, its
 // keys-index.json and licences.json), which a session could copy to guess the passphrase offline, and keeps since as
 // publishing/ in the editor's private state. 20261203-publishing-private-store renames it there whole: every path in
-// it is checked by lstat first (a link, a special file, a second name or an entry on another filesystem anywhere in it,
+// it is checked by lstat first (a link, a special file, a second name or an entry on another filesystem or mount anywhere in it,
 // or its place there already taken, is refused, naming each), and each folder and file gets the editor's mode before
 // the one rename, so an apply stopped at any point leaves the store whole in one place, which the next apply finishes.
 //
@@ -288,14 +289,15 @@ function finishedLifecycle(lifecycle) {
 
 /**
  * Every folder and file below the folder at relative (below the state root), to move whole. A link, a special file or
- * a plain file with a second name anywhere in it is refused, and so is an entry on another filesystem than dev, when
- * given (a mount point inside the folder, which a rename would carry along, never moving its contents).
+ * a plain file with a second name anywhere in it is refused, and so is an entry elsewhere than the private state, when
+ * elsewhere (elsewhereThanPrivate's) is given: a mount point inside the folder, of another filesystem or of the same one,
+ * which a rename would carry along, never moving its contents.
  * @param {{ systemRoot: string, refused: string[], seen: Array<[string, string]> }} ctx
  * @param {string} relative
- * @param {{ dev?: number | null }} [options]
+ * @param {{ elsewhere?: (relative: string, dev: number) => boolean }} [options]
  * @returns {Promise<{ folders: string[], files: string[] }>} each relative to that folder
  */
-async function treeEntries(ctx, relative, { dev = null } = {}) {
+async function treeEntries(ctx, relative, { elsewhere = () => false } = {}) {
   const folders = [];
   const files = [];
   const walk = async inside => {
@@ -303,8 +305,8 @@ async function treeEntries(ctx, relative, { dev = null } = {}) {
     for (const name of (await readdir(folder)).sort()) {
       const child = path.join(inside, name);
       const info = await lstat(path.join(folder, name));
-      if (dev !== null && info.dev !== dev) {
-        ctx.refused.push(`${path.join(relative, child)}: on another filesystem than the editor's private state`);
+      if (elsewhere(path.join(relative, child), info.dev)) {
+        ctx.refused.push(`${path.join(relative, child)}: ${OTHER_FILESYSTEM}`);
         continue;
       }
       if (info.isDirectory()) {
@@ -514,7 +516,7 @@ async function planMove(systemRoot, record) {
   } else if (backups) {
     ctx.seen.push([path.join(systemRoot, BACKUPS_FOLDER), fingerprint(backups)]);
     otherDevice(BACKUPS_FOLDER, backups.dev);
-    const tree = await treeEntries(ctx, BACKUPS_FOLDER);
+    const tree = await treeEntries(ctx, BACKUPS_FOLDER, { elsewhere });
     if (!await done(BACKUPS_FOLDER)) plan.wholes.push({ kind: "backups", relative: BACKUPS_FOLDER, dev: backups.dev, ino: backups.ino, ...tree });
     else if (tree.files.length) ctx.refused.push(`${BACKUPS_FOLDER}: beside ${path.join(EDITOR_PRIVATE_STATE_FOLDER, BACKUPS_FOLDER)}, which the move made`);
     else plan.wholes.push({ kind: "empty", relative: BACKUPS_FOLDER, folders: tree.folders });
@@ -530,7 +532,7 @@ async function planMove(systemRoot, record) {
       ctx.refused.push(`${bundle}: also in ${path.join(EDITOR_PRIVATE_STATE_FOLDER, bundle)}`);
       continue;
     }
-    plan.wholes.push({ kind: "bundle", relative: bundle, dev: info.dev, ino: info.ino, ...await treeEntries(ctx, bundle) });
+    plan.wholes.push({ kind: "bundle", relative: bundle, dev: info.dev, ino: info.ino, ...await treeEntries(ctx, bundle, { elsewhere }) });
   }
   return { plan, ctx };
 }
@@ -915,10 +917,11 @@ async function moveArchivedLearnTranscripts(systemRoot, { apply = true, report =
     report("warning", `${relative} is a link or another kind of file where an archived Learn transcript or its folder ` +
       "should be; it is left where it is, never followed. Inspect it: no session should change it.");
   }
-  const target = files.length ? await privateFolder(systemRoot) ?? await lstat(systemRoot) : null;
+  const privateInfo = files.length ? await privateFolder(systemRoot) ?? await lstat(systemRoot) : null;
+  const elsewhere = await elsewhereThanPrivate(systemRoot, privateInfo);
   for (const file of files) {
-    if (file.dev !== target.dev) {
-      ctx.refused.push(`${file.relative}: on another filesystem than the editor's private state`);
+    if (elsewhere(file.relative, file.dev)) {
+      ctx.refused.push(`${file.relative}: ${OTHER_FILESYSTEM}`);
     } else if (await entryAt(privateStatePath(systemRoot, file.relative))) {
       ctx.refused.push(`${file.relative}: its place in the editor's private state is taken`);
     }
@@ -965,9 +968,9 @@ async function movePublishingStore(systemRoot, { apply = true, report = () => {}
   if (!store.isDirectory()) {
     ctx.refused.push(`${PUBLISHING_FOLDER}: ${kindProblem(store)}`);
   } else {
-    const target = await privateFolder(systemRoot) ?? await lstat(systemRoot);
-    if (store.dev !== target.dev) ctx.refused.push(`${PUBLISHING_FOLDER}: on another filesystem than the editor's private state`);
-    else tree = await treeEntries(ctx, PUBLISHING_FOLDER, { dev: target.dev });
+    const elsewhere = await elsewhereThanPrivate(systemRoot, await privateFolder(systemRoot) ?? await lstat(systemRoot));
+    if (elsewhere(PUBLISHING_FOLDER, store.dev)) ctx.refused.push(`${PUBLISHING_FOLDER}: ${OTHER_FILESYSTEM}`);
+    else tree = await treeEntries(ctx, PUBLISHING_FOLDER, { elsewhere });
     if (await entryAt(to)) {
       ctx.refused.push(`${PUBLISHING_FOLDER}: its place in the editor's private state (${path.relative(systemRoot, to)}) is taken`);
     }

@@ -16,8 +16,10 @@ import {
   OUTPUT_METADATA,
   previewSleepState,
   previewStopState,
+  writePreviewRestore,
   writePreviewSleepState,
-  writePreviewStopState
+  writePreviewStopState,
+  writeSavedOutputTarget
 } from "./outputTargetMetadata.js";
 import { launchPrepareUnfinished, launchTerminalIsRunning } from "./launchPreviewReadiness.js";
 import { latestLaunchTerminal } from "./launchPreviewStatus.js";
@@ -66,11 +68,19 @@ function createOutputTargetTerminalSessions({
     const testRun = state.previewTestRuns.get(sessionId);
     if (testRun) testRun.closing = true;
     // A finished run's restore, waiting or failed, has nothing left to restore once the session's Preview closes.
-    if (testRun?.restoreLater && !testRun.restoreRun) state.previewTestRuns.delete(sessionId);
+    const waiting = testRun?.restoreLater && !testRun.restoreRun ? testRun : null;
+    if (waiting) state.previewTestRuns.delete(sessionId);
     // A start waiting for the workspace preparation, outside the lock, starts nothing once the session closes.
     launchCoordination.interruptLaunches(sessionId, "closed");
     await stopActiveUsageRecording(currentProjectScopeKey(), sessionId, "session-ended");
     return launchCoordination.withLaunchStartLock(sessionId, async () => {
+      // The Preview is the person's again before it closes or sleeps: their saved target, which a wake starts, and no
+      // restore left in the record for a later read to hand back.
+      if (waiting) {
+        const { savedTarget, store } = waiting.previous;
+        if (savedTarget) await writeSavedOutputTarget(store, sessionId, savedTarget);
+        await writePreviewRestore(store, sessionId, null);
+      }
       if (!dormant || !await sleepRunningPreview(sessionId, session)) {
         // The session ends, so its Preview access token ends with it. A restart,
         // Stop or closed terminal keeps it, so open Preview tabs come back.
@@ -91,7 +101,9 @@ function createOutputTargetTerminalSessions({
   /**
    * Idle cleanup closes the session while its Preview runs and no Stop ended it: the Preview falls asleep. Since when,
    * and the hash of the access token it had, are recorded before its run stops, and its address keeps listening, with
-   * no app behind it (the registry's `sleep`). A browser test's Preview, or one that does not run, is closed as any.
+   * no app behind it (the registry's `sleep`). A browser test's Preview while its run tests, or one that does not run,
+   * is closed as any; a test target its finished run left waiting for the person's restore sleeps as their Preview, which
+   * closeAllForSession has handed back to them, so the wake starts their target.
    * @param {string} sessionId
    * @param {{ metadata?: Record<string, string> } | null} session the listed session, when the close has it
    * @returns {Promise<boolean>} whether the Preview fell asleep

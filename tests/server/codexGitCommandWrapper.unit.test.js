@@ -208,7 +208,8 @@ for (const client of CLIENTS) {
         const padded = Object.fromEntries(Object.entries(identityEnv(control.socketPath)).map(([name, value]) => [name, `  ${value}\t`]));
         const result = await runWrapper(wrapper(client.command), ["issue", "list"], {
           cwd: root,
-          env: { ...env, ...padded, VIBE64_CODEX_GIT_COMMAND_CONTRACT_VERSION: "7", FOO: "bar", GIT_DIR: "x", GIT_TRACE: "1" }
+          env: { ...env, ...padded, VIBE64_CODEX_GIT_COMMAND_CONTRACT_VERSION: "7", FOO: "bar", GIT_DIR: "x", GIT_TRACE: "1",
+            XDG_CONFIG_HOME: path.join(root, "config") }
         });
         assert.equal(result.exitCode, 0, result.stderr);
         assert.equal(result.stdout, "sent");
@@ -222,7 +223,8 @@ for (const client of CLIENTS) {
         ]);
         assert.deepEqual(Object.keys(body).sort(),
           ["args", "command", "cwd", "env", "generationId", "inputBase64", "runsLocally", "sessionId", "token"]);
-        assert.deepEqual(body.env, { GIT_DIR: "x" });
+        // And the HOME and XDG_CONFIG_HOME whose global config the place check's Git reads.
+        assert.deepEqual(body.env, { GIT_DIR: "x", HOME: root, XDG_CONFIG_HOME: path.join(root, "config") });
         assert.equal(body.generationId, "raw-generation");
         assert.equal(body.sessionId, "raw-session");
         assert.equal(body.token, "raw-token");

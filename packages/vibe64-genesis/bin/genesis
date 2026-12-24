@@ -28,16 +28,22 @@ function withVibe64StackPackages(argv = []) {
 }
 
 const argv = withVibe64StackPackages(process.argv.slice(2));
-const registryPath = process.env.GENESIS_HOST_CONTEXT_RESOLVER_DATA
-  ? JSON.parse(process.env.GENESIS_HOST_CONTEXT_RESOLVER_DATA).registryPath
-  : "";
-let trustedWorktree = "";
-if (argv[0] === "hook" && registryPath) {
+
+/**
+ * The managed worktree a hook's conversation is registered for, if this is it; answered when Vibe64 has already
+ * delivered that conversation's session guidance.
+ */
+async function registeredHookWorktree() {
+  const registryPath = process.env.GENESIS_HOST_CONTEXT_RESOLVER_DATA
+    ? JSON.parse(process.env.GENESIS_HOST_CONTEXT_RESOLVER_DATA).registryPath
+    : "";
+  if (!registryPath) return { worktree: "", answered: false };
   // Native Codex and Claude hooks supply stdin; OpenCode supplies the same
   // input through the environment. Preserve it for Genesis after checking the
   // exact managed worktree, without changing the user message.
   if (process.env.GENESIS_HOST_CONTEXT_INPUT === undefined && !process.stdin.isTTY) {
     let input = "";
+    process.stdin.setEncoding("utf8");
     for await (const chunk of process.stdin) {
       input += chunk;
       if (Buffer.byteLength(input) > 16 * 1024) throw new Error("The Genesis host hook input exceeds 16 KiB.");
@@ -50,34 +56,37 @@ if (argv[0] === "hook" && registryPath) {
   const session = registry.sessions?.find((entry) => (
     entry.upstreamSessionId && nativeSessionIds.includes(entry.upstreamSessionId)
   ));
+  let worktree = "";
   if (session?.workdir) {
-    const worktree = await realpath(session.workdir);
-    if (worktree === await realpath(process.cwd())) {
-      trustedWorktree = worktree;
+    const registered = await realpath(session.workdir);
+    if (registered === await realpath(process.cwd())) {
+      worktree = registered;
     }
   }
   // Vibe64 delivers a registered conversation's session guidance natively, and
   // its resolver answers this hook with nothing. Answer so here, without Genesis,
   // so a slow or failing Genesis cannot fail the hook.
-  if (trustedWorktree && session.promptContext && process.argv[3] === "session" &&
-      path.resolve(process.env.GENESIS_HOST_CONTEXT_RESOLVER || "") === VIBE64_HOST_CONTEXT_RESOLVER) {
-    process.exit(0);
-  }
+  const answered = Boolean(worktree && session.promptContext && process.argv[3] === "session" &&
+    path.resolve(process.env.GENESIS_HOST_CONTEXT_RESOLVER || "") === VIBE64_HOST_CONTEXT_RESOLVER);
+  return { worktree, answered };
 }
 
-async function run() {
+async function run(trustedWorktree = "") {
   const { withTrustedGitRepository } = await import("genesis-compiler");
   const { runCli } = await import("genesis-compiler/cli");
   return trustedWorktree ? withTrustedGitRepository(trustedWorktree, () => runCli(argv)) : runCli(argv);
 }
 if (argv[0] === "hook") {
   // An agent hook never fails its conversation over Genesis (OpenCode stops a
-  // message whose hook exits non-zero): Genesis's diagnostic stays on stderr and
-  // the conversation goes on without the hook's guidance.
-  const exitCode = await run().catch((error) => {
-    process.stderr.write(`${error?.stack || error}\n`);
-    return 1;
-  });
+  // message whose hook exits non-zero), nor over the check of which conversation
+  // it serves: the diagnostic stays on stderr and the conversation goes on
+  // without the hook's guidance.
+  const exitCode = await registeredHookWorktree()
+    .then(({ worktree, answered }) => (answered ? 0 : run(worktree)))
+    .catch((error) => {
+      process.stderr.write(`${error?.stack || error}\n`);
+      return 1;
+    });
   if (exitCode !== 0) process.stderr.write(`The Genesis hook failed (exit ${exitCode}); the conversation continues without its guidance.\n`);
   process.exitCode = 0;
 } else {

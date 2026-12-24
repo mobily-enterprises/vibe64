@@ -39,8 +39,24 @@ one; a SQLite result stops reading after 500 rows, so its title says **More than
 500 rows** instead. To see other rows, narrow the query with `WHERE`, `ORDER BY`
 or `LIMIT ... OFFSET`.
 
-Queries and deliberate edits use Database's existing controls, unlock rules and
-confirmations. Check the exact selected database and table before changing data.
+In **Data**, **Run** (or **Ctrl+Enter**, **Cmd+Enter** on macOS) runs a statement
+that only reads (`SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN`, `PRAGMA`) at once and
+read-only. Any other statement, such as `INSERT`, `UPDATE`, `DELETE`, `DROP`, a
+`WITH` that changes rows, a `SELECT ... INTO` or a `PRAGMA` that sets a value
+(`PRAGMA user_version = 5` or `PRAGMA user_version(5)`), first opens **Run this write statement?**, showing the statement and the database
+it changes. **Unlock writes and run** runs exactly that statement once; **Cancel**
+runs nothing and keeps it in the editor. Database cannot undo a write. A read that
+needs to write (for example a PostgreSQL `SELECT` that calls `nextval`) fails as
+read-only with **Run**: use **Run as write**, beside **Save**, which opens the same
+**Run this write statement?** for whatever statement is in the editor. Row edits,
+inserts and deletes keep their own dialogs. Check the exact selected database and
+table before changing data.
+A cell edit or row delete that would change no row, or more than one, is
+refused and changes nothing; rerun the query and try again.
+History keeps your 50 most recent statements, fewer when they would pass 1 MiB
+of SQL together (always the latest one). A saved query holds at most 512 KiB of SQL and all your saved
+queries together 4 MiB; a save past that is refused with a message saying so:
+delete a saved query you no longer need, then save again.
 Cancellation targets the active query; a cancellation receipt does not prove the
 query has stopped or that earlier changes were rolled back. Schema refresh updates
 inspection metadata and does not itself run a migration.
@@ -79,7 +95,7 @@ Helper is closed separately, so one that cannot close does not keep the others
 open. A saved copilot record that is unreadable is reported by name and left
 unchanged for the owner to inspect.
 A proposed write has not run: **Put SQL in editor** only fills the editor, where the normal unlock and
-confirmation rules still apply. On narrow screens Copilot overlays the workspace;
+confirmation rules still apply: **Run** asks **Run this write statement?** before it runs. On narrow screens Copilot overlays the workspace;
 use **Collapse database copilot** to return to the underlying view.
 
 Type a question and select **Send**, or press **Ctrl+Enter** (**Cmd+Enter** on

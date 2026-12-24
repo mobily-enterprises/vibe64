@@ -19,10 +19,14 @@ export default function getPlacements() {
 }
 
 // Dashboard section links state their visibility once, in props.visibleWhen,
-// for both the desktop outlet and the mobile section list.
+// for both the desktop outlet (the placement's when) and the mobile section
+// list. Every placement has a when (JSKIT gives one declared without it a when
+// that always shows it), so the link's visibleWhen joins it.
 function dashboardSectionVisibility(placement) {
-  return placement.owner === "app-dashboard" && placement.target === "page.section-nav" && !placement.when &&
-    placement.props.visibleWhen ? { ...placement, when: placement.props.visibleWhen } : placement;
+  const visibleWhen = placement.props.visibleWhen;
+  if (placement.owner !== "app-dashboard" || placement.target !== "page.section-nav" || !visibleWhen) return placement;
+  const when = placement.when;
+  return { ...placement, when: (context) => when(context) === true && visibleWhen(context) === true };
 }
 
 function uniqueDashboardSectionPlacements(placements = []) {
@@ -138,8 +142,7 @@ addPlacement({
     label: "Issues/PR", icon: "$github", surface: "app",
     scopedSuffix: "/project/[slug]/dashboard/issues", unscopedSuffix: "/project/[slug]/dashboard/issues",
     visibleWhen: githubProjectVisible
-  },
-  when: githubProjectVisible
+  }
 });
 
 addPlacement({
@@ -187,8 +190,7 @@ addPlacement({
     label: "Branches", icon: "$accountTree", surface: "app",
     scopedSuffix: "/project/[slug]/dashboard/branches", unscopedSuffix: "/project/[slug]/dashboard/branches",
     visibleWhen: branchesProjectVisible
-  },
-  when: branchesProjectVisible
+  }
 });
 
 addPlacement({

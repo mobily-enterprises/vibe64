@@ -113,11 +113,6 @@ const temporaryConversationCreateActionInputValidator = validator({
   assistantRouting: temporaryConversationRoutingField,
   conversationId: optionalText,
   presentation: temporaryConversationPresentationField,
-  agentSettings: {
-    type: "object",
-    additionalProperties: true,
-    required: false
-  },
   sessionId: sessionIdField,
   vibe64User: vibe64UserField
 });

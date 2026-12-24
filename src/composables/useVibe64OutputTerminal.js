@@ -65,7 +65,6 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
     terminalExitCode,
     terminalExited,
     terminalMetadata,
-    terminalOutput,
     terminalSessionId,
     terminalStarting,
     terminalStatus
@@ -128,7 +127,6 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
     !terminalIsRunning.value &&
     (terminalExited.value || activeTerminal.value?.status === "exited")
   ));
-  const terminalCanCopyLog = computed(() => Boolean(terminalOutput.value));
   const terminalVisible = computed(() => Boolean(terminalSessionId.value || activeTerminal.value));
   const terminalDockVisible = computed(() => Boolean(
     terminalDisplayed.value &&
@@ -222,14 +220,6 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
     terminalExpanded.value = false;
   }
 
-  async function copyLog() {
-    if (!terminalOutput.value || typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
-      return false;
-    }
-    await navigator.clipboard.writeText(terminalOutput.value);
-    return true;
-  }
-
   watch(activeTerminal, (nextTerminal) => {
     if (!nextTerminal?.id) {
       // The run went while this tab's stream to it was lost: it ended without telling us.
@@ -266,7 +256,6 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
     applyLaunchTerminalSession,
     clearStaleLaunchTerminal,
     connectLaunchTerminal,
-    copyLog,
     endGoneLaunchTerminal,
     expandTerminal,
     hideLaunchTerminal,
@@ -274,7 +263,6 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
     resetLaunchTerminal,
     terminal,
     terminalCanClose,
-    terminalCanCopyLog,
     terminalCanStop,
     terminalDockVisible,
     terminalExpanded,

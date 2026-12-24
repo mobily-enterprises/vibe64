@@ -18,6 +18,7 @@ import {
   stagePreparedRenewalSessionSource
 } from "./sessionWorktreeArchive.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import { removeSessionThrowawayFiles } from "./sessionTempFolder.js";
 
 // The session runtime's renewal steps: creating or discarding the pending successor, and moving the predecessor's
 // source through its renewal stages. Vibe64SessionRuntime exposes each as a method.
@@ -38,6 +39,33 @@ import { removeTree } from "@local/vibe64-execution/server/removeTree";
  */
 
 /**
+ * Refuses a successor's creation or discard without the sessions' source root: its managed source would have no path,
+ * and the folder removed with it would be the working directory.
+ * @param {Vibe64SessionRuntime} runtime
+ */
+function assertRenewalSourceRoot(runtime) {
+  if (!runtime.projectSessionSourceRoot) {
+    throw vibe64Error(
+      "Renewal session creation and discard require projectSessionSourceRoot.",
+      "vibe64_session_renewal_source_root_required"
+    );
+  }
+}
+
+/**
+ * A successor that never goes live ends here: its session folder and source, and its throwaway files and given values
+ * (removeSessionThrowawayFiles), which what ran for it while it was pending (its source creation, setup or handover
+ * turn) may have made. What is left of those never stops it, as with archive.
+ * @param {Vibe64SessionRuntime} runtime
+ * @param {string} sessionId
+ * @param {string} sourcePath the successor's managed source
+ */
+async function removeSuccessorFiles(runtime, sessionId, sourcePath) {
+  await removeTree(path.dirname(sourcePath));
+  logSessionTempLeftover(runtime.logger, sessionId, await removeSessionThrowawayFiles(sourcePath));
+}
+
+/**
  * A pending successor session for a renewal, with its own private source clone. A failed clone removes both.
  * @param {Vibe64SessionRuntime} runtime
  * @param {RenewalSessionRequest} request
@@ -53,12 +81,7 @@ async function createRenewalSession(runtime, {
   sourceContext = {},
   startedAt = ""
 }) {
-  if (!runtime.projectSessionSourceRoot) {
-    throw vibe64Error(
-      "Renewal session creation requires projectSessionSourceRoot.",
-      "vibe64_session_renewal_source_root_required"
-    );
-  }
+  assertRenewalSourceRoot(runtime);
   const predecessor = await runtime.store.readSessionForRenewal(renewedFrom);
   let session = await runtime.store.createRenewalPendingSession({
     actorDisplayName,
@@ -130,7 +153,7 @@ async function createRenewalSession(runtime, {
       );
     }
   } catch (error) {
-    await removeTree(path.dirname(expectedSourcePath));
+    await removeSuccessorFiles(runtime, session.sessionId, expectedSourcePath);
     await runtime.store.removeRenewalPendingSession({
       renewalId,
       sessionId: session.sessionId
@@ -149,6 +172,7 @@ async function discardRenewalSession(runtime, sessionId, options) {
   const {
     renewalId = ""
   } = options;
+  assertRenewalSourceRoot(runtime);
   const session = await runtime.store.readSessionForRenewal(sessionId);
   if (
     session.status !== VIBE64_SESSION_STATUS.RENEWAL_PENDING ||
@@ -171,7 +195,7 @@ async function discardRenewalSession(runtime, sessionId, options) {
       "vibe64_session_renewal_source_path_mismatch"
     );
   }
-  await removeTree(path.dirname(expectedSourcePath));
+  await removeSuccessorFiles(runtime, session.sessionId, expectedSourcePath);
   return runtime.store.removeRenewalPendingSession({
     renewalId,
     sessionId: session.sessionId

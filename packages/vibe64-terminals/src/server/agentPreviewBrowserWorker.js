@@ -163,14 +163,15 @@ async function stopRegisteredBrowserWorker(descriptor = {}, {
   }
   const retiredDescriptors = descriptor.retiredDescriptors || [];
   descriptor.retiredDescriptors = [];
-  for (const retired of retiredDescriptors) {
+  for (const [index, retired] of retiredDescriptors.entries()) {
     const retiredResult = await stopRegisteredBrowserWorker(retired, {
       reason: "browser-generation-replaced",
       stopExecution,
       stopOwnedExecutions
     });
     if (retiredResult.ok !== true) {
-      descriptor.retiredDescriptors.unshift(retired);
+      // This generation and every one after it stay recorded, for the next start or stop to retry.
+      descriptor.retiredDescriptors.unshift(...retiredDescriptors.slice(index));
       return retiredResult;
     }
   }
@@ -840,9 +841,10 @@ async function stopRegisteredBrowserWorkerForInput(sessionId = "", input = {}, {
 }
 
 /**
- * Streams the browser-test output as NDJSON frames, ending with its result.
+ * Streams the browser-test output as NDJSON frames, ending with its result. The run is the project's whose control the
+ * command came through (`projectSlug`): a session's id is unique only in its project.
  */
-async function streamPlaywrightRun({ commandService, input, response, sessionId }) {
+async function streamPlaywrightRun({ commandService, input, projectSlug = "", response, sessionId }) {
   const cancellation = new AbortController();
   response.once("close", () => {
     if (!response.writableEnded) cancellation.abort(new Error("Browser-test command was cancelled or disconnected."));
@@ -858,6 +860,7 @@ async function streamPlaywrightRun({ commandService, input, response, sessionId 
   let payload;
   try {
     payload = await commandService.playwrightRun(sessionId, input, {
+      projectSlug,
       signal: cancellation.signal,
       onOutput: (chunk) => writeFrame({
         data: Buffer.from(String(chunk || ""), "utf8").toString("base64"),

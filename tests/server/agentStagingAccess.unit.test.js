@@ -214,7 +214,9 @@ test("the session's ssh wrapper runs ssh with the host's staging configuration o
     assert.match(resolved.stdout, /^user v64s_0123456789ab$/mu);
     assert.equal(staging.state.opened.at(-1).command, "ssh -G staging");
 
-    const elsewhere = await runProcess(path.join(root, "ssh"), ["-G", "example.test"], env);
+    // -F /dev/null: the system ssh reads neither the account's ~/.ssh/config nor the machine's, whose Host entries
+    // could print another hostname.
+    const elsewhere = await runProcess(path.join(root, "ssh"), ["-F", "/dev/null", "-G", "example.test"], env);
     assert.equal(elsewhere.code, 0, elsewhere.stderr);
     assert.match(elsewhere.stdout, /^hostname example\.test$/mu);
     assert.equal(staging.state.opened.length, 1, "another host never asks for staging");
@@ -288,7 +290,8 @@ test("the ssh wrappers ask for staging only when the command's destination is th
       await assert.rejects(access(asked), { code: "ENOENT" }, `${line} must run the system's ${name} unchanged`);
     }
   }
-  const elsewhere = await runProcess(path.join(root, "ssh"), ["-G", "example.test", "ls", "staging"], process.env, root);
+  // The system ssh as it is given, reading no ssh configuration of the account's or the machine's.
+  const elsewhere = await runProcess(path.join(root, "ssh"), ["-F", "/dev/null", "-G", "example.test", "ls", "staging"], process.env, root);
   assert.equal(elsewhere.code, 0, elsewhere.stderr);
   assert.match(elsewhere.stdout, /^hostname example\.test$/mu);
 });

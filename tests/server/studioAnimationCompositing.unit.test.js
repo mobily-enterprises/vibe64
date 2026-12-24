@@ -98,6 +98,18 @@ test("only a starting launch status dot keeps a layer and pulses", async () => {
   assertCompositedKeyframes(css, "vibe64-launch-status-pulse");
 });
 
+test("under reduced motion a starting launch status dot still differs from a failed one by its colour", async () => {
+  const css = styleOf(await readSource("src/components/studio/Vibe64OutputToolbar.vue"));
+  // terminalIndicatorState's states (useVibe64OutputTerminal.js), the only ones the dot is given.
+  const states = ["failed", "running", "starting", "stopped"];
+  const colours = states.map((state) => ruleBody(css, `.vibe64-launch-controls__status-dot--${state}`).match(/background:\s*([^;]+);/u)?.[1]);
+  assert.equal(new Set(colours).size, states.length, `each state has its own colour: ${colours.join(", ")}`);
+  const named = [...new Set([...css.matchAll(/\.vibe64-launch-controls__status-dot--([a-z-]+)/gu)].map((match) => match[1]))];
+  assert.deepEqual(named.sort(), states, "the dot's rules name exactly its states");
+  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+  assert.match(reduced, /\.vibe64-launch-controls__status-dot--starting\s*\{\s*animation:\s*none;/u);
+});
+
 test("the empty Preview pulses only while a start is really in progress", async () => {
   const source = await readSource("src/components/studio/Vibe64PreviewStatus.vue");
   assert.match(source, /'vibe64-launch-controls__preview-pulse--active': previewPulseActive/u);

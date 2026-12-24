@@ -17,6 +17,9 @@
       </template>
     </v-tooltip>
     <span class="v64-copy-command__status" aria-live="polite">{{ copied ? "Copied" : "" }}</span>
+    <p v-if="copyFailed" class="v64-copy-command__failed" role="alert">
+      This browser would not copy. Select the command and copy it yourself.
+    </p>
   </div>
 </template>
 
@@ -32,13 +35,17 @@ const props = defineProps({
   label: { type: String, default: "Copy command" }
 });
 const copied = ref(false);
+// A copy the browser refused, said under the command until the next copy.
+const copyFailed = ref(false);
 let timer = null;
 
 async function copy() {
+  copyFailed.value = false;
   try {
     copied.value = await writeClipboardText(props.copyText || props.command);
   } catch {
     copied.value = false;
+    copyFailed.value = true;
   }
   clearTimeout(timer);
   timer = setTimeout(() => { copied.value = false; }, 2000);
@@ -53,6 +60,7 @@ onScopeDispose(() => clearTimeout(timer));
   border: 1px solid rgb(var(--v-theme-outline-variant));
   border-radius: var(--v64-shape-sm, 8px);
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   max-width: 100%;
   min-height: 44px;
@@ -76,6 +84,13 @@ onScopeDispose(() => clearTimeout(timer));
 
 .v64-copy-command__button {
   flex: none;
+}
+
+.v64-copy-command__failed {
+  color: rgb(var(--v-theme-error));
+  flex-basis: 100%;
+  font-size: 0.8125rem;
+  margin: 0;
 }
 
 .v64-copy-command__status {

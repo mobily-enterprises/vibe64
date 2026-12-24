@@ -38,15 +38,29 @@ test("a Claude settings file that is a link out of the Claude home is not copied
   });
 });
 
-test("a Claude settings file kept elsewhere in the Claude home through a link still gets its marks", async () => {
+test("a Claude settings file kept elsewhere in the Claude home through a link gets its marks there, and the link stays", async () => {
   await withClaudeHome(async ({ base, configDir, settings, workdir }) => {
     const kept = path.join(configDir, "dotfiles", "claude.json");
     await mkdir(path.dirname(kept));
     await writeFile(kept, JSON.stringify({ oauthAccount: { emailAddress: "fixture@example.test" } }));
     await symlink(kept, settings);
     await markClaudeTerminalReady({ CLAUDE_CONFIG_DIR: configDir }, { home: base }, workdir);
-    const written = JSON.parse(await readFile(settings, "utf8"));
+    assert.equal((await lstat(settings)).isSymbolicLink(), true, "the person's link is not replaced by a copy");
+    const written = JSON.parse(await readFile(kept, "utf8"));
     assert.deepEqual(written.oauthAccount, { emailAddress: "fixture@example.test" });
+    assert.equal(written.hasCompletedOnboarding, true);
+    assert.equal(written.projects[path.resolve(workdir)].hasTrustDialogAccepted, true);
+  });
+});
+
+test("a Claude settings file not there yet is made in the Claude home, which is made too", async () => {
+  await withClaudeHome(async ({ base, workdir }) => {
+    const configDir = path.join(base, "new-claude");
+    await markClaudeTerminalReady({ CLAUDE_CONFIG_DIR: configDir }, { home: base }, workdir);
+    const file = path.join(configDir, ".claude.json");
+    assert.equal((await lstat(file)).mode & 0o777, 0o600);
+    assert.equal((await lstat(configDir)).mode & 0o777, 0o700);
+    const written = JSON.parse(await readFile(file, "utf8"));
     assert.equal(written.hasCompletedOnboarding, true);
     assert.equal(written.projects[path.resolve(workdir)].hasTrustDialogAccepted, true);
   });

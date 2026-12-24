@@ -8,6 +8,11 @@ the JSKIT starter that matches the app:
   tests, without accounts.
 - **App with users**: sign-up, login, private pages and persisted profiles, plus
   account-persistence and browser tests.
+- **Accounts hub**: one sign-in for all your apps. Your own accounts service
+  (an OpenID Connect issuer, on a domain of its own) with email sign-in, an
+  optional Google sign-in, and an **Apps** page where you approve each app that
+  signs people in through it. Your other apps connect to it with the hub's
+  address and a registration token.
 
 For another framework, each of Django, Rails, Spring Boot, Express and Next.js
 offers one **Basic app**: a home page whose notes form saves to SQLite

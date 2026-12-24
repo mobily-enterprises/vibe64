@@ -1,6 +1,12 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { VIBE64_AGENT_PROVIDER_NOT_IMPLEMENTED_CODE } from "@local/vibe64-runtime/shared";
-import { bindingKey, providerBindingConflictError, sessionAgentProviderId, sessionAssistantSelection } from "./sessionAgentRules.js";
+import {
+  bindingKey,
+  chatBindingKeyPrefix,
+  providerBindingConflictError,
+  sessionAgentProviderId,
+  sessionAssistantSelection
+} from "./sessionAgentRules.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 
 /** @typedef {import("../types.js").SessionAgentManagerState} SessionAgentManagerState */
@@ -37,6 +43,15 @@ function createSessionAgentBindings({ state }) {
   function forgetBinding(key) {
     bindings.delete(key);
     state.bindingTokens.delete(key);
+  }
+
+  /** A closed session's binding, and every temporary chat's binding it made (bindingKey). */
+  function forgetSession(sessionId = "") {
+    const id = toText(sessionId);
+    const chatPrefix = chatBindingKeyPrefix(id);
+    for (const key of [...bindings.keys(), ...state.bindingTokens.keys()]) {
+      if (key === id || key.startsWith(chatPrefix)) forgetBinding(key);
+    }
   }
 
   function bindSession(sessionId = "", options = {}) {
@@ -108,6 +123,7 @@ function createSessionAgentBindings({ state }) {
     binding,
     conversationProvider,
     forgetBinding,
+    forgetSession,
     goalProvider,
     providerFor
   });

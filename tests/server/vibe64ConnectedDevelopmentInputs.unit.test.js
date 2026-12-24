@@ -76,8 +76,16 @@ test("connected source inputs are session-specific, ignored, repeatable and poin
 });
 
 test("connected source projection refuses tracked, authored, linked and foreign-session destinations", async () => {
+  // Each kind gets its own refusal, whose message tells the person what to change.
+  const expectedCode = {
+    tracked: "vibe64_connected_source_file_tracked",
+    authored: "vibe64_connected_source_file_owned",
+    "file-link": "vibe64_connected_source_file_symlink",
+    "parent-link": "vibe64_connected_source_file_symlink",
+    "foreign-session": "vibe64_connected_source_file_owned"
+  };
   await withTemporaryRoot(async target => {
-    for (const kind of ["tracked", "authored", "file-link", "parent-link", "foreign-session"]) {
+    for (const kind of Object.keys(expectedCode)) {
       const fixtureData = await fixture(target, kind);
       const { root, input } = fixtureData;
       const destination = path.join(root, input.inspection.sourcesFile);
@@ -94,8 +102,8 @@ test("connected source projection refuses tracked, authored, linked and foreign-
       }
       if (kind === "tracked") await exec("git", ["add", "--", input.inspection.sourcesFile], { cwd: root });
       const before = await readFile(destination, "utf8");
-      await assert.rejects(materializeConnectedDevelopmentInputs(input), error =>
-        ["vibe64_connected_source_file_tracked", "vibe64_connected_source_file_symlink", "vibe64_connected_source_file_owned"].includes(error.code));
+      const refused = await materializeConnectedDevelopmentInputs(input).then(() => null, error => error);
+      assert.equal(refused?.code, expectedCode[kind], kind);
       assert.equal(await readFile(destination, "utf8"), before);
       assert.equal(await readFile(path.join(external, "connected.json"), "utf8"), "untouched outside");
     }

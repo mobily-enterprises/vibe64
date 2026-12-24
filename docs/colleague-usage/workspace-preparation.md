@@ -41,9 +41,14 @@ creator, or the creator's account is no longer on this workspace, does it show
 session's connected repositories with your GitHub account.` instead of a
 failure; **Prepare workspace** then copies them with yours.
 If one fails, the notice reads **Prepare connected repositories** with the
-reason, and the output keeps it; copies already made are kept and **Retry** does
+reason, and the output keeps it after the earlier output; copies already made are kept and **Retry** does
 not copy them again. Each retry starts its own lines in the output, so an earlier
-failure is never shown as its progress. See
+failure is never shown as its progress. Since no step ran, a wait there forgets
+nothing earlier preparations prepared: once the copies are ready, a preparation
+that started on its own still skips what is unchanged. A failure there keeps
+only the record of each step: the next preparation skips a step that names the
+files it reads while they are unchanged, and runs the others again. The same
+wait or failure met again adds nothing to the output. See
 [Work in connected repositories](connected-repositories.md#prepare-workspace-makes-the-missing-copies).
 
 A successful result records the previous recipe execution. It does not prove
@@ -52,7 +57,11 @@ preparation explicitly after those edits when the project needs rebuilt outputs;
 Vibe64 does not automatically rebuild custom connections.
 
 An actual failed command or failure to start preparation still displays an error
-and its diagnostic. Use the available retry or **Fix it with AI** action to deal
+and its diagnostic. A step that ran past its 15-minute limit, or that the
+computer stopped, says so first, for example
+`Install dependencies timed out after 15 minutes.` or
+`Install dependencies ended by SIGKILL.`, followed by what it printed; a warning
+it printed before is not why it stopped. Use the available retry or **Fix it with AI** action to deal
 with that failure; do not assume a required preparation step has already failed.
 **Fix it with AI** opens the [AI task window](ai-tasks.md): the AI repairs the
 workspace, then Vibe64 runs preparation itself and the fix is **Done** only when
@@ -367,7 +376,9 @@ its grants that named its databases as they are: `SHOW GRANTS FOR 'shop'@'%';`
 lists them, and ``REVOKE ALL PRIVILEGES ON `shop_dev`.* FROM 'shop'@'%';``
 removes each one with a `_` in its name and no `\`. **Suggest a user and password**
 fills in a project user and a strong password first; the command shows the
-password as dots but copies the real one. The person runs these
+password as dots but copies the real one. With a password already saved, the
+panel asks for it again in **Password** to show the command, since a saved
+password is never sent back; a suggested one replaces the saved password. The person runs these
 commands in their own terminal; Vibe64 never starts a database server or runs
 them. While nothing answers, the panel leads with **Install or start** and
 folds the settings into one line, "Looking for it at host:port · database ·

@@ -28,7 +28,7 @@ import {
   commandEnvironment,
   commandHostDir,
   commandSocketHostPath,
-  stopGitWrites,
+  removeWrappers,
   VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR_ENV,
   writeControlFile,
   writeWrappers
@@ -50,14 +50,20 @@ import {
 import { commandFailure } from "./commandFailure.js";
 import { createSessionGitIdentities } from "./codexGitCommandIdentity.js";
 import { localGitPlan } from "./codexGitCommandLocal.js";
-import { createSessionGitPlaces, forwardedGitEnv, placeGitCommand, placeGithubCommand } from "./codexGitCommandPlaces.js";
+import {
+  createSessionGitPlaces,
+  forwardedGitEnv,
+  placeGitCommand,
+  placeGithubCommand,
+  shellGitConfigHome,
+  shellGitConfigNames
+} from "./codexGitCommandPlaces.js";
 import { commandRequiresGithubToken, githubTokenCommandRefusal } from "./codexGitCommandToken.js";
 import { createProbeCache } from "./codexGitProbeCache.js";
 import { createRemotesCache } from "./codexGitRemotesCache.js";
 import { GITHUB_TOKEN_COMMAND_ENV, githubTokenConfigRefusal } from "./githubTokenGit.js";
 import { parseGitInvocation } from "./gitInvocation.js";
 import { PUSH_CHECK_ENV, PUSH_CHECK_HOOKS_DIR, PUSH_CHECK_SCRIPT, PUSH_IDENTITY_REFUSED_CODE } from "./gitPushCheck.js";
-import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 // The Git writes a planned restart pauses: what it would cut halfway.
 const PLANNED_RESTART_GIT_WRITES = new Set(["commit", "push", "rebase"]);
@@ -168,7 +174,7 @@ async function readGitCommandSession(project, sessionId = "") {
   const store = await project.createSessionStore({
     sessionId
   });
-  // The actor and source values are read under one readability check, fresh on every call.
+  // The actor and source values are read fresh on every call, in two store reads, each under its own readability check.
   const [sourceDescriptor, metadataValues] = await Promise.all([
     store.readSessionSourceDescriptor(sessionId),
     store.readMetadataValues(sessionId, CODEX_GIT_COMMAND_METADATA_NAMES)
@@ -326,17 +332,19 @@ function createCodexGitCommandService({
     }
     const noCommitAuthor = { ok: true, options: {} };
     if (actor.githubRequired === false) {
+      const personUserKey = normalizeText(vibe64User?.username || vibe64User?.osUsername);
       const commitAuthor = createsCommits
         ? await commitAuthorOptions({
           actor,
           answeredAuthors,
           gatewayCommandRunner,
           logger,
+          personUserKey,
           session,
           toolHome: await resolveGithubHomeForStoredActor({
             env,
             osUserResolver,
-            ownerUserKey: normalizeText(vibe64User?.username || vibe64User?.osUsername)
+            ownerUserKey: personUserKey
           })
         })
         : noCommitAuthor;
@@ -498,10 +506,13 @@ function createCodexGitCommandService({
     });
     const commandCwd = path.resolve(places.fromSession(normalizeHostCwd(input.cwd, actor)));
     const projectSlug = currentProjectSlug(project);
+    // The check's Git reads the global config the shell's Git reads (its HOME's, which the AI writes), not the editor's.
+    const shellConfigHome = shellGitConfigHome(input.env, places.fromSession);
     const plainGitRequest = (request) => ({
       actor: "app",
       args: request.args,
       command: "git",
+      ...(shellConfigHome ? { credentialHome: shellConfigHome } : {}),
       cwd: commandCwd,
       env: request.env,
       envPolicy: "auth",
@@ -530,6 +541,7 @@ function createCodexGitCommandService({
           cwd: commandCwd,
           env: forwardedGitEnv(input.env),
           places,
+          shellConfig: shellGitConfigNames(input.env),
           probeCache,
           // Keyed by the environment the gateway gives this very request (codexGitRemotesCache.js).
           remotesCache: (request, list) => remotesCache({
@@ -817,10 +829,8 @@ async function removeCodexGitCommandSession({
     return { ok: false, removed: false };
   }
   const options = { env, sessionId: normalizedSessionId, stateRoot };
-  await commandServers.close(commandSocketHostPath(options));
-  // The git write a prepare left running ends before the folder goes, and none starts after (stopGitWrites).
-  await stopGitWrites(options);
-  await removeTree(commandHostDir(options));
+  // From here no git write starts in the folder, and one under way is waited for (removeWrappers).
+  await removeWrappers(options, () => commandServers.close(commandSocketHostPath(options)));
   return { ok: true, removed: true };
 }
 

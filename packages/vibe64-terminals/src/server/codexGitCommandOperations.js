@@ -1,6 +1,6 @@
 // What an agent's Git command does, the GitHub token and commit author it needs, and how its result is logged.
 
-import { USER_CREDENTIAL_SCOPE } from "@local/vibe64-execution/server/credentialHomes";
+import { GITHUB_ACCOUNT_MODE_USER, USER_CREDENTIAL_SCOPE } from "@local/vibe64-execution/server/credentialHomes";
 import { normalizeText } from "@local/vibe64-execution/server/normalize";
 import { logOperationalEvent, sanitizeLogText } from "@local/vibe64-core/server/logging";
 import { commandFailure } from "./commandFailure.js";
@@ -13,9 +13,14 @@ const CODEX_GIT_COMMAND_TIMEOUT_MS = 30_000;
 // How much longer than the command's budget a git client waits for its answer once connected, before it reports the
 // answer lost: the editor's own cleanup and reply fit in it, and a stuck editor never holds the agent's shell for good.
 const CODEX_GIT_COMMAND_CLIENT_MARGIN_MS = 5_000;
+// Git's commands that work on their repository alone, which a connected copy runs (gitCommandIsLocal). One that can
+// reach another repository (fetch, pull, push, ls-remote, remote, submodule, clone, credential, maintenance's prefetch,
+// request-pull, send-email) is not here, nor is an alias, whose command Git reads from config; an archive is, but not
+// with --remote (REMOTE_OPTIONS).
 const CODEX_LOCAL_GIT_OPERATIONS = new Set([
   "add",
   "am",
+  "annotate",
   "apply",
   "archive",
   "bisect",
@@ -31,8 +36,12 @@ const CODEX_LOCAL_GIT_OPERATIONS = new Set([
   "cherry",
   "cherry-pick",
   "clean",
+  "column",
   "commit",
+  "commit-graph",
+  "commit-tree",
   "config",
+  "count-objects",
   "describe",
   "diff",
   "diff-files",
@@ -40,18 +49,23 @@ const CODEX_LOCAL_GIT_OPERATIONS = new Set([
   "diff-tree",
   "fast-export",
   "fast-import",
+  "fmt-merge-msg",
   "for-each-ref",
   "format-patch",
   "fsck",
   "gc",
+  "get-tar-commit-id",
   "grep",
   "hash-object",
   "help",
   "index-pack",
   "init",
+  "interpret-trailers",
   "log",
   "ls-files",
   "ls-tree",
+  "mailinfo",
+  "mailsplit",
   "merge",
   "merge-base",
   "merge-file",
@@ -59,33 +73,50 @@ const CODEX_LOCAL_GIT_OPERATIONS = new Set([
   "merge-tree",
   "mktag",
   "mktree",
+  "multi-pack-index",
   "mv",
   "name-rev",
   "notes",
+  "pack-objects",
+  "pack-refs",
+  "patch-id",
   "prune",
+  "prune-packed",
+  "range-diff",
   "read-tree",
   "rebase",
   "reflog",
+  "repack",
   "replace",
+  "rerere",
   "reset",
   "restore",
   "rev-list",
   "rev-parse",
+  "revert",
   "rm",
+  "shortlog",
   "show",
   "show-branch",
+  "show-index",
   "show-ref",
   "sparse-checkout",
   "stage",
   "stash",
   "status",
+  "stripspace",
   "switch",
+  "symbolic-ref",
   "tag",
+  "unpack-objects",
   "update-index",
   "update-ref",
+  "update-server-info",
+  "var",
   "verify-commit",
   "verify-pack",
   "verify-tag",
+  "version",
   "whatchanged",
   "worktree",
   "write-tree"
@@ -245,13 +276,30 @@ function gatewayGitIdentityUserKey(session = {}, actor = {}, toolHome = {}) {
     : normalizeText(toolHome.ownerUserKey || actor.actorUserKey);
 }
 
+// A listed command's options that make it reach another repository: archive --remote asks a remote's
+// git-upload-archive, and nothing after a lone `--`, which starts its paths, is an option. Git reads archive's --remote
+// before its other options with abbreviations turned off, so only the exact `--remote` reaches another repository and an
+// abbreviation (`--rem=origin`) dies locally ("Unexpected option --remote"); those are refused too, so the person gets
+// the connected copy's reason rather than Git's fatal, and a Git that ever took the abbreviation stays covered.
+const REMOTE_OPTIONS = Object.freeze({ archive: /^--r(?:e(?:m(?:o(?:te?)?)?)?)?(?:=|$)/u });
+
 function gitOperation(args = []) {
   return parseGitInvocation(args).operation;
 }
 
-/** Whether a Git command only works on its repository, as a connected copy allows. */
+/**
+ * Whether a Git command only works on its repository, as a connected copy allows: git with no command
+ * (`git --version`) reaches none.
+ */
 function gitCommandIsLocal(args = []) {
-  return CODEX_LOCAL_GIT_OPERATIONS.has(gitOperation(args));
+  const { operation, operationIndex } = parseGitInvocation(args);
+  if (!operation) return true;
+  if (!CODEX_LOCAL_GIT_OPERATIONS.has(operation)) return false;
+  const remote = REMOTE_OPTIONS[operation];
+  if (!remote) return true;
+  const options = args.slice(operationIndex + 1).map(String);
+  const end = options.indexOf("--");
+  return !(end === -1 ? options : options.slice(0, end)).some((option) => remote.test(option));
 }
 
 async function readGithubToken({
@@ -317,11 +365,14 @@ async function readGithubToken({
  * busy host, any other error) uses that person's last answered read since the
  * server started, so load neither fails the Save nor records a stand-in for
  * someone whose name Git has; with no answered read yet, the write is refused.
+ * A person whose own account this machine cannot find (removed since they spoke) has no Git config to read: the
+ * commit carries the stand-in named after them (`personUserKey`), never after the workspace service.
  * @param {object} request
  * @param {object} [request.actor]
  * @param {Map<string, object>} request.answeredAuthors
  * @param {RunVibe64Command} request.gatewayCommandRunner
  * @param {RuntimeLogger} request.logger
+ * @param {string} [request.personUserKey] the person who asks, named by the stand-in when their account is gone
  * @param {object} [request.session]
  * @param {object} [request.toolHome]
  */
@@ -330,10 +381,14 @@ async function commitAuthorOptions({
   answeredAuthors,
   gatewayCommandRunner,
   logger,
+  personUserKey = "",
   session = {},
   toolHome = {}
 }) {
   const credentialRoot = normalizeText(toolHome.toolHomeSource);
+  if (toolHome.ok === false && toolHome.accountMode === GITHUB_ACCOUNT_MODE_USER && normalizeText(personUserKey)) {
+    return { ok: true, options: Object.freeze({ userKey: normalizeText(personUserKey) }) };
+  }
   if (toolHome.ok === false || toolHome.credentialScope !== USER_CREDENTIAL_SCOPE || !credentialRoot) {
     return { ok: true, options: {} };
   }

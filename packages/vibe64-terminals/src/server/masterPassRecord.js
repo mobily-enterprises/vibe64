@@ -34,8 +34,17 @@ function runningMasterPass(state) {
  * @param {string} sessionId
  */
 async function temporaryChatRunsMasterPass(store, sessionId) {
-  return (await store.listSessionConversations(sessionId)).some((record) => record.state !== "closing" &&
-    runningMasterPass(assistantRoutingRequestFromMetadata(record.routingMetadata)));
+  return Boolean(await temporaryChatMasterPass(store, sessionId));
+}
+
+/**
+ * The record of the session's temporary chat that runs a Master pass (temporaryChatRunsMasterPass), or null.
+ * @param {{ listSessionConversations: (sessionId: string) => Promise<object[]> }} store
+ * @param {string} sessionId
+ */
+async function temporaryChatMasterPass(store, sessionId) {
+  return (await store.listSessionConversations(sessionId)).find((record) => record.state !== "closing" &&
+    runningMasterPass(assistantRoutingRequestFromMetadata(record.routingMetadata))) || null;
 }
 
 /**
@@ -91,5 +100,6 @@ function masterPassPageNote(page) {
 
 export {
   endedMasterPass, MASTER_PASS_TASK, masterPassFinishId, masterPassPageNote, masterPassRecordNote, recordMasterPass, runningMasterPass,
+  temporaryChatMasterPass,
   temporaryChatRunsMasterPass
 };

@@ -163,6 +163,7 @@ async function requireAgentWrite(runtime, sessionId, operation) {
 
 function sessionCreationPolicyHarness({
   allowSharedDatabaseSessions = false,
+  answerMs,
   beforeCreate = async () => {},
   initialSessions = [],
   initializeModelRouting = async () => ({ ok: true }),
@@ -235,6 +236,7 @@ function sessionCreationPolicyHarness({
     }
   };
   const service = createService({
+    answerMs,
     initializeModelRouting,
     project,
     publishSessionChanged,
@@ -392,16 +394,24 @@ test("typing presence trusts the authenticated request user, never accepts a dra
     typing: true
   });
   assert.deepEqual(validated.errors, {});
-  assert.equal(Object.hasOwn(validated.validatedObject, "draft"), false);
+  const smuggled = action.input.schema.create({
+    ...validated.validatedObject,
+    actorId: "forged",
+    displayName: "Forged",
+    draft: "secret"
+  });
+  for (const field of ["actorId", "displayName", "draft"]) {
+    assert.equal(smuggled.errors[field]?.code, "FIELD_NOT_ALLOWED", field);
+  }
 
-  const unavailable = await runWithProjectRequestContext({ slug: "beepollen" }, () => action.execute(validated.validatedObject, {
+  const unavailable = await runWithProjectRequestContext({ slug: "shop" }, () => action.execute(validated.validatedObject, {
     requestMeta: { request: {} }
   }));
   assert.deepEqual(unavailable, { ok: true, status: "unavailable" });
   assert.equal(updates.length, 0);
   assert.equal(activityNotes, 0);
 
-  const result = await runWithProjectRequestContext({ slug: "beepollen" }, () => (
+  const result = await runWithProjectRequestContext({ slug: "shop" }, () => (
     action.execute(validated.validatedObject, {
       requestMeta: {
         request: {
@@ -414,24 +424,36 @@ test("typing presence trusts the authenticated request user, never accepts a dra
     })
   ));
   assert.deepEqual(result, { ok: true, status: "typing" });
-  assert.deepEqual(updates, [{
+  const typingUpdate = {
     actorId: "member-1",
     displayName: "John",
     originId: "tab:member-1",
-    projectSlug: "beepollen",
+    projectSlug: "shop",
     sequence: 7,
     sessionId: "session-1",
     typing: true
-  }]);
+  };
+  assert.deepEqual(updates, [typingUpdate]);
   // Typing is project activity, so idle cleanup leaves the project open.
   assert.equal(activityNotes, 1);
 
+  // Fields past the schema (a direct caller) still never reach presence: the actor is the request's user.
+  await runWithProjectRequestContext({ slug: "shop" }, () => action.execute({
+    ...validated.validatedObject,
+    actorId: "forged",
+    displayName: "Forged",
+    draft: "secret",
+    vibe64User: { preferredName: "Forged", username: "forged" }
+  }, { requestMeta: { request: { vibe64User: { preferredName: "John", username: "member-1" } } } }));
+  assert.deepEqual(updates, [typingUpdate, typingUpdate]);
+  assert.equal(activityNotes, 2);
+
   const stopped = action.input.schema.create({ originId: "tab:member-1", sequence: 8, sessionId: "session-1", typing: false });
-  await runWithProjectRequestContext({ slug: "beepollen" }, () => action.execute(stopped.validatedObject, {
+  await runWithProjectRequestContext({ slug: "shop" }, () => action.execute(stopped.validatedObject, {
     requestMeta: { request: { vibe64User: { preferredName: "John", username: "member-1" } } }
   }));
-  assert.equal(updates.length, 2);
-  assert.equal(activityNotes, 1);
+  assert.equal(updates.length, 3);
+  assert.equal(activityNotes, 2, "typing stopped is no project activity");
 });
 
 test("temporary typing presence requires a saved chat in the requested session", async () => {
@@ -479,7 +501,7 @@ test("temporary typing presence requires a saved chat in the requested session",
   ]) {
     const validated = action.input.schema.create({ sessionId, conversationId, originId: "tab:member", sequence: 1, typing: true });
     assert.deepEqual(validated.errors, {});
-    const result = await runWithProjectRequestContext({ slug: "beepollen" }, () => action.execute(validated.validatedObject, context));
+    const result = await runWithProjectRequestContext({ slug: "shop" }, () => action.execute(validated.validatedObject, context));
     assert.equal(result.status, status);
   }
   assert.equal(lookups.length, 3);
@@ -1252,6 +1274,204 @@ test("work inspection reconciles an interrupted published Save exactly once", as
     ["session-1", "base_commit", "saved"]
   ]);
   assert.equal(writes[0].event.kind, "save-recovered");
+});
+
+// After a restart several pages and the AI read a session's work at once. Each read found the same interrupted Save
+// and Update and recovered them again: the second recovery, its refs already retired, recorded "save-recovery-failed"
+// over the first one's outcome, and the Update's workspace was prepared twice.
+test("overlapping work inspections recover an interrupted Save and Update once, and keep that outcome", async () => {
+  const tasks = {
+    "save-work": { id: "save-work", operationId: "save-1", proposedCommit: "saved", status: "running" },
+    "update-session": { id: "update-session", operationId: "update-1", stage: "prepared", status: "running" }
+  };
+  let saveReads = 0;
+  const runtime = {
+    async getSession() { return { sessionId: "session-1", status: "active" }; },
+    getSessionChange(sessionId) { return this.getSession(sessionId); },
+    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    store: {
+      async listSessionConversations() { return []; },
+      async readBackgroundTask(_sessionId, taskId) {
+        if (taskId === "save-work") saveReads += 1;
+        return tasks[taskId] || null;
+      },
+      async writeBackgroundTaskEvent(_sessionId, taskId, input) {
+        if (input.shouldWrite && !input.shouldWrite({ previous: tasks[taskId] })) return tasks[taskId];
+        tasks[taskId] = { ...tasks[taskId], ...input.patch, events: [input.event] };
+        return tasks[taskId];
+      },
+      async writeMetadataValue() {}
+    }
+  };
+  // The repository write lock serialises recoveries; the first holds it until both inspections have asked.
+  const lock = Promise.withResolvers();
+  const recovered = { save: 0, update: 0 };
+  let prepared = 0;
+  const service = createService({
+    project: { async createRuntimeWithoutSource() { return runtime; } },
+    setupRunner: { async start() { prepared += 1; return { completion: null }; } },
+    terminals: {
+      async inspectSessionWork() { return { unsaved: false }; },
+      async recoverSessionWorkSave() {
+        recovered.save += 1;
+        await lock.promise;
+        if (recovered.save > 1) {
+          throw Object.assign(new Error("No prepared publication was found."), { code: "vibe64_session_save_interrupted_retryable" });
+        }
+        return { reconciled: true, saveCommit: "saved", status: "saved" };
+      },
+      async recoverSessionWorkUpdate() {
+        recovered.update += 1;
+        if (recovered.update > 1) throw new Error("The update's checkpoint is gone.");
+        return { canonicalCommit: "canonical-new", reconciled: true, status: "updated" };
+      }
+    }
+  });
+
+  const first = service.inspectSessionWork("session-1");
+  const second = service.inspectSessionWork("session-1");
+  // Both inspections have read the Save and the first recovery has re-read it (or, without the shared recovery, both
+  // recover); one more turn lets the second inspection's read reach recovery, which it does without waiting.
+  while (saveReads < 3 && recovered.save < 2) await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  lock.resolve();
+  const results = await Promise.all([first, second]);
+  for (const result of results) {
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.operation.status, "ready");
+    assert.equal(result.updateOperation.status, "ready");
+  }
+  assert.deepEqual(recovered, { save: 1, update: 1 });
+  assert.equal(prepared, 1);
+  assert.equal(tasks["save-work"].status, "ready");
+  assert.equal(tasks["update-session"].status, "ready");
+});
+
+// A session whose Save and Update records the recovery tests change underneath, through `staleReads` (the record a
+// read that began before a recovery recorded still returns) and the terminals' recover functions.
+function workRecoveryHarness({ recoverSave, recoverUpdate, saveTask, updateTask }) {
+  const tasks = { "save-work": saveTask, "update-session": updateTask };
+  const staleReads = {};
+  const recovered = { save: 0, update: 0 };
+  const harness = { prepared: 0, recovered, staleReads, tasks };
+  const runtime = {
+    async getSession() { return { sessionId: "session-1", status: "active" }; },
+    getSessionChange(sessionId) { return this.getSession(sessionId); },
+    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    store: {
+      async listSessionConversations() { return []; },
+      async readBackgroundTask(_sessionId, taskId) {
+        const stale = staleReads[taskId];
+        delete staleReads[taskId];
+        return stale || tasks[taskId] || null;
+      },
+      async writeBackgroundTaskEvent(_sessionId, taskId, input) {
+        const previous = tasks[taskId] || { events: [], id: taskId };
+        if (input.shouldWrite && !input.shouldWrite({ previous })) return previous;
+        tasks[taskId] = { ...previous, ...input.patch, events: [...(previous.events || []), input.event] };
+        return tasks[taskId];
+      },
+      async writeMetadataValue() {}
+    }
+  };
+  harness.service = createService({
+    project: { async createRuntimeWithoutSource() { return runtime; } },
+    setupRunner: { async start() { harness.prepared += 1; return { completion: null }; } },
+    terminals: {
+      async inspectSessionWork() { return { unsaved: false }; },
+      async recoverSessionWorkSave() {
+        recovered.save += 1;
+        return recoverSave(tasks);
+      },
+      async recoverSessionWorkUpdate() {
+        recovered.update += 1;
+        return recoverUpdate(tasks);
+      },
+      async retireSessionWorkSave() {}
+    }
+  });
+  return harness;
+}
+
+// A read that began before an ended recovery recorded its outcome still finds the interrupted operation; recovering it
+// again found its refs already retired.
+test("a work inspection that finds an interrupted Save and Update after their recovery ended gets the recorded outcome", async () => {
+  const runningSave = { id: "save-work", operationId: "save-1", proposedCommit: "saved", status: "running" };
+  const runningUpdate = { id: "update-session", operationId: "update-1", stage: "prepared", status: "running" };
+  const harness = workRecoveryHarness({
+    recoverSave() {
+      if (harness.recovered.save > 1) {
+        throw Object.assign(new Error("No prepared publication was found."), { code: "vibe64_session_save_interrupted_retryable" });
+      }
+      return { reconciled: true, saveCommit: "saved", status: "saved" };
+    },
+    recoverUpdate() {
+      if (harness.recovered.update > 1) throw new Error("The update's checkpoint is gone.");
+      return { canonicalCommit: "canonical-new", reconciled: true, status: "updated" };
+    },
+    saveTask: runningSave,
+    updateTask: runningUpdate
+  });
+
+  const first = await harness.service.inspectSessionWork("session-1");
+  assert.equal(first.ok, true, JSON.stringify(first));
+  assert.deepEqual(harness.recovered, { save: 1, update: 1 });
+
+  harness.staleReads["save-work"] = runningSave;
+  harness.staleReads["update-session"] = runningUpdate;
+  const later = await harness.service.inspectSessionWork("session-1");
+  assert.equal(later.ok, true, JSON.stringify(later));
+  assert.deepEqual(harness.recovered, { save: 1, update: 1 });
+  assert.equal(harness.prepared, 1);
+  assert.equal(later.operation.status, "ready");
+  assert.equal(later.updateOperation.status, "ready");
+  assert.deepEqual(harness.tasks["save-work"].events.map(event => event.kind), ["save-recovered"]);
+  assert.deepEqual(harness.tasks["update-session"].events.map(event => event.kind), ["update-recovered"]);
+});
+
+// While a Save recovery runs, a new Save may start or another recovery record first; the recovery's own outcome, or
+// its failure, must not replace that record.
+test("a Save recovery whose record changed underneath it leaves the new record as it is", async () => {
+  for (const outcome of ["recovered", "failed"]) {
+    const harness = workRecoveryHarness({
+      recoverSave(tasks) {
+        tasks["save-work"] = { id: "save-work", operationId: "save-2", status: "running" };
+        if (outcome === "failed") throw new Error("Interrupted Save needs attention.");
+        return { reconciled: true, saveCommit: "saved", status: "saved" };
+      },
+      recoverUpdate() { assert.fail("No Update was interrupted."); },
+      saveTask: { id: "save-work", operationId: "save-1", proposedCommit: "saved", status: "running" },
+      updateTask: { id: "update-session", operationId: "update-0", status: "ready" }
+    });
+
+    const result = await harness.service.inspectSessionWork("session-1");
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(harness.recovered.save, 1, outcome);
+    assert.deepEqual(harness.tasks["save-work"], { id: "save-work", operationId: "save-2", status: "running" }, outcome);
+  }
+});
+
+// An Update recovery whose record changed underneath it records nothing and prepares no workspace: the newer Update,
+// or the recovery that recorded first, owns the workspace.
+test("an Update recovery whose record changed underneath it leaves the new record and prepares no workspace", async () => {
+  for (const outcome of ["recovered", "failed"]) {
+    const harness = workRecoveryHarness({
+      recoverSave() { assert.fail("No Save was interrupted."); },
+      recoverUpdate(tasks) {
+        tasks["update-session"] = { id: "update-session", operationId: "update-2", status: "running" };
+        if (outcome === "failed") throw new Error("The update's checkpoint is gone.");
+        return { canonicalCommit: "canonical-new", reconciled: true, status: "updated" };
+      },
+      saveTask: { id: "save-work", operationId: "save-0", status: "ready" },
+      updateTask: { id: "update-session", operationId: "update-1", stage: "prepared", status: "running" }
+    });
+
+    const result = await harness.service.inspectSessionWork("session-1");
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(harness.recovered.update, 1, outcome);
+    assert.equal(harness.prepared, 0, outcome);
+    assert.deepEqual(harness.tasks["update-session"], { id: "update-session", operationId: "update-2", status: "running" }, outcome);
+  }
 });
 
 test("unknown Save publication survives failed recovery and service restart without another push", async () => {
@@ -2806,7 +3026,7 @@ test("one exact update check is shared, cached, and invalidates every sibling se
     canonicalCommit: "canonical-new",
     incomingVersions: [
       {
-        author: "Merc",
+        author: "Kim",
         committedAt: "2026-08-19T07:14:00.000Z",
         commit: "a".repeat(40),
         message: "Newest saved work"
@@ -2846,7 +3066,7 @@ test("one exact update check is shared, cached, and invalidates every sibling se
     checkedAt: result.checkedAt,
     incomingVersions: [
       {
-        author: "Merc",
+        author: "Kim",
         committedAt: "2026-08-19T07:14:00.000Z",
         commit: "a".repeat(40),
         isMerge: false,
@@ -3003,7 +3223,7 @@ test("repository history returns the last successful update check from session s
                   checkedAt,
                   incomingVersions: [
                     {
-                      author: "Merc",
+                      author: "Kim",
                       committedAt: "2026-08-19T07:14:00.000Z",
                       commit: "c".repeat(40),
                       isMerge: false,
@@ -3047,7 +3267,7 @@ test("repository history returns the last successful update check from session s
     checkedAt,
     incomingVersions: [
       {
-        author: "Merc",
+        author: "Kim",
         committedAt: "2026-08-19T07:14:00.000Z",
         commit: "c".repeat(40),
         isMerge: false,
@@ -3219,8 +3439,9 @@ test("an early assistant message waits for workspace preparation and is sent onc
   const sending = service.sendAgentMessage("session-1", {
     message: "Build the catalogue."
   });
-  await Promise.resolve();
-  assert.equal(sendCount, 0);
+  // Every double answers at once, so a send that did not wait would have reached terminals within these turns.
+  for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sendCount, 0, "the message waited for workspace preparation");
   finishSetup({ status: "failed" });
   const result = await sending;
   assert.equal(result.ok, true);
@@ -3272,7 +3493,14 @@ test("live workspace preparation prevents retry and archive races", async () => 
 test("archiving retains main and temporary routing cleanup records", async () => {
   for (const temporary of [false, true]) {
     const lock = agentWriteLockHarness();
-    const metadata = { assistant_routing_request: JSON.stringify({ status: "cancelled", helper: { conversationId: "helper" } }) };
+    // Every store write that could change a routing record, the session's or a chat's.
+    const writes = [];
+    const recordWrite = (method) => async (sessionId, ...args) => { writes.push({ method, sessionId, args }); };
+    lock.store.writeMetadataValue = recordWrite("writeMetadataValue");
+    lock.store.mutateSession = recordWrite("mutateSession");
+    lock.store.deleteSessionConversation = recordWrite("deleteSessionConversation");
+    const record = JSON.stringify({ status: "cancelled", helper: { conversationId: "helper" } });
+    const metadata = { assistant_routing_request: record };
     const session = { sessionId: "session-1", sourceReady: true, status: "active", metadata: temporary ? {} : metadata };
     if (temporary) lock.store.listSessionConversations = async () => [{ conversationId: "chat", routingMetadata: metadata }];
     let closed = false;
@@ -3285,6 +3513,10 @@ test("archiving retains main and temporary routing cleanup records", async () =>
     assert.equal(result.ok, false);
     assert.equal(result.code, "vibe64_assistant_routing_pending");
     assert.equal(closed, false);
+    // The refusal is saved as the failed archive; the routing record, and its helper to clean up, stay as they were.
+    assert.deepEqual(writes.map(({ method, args }) => [method, args[0]]), [["writeMetadataValue", "session_archive_operation"]],
+      JSON.stringify(writes));
+    assert.equal(JSON.parse(writes[0].args[1]).code, "vibe64_assistant_routing_pending");
   }
 });
 
@@ -3728,25 +3960,26 @@ function archivingWorld() {
         await stopped.promise;
       }
     },
-    setupRunner: { isRunning: () => false, wait: () => null }
+    setupRunner: { isRunning: () => false, wait: () => null },
+    answerMs: HELD_MS
   });
   return { calls, service, stopTerminals: () => stopped.resolve() };
 }
 
-test("an archive the page names answers within two seconds while the session's work stops, and its repeat joins it, then reads its outcome",
+test("an archive the page names answers within its held window while the session's work stops, and its repeat joins it, then reads its outcome",
   async () => {
     const world = archivingWorld();
     const input = { requestId: "66666666-6666-4666-8666-666666666666" };
-    const first = await answeredWithin(world.service.startSessionArchive("session-1", input), CREATION_ANSWER_MS,
+    const first = await answeredWithin(world.service.startSessionArchive("session-1", input), ANSWER_MS,
       "Archiving waited for the session's work to stop");
     assert.deepEqual(first, { ok: true, archiving: true, requestId: input.requestId, waitingFor: "stopping" });
     const repeated = await answeredWithin(world.service.startSessionArchive("session-1", { ...input, repeat: true }),
-      CREATION_ANSWER_MS, "The repeat waited for the archive");
+      ANSWER_MS, "The repeat waited for the archive");
     assert.equal(repeated.archiving, true, JSON.stringify(repeated));
     assert.deepEqual(world.calls, ["closing", "terminals"], "a repeat never archives a second time");
     world.stopTerminals();
     const archived = await answeredWithin(world.service.startSessionArchive("session-1", { ...input, repeat: true }),
-      CREATION_ANSWER_MS, "The repeat after the archive ended waited");
+      ANSWER_MS, "The repeat after the archive ended waited");
     assert.equal(archived.ok, true, JSON.stringify(archived));
     assert.equal(archived.status, "archived");
     assert.deepEqual(world.calls, ["closing", "terminals", "archive"]);
@@ -3828,27 +4061,30 @@ async function answeredWithin(promise, ms, message) {
   }
 }
 
-// The held answer comes after two seconds; a request still waiting a second after that waited for the creation.
-const CREATION_ANSWER_MS = 3_000;
+// The held answer window is shortened to HELD_MS, so these tests never sleep the editor's real two seconds; a request
+// still waiting ANSWER_MS after it arrived waited for its work, never for the window.
+const HELD_MS = 20;
+const ANSWER_MS = 1_000;
 
-test("a session the page creates answers within two seconds while its source is made, and its repeat joins it, then reads the session",
+test("a session the page creates answers within its held window while its source is made, and its repeat joins it, then reads the session",
   async () => {
     await withTemporaryRoot(async (root) => {
       const made = Promise.withResolvers();
-      const harness = sessionCreationPolicyHarness({ projectRuntimeRoot: projectRuntimeRoot(root), beforeCreate: () => made.promise });
+      const harness = sessionCreationPolicyHarness({ answerMs: HELD_MS, projectRuntimeRoot: projectRuntimeRoot(root),
+        beforeCreate: () => made.promise });
       const input = { requestId: "44444444-4444-4444-8444-444444444444", vibe64User: { username: "owner", role: "owner" } };
-      const first = await answeredWithin(harness.service.startSessionCreation(input), CREATION_ANSWER_MS,
+      const first = await answeredWithin(harness.service.startSessionCreation(input), ANSWER_MS,
         "Creating a session waited for its source");
       assert.equal(first.ok, true, JSON.stringify(first));
       assert.equal(first.creating, true, JSON.stringify(first));
       assert.equal(first.requestId, input.requestId);
       assert.equal(first.waitingFor, "source");
-      const repeated = await answeredWithin(harness.service.startSessionCreation({ ...input, repeat: true }), CREATION_ANSWER_MS,
+      const repeated = await answeredWithin(harness.service.startSessionCreation({ ...input, repeat: true }), ANSWER_MS,
         "The repeat waited for the creation");
       assert.equal(repeated.creating, true, JSON.stringify(repeated));
       assert.equal(harness.creationInputs.length, 1, "a repeat never creates a second session");
       made.resolve();
-      const created = await answeredWithin(harness.service.startSessionCreation({ ...input, repeat: true }), CREATION_ANSWER_MS,
+      const created = await answeredWithin(harness.service.startSessionCreation({ ...input, repeat: true }), ANSWER_MS,
         "The repeat after the creation ended waited");
       assert.equal(created.ok, true, JSON.stringify(created));
       assert.equal(created.sessionId, "session-1");
@@ -5017,13 +5253,14 @@ test("integration continuation action forwards only request identity and authent
 
 // Continue in chat after an integration setup waits for the session's workspace setup before it sends the
 // continuation, which can outlast the hosted edge's minute.
-test("an integration continuation answers within two seconds while the workspace setup runs, and its repeat joins it",
+test("an integration continuation answers within its held window while the workspace setup runs, and its repeat joins it",
   async () => runWithProjectRequestContext({ slug: "unit_project" }, async () => {
     const runtime = {};
     const calls = [];
     const setup = Promise.withResolvers();
     const sessions = createService({
       project: { async createRuntime() { return runtime; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
+      answerMs: HELD_MS,
       setupRunner: { isRunning: () => true, wait: () => setup.promise },
       terminals: { async resumeIntegrationContinuation(...args) {
         calls.push(args.slice(0, 2));
@@ -5032,12 +5269,12 @@ test("an integration continuation answers within two seconds while the workspace
       publishSessionChanged: async () => {}
     });
     const input = { turnId: "000001", requestId: "c".repeat(64) };
-    const first = await answeredWithin(sessions.resumeIntegrationContinuation("session-1", input), CREATION_ANSWER_MS,
+    const first = await answeredWithin(sessions.resumeIntegrationContinuation("session-1", input), ANSWER_MS,
       "The continuation waited for the workspace setup");
     assert.deepEqual(first, { ok: true, resuming: true, sessionId: "session-1", turnId: "000001", waitingFor: "workspace-setup" });
     const repeated = sessions.resumeIntegrationContinuation("session-1", input);
     setup.resolve();
-    const resumed = await answeredWithin(repeated, CREATION_ANSWER_MS, "The repeat waited past the continuation");
+    const resumed = await answeredWithin(repeated, ANSWER_MS, "The repeat waited past the continuation");
     assert.equal(resumed.ok, true, JSON.stringify(resumed));
     assert.equal(resumed.integrationSetup.continuation.status, "accepted");
     assert.deepEqual(calls, [["session-1", input]], "the repeat joined the running continuation");

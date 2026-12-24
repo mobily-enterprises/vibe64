@@ -8,6 +8,17 @@ import { __testables as architectureLayoutTestables, vibe64ArchitectureLayout } 
 const { parseVibe64ArchitectureInspectionLines } = architectureInspectionTestables;
 const { parseVibe64ArchitectureLayoutLines } = architectureLayoutTestables;
 
+// A grammar refusal is the parser's own error: its code and the message naming what it refuses, never any thrown error.
+function refusedAs(code, message) {
+  return (error) => {
+    assert.equal(error.code, code);
+    assert.match(error.message, message);
+    return true;
+  };
+}
+const layoutRefusal = message => refusedAs('VIBE64_ARCHITECTURE_LAYOUT_INVALID', message);
+const inspectionRefusal = message => refusedAs('VIBE64_ARCHITECTURE_INSPECTION_INVALID', message);
+
 test('authored architectural groups accept any stack and reject ambiguous placement', () => {
   const lines = ['### Group `work`: Request handling', '- Kind: `layer`', '- Purpose: `Receives application requests.`',
     '- Subsystem: `Services/Orders`',
@@ -18,9 +29,16 @@ test('authored architectural groups accept any stack and reject ambiguous placem
   assert.equal(vibe64ArchitectureLayout({status:'ready',lines}).groups.length, 2);
   assert.deepEqual(vibe64ArchitectureLayout({status:'missing'}).groups, []);
   assert.deepEqual(parseVibe64ArchitectureLayoutLines(['- Nothing.']), []);
-  for (const extra of ['- Subsystem: `Services/Orders`', '- Kind: `library`', '- Extra: `value`']) assert.throws(() => parseVibe64ArchitectureLayoutLines([...lines, extra]));
-  for (const root of ['../outside','/absolute','a/../b','a\\b']) assert.throws(() => parseVibe64ArchitectureLayoutLines(lines.map(line => line.replace('Services/Orders', root))));
-  assert.throws(() => parseVibe64ArchitectureLayoutLines(lines.slice(0, 2)), /needs Kind, Purpose/);
+  for (const [extra, message] of [
+    ['- Subsystem: `Services/Orders`', /Each directory root may be placed only once\./],
+    ['- Kind: `layer`', /Duplicate Kind\./],
+    ['- Extra: `value`', /Expected a Group heading or Kind, Purpose, Subsystem field\./]
+  ]) assert.throws(() => parseVibe64ArchitectureLayoutLines([...lines, extra]), layoutRefusal(message));
+  assert.throws(() => parseVibe64ArchitectureLayoutLines(lines.map(line => line.replace('`libraries`', '`library`'))),
+    layoutRefusal(/Kind must be layer, libraries or support\./));
+  for (const root of ['../outside','/absolute','a/../b','a\\b']) assert.throws(() => parseVibe64ArchitectureLayoutLines(lines.map(line => line.replace('Services/Orders', root))),
+    layoutRefusal(/Subsystem root must be a canonical project-relative path\./));
+  assert.throws(() => parseVibe64ArchitectureLayoutLines(lines.slice(0, 2)), layoutRefusal(/needs Kind, Purpose/));
 });
 
 test('circle map retains every source owner and explicit library roles without imposing layers', () => {
@@ -69,8 +87,10 @@ test('Stack entry files are explicit canonical paths for any language', () => {
   assert.deepEqual(parseVibe64ArchitectureInspectionLines([...recipe, '- Entry files: `web/host.go` `desktop/App.cs` `game/main.cpp`'])[0].entryFiles, ['web/host.go', 'desktop/App.cs', 'game/main.cpp']);
   assert.equal(parseVibe64ArchitectureInspectionLines(recipe)[0].entryFiles, undefined);
   assert.deepEqual(parseVibe64ArchitectureInspectionLines([...recipe, '- Required files: `tools/inspect.py` `build/inspector.exe`'])[0].requiredFiles, ['tools/inspect.py', 'build/inspector.exe']);
-  assert.throws(() => parseVibe64ArchitectureInspectionLines([...recipe, '- Required files: `../inspect.py`']));
-  for (const invalid of ['../main.py', '/absolute/Main.kt', 'src/../main.rs']) assert.throws(() => parseVibe64ArchitectureInspectionLines([...recipe, `- Entry files: \`${invalid}\``]));
+  assert.throws(() => parseVibe64ArchitectureInspectionLines([...recipe, '- Required files: `../inspect.py`']),
+    inspectionRefusal(/Required files must be a canonical project-relative path\./));
+  for (const invalid of ['../main.py', '/absolute/Main.kt', 'src/../main.rs']) assert.throws(() => parseVibe64ArchitectureInspectionLines([...recipe, `- Entry files: \`${invalid}\``]),
+    inspectionRefusal(/Entry files must be a canonical project-relative path\./));
 });
 
 test('entry roles are emphasised while import ranks do not determine circle positions', () => {
@@ -577,4 +597,43 @@ test('Program ownership and cross-subsystem cited files enrich the existing outl
   assert.equal(lib.tree[0].programs[0].title, 'Run work');
   assert.deepEqual(lib.files.map(file => file.path), ['shared/math.rs']);
   assert.equal(subsystemOutline({ ...architecture, program: undefined }, 'app').programStatus, 'unavailable');
+});
+
+// A snapshot of `subsystems` owners (one file each) and `pages` pages, with a fixed number of imports, UI calls and
+// page registrations whose fields count each read: the overview's work then shows whether it grows with owners x imports.
+function countedArchitecture({ subsystems, pages }) {
+  const reads = { relations: 0, connections: 0, registrations: 0 };
+  const counted = (kind, fields) => {
+    const entry = {};
+    for (const [name, value] of Object.entries(fields)) Object.defineProperty(entry, name, { enumerable: true, get() { reads[kind] += 1; return value; } });
+    return entry;
+  };
+  const owners = Array.from({ length: subsystems }, (_, index) => `s${index}`);
+  const architecture = {
+    subsystems: owners.map(id => ({ id, root: id, title: id, fileIds: [`${id}.file`] })),
+    files: owners.map(id => ({ id: `${id}.file`, path: `${id}/main.js`, subsystemId: id, sourceLines: 10 })),
+    packages: [],
+    entryPoints: [{ file: 's0/main.js', subsystemId: 's0', resolution: 'resolved' }],
+    relations: Array.from({ length: 200 }, (_, index) => counted('relations', { resolution: 'resolved', fromFileId: `s${index % 4}.file`, targetFileId: `s${(index + 1) % 4}.file` })),
+    ui: {
+      pages: Array.from({ length: pages }, (_, index) => ({ id: `page${index}`, title: `Page ${index}`, kind: 'screen', parentId: index ? 'page0' : null })),
+      registrations: Array.from({ length: 200 }, (_, index) => counted('registrations', { pageId: `page${index % 2}`, identity: `/route/${index}` })),
+      componentUses: [],
+      connections: Array.from({ length: 200 }, (_, index) => counted('connections', { id: `call${index}`, parentId: `page${index % 2}`, controllerFileId: 's1.file', resolution: 'resolved', key: { protocol: 'http', method: 'GET', operation: `/api/${index}` } }))
+    }
+  };
+  return { architecture, reads };
+}
+
+test('the overview reads each import, UI call and registration a fixed number of times, however many owners and pages', () => {
+  const counts = [];
+  for (const size of [10, 40]) {
+    const { architecture, reads } = countedArchitecture({ subsystems: size, pages: size });
+    const overview = architectureOverview(architecture);
+    assert.equal(overview.engineIds.length, size);
+    assert.equal(overview.edges.filter(edge => edge.type === 'controller').length, 200);
+    subsystemOutline(architecture, 's1');
+    counts.push({ ...reads });
+  }
+  assert.deepEqual(counts[1], counts[0], 'reads do not grow with the number of owners and pages');
 });

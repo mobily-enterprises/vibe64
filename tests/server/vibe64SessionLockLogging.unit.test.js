@@ -33,7 +33,7 @@ async function fixture(targetRoot, onLog = () => {}) {
   };
 }
 
-test("lock rejection preserves cross-process holder identity after the lock disappears", { timeout: 10_000 }, async () => {
+test("a lock rejection logs its cross-process holder's identity, and once the holder releases the next operation enters", { timeout: 10_000 }, async () => {
   await withTemporaryRoot(async (targetRoot) => {
     const { store, events, run } = await fixture(targetRoot);
     const storeModule = new URL("../../packages/vibe64-runtime/src/server/sessionStore.js", import.meta.url).href;
@@ -77,7 +77,11 @@ test("lock rejection preserves cross-process holder identity after the lock disa
       child.send("release");
       assert.equal((await exited)[0], 0);
       await assert.rejects(access(ownerPath), { code: "ENOENT" });
-      assert.equal(event.owner.operation, "ensure-agent-session");
+      // The refused attempt kept no place in the lock's queue: the next zero-wait attempt enters, refused by no one.
+      assert.equal((await run("stream-temporary-chat", () => "entered")).value, "entered");
+      assert.deepEqual(events.slice(1).map((later) => later.event).filter((name) => name?.startsWith("vibe64.session_lock.")), [
+        "vibe64.session_lock.acquired", "vibe64.session_lock.released"
+      ]);
     } finally {
       if (child.exitCode === null) child.kill();
       await exited;

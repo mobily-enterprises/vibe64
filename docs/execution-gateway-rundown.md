@@ -329,20 +329,20 @@ Typical request:
 ```js
 await runVibe64Command({
   actor: "named-user",
-  userKey: "merc",
+  userKey: "kim",
   purpose: "github",
   mode: "capture",
   command: "git",
   args: ["ls-remote", "origin", "refs/heads/main"],
-  cwd: "/home/merc/projects/shop",
-  allowedRoots: ["/home/merc/projects/shop"],
-  gitSafeDirectories: ["/home/merc/projects/shop"],
+  cwd: "/home/kim/projects/shop",
+  allowedRoots: ["/home/kim/projects/shop"],
+  gitSafeDirectories: ["/home/kim/projects/shop"],
   gitTransport: "github-https",
   runtimes: ["git", "gh"],
   envPolicy: "auth",
   credentialHome: {
-    home: "/home/merc",
-    username: "merc",
+    home: "/home/kim",
+    username: "kim",
     uid: 1000,
     gid: 1000
   },
@@ -353,12 +353,12 @@ await runVibe64Command({
 That means:
 
 - Run `git ls-remote origin refs/heads/main`.
-- Run it for the real OS user `merc`.
+- Run it for the real OS user `kim`.
 - Use GitHub HTTPS credential behavior.
 - Refuse interactive Git prompts.
 - Put the `git` and `gh` runtimes on `PATH`.
 - Allow the command only inside the project root.
-- Use `/home/merc` as the credential home.
+- Use `/home/kim` as the credential home.
 
 ## Key Parameters
 
@@ -385,7 +385,7 @@ Examples:
 ```js
 {
   actor: "named-user",
-  userKey: "merc",
+  userKey: "kim",
   purpose: "github"
 }
 ```
@@ -447,7 +447,7 @@ await runVibe64Command({
   actor: "daemon",
   command: "git",
   args: ["status", "--short"],
-  cwd: "/home/merc/projects/app",
+  cwd: "/home/kim/projects/app",
   mode: "capture",
   purpose: "source",
   runtimes: ["git"]
@@ -461,7 +461,7 @@ await runVibe64Command({
   actor: "app",
   command: "bash",
   args: () => ["-lc", "npm install"],
-  cwd: "/home/merc/projects/app/sessions/active/session/source",
+  cwd: "/home/kim/projects/app/sessions/active/session/source",
   mode: "pty",
   purpose: "terminal",
   envPolicy: "project",
@@ -594,8 +594,8 @@ when the command is launched by the app process.
 ```js
 {
   credentialHome: {
-    home: "/home/merc",
-    username: "merc",
+    home: "/home/kim",
+    username: "kim",
     uid: 1000,
     gid: 1000
   }
@@ -704,12 +704,12 @@ Gateway-owned process identity env looks like:
 
 ```js
 {
-  HOME: "/home/merc",
-  USER: "merc",
-  LOGNAME: "merc",
-  XDG_CACHE_HOME: "/home/merc/.cache",
-  XDG_CONFIG_HOME: "/home/merc/.config",
-  XDG_DATA_HOME: "/home/merc/.local/share"
+  HOME: "/home/kim",
+  USER: "kim",
+  LOGNAME: "kim",
+  XDG_CACHE_HOME: "/home/kim/.cache",
+  XDG_CONFIG_HOME: "/home/kim/.config",
+  XDG_DATA_HOME: "/home/kim/.local/share"
 }
 ```
 
@@ -732,7 +732,7 @@ NPM prefix is derived from HOME, and its `bin` joins PATH:
 
 ```js
 {
-  NPM_CONFIG_PREFIX: "/home/merc/.local"
+  NPM_CONFIG_PREFIX: "/home/kim/.local"
 }
 ```
 
@@ -825,8 +825,8 @@ Git safe directories are passed explicitly:
 ```js
 {
   gitSafeDirectories: [
-    "/home/merc/projects/shop",
-    "/home/merc/projects/shop/sessions/active/..."
+    "/home/kim/projects/shop",
+    "/home/kim/projects/shop/sessions/active/..."
   ]
 }
 ```
@@ -971,25 +971,31 @@ credential of the session's reaches it.
 Commands that reach GitHub (every `gh` command, and in the source `git fetch`,
 `pull`, `push`, `ls-remote`, `clone` and `remote` unless the repository is on
 this computer) run in the editor with the session's token, which never enters
-the session:
+the session (Git gets it as `gitAuthToken`, `gh` as `GH_TOKEN` in its
+environment):
 
 ```js
 await runVibe64Command({
   actor: "app",
   userKey: gatewayUserKey,
-  purpose: "github",
+  purpose: githubToken.token ? "github" : "codex",
   command,
   args,
   cwd: commandCwd,
   allowedRoots: commandRoots,
+  env: command === "gh" && githubToken.token ? { GH_TOKEN: githubToken.token, ... } : placed.env,
   envPolicy: "auth",
-  gitAuthToken: githubToken.token, // git; gh gets GH_TOKEN
+  gitAuthToken: command === "git" ? githubToken.token : "",
   gitSafeDirectories: [commandRoot, commandCwd],
-  gitTransport: "github-token",
+  gitTransport: command === "git" && githubToken.token ? "github-token" : "none",
   runtimes: ["git", "gh"],
   session: { metadata: session.metadata || {}, sessionId, sourcePath: commandRoot }
 });
 ```
+
+A `gh` command that takes no token, in a connected copy or a session whose
+repository is not on GitHub, runs there the same way with no token at all:
+purpose `codex`, no `GH_TOKEN` and Git transport `none`.
 
 The wrapper sends such a command's stdin only when the command takes input (a
 `-` argument, `gh secret set` with no value, `git fetch --stdin`, ...), so a
@@ -1052,14 +1058,14 @@ For GitHub operations:
 ```js
 {
   actor: "named-user",
-  userKey: "merc",
+  userKey: "kim",
   purpose: "github",
   envPolicy: "auth",
   gitTransport: "github-https",
   runtimes: ["git", "gh"],
   credentialHome: {
-    home: "/home/merc",
-    username: "merc"
+    home: "/home/kim",
+    username: "kim"
   }
 }
 ```

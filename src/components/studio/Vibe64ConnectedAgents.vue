@@ -15,7 +15,9 @@ const {
   agents, tokens, pending, pendingError, loadError, busy, created, mcpAddress, load, loadRequest, answer, revoke, createToken, revokeToken
 } = useVibe64ConnectedAgents({ requestId: () => requestId.value });
 const tokenName = ref("");
+// Which text the last copy put on the clipboard ("command" or "token"), or which one the browser refused to copy.
 const copied = ref("");
+const copyFailed = ref("");
 const setupCommand = computed(() => `claude mcp add --transport http vibe64 ${mcpAddress.value}`);
 // An agent on this computer receives its sign-in on a loopback address; any other is a site on the internet.
 const remoteAgent = computed(() => Boolean(pending.value) &&
@@ -24,15 +26,24 @@ const remoteAgent = computed(() => Boolean(pending.value) &&
 const when = value => (value ? new Date(value).toLocaleString() : "never");
 
 async function copy(text, what) {
-  await writeClipboardText(text);
-  copied.value = what;
+  copyFailed.value = "";
+  try {
+    copied.value = (await writeClipboardText(text)) ? what : "";
+  } catch {
+    copied.value = "";
+    copyFailed.value = what;
+  }
 }
 
 function create() {
   const name = tokenName.value.trim();
   if (!name) return;
-  void createToken(name).then(() => {
-    tokenName.value = "";
+  // What the last copy did belongs to the token shown before.
+  if (copied.value === "token") copied.value = "";
+  if (copyFailed.value === "token") copyFailed.value = "";
+  // A token that was not created keeps its name, for Create token again.
+  void createToken(name).then((createdToken) => {
+    if (createdToken) tokenName.value = "";
   });
 }
 
@@ -136,6 +147,9 @@ watch(requestId, () => void loadRequest());
           {{ copied === "command" ? "Copied" : "Copy" }}
         </v-btn>
       </div>
+      <p v-if="copyFailed === 'command'" class="mt-1 mb-0 text-body-small text-error" role="alert">
+        This browser would not copy. Select the command and copy it yourself.
+      </p>
     </v-sheet>
 
     <v-sheet class="vibe64-connected-agents__card pa-4 pa-sm-6" rounded="xl" color="surface-container-low" data-test="orchestrator-access">
@@ -152,6 +166,9 @@ watch(requestId, () => void loadRequest());
             {{ copied === "token" ? "Copied" : "Copy" }}
           </v-btn>
         </div>
+        <p v-if="copyFailed === 'token'" class="mt-1 mb-0 text-body-small" role="alert">
+          This browser would not copy. Select the token and copy it yourself.
+        </p>
       </v-alert>
       <form class="vibe64-connected-agents__actions mt-3" @submit.prevent="create">
         <v-text-field

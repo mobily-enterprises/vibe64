@@ -219,6 +219,9 @@ function createSessionAgentProviderCalls({
       runtime: operationOptions.runtime || null,
       ...(method === "sendMessage" && operationOptions.browserAuthority
         ? { browserAuthority: operationOptions.browserAuthority } : {}),
+      // A turn Vibe64 sends for a person it refused carries why, for its tool calls' answer (mainTurnAuthority.js).
+      ...(method === "sendMessage" && !operationOptions.browserAuthority && operationOptions.turnAuthorityRefusal
+        ? { turnAuthorityRefusal: operationOptions.turnAuthorityRefusal } : {}),
       // The stop JSKIT gave a host command's cancel, which the stop relays as it is (conversationStop.js).
       ...(method === "stopConversation" && operationOptions.conversationStop
         ? { conversationStop: operationOptions.conversationStop } : {}),
@@ -321,7 +324,8 @@ function createSessionAgentProviderCalls({
           });
         }
       }
-      if (method === "closeTerminal" && result?.ok !== false) state.terminalBindings.delete(terminalId);
+      // Only the session that opened a PTY releases its binding: another session's close names an id it does not hold.
+      if (method === "closeTerminal" && boundTerminal && result?.ok !== false) state.terminalBindings.delete(terminalId);
       return executionProfileRequest
         ? rememberVerifiedExecutionProfile(
           provider,

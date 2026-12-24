@@ -21,16 +21,15 @@ import {
   APP_SCRIPTS_FOLDER,
   BASE_PACKAGES,
   SERVICE_PORT,
-  STACK_RUNTIME_PACKS,
   commandOf,
   healthPathProblem,
   machineFeaturesOf,
   needAs,
   requiredPackagesOf,
+  runtimePacksOf,
   serviceAppName,
   shellWord,
   stepLines,
-  unsupportedRuntimes,
   unsupportedSandboxAllowances
 } from "./adapters/mobilynet/declaration.js";
 
@@ -125,8 +124,7 @@ function imagePackagesProblem(deployment) {
       message: `Vibe64 makes each service's image from the Stack's Deployment section, which isn't ready: ${deployment?.diagnostics?.[0]?.message || "the Stack has none."}`
     };
   }
-  const runtimes = deployment.runtimeRequirements.map((runtime) => STACK_RUNTIME_PACKS[runtime] ?? runtime);
-  const unsupported = unsupportedRuntimes(runtimes);
+  const { unsupported } = runtimePacksOf(deployment.runtimeRequirements);
   if (unsupported.length > 0) {
     return {
       code: "vibe64_image_runtime_unsupported",
@@ -183,7 +181,7 @@ function containerFactLines({ service, reached }) {
 function imagePackages({ app, deployment, needs, settings, defaults = {} }) {
   const problem = imagePackagesProblem(deployment);
   if (problem) throw imageError(problem);
-  const runtimes = deployment.runtimeRequirements.map((runtime) => STACK_RUNTIME_PACKS[runtime]);
+  const runtimes = runtimePacksOf(deployment.runtimeRequirements).packs;
   const step = (role) => {
     const steps = deployment.steps.filter((entry) => entry.role === role);
     // One line each, so set -e stops the script at the first that fails: joined with &&, bash ignored a failure left

@@ -69,20 +69,24 @@ refused and never followed. The main chat's AI is then told only the name and
 the file, with "use it by path (for example `$(cat <file>)` inside a command,
 or a tool's file option); never print, echo, log or commit it" (`noteMainChat`,
 steering a running turn, else leading the next message); a decline tells it
-that. The value reaches no metadata, chat, timeline, log, problem report, HTTP
+that. The answer's `text` says the AI is told only when the note steered its
+turn or waits for its next message; a note that failed, or a steer that may not
+have arrived, makes it say to tell the AI in its chat. The value reaches no metadata, chat, timeline, log, problem report, HTTP
 answer or Git.
 
 The files go with the session's temporary folder: `forget`, archive (**Archive
 session**, which closes it), renewal and project deletion, which removes each
 active session's temporary folder, and its folder of values with it, before its
 namespace. On a managed host every session of a workspace runs as one account,
-so a file's mode keeps no session from another's: the exec helper shows every
-unit it starts for the daemon or a person the sessions' secrets folder as an
-empty, read-only folder, with only the folder of the session whose temporary
-folder is the unit's TMPDIR bound back, read-only. Another session's commands,
-Preview and agents, whether they started before the value was given or after,
-see none of it, and the session's own commands read its values by the path the
-AI is told. An AI that prints the file puts the value in its own transcript.
+and a workspace is one trust domain whose sessions are one another's (the
+owner's principle, 1 Dec 2026), so the values are kept from what is outside the
+workspace's sessions, not from another session: every execution of the daemon
+or a person (a session's commands, Preview and agents, another session's
+included) can read every session's values, and the session's own commands
+read its values by the path the AI is told. A managed service, which needs
+none, sees the sessions' secrets folder as an empty, read-only folder
+(`sessionSecretsLines`; [Workflow accounting](../execution/workflow-accounting.md)).
+An AI that prints the file puts the value in its own transcript.
 
 Each value waiting is a card in the session's chat above the message box, beside
 a host's questions: its name and label, a masked field

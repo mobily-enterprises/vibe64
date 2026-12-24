@@ -39,9 +39,17 @@ The Preview address bar has two groups. The page group, styled as the address
 field, holds **Go back in preview**, the **Preview URL**, **Reload preview**,
 **Suspend preview**, **Copy preview URL** and the open-in-new-tab button; these
 act on the page shown in this browser. The separate outlined server group holds
-the server status dot, **Show run output**, **Stop preview** and **Restart**;
+the server status dot (grey when stopped, amber and pulsing while starting, green
+when running, red when it failed; with reduced motion the amber dot stays still),
+**Show run output**, **Stop preview** and **Restart**;
 these act on the app server behind every Preview page. On mobile the server
 group sits on its own row under the address.
+
+**Copy preview URL** copies the address shown in the **Preview URL** field and
+says **Preview URL copied.** When the browser refuses (the page is not
+focused, clipboard permission is denied, or the editor is open over plain HTTP
+on another machine), it says so instead; select the address in the field and
+copy it by hand.
 
 The open-in-new-tab button (titled **Preview**, or with the output's own name)
 opens the app in an ordinary browser tab, not a popup window, so you can edit
@@ -79,9 +87,11 @@ it in their browser.
 
 Open the project's **Preview** tab. On mobile, use **Show project** from chat,
 then **Show preview controls** to expand the toolbar. If the selected output needs settings,
-choose **Preview options**, fill the required fields and choose **Run**.
-**Remember for this project** saves those ordinary settings in this browser for
-future sessions. **Cancel** leaves the current run alone.
+choose **Preview options**, fill the required fields and choose **Run**; while
+the output is already running the button reads **Save and restart**, which
+restarts it with the new values. **Use defaults** puts back the values the output
+declares. **Remember for this project** saves those ordinary settings in this
+browser for future sessions. **Cancel** leaves the current run alone.
 
 Preview checks the current output, workspace setup and resource declarations
 together. Later checks reread changes to those declarations. Invalid resource

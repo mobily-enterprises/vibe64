@@ -86,7 +86,7 @@ test("Colleague reads and rewrites the notes; clearing is the learner's browser 
   const cleared = await f.execute("learner-notes.clear", { requestId: "c1", expectedRevision: 2 });
   assert.deepEqual({ ...cleared.notes, updatedAt: null }, { text: "", revision: 3, updatedAt: null, updatedBy: "learner" });
   assert.deepEqual(notices(f), [1, 2, 3].map(() => [VIBE64_TRAINING_LEARNER_CHANGED_EVENT, "all_clients",
-    { learnerId: "42", reason: "notes" }]), "every change notifies only the learner it names, with no attempt");
+    { learnerId: "42", reason: "notes" }]), "every change publishes one notice naming its learner, with no attempt (a host that signs in several people delivers it to that learner only)");
   assert.ok(f.published.every(event => event.entityId === "teacher-notes"));
 
   // The notes are their own record: no learner progress, step result or attempt is created.

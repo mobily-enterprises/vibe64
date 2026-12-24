@@ -31,19 +31,27 @@ body {
   padding-top: 0;
 }
 
-.VPDoc .container,
-.VPDoc .content,
-.VPDoc .content-container {
+/* A marketing page runs full width with no outline; a plain doc page keeps VitePress's column. */
+.VPDoc:has(.vibe-marketing) .container,
+.VPDoc:has(.vibe-marketing) .content,
+.VPDoc:has(.vibe-marketing) .content-container {
   max-width: none;
 }
 
-.VPDoc .content {
+.VPDoc:has(.vibe-marketing) .content {
   padding: 0;
 }
 
 .VPDocFooter,
-.VPLocalNav {
+.Layout:has(.vibe-marketing) .VPLocalNav {
   display: none !important;
+}
+
+/* A plain doc page's "On this page" bar stays only where VitePress's nav is not fixed above it. */
+@media (min-width: 960px) {
+  .VPLocalNav {
+    display: none !important;
+  }
 }
 
 .VPNav {
@@ -51,21 +59,12 @@ body {
 }
 
 body:has(.vibe-home),
-body:has(.vibe-pricing),
 body:has(.vibe-home) .Layout,
-body:has(.vibe-pricing) .Layout,
 body:has(.vibe-home) .VPNav,
-body:has(.vibe-pricing) .VPNav,
 body:has(.vibe-home) .VPNavBar,
-body:has(.vibe-pricing) .VPNavBar,
 body:has(.vibe-home) .VPNavBar.top,
-body:has(.vibe-pricing) .VPNavBar.top,
 body:has(.vibe-home) .VPNavBar .wrapper {
   background: #86d4e4 !important;
-}
-
-body:has(.vibe-pricing) .VPNavBar .wrapper {
-  background: #dff0f4 !important;
 }
 
 body:has(.vibe-home) .VPNavBar .wrapper {
@@ -131,11 +130,10 @@ body:has(.vibe-home) .VPNavBar .wrapper {
   margin-right: 0;
 }
 
+/* Not the hamburger: below 768 px VitePress hides the menu and shows it, opening the same links. */
 .VPNavBarSearch,
-.VPNavBarAppearance,
 .VPNavBarTranslations,
-.VPNavBarExtra,
-.VPNavBarHamburger {
+.VPNavBarExtra {
   display: none !important;
 }
 
@@ -801,298 +799,6 @@ body:has(.vibe-home) .VPNavBar .wrapper {
   font-weight: 700;
 }
 
-.vibe-pricing {
-  background: #e8f3f6;
-}
-
-.vibe-pricing-hero {
-  display: grid;
-  justify-items: center;
-  padding: 3.2rem 1rem 2rem;
-  text-align: center;
-}
-
-.vibe-pricing-hero h1 {
-  max-width: 74rem;
-  margin: 0;
-  color: var(--vibe-ink);
-  font-size: clamp(2.9rem, 4.2vw, 4rem);
-  font-weight: 500;
-  letter-spacing: -0.045em;
-  line-height: 1;
-}
-
-.vibe-pricing-hero p {
-  margin: 1.1rem 0 0;
-  color: #111;
-  font-size: 1.05rem;
-}
-
-.vibe-billing-toggle {
-  display: inline-flex;
-  gap: 0.25rem;
-  margin-top: 1.8rem;
-  padding: 0.25rem;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.55);
-}
-
-.vibe-billing-toggle span {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.45rem;
-  padding: 0 1rem;
-  border-radius: 999px;
-  color: #111;
-  font-weight: 600;
-}
-
-.vibe-billing-toggle span:first-child {
-  background: var(--vibe-lime);
-}
-
-.vibe-pricing-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 1rem;
-  width: min(1340px, calc(100vw - 2rem));
-  margin: 0 auto;
-  padding-bottom: 3.4rem;
-}
-
-.vibe-price-card {
-  display: grid;
-  grid-template-rows: auto 5rem auto 2.8rem auto auto 1fr;
-  min-height: 39rem;
-  overflow: hidden;
-  border-radius: 7px;
-  background: #fff;
-}
-
-.vibe-price-card h2 {
-  margin: 0;
-  padding: 1.2rem 1.05rem 0;
-  color: #050505;
-  font-size: 1.35rem;
-  font-weight: 520;
-}
-
-.vibe-price-card > p {
-  margin: 0;
-  padding: 0.8rem 1.05rem 1rem;
-  color: #111;
-  font-size: 0.83rem;
-  line-height: 1.35;
-}
-
-.vibe-price {
-  padding: 0 1.05rem;
-  color: #050505;
-  font-size: 2.2rem;
-  font-weight: 560;
-  letter-spacing: -0.04em;
-}
-
-.vibe-price span {
-  color: var(--vibe-muted);
-  font-size: 0.85rem;
-  letter-spacing: 0;
-}
-
-.vibe-price-card small {
-  display: block;
-  padding: 0.35rem 1.05rem 1rem;
-  color: #111;
-  font-size: 0.75rem;
-}
-
-.vibe-price-card > a {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  align-self: start;
-  width: calc(100% - 2.1rem);
-  min-height: 2.45rem;
-  margin: 1rem 1.05rem 1.1rem;
-  border-radius: 999px;
-  color: #fff;
-  background: #070707;
-  font-size: 0.8rem;
-  font-weight: 800;
-}
-
-.vibe-price-card h3 {
-  margin: 0;
-  padding: 0.95rem 1.05rem 0;
-  border-top: 1px solid rgba(7, 7, 7, 0.08);
-  color: #050505;
-  font-size: 0.78rem;
-  font-weight: 800;
-}
-
-.vibe-price-card ul {
-  margin: 0;
-  padding: 0.7rem 1.05rem 1.3rem;
-  list-style: none;
-}
-
-.vibe-price-card li {
-  color: #050505;
-  font-size: 0.82rem;
-  line-height: 1.35;
-}
-
-.vibe-price-card li + li {
-  margin-top: 0.46rem;
-}
-
-.vibe-price-card li::before {
-  content: "✓";
-  margin-right: 0.42rem;
-}
-
-.vibe-price-card--featured {
-  box-shadow: 0 0 0 3px rgba(233, 255, 114, 0.9);
-}
-
-.vibe-enterprise-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  width: min(1340px, calc(100vw - 2rem));
-  margin: 0 auto 0;
-  padding: 1.35rem 2rem;
-  border-radius: 5px;
-  background: #bfdae5;
-}
-
-.vibe-enterprise-strip h2 {
-  margin: 0;
-  color: #111;
-  font-size: 1.05rem;
-  font-weight: 550;
-}
-
-.vibe-enterprise-strip p {
-  margin: 0.35rem 0 0;
-  color: #111;
-  font-size: 0.9rem;
-}
-
-.vibe-enterprise-strip a {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.8rem;
-  padding: 0 1.35rem;
-  border-radius: 999px;
-  color: #fff;
-  background: #070707;
-  font-size: 0.86rem;
-  font-weight: 800;
-}
-
-.vibe-included-band {
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.4fr);
-  gap: 4rem;
-  margin-top: 3rem;
-  padding: 8rem min(6vw, 5rem);
-  background: #202226;
-}
-
-.vibe-included-band h2 {
-  max-width: 26rem;
-  margin: 0;
-  color: #fff;
-  font-size: clamp(2rem, 3.5vw, 3rem);
-  font-weight: 520;
-  letter-spacing: -0.04em;
-  line-height: 1.15;
-}
-
-.vibe-included-band ul {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem 3rem;
-  align-content: start;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.vibe-included-band li {
-  color: #fff;
-}
-
-.vibe-included-band li::before {
-  content: "✓";
-  margin-right: 0.55rem;
-  color: var(--vibe-lime);
-}
-
-.vibe-pricing-faq {
-  width: min(840px, calc(100vw - 2rem));
-  margin: 0 auto;
-  padding: 4rem 0 2rem;
-}
-
-.vibe-pricing-faq h2 {
-  margin: 0 0 1.8rem;
-  color: var(--vibe-ink);
-  font-size: clamp(2rem, 4vw, 3.2rem);
-  font-weight: 520;
-  letter-spacing: -0.04em;
-  text-align: center;
-}
-
-.vibe-pricing-faq article {
-  padding: 1.35rem 0;
-  border-top: 1px solid rgba(7, 7, 7, 0.14);
-}
-
-.vibe-pricing-faq h3 {
-  margin: 0;
-  color: #111;
-  font-size: 1.1rem;
-  font-weight: 650;
-}
-
-.vibe-pricing-faq p {
-  margin: 0.7rem 0 0;
-  color: var(--vibe-muted);
-  line-height: 1.55;
-}
-
-.vibe-pricing-cta {
-  display: grid;
-  justify-items: center;
-  padding: 4rem 1rem 5rem;
-  text-align: center;
-}
-
-.vibe-pricing-cta h2 {
-  margin: 0 0 1.4rem;
-  color: var(--vibe-ink);
-  font-size: clamp(2.6rem, 5vw, 4.4rem);
-  font-weight: 520;
-  letter-spacing: -0.045em;
-}
-
-.vibe-pricing-cta a {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 3rem;
-  padding: 0 1.35rem;
-  border-radius: 999px;
-  color: #fff;
-  background: var(--vibe-orange);
-  font-weight: 800;
-}
-
 .vibe-start-page {
   display: grid;
   min-height: calc(100vh - 5rem);
@@ -1122,29 +828,6 @@ body:has(.vibe-home) .VPNavBar .wrapper {
   color: #fff;
   font-family: var(--vp-font-family-mono);
   font-size: clamp(2.2rem, 6vw, 4rem);
-}
-
-html.dark,
-html.dark body,
-html.dark .Layout,
-html.dark .VPNavScreen {
-  background: var(--vibe-soft);
-}
-
-html.dark .VPNavBarMenuLink,
-html.dark .VPNavBarTitle .title {
-  color: var(--vibe-ink);
-}
-
-html.dark .VPNavBarMenuLink.active,
-html.dark .VPNavBarMenuLink:hover {
-  color: var(--vibe-orange);
-}
-
-html.dark .VPNavBarMenuLink:last-child,
-html.dark .VPNavBarMenuLink:last-child.active,
-html.dark .VPNavBarMenuLink:last-child:hover {
-  color: #111;
 }
 
 @media (max-width: 980px) {
@@ -1178,14 +861,6 @@ html.dark .VPNavBarMenuLink:last-child:hover {
 @media (max-width: 720px) {
   .VPNavBar .container {
     width: min(100vw - 1rem, 1280px);
-  }
-
-  .VPNavBarMenu {
-    gap: 0.65rem;
-  }
-
-  .VPNavBarMenuLink:last-child {
-    display: none;
   }
 
   .vibe-hero {

@@ -7,6 +7,7 @@ import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { vibe64SessionPath } from "@/lib/vibe64SessionRequestConfig.js";
 import { GITHUB_BODY_MAX_LENGTH, githubProjectRepositoryName } from "@/lib/vibe64GithubProject.js";
 import { createPullRequestFollowed } from "@/lib/vibe64PullRequestCreate.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 const props = defineProps({
   modelValue: Boolean,
@@ -20,6 +21,9 @@ const title = ref("");
 const body = ref("");
 const draft = ref(true);
 const pending = ref(false);
+// The destination the dialog shows, which Create sends for the server to check against its own: the session's
+// destination when the dialog opens, or the first one read while it is open (Create waits until then). One that changes
+// after it was shown is not taken, as in Save's dialog: the server refuses the stale review.
 const destinationReview = ref(null);
 const feedback = useUiFeedback({ source: "vibe64.pullRequests.create" });
 const session = computed(() => props.dashboardContext.session || {});
@@ -27,7 +31,7 @@ const source = computed(() => vibe64SessionPullRequest(session.value));
 const repository = computed(() => githubProjectRepositoryName(props.dashboardContext.projectContext));
 const branch = computed(() => {
   if (source.value?.headBranch) return source.value.headBranch;
-  const destination = props.dashboardContext.workState?.destination;
+  const destination = destinationReview.value;
   if (destination?.mode === "github" && destination.branch !== props.dashboardContext.projectContext?.repository?.defaultBranch) {
     return destination.branch;
   }
@@ -40,9 +44,9 @@ const path = computed(() => vibe64SessionPath(
   "/pull-request"
 ));
 const resource = useEndpointResource({ path, queryKey: computed(() => ["vibe64.createPullRequest", path.value]), enabled: false });
-watch(() => props.modelValue, (open) => {
-  if (open) destinationReview.value = props.dashboardContext.workState?.destination
-    ? { ...props.dashboardContext.workState.destination } : null;
+watch(() => [props.modelValue, props.dashboardContext.workState?.destination], ([open, destination]) => {
+  if (!open) destinationReview.value = null;
+  else if (!destinationReview.value && destination) destinationReview.value = { ...destination };
 }, { immediate: true });
 watch(() => props.dashboardContext.sessionId, () => {
   title.value = source.value?.title || vibe64SessionDisplayTitle(session.value);
@@ -56,7 +60,7 @@ async function submit() {
     // One request id per Create: its repeats, while the server answers that it is creating or after a lost answer,
     // join that creation and never start one.
     const request = { title: title.value.trim(), body: body.value, draft: draft.value, destinationReview: destinationReview.value,
-      requestId: globalThis.crypto.randomUUID() };
+      requestId: pageRandomUUID() };
     const result = await createPullRequestFollowed(repeat => resource.save(repeat ? { ...request, repeat } : request,
       { method: "POST" }));
     feedback.success("Pull request created. Future commits update its source branch.");

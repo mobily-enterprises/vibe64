@@ -69,7 +69,7 @@ function registerRoutes(http, { localhostCheckBypassed, projectContext }) {
     actionId: ACTION_SYSTEM_GRAPH_REFRESH,
     buildInput: sessionInput,
     bodyLimit: 16 * 1024,
-    summary: "Synchronously refresh both Genesis Cities for an active session."
+    summary: "Refresh both Genesis Cities for an active session; a scan still running after two seconds is answered as refreshing."
   });
 }
 

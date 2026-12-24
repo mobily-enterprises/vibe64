@@ -1,2 +1,2 @@
-export { prepareReleaseChange, readSourceVersion } from "./prepareChange.js";
+export { checkReleaseChanges, prepareReleaseChange, readSourceVersion } from "./prepareChange.js";
 

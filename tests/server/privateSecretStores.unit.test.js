@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import fsPromises, { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
-import { syncBuiltinESMExports } from "node:module";
+import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import * as stateUpgrades from "../../packages/vibe64-core/src/server/stateUpgrades.js";
+import { onAnotherFilesystem, onAnotherMount } from "./mountStubs.js";
 
 // The stores that may hold secrets live in the editor's private state (editor-private below the state root), which
 // every session, agent and Preview has hidden. The numbered upgrade 20261201-private-secret-stores moves each there by
@@ -87,7 +87,8 @@ async function stateBeforeTheMove(t, { pending = 0, files = { ...storeFiles, ...
   const at = ledger.applied.findIndex(entry => entry.id === MOVE_ID);
   assert.deepEqual(ledger.applied.slice(at).map(entry => entry.id), [MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID, RECORDS_ID, REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID],
     "the stores' move is followed only by the removal of release 20's old copies, the archived Learn transcripts' move, the " +
-    "sessions' given values' move, the publishing store's move, the session trusted records' move and the plans' Review-only step");
+    "sessions' given values' move, the publishing store's move, the session trusted records' move, the plans' Review-only " +
+    "step, requests that never wait and plans on until paused");
   const ids = ledger.applied.map(entry => entry.id);
   ledger.applied = ledger.applied.slice(0, at - pending);
   await writeFile(ledgerPath, JSON.stringify(ledger));
@@ -439,37 +440,6 @@ test("on state release 20 copied, the removal gathers once what its archiver lef
   assert.equal(await exists(f.privatePath(`project-archives-building/${PART_WAY}`)), false);
 });
 
-// No test can mount anything below its state root without privileges, so these make what a mount there would show:
-// every module's lstat and readFile are node:fs/promises's exports, which syncBuiltinESMExports updates, and each is
-// put back after the test.
-function replaceFsPromise(t, name, replace) {
-  const real = fsPromises[name];
-  fsPromises[name] = replace(real);
-  syncBuiltinESMExports();
-  t.after(() => {
-    fsPromises[name] = real;
-    syncBuiltinESMExports();
-  });
-}
-
-/** Each entry below folder reports another device than it is on: a second filesystem mounted at folder. */
-function onAnotherFilesystem(t, folder) {
-  replaceFsPromise(t, "lstat", real => async (file, ...rest) => {
-    const info = await real(file, ...rest);
-    if (String(file).startsWith(`${folder}${path.sep}`)) info.dev += 1;
-    return info;
-  });
-}
-
-/** /proc/self/mountinfo names one more mount, at folder, of the filesystem it is on (a bind mount): same device. */
-function onAnotherMount(t, folder) {
-  replaceFsPromise(t, "readFile", real => async (file, ...rest) => {
-    const text = await real(file, ...rest);
-    if (file !== "/proc/self/mountinfo") return text;
-    return `${text}9999 1 0:0 / ${folder.replaceAll(" ", "\\040")} rw,relatime - none bind rw\n`;
-  });
-}
-
 /** What a refused check of the removal leaves: no old copy deleted, nothing recorded begun, both halves where they were. */
 async function assertUnchanged(f, ledger) {
   assert.equal(await readFile(f.ledgerPath, "utf8"), ledger, "nothing is recorded begun: the release before still starts");
@@ -506,6 +476,44 @@ test("a store that moves on another mount of the private state's filesystem (a b
   onAnotherMount(t, await realpath(f.statePath(path.dirname(BUNDLE))));
   await assert.rejects(runUpgrades({ systemRoot: f.systemRoot, report: f.report }), onMount);
   await assert.rejects(runUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report }), onMount);
+  assert.equal(await readFile(f.ledgerPath, "utf8"), ledger, "nothing is recorded begun");
+  assert.deepEqual((await readdir(f.privatePath(""))).sort(), ["upgrades"], "no mark of a move begun, and nothing moved");
+});
+
+// A folder that moves whole carries a mount inside it along without moving what is on that mount: each entry inside the
+// backups and inside a finished bundle is checked as the folder itself is.
+const BACKUP_FOLDER = "upgrades/backups/20261006-colleague-conversation-history";
+
+test("another filesystem mounted inside the backups or a finished bundle is refused by the check, naming each entry, and nothing moves", async t => {
+  const f = await stateBeforeTheMove(t);
+  const ledger = await readFile(f.ledgerPath, "utf8");
+  const before = await inodes(f);
+  onAnotherFilesystem(t, f.statePath(BACKUP_FOLDER));
+  onAnotherFilesystem(t, f.statePath(`${BUNDLE}/databases`));
+  const refused = error => (error.cause ?? error).code === "vibe64_private_stores_refused" &&
+    [`${BACKUP_FOLDER}/NDI`, `${BUNDLE}/databases/app.sql.gz`].every(entry =>
+      error.message.includes(`${entry}: on another filesystem than the editor's private state`));
+  await assert.rejects(runUpgrades({ systemRoot: f.systemRoot, report: f.report }), refused);
+  await assert.rejects(runUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report }), refused);
+  assert.equal(await readFile(f.ledgerPath, "utf8"), ledger, "nothing is recorded begun");
+  assert.deepEqual((await readdir(f.privatePath(""))).sort(), ["upgrades"], "no mark of a move begun, and nothing moved");
+  assert.deepEqual(await inodes(f), before);
+});
+
+test("another mount of the private state's filesystem inside the backups or a finished bundle is refused by the check", async t => {
+  if (!await mountsNamed()) {
+    t.skip("Only Linux's /proc names each mount");
+    return;
+  }
+  const f = await stateBeforeTheMove(t);
+  const ledger = await readFile(f.ledgerPath, "utf8");
+  onAnotherMount(t, await realpath(f.statePath(BACKUP_FOLDER)));
+  onAnotherMount(t, await realpath(f.statePath(`${BUNDLE}/databases`)));
+  const refused = error => (error.cause ?? error).code === "vibe64_private_stores_refused" &&
+    [BACKUP_FOLDER, `${BUNDLE}/databases`].every(entry =>
+      error.message.includes(`${entry}: on another filesystem than the editor's private state`));
+  await assert.rejects(runUpgrades({ systemRoot: f.systemRoot, report: f.report }), refused);
+  await assert.rejects(runUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report }), refused);
   assert.equal(await readFile(f.ledgerPath, "utf8"), ledger, "nothing is recorded begun");
   assert.deepEqual((await readdir(f.privatePath(""))).sort(), ["upgrades"], "no mark of a move begun, and nothing moved");
 });

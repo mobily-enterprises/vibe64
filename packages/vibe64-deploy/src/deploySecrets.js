@@ -44,7 +44,12 @@ async function secretsBeforeDeploy({ adapter, asked, record, needs, release, obs
     throw deployError("production_plan_changed", "Production's secrets changed since you saw them: look at them again, then deploy to production.", 409);
   }
   const sealed = new Set(Object.values(release.settings).flatMap((declared) => Object.keys(declared).filter((name) => declared[name].secret)));
-  const envRecords = Object.keys(release.env).filter((name) => !sealed.has(name)).map((key) => ({ key }));
+  // Each plain value goes to the services whose release settings name it (package.js settingsPerService), the public
+  // one where none does.
+  const envRecords = Object.keys(release.env).filter((name) => !sealed.has(name)).map((key) => {
+    const services = Object.keys(release.settings).filter((id) => Object.hasOwn(release.settings[id], key));
+    return services.length > 0 ? { key, services } : { key };
+  });
   const missing = missingSecrets({ needs, envRecords, listed, scope: asked.scope });
   if (missing.length > 0) {
     const named = missing.map(({ name, services }) => `${name} (for ${services.join(", ")})`).join(", ");

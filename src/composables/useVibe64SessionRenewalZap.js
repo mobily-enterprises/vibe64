@@ -9,7 +9,7 @@ import {
 } from "@/lib/vibe64SessionRequestConfig.js";
 import { vibe64ApiError } from "@/lib/vibe64ApiResponses.js";
 import { vibe64RealtimeOriginPayload } from "@/lib/vibe64BrowserTabOrigin.js";
-import { pageRandomUUID } from "@/lib/browser.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 const ZAP_FAILED = "The context could not be reset.";
 
@@ -55,8 +55,7 @@ function useVibe64SessionRenewalZap({ apiPath, open, phase, sessionId, withPendi
       return null;
     }
     if (!operationId.value) {
-      operationId.value = pageRandomUUID() ||
-        `zap-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
+      operationId.value = pageRandomUUID();
     }
     // No label: Zap context keeps its own name while pending, and Prepare handover keeps its own.
     return withPendingAction("zap", "", async (actionSessionId) => {

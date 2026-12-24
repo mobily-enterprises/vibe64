@@ -33,6 +33,8 @@ const STOP = Object.freeze({ kind: "stop", label: "Stop" });
 const PLAN_GOES_ON = "Your next message carries the plan on.";
 // Under a paused plan: only the person's Resume turns it back on.
 const PLAN_PAUSED_GOES_ON = "Resume carries the plan on.";
+// Under a running Master pass whose wait for the person carries an error: their reply carries it on (carryMasterPass).
+const MASTER_PASS_GOES_ON = "Your next message carries the Master pass on.";
 // The waits whose message the person doesn't read behind the card's Details: a final check's is the AI's to explain in
 // its report turn's reply, a question's reply in chat says what, and a wait outside the chat's line says what it waits
 // for. Every other wait's message (2 turns without progress, a turn that ended or was interrupted) is there, whole.
@@ -115,7 +117,8 @@ function requestState(request, { mode, selection, busy, pendingAction, step, vie
 /**
  * Whether Implement plan starts the chat's plan: one nothing of which is built and nothing runs (Plan ready), in an Auto,
  * Senior or Junior chat, whose role implements it (21 Dec 2026, mobilynet: a plan saved in a Senior chat read "Plan
- * ready: approve it to start …" with no Implement anywhere). A Custom chat's model only reads a plan.
+ * ready: approve it to start …" with no Implement anywhere). Vibe64 starts no building turn in a Custom chat, so it offers
+ * none there (a turn asked there to build the plan still builds it, plan start).
  * @param {object | null} step the plan's step (workPlanStep)
  * @param {string} mode the chat's mode
  */
@@ -134,7 +137,8 @@ const behindLine = (freshness) => freshness?.behind ? freshness.changed.replace(
 /**
  * The one next step above Main chat's message box: what waits, why, and the one action that continues it, or what
  * runs. It is the only place that decides whether something waits and what continues it, so the chat shows one
- * action for one waiting thing. Precedence, top wins: a decision (questions, Implement plan); a paused plan, with
+ * action for one waiting thing. Precedence, top wins: a decision (questions, Implement plan); a running Master pass's
+ * wait for the person that carries an error, with Stop; a paused plan, with
  * Resume; a plan waiting for the person, with Retry and Pause (their next message carries it on too), or, while a turn
  * still runs beside it, that turn with Stop and Retry held until it ends; a turn that ended without saying where it got,
  * with Continue (the owner, 22 Dec 2026: read from the request and the engine, never stored); a delivery left unconfirmed
@@ -205,16 +209,30 @@ function assistantNextStep({
     ? place === "primary" ? hold("pause", "Pause", { ...options, holds: false })
       : { kind: "pause", label: "Pause", progress: pendingAction === "pause" ? PROGRESS.pause : "" }
     : null;
+  // A Master pass waiting for the person is still going on (Save and Update wait for its end), and Stop is how the
+  // person ends it without replying (the server's Stop of a request that asked, markStopped), which records and saves it:
+  // its waiting cards offer Stop in Pause's place.
+  const masterPass = request?.task === "master-pass" && request.status !== "complete" && !request.stopped ? STOP : null;
+  // A running Master pass asks the person (waitInMasterPass sets awaitingAnswer) whatever its plan waits for; a plan wait
+  // that is no question (a final check stopped or run on stale code, a turn that couldn't start, no progress) is the
+  // plan's own, whose card below says why (the catch-up review, 23 Dec 2026: it read "It asked you something").
+  const planWaitsOtherwise = planNow?.state === "waiting" && planNow.waiting?.kind !== "question";
+  // The request waits for the person's reply. Outside a running Master pass only a question leaves it asking; a running
+  // Master pass asks whatever it waits for (waitInMasterPass clears its outcome and error), so the card can't tell its
+  // AI's question (numbered, answer choices, in its commentary, dismissed) from its AI's own wait: both read as a
+  // question. Only an error the wait carries again (2 turns without progress, a refused next pass or step) tells it
+  // apart, and its card says so (the catch-up reviews, 23 Dec 2026: "It asked you something" hid a stall's error, then
+  // "Waiting for you: the Master pass" stood for real questions the chat's count can't see).
+  const waitsForReply = !running && planNow?.state !== "paused" && request?.awaitingAnswer && !request.stopped &&
+    own?.action?.kind !== "implement" && !planWaitsOtherwise;
+  const asksQuestion = !masterPass || !request.error;
   // A decision: the person's answer, or Implement plan. A paused plan's card comes first: the question waits in the
   // message box, and while the plan is on the person's reply is its next turn, which answers them first and carries it on.
   // While the engine runs a turn, it is work, never a question (the AI may say more), whatever the request says.
-  if (!running && planNow?.state !== "paused" &&
-      (questions > 0 && step && step.step !== "completed" || request?.awaitingAnswer && !request.stopped && own?.action?.kind !== "implement")) {
+  if ((!running && planNow?.state !== "paused" && questions > 0 && step && step.step !== "completed") || (waitsForReply && asksQuestion)) {
     const asked = questions > 0 ? `It asked ${questions} ${questions === 1 ? "question" : "questions"}. Answer below` : "It asked you something. Reply below";
     // Nothing runs or waits but the person: their reply, or any message, goes on, so the card has no Stop, but for a
-    // Master pass waiting for them: it is still going on (Save and Update wait for its end), and Stop is how the person
-    // ends it without replying (the server's Stop of a request that asked, markStopped), which records and saves it.
-    const masterPass = request?.task === "master-pass" && request.status !== "complete" && !request.stopped ? STOP : null;
+    // Master pass waiting for them (masterPass).
     if (planOn) {
       const waitingCard = facts("needs-you", "$info", `Waiting for you: ${waitsOn || work}`, `${asked}; your reply carries the plan on.`);
       return { ...waitingCard, secondary: masterPass || pause("secondary") };
@@ -224,6 +242,17 @@ function assistantNextStep({
       ...facts("needs-you", "$info", request?.stage ? `Needs you: ${waitsOn || work}` : "The assistant needs you", `${asked}; your reply goes back to it.`),
       primary: planControls && approvable(step, mode) ? hold("implement", "Implement plan", options) : null,
       secondary: masterPass
+    };
+  }
+  // A running Master pass whose wait carries an error (2 turns without progress, a refused next pass or step): it waits
+  // for the person's next message, its error in Details, and Stop.
+  if (waitsForReply) {
+    return {
+      ...facts("waiting", "$pending", `Waiting for you: ${waitsOn || "the Master pass"}`, MASTER_PASS_GOES_ON, behindLine(freshness)),
+      secondary: masterPass,
+      label: own?.label || "",
+      details: error,
+      report: Boolean(request.error)
     };
   }
   if (!running && own?.action?.kind === "implement") {
@@ -270,10 +299,12 @@ function assistantNextStep({
         : workPlanStatusLine({ ...step, planState: { ...step.planState, waiting: null } }, { request, freshness, running: true, next });
       return { ...facts("running", "$playCircle", working, `Retry is ${HELD_UNTIL.turn}.`), primary: retry(true), secondary: STOP };
     }
+    // A Master pass's plan keeps Retry, which goes on as the person's reply to the Master pass would, and Stop in Pause's
+    // place.
     return {
       ...facts("waiting", "$pending", planWaitingLine(waiting), PLAN_GOES_ON, behindLine(freshness)),
       primary: retry(false),
-      secondary: pause("secondary"),
+      secondary: masterPass || pause("secondary"),
       details: why
     };
   }

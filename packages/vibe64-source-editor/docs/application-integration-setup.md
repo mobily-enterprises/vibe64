@@ -430,7 +430,7 @@ if (request.operation === 'payments-readiness') {
 ```
 
 Handle this branch before catalogue preview/publication in the earlier example.
-The host already restricts payment management to project owners; an app exposing
+The host already restricts payment management to the workspace owner; an app exposing
 these services through another entry point must authorize that entry point too.
 Do not echo provider exception text or Env values as details. Checks describe
 observed facts at inspection time, not promises of future availability. Reports

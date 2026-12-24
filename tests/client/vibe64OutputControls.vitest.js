@@ -69,7 +69,11 @@ import { createVuetify } from "vuetify";
 import Vibe64PreviewStatus from "../../src/components/studio/Vibe64PreviewStatus.vue";
 import { useVibe64PreviewPresentation } from "../../src/composables/useVibe64PreviewPresentation.js";
 import { NO_PROJECT_REOPEN, VIBE64_PROJECT_REOPEN_KEY } from "../../src/lib/vibe64ProjectReopen.js";
-import { launchPreviewEmptyText, launchPreviewNotice } from "../../src/lib/vibe64PreviewStatusText.js";
+import {
+  launchPreviewEmptyText,
+  launchPreviewNotice,
+  launchPreviewRecoveryLabel
+} from "../../src/lib/vibe64PreviewStatusText.js";
 
 // A closed project's Preview surface: the presentation's own notice over refs that are false until set.
 function closedPreviewSurface(reason) {
@@ -187,14 +191,14 @@ describe("Vibe64 launch controls", () => {
   });
   const managedSourceMetadata = {
     source_kind: "session_clone",
-    source_path: "/home/merc/.local/state/vibe64/managed-sources/user/projects/project-test/sessions/active/session-1/source",
+    source_path: "/home/kim/.local/state/vibe64/managed-sources/user/projects/project-test/sessions/active/session-1/source",
     source_path_authority: "managed_session_source"
   };
 
   it("scopes launch lifecycle state by project and session", () => {
     expect(launchControlScopeKey("vibe64", "session-1")).toBe("vibe64::session-1");
     expect(launchControlScopeKey("vibe64", "session-1"))
-      .not.toBe(launchControlScopeKey("beepollen", "session-1"));
+      .not.toBe(launchControlScopeKey("shop", "session-1"));
     expect(launchControlScopeKey("vibe64", "session-1"))
       .not.toBe(launchControlScopeKey("vibe64", "session-2"));
   });
@@ -563,6 +567,30 @@ describe("Vibe64 launch controls", () => {
     }
   });
 
+  it("says since when an asleep Preview sleeps, on the viewer's clock, and offers Start preview, never Stop's words", () => {
+    // 14:05 on the viewer's own clock, sent as the server writes it, in UTC; written as the viewer's locale writes a time
+    // (14:05, 2:05 PM, 14.05), so the message is compared with that, never with one locale's shape.
+    const asleepSince = new Date(2026, 11, 5, 14, 5).toISOString();
+    const clock = new Date(asleepSince).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const preview = normalizeLaunchPreview({ asleepSince, message: "Preview is asleep.", state: "asleep" });
+    expect(preview.state).toBe("asleep");
+    expect(preview.message).toBe(`Asleep since ${clock}. Opens again when you look at it.`);
+    // Without a time or words of the server's, it reads the one asleep wording.
+    expect(normalizeLaunchPreview({ state: "asleep" }).message)
+      .toBe("Preview is asleep. It opens again when someone looks at it.");
+    expect(launchPreviewNotice({ message: preview.message, state: "asleep" })).toEqual({
+      message: `Asleep since ${clock}. Opens again when you look at it.`,
+      title: "Preview is asleep"
+    });
+    expect(launchPreviewNotice({ state: "asleep" })).toEqual({
+      message: "Preview is asleep. It opens again when someone looks at it.",
+      title: "Preview is asleep"
+    });
+    expect(launchPreviewEmptyText({ previewMessage: preview.message, previewState: "asleep" })).toBe(preview.message);
+    expect(launchPreviewRecoveryLabel({ canRestart: true, canStart: true, state: "asleep" })).toBe("Start preview");
+    expect(launchPreviewRecoveryLabel({ canRestart: true, state: "asleep", terminalCanRestart: true })).toBe("Start preview");
+  });
+
   it("normalizes legacy launch preview targets into preview status", () => {
     expect(launchPreviewFromStatus({
       activeTerminal: {
@@ -649,7 +677,7 @@ describe("Vibe64 launch controls", () => {
     ];
 
     expect(resolveLaunchPreviewDestination(actions, {
-      studioHref: "https://person.example.test/app/project/beepollen"
+      studioHref: "https://person.example.test/app/project/shop"
     })).toMatchObject({
       displayHref: "",
       embedHref: "",
@@ -659,7 +687,7 @@ describe("Vibe64 launch controls", () => {
       ...actions[0],
       previewHref: "https://v64preview-abc123--person.example.test/home"
     }], {
-      studioHref: "https://person.example.test/app/project/beepollen"
+      studioHref: "https://person.example.test/app/project/shop"
     })).toMatchObject({
       displayHref: "https://v64preview-abc123--person.example.test/home",
       embedHref: "https://v64preview-abc123--person.example.test/home"
@@ -668,7 +696,7 @@ describe("Vibe64 launch controls", () => {
       ...actions[0],
       previewHref: "http://127.0.0.1:49100/home?vibe64_preview_token=abc"
     }], {
-      studioHref: "https://person.example.test/app/project/beepollen"
+      studioHref: "https://person.example.test/app/project/shop"
     }).embedHref).toBe("");
   });
 
@@ -705,17 +733,17 @@ describe("Vibe64 launch controls", () => {
   it("keeps embedded loopback preview URLs same-site with the Studio page", () => {
     expect(sameSiteLoopbackPreviewUrl(
       "http://127.0.0.1:4188/home?vibe64_preview_token=abc",
-      "http://localhost:3000/app/project/beepollen"
+      "http://localhost:3000/app/project/shop"
     )).toBe("http://localhost:4188/home?vibe64_preview_token=abc");
 
     expect(sameSiteLoopbackPreviewUrl(
       "http://localhost:4188/home?vibe64_preview_token=abc",
-      "http://127.0.0.1:3000/app/project/beepollen"
+      "http://127.0.0.1:3000/app/project/shop"
     )).toBe("http://127.0.0.1:4188/home?vibe64_preview_token=abc");
 
     expect(sameSiteLoopbackPreviewUrl(
       "https://preview.example.test/home?vibe64_preview_token=abc",
-      "https://studio.example.test/app/project/beepollen"
+      "https://studio.example.test/app/project/shop"
     )).toBe("https://preview.example.test/home?vibe64_preview_token=abc");
   });
 
@@ -770,7 +798,7 @@ describe("Vibe64 launch controls", () => {
   it("requires a stable visible idle scope before scheduling embedded preview auto-start", () => {
     const readyState = {
       autoStartKey: "",
-      key: "beepollen::session-1:dev",
+      key: "shop::session-1:dev",
       loading: false,
       operationBusy: false,
       sessionId: "session-1",
@@ -840,7 +868,7 @@ describe("Vibe64 launch controls", () => {
 
   it("keeps embedded preview auto-start attempts on cooldown across reloads", () => {
     const storage = fakeStorage();
-    const key = "beepollen::session-1:dev";
+    const key = "shop::session-1:dev";
     const storageKey = launchAutoStartAttemptStorageKey(key);
 
     expect(AUTO_START_ATTEMPT_COOLDOWN_MS).toBe(7000);
@@ -1062,7 +1090,7 @@ import { provideConversationFixture } from "./helpers/conversationRuntimeFixture
 // five-second limit then measures only its own work: on a busy host their first load alone took longer.
 it("Preview diagnostic browser payload passes the HTTP schema with project authority in the route", async () => {
   const requests = [];
-  vi.stubGlobal("window", { location: new URL("http://localhost/app/project/compas-next"),
+  vi.stubGlobal("window", { location: new URL("http://localhost/app/project/books"),
     localStorage: fakeStorage(), addEventListener() {}, removeEventListener() {} });
   configureHttpWebClient({ request(url, options) {
     if (url.endsWith("/preview-diagnostics")) {
@@ -1388,8 +1416,12 @@ it.each(["succeeded", "failed", "invalid-contract"])("waits for workspace setup 
     await vi.waitFor(() => expect(requests.length).toBeGreaterThan(0));
     await vi.waitFor(() => expect(controls.loading.value).toBe(false));
     expect(controls.launchWaiting.value).toBe(false);
-    expect(controls.loadError.value).toContain(outcome === "failed" ? "Dependency installation failed."
-      : outcome === "invalid-contract" ? "Unknown Stack component." : "");
+    if (outcome === "succeeded") {
+      // A setup that succeeded leaves no load error behind.
+      expect(controls.loadError.value).toBe("");
+    } else {
+      expect(controls.loadError.value).toContain(outcome === "failed" ? "Dependency installation failed." : "Unknown Stack component.");
+    }
     expect(requests.every(request => request.options.method === "GET")).toBe(true);
     // The browser names the editor origin the Preview bridge talks to.
     expect(requests.every(request => request.url ===

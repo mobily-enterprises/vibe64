@@ -211,15 +211,44 @@ describe("source explanation Material interaction", () => {
     expect(stopped).toContain("Retry explanation");
   });
 
+  it("says the person stopped an answer, not that the provider produced none", async () => {
+    const html = await renderExplanationPanel({
+      explanation: {
+        ...cachedExplanation,
+        body: "",
+        messages: [{ id: "assistant-stopped", role: "assistant", status: "stopped", text: "" }],
+        status: "stopped"
+      }
+    });
+
+    expect(html).toContain("Stopped.");
+    expect(html).toContain("Stopped before an answer was produced.");
+    expect(html).not.toContain("No explanation was produced");
+    expect(html).not.toContain("Check the assistant provider");
+    expect(html).toContain("Retry explanation");
+  });
+
   it.each(["", "thread-cache-followup"])("offers retry for a failed cached conversation with thread '%s'", async (agentThreadId) => {
     const html = await renderExplanationPanel({
-      explanation: { ...cachedExplanation, agentThreadId, status: "failed" },
+      explanation: {
+        ...cachedExplanation,
+        agentThreadId,
+        messages: [
+          { id: "assistant-first", role: "assistant", status: "complete", text: cachedExplanation.body },
+          { id: "user-followup", role: "user", status: "complete", text: "Why?" },
+          { id: "assistant-followup", role: "assistant", status: "failed", text: "The provider refused the request." }
+        ],
+        status: "failed"
+      },
       followup: "Why?"
     });
 
     expect(html).toContain(cachedExplanation.body);
     expect(html).not.toContain("<form");
     expect(html).toContain("Retry explanation");
+    // The answer above still stands: only the follow-up failed.
+    expect(html).toContain("The follow-up failed. The answer above still stands");
+    expect(html).not.toContain("No explanation was produced");
   });
 
   it("uses a stable pending action instead of a loading spinner", () => {
@@ -288,20 +317,20 @@ describe("source explanation Material interaction", () => {
       import.meta.url
     ), "utf8");
 
+    // The dock sends no new AI work while the AI is unavailable (useVibe64SourceExplanationDock.vitest.js); the editor
+    // gives it the prop.
     expect(editor).toContain(':assistant-available="assistantAvailable"');
-    expect(editor).toContain("if (!props.assistantAvailable)");
+    expect(editor).toContain("assistantAvailable: () => props.assistantAvailable,");
     expect(panel).toContain(':disabled="busy || closing || !assistantAvailable"');
     expect(panel).toContain(':disabled="!followup.trim() || busy || closing || !assistantAvailable"');
     expect(panel).not.toContain('v-if="assistantAvailable" class="vibe64-source-explanation__thread"');
   });
 
-  it("restores focus when the explanation is collapsed, expanded, or closed", () => {
+  // Where focus goes after a collapse, expand or close is the dock's, tested by using it
+  // (useVibe64SourceExplanationDock.vitest.js); the editor and panel hand it their root and events.
+  it("hands the explanation dock the editor's root and the panel's collapse and close events", () => {
     const editor = readFileSync(new URL(
       "../../src/components/studio/vibe64-session/Vibe64SessionSourceEditor.vue",
-      import.meta.url
-    ), "utf8");
-    const dock = readFileSync(new URL(
-      "../../src/composables/useVibe64SourceExplanationDock.js",
       import.meta.url
     ), "utf8");
     const panel = readFileSync(new URL(
@@ -311,13 +340,8 @@ describe("source explanation Material interaction", () => {
 
     expect(editor).toContain('ref="sourceEditorElement"');
     expect(editor).toContain('@close="closeExplanationPanel"');
-    expect(editor).toContain("useVibe64SourceExplanationDock({ editor, sourceEditorElement })");
-    expect(dock).toContain("explanationFocusTimer = setTimeout(() =>");
-    expect(dock).toContain("clearTimeout(explanationFocusTimer)");
-    expect(dock).toContain("sourceEditorUnmounted = true");
-    expect(dock).toContain('focusAfterLayout(rootElement, ".vibe64-source-editor__side-rail--right")');
-    expect(dock).toContain('focusAfterLayout(rootElement, ".vibe64-source-explanation__range")');
-    expect(dock).toContain('focusAfterLayout(rootElement, ".vibe64-source-editor__explain-button")');
+    expect(editor).toContain("useVibe64SourceExplanationDock({");
+    expect(editor).toContain("  sourceEditorElement\n});");
     expect(panel).toContain("emit('collapse', $event)");
     expect(panel).toContain("emit('close', $event)");
     expect(panel).toContain('tabindex="0"');

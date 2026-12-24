@@ -1,16 +1,17 @@
 <template>
   <div v-if="consents.length || answers.length" class="vibe64-problem-consents">
     <!-- Each question the host asked about a problem raised in this session, until the person answers it. -->
+    <!-- Each card is named by its place: the host's id may hold spaces, which aria-labelledby reads as several ids. -->
     <section
-      v-for="consent in consents"
+      v-for="(consent, index) in consents"
       :key="consent.id"
       class="vibe64-problem-consent mb-2"
-      :aria-labelledby="`${idPrefix}-${consent.id}`"
+      :aria-labelledby="`${idPrefix}-${index}`"
       data-testid="vibe64-problem-consent"
     >
       <v-icon class="vibe64-problem-consent__icon" icon="$support" size="20" aria-hidden="true" />
       <div class="vibe64-problem-consent__text">
-        <p :id="`${idPrefix}-${consent.id}`" class="text-title-small">{{ consent.question }}</p>
+        <p :id="`${idPrefix}-${index}`" class="text-title-small">{{ consent.question }}</p>
         <p v-if="consent.reference" class="text-body-small vibe64-problem-consent__muted">
           About the problem raised as
           <a v-if="consent.link" :href="consent.link" rel="noopener noreferrer" target="_blank">{{ consent.reference }}</a>
@@ -78,8 +79,11 @@ const props = defineProps({
 });
 const emit = defineEmits(["changed"]);
 const idPrefix = `vibe64-problem-consent-${useId()}`;
+// Each asking answered here, until the session's record drops it: the host asking the same question again later is a
+// new asking, with its own time, and shows its card again.
 const answered = reactive(new Set());
-const consents = computed(() => readProblemConsents(props.session?.metadata).filter((consent) => !answered.has(consent.id)));
+const asking = (consent) => `${consent.id}\n${consent.askedAt}`;
+const consents = computed(() => readProblemConsents(props.session?.metadata).filter((consent) => !answered.has(asking(consent))));
 // The host's words for each question the person allowed here.
 const answers = ref([]);
 // A refusal beside its card, until the person acts on it again.
@@ -112,8 +116,9 @@ async function run(kind, id) {
   delete errors[id];
   try {
     const answer = await commands[kind].run();
-    answered.add(id);
-    if (kind === "allow") answers.value = [...answers.value, { id, message: String(answer?.message || "") }];
+    answered.add(asking(consent));
+    // A question asked again and allowed again replaces its earlier answer.
+    if (kind === "allow") answers.value = [...answers.value.filter((entry) => entry.id !== id), { id, message: String(answer?.message || "") }];
     emit("changed");
   } catch (error) {
     errors[id] = String(error?.message || "The host could not take your answer.");

@@ -333,6 +333,7 @@ test("an app build runs Stage 1 once per package, in throwaway folders, without 
     }
     return { ok: true, exitCode: 0, stdout: "", stderr: "" };
   };
+  const workRoot = await temporaryFolder(t, "vibe64-app-work-");
   const build = async (store) => buildPackage({
     baseEnvironment: process.env,
     projectRoot: project.root,
@@ -342,6 +343,7 @@ test("an app build runs Stage 1 once per package, in throwaway folders, without 
     versionCode: 3,
     toolchains,
     resultStore: store,
+    workRoot,
     cacheDirectory: path.join(store, "cache")
   }, { runCommand });
 
@@ -356,6 +358,7 @@ test("an app build runs Stage 1 once per package, in throwaway folders, without 
   for (const call of calls) {
     assert.ok(!call.cwd.startsWith(project.root), "no build step runs in the project");
     assert.ok(!Object.keys(call.env).some((name) => /TOKEN|SECRET|PASSWORD|KEY_PASS|CREDENTIAL/u.test(name)));
+    assert.equal(path.dirname(call.env.HOME), workRoot, "each build's throwaway HOME is in the build's work folder");
   }
   assert.equal(appCalls[0].env.JAVA_HOME, toolchains.javaHome);
   assert.equal(appCalls[0].env.ANDROID_HOME, toolchains.androidHome);

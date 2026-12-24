@@ -19,7 +19,8 @@ import { validateInstalledTopicPin } from "./installedContent.js";
 // lesson; at most one is in progress (the last one, named by activeAttemptId).
 // Its step results, code ledger and practice project belong to it alone.
 // Completion outlives attempts in completedLessons, so pruning ended attempts
-// and deleting archives never un-complete a lesson.
+// and deleting archives never un-complete a lesson. completedLessons keeps the
+// latest 256: the 257th completed lesson takes the oldest one's place.
 const MAX_REQUEST_IDS = 64;
 
 const MAX_ATTEMPTS = 32;

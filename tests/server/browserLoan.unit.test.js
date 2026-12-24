@@ -329,8 +329,11 @@ test("the local editor offers until it is stopped as well as 15, 30 and 60 minut
   assert.doesNotThrow(() => assertLenderPolicy(null));
   assert.doesNotThrow(() => assertLenderPolicy(ownerLenderPolicy()));
   for (const policy of [{ durations: [15] }, { admit: async () => ({}), durations: [] }, { admit: async () => ({}), durations: [0] },
-    { admit: async () => ({}), durations: ["forever"] }]) {
-    assert.throws(() => assertLenderPolicy(policy), TypeError);
+    { admit: async () => ({}), durations: ["forever"] },
+    // Longer than a timer can wait (2^31 - 1 ms, 35791 minutes and a bit): its loan would end at once.
+    { admit: async () => ({}), durations: [15, 35_792] }]) {
+    assert.throws(() => assertLenderPolicy(policy), TypeError, JSON.stringify(policy.durations));
   }
+  assert.doesNotThrow(() => assertLenderPolicy({ admit: async () => ({}), durations: [35_791] }));
   await assert.rejects(startFeature(t, { lenderPolicy: { admit: async () => ({}) } }), TypeError);
 });

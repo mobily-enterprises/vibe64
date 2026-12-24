@@ -554,7 +554,7 @@ test("scripts run only in the page's main world: the AI's context ids are droppe
   const cdp = (id, method, params) => extension.runCommand({ id, op: "cdp", params: { tabId: firstTab, method, params } });
   const functionDeclaration = "function () { return 1; }";
   await cdp("c1", "Runtime.evaluate", { expression: "1", contextId: 77, uniqueContextId: "u-77", returnByValue: true });
-  await cdp("c2", "Runtime.callFunctionOn", { functionDeclaration, executionContextId: 77, objectId: "o" });
+  await cdp("c2", "Runtime.callFunctionOn", { functionDeclaration, executionContextId: 77, uniqueContextId: "u-77", objectId: "o" });
   await cdp("c3", "DOM.resolveNode", { nodeId: 8, executionContextId: 77 });
   assert.deepEqual(calls.sendCommand.map(([, method, params]) => [method, params]), [
     ["Runtime.evaluate", { expression: "1", returnByValue: true }],
@@ -587,6 +587,75 @@ test("a pairing made while a restarted worker ends its stale loan waits for that
   assert.deepEqual(context.calls.alarms.slice(-2).map(([verb, name]) => [verb, name]),
     [["create", "vibe64-keepalive"], ["create", "vibe64-loan-end"]], "the new loan's alarms stay");
   assert.equal((await context.extension.status()).connected, true);
+});
+
+// The alarms a run of calls.alarms leaves set: each create less the clears after it.
+function alarmsLeft(calls) {
+  const left = new Set();
+  for (const [verb, name] of calls.alarms) {
+    if (verb === "create") left.add(name);
+    else left.delete(name);
+  }
+  return [...left].sort();
+}
+
+test("a Stop that waits on an attach detaches the old loan's tabs even when a new pairing starts meanwhile", async () => {
+  const context = await lentOnShop();
+  assert.equal((await context.extension.runCommand({ id: 1, op: "screenshot", params: { tabId: context.firstTab } })).ok, true);
+  const second = (await context.extension.runCommand({ id: 2, op: "open", params: { url: `${SHOP}/b` } })).value.tabId;
+  const attaching = deferred();
+  context.control.hold.attach = attaching.promise;
+  const running = context.extension.runCommand({ id: 3, op: "screenshot", params: { tabId: second } });
+  await flush();
+  const stopping = context.extension.stop();
+  await flush();
+  // Pasted in the popup while the old loan still waits on its attach.
+  FakeWebSocket.sockets = [];
+  const pairing = await context.extension.onMessage({ type: "pair", socketUrl: SOCKET_URL, code: "again" }, {});
+  assert.deepEqual(pairing, { ok: true, pending: true });
+  attaching.resolve();
+  await stopping;
+  await running;
+  assert.deepEqual(context.calls.detach.map(({ tabId }) => tabId).sort(), [context.firstTab, second].sort());
+  assert.equal(context.groups.get(context.groupId).title, "Vibe64 (ended)");
+
+  // The new pairing goes on, and the old loan's ending leaves its alarms alone.
+  await flush();
+  await answer(context, context.calls.windows.at(-1), "allow");
+  await flush();
+  const [socket] = FakeWebSocket.sockets;
+  socket.open();
+  await socket.receive({ type: "ready", endsAt: ENDS_AT_ISO });
+  assert.deepEqual(await context.extension.status(), { connected: true, endsAt: ENDS_AT, tabs: 1 });
+  assert.deepEqual(alarmsLeft(context.calls), ["vibe64-keepalive", "vibe64-loan-end"]);
+});
+
+test("an end that comes while the loan's group is being made leaves no alarm, keepalive or stored loan, and marks the group ended", async () => {
+  const context = setup();
+  const { window } = await requestPairing(context);
+  await answer(context, window, "allow");
+  await flush();
+  const [socket] = FakeWebSocket.sockets;
+  socket.open();
+  const grouping = deferred();
+  const group = context.chrome.tabs.group;
+  context.chrome.tabs.group = async (options) => {
+    await grouping.promise;
+    return group(options);
+  };
+  const readying = socket.receive({ type: "ready", endsAt: ENDS_AT_ISO });
+  await flush();
+  const ending = socket.receive({ type: "end" });
+  await flush();
+  grouping.resolve();
+  await Promise.all([readying, ending]);
+  await flush();
+  assert.equal(socket.closed, true);
+  assert.equal(context.clock.pending(), 0, "no keepalive goes on");
+  assert.deepEqual(alarmsLeft(context.calls), []);
+  assert.equal(context.stored.vibe64Loan, undefined);
+  assert.deepEqual([...context.groups.values()].map(({ title }) => title), ["Vibe64 (ended)"]);
+  assert.equal((await context.extension.status()).connected, false);
 });
 
 test("a tab that moves to another site while the debugger attaches is refused, and the command never runs", async () => {

@@ -16,7 +16,7 @@ import {
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { isBeneathRefusal, openFileBeneath, readFileBeneath, statBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
-import { createSnapshotCache } from "./snapshotCache.js";
+import { createSnapshotCache } from "@local/vibe64-core/server/snapshotCache";
 
 // Status and the selected view share immutable, validated snapshots. Keep only
 // two files, and only while they are read; large indexes must not accumulate

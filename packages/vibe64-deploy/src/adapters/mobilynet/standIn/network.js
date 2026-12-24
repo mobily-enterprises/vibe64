@@ -14,8 +14,8 @@ import { EDGE_ADDRESSES, HOST_REGIONS, REGIONS, REGION_NAMES, isRecord, routeNam
 // the next service asking for the name takes it (services.js), as `take: true` moves it from another service. It is
 // live once its domain is verified and its service has an instance in rotation. The routes API makes a route to a
 // service, moves any route to another service, or deletes it.
-// STAND-IN ONLY: the stand-in has no machines, so a route to a mobilynet machine or a group of them is refused `422`;
-// it issues no certificate and has no offline edges or DNS of route names.
+// STAND-IN ONLY: the stand-in holds machines (machines.js) but sends no route to one, so a route to a mobilynet machine
+// or a group of them is refused `422`; it issues no certificate and has no offline edges or DNS of route names.
 
 // A name: an exact one or a wildcard one level up, as mobilynet's domains take it.
 const HOST = /^(?=.{1,253}$)(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/u;
@@ -32,7 +32,7 @@ const ROUTE_WAITING_WORDS = Object.freeze({
   target: "Nothing to send it to: an App Service asking for its name takes it, or give it a machine, a group or an App Service",
   machines: "A machine of its group with a place"
 });
-const NO_MACHINES = "The stand-in has no machines: a route sends to an App Service of the project, or to nothing.";
+const NO_MACHINE_ROUTES = "The stand-in sends no route to a machine or a group of them: a route sends to an App Service of the project, or to nothing.";
 const SERVICE_PORT = "A route to an App Service takes the service's port and health path.";
 const CHALLENGE_ZONE = "acme.mobilynet.standin";
 
@@ -180,8 +180,8 @@ function createStandInNetwork(world, services) {
 
   /** The target a routes call asks for (an App Service alone, here), or its field errors. @param {string} projectId @param {any} input @param {any} [route] */
   function targetOf(projectId, input, route = null) {
-    if (input.vpsId !== undefined) return { errors: { vpsId: NO_MACHINES } };
-    if (input.group !== undefined) return { errors: { group: NO_MACHINES } };
+    if (input.vpsId !== undefined) return { errors: { vpsId: NO_MACHINE_ROUTES } };
+    if (input.group !== undefined) return { errors: { group: NO_MACHINE_ROUTES } };
     const errors = {};
     for (const field of ["port", "healthPath"]) if (input[field] !== undefined) errors[field] = SERVICE_PORT;
     if ((input.tls ?? "edge") !== "edge") errors.tls = "The stand-in's routes end TLS at the edge: edge.";

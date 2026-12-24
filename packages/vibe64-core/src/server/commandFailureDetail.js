@@ -1,3 +1,4 @@
+import { commandFailureStatus } from "@local/vibe64-execution/server/result";
 import { sanitizeOperationText, shouldRedactLogField, VIBE64_LOG_REDACTED_VALUE } from "./logging.js";
 
 // The most of a failed command's own words a message carries: enough for a person or an AI to see why.
@@ -81,14 +82,6 @@ function commandFailureOutput(result, { secrets = [] } = {}) {
   }
   const stderr = decodedOutput(record, "stderr");
   return lastLines(redactedPlainText(stderr.trim() || (answer ? "" : stdout), secrets));
-}
-
-/** How a failed command ended: "timed out", "ended by SIGKILL" or "exit status 1". */
-function commandFailureStatus(result) {
-  const { exitCode, signal = "", timedOut } = result ?? {};
-  if (timedOut === true) return "timed out";
-  if (String(signal || "").trim()) return `ended by ${String(signal).trim()}`;
-  return Number.isSafeInteger(exitCode) ? `exit status ${exitCode}` : "";
 }
 
 /**

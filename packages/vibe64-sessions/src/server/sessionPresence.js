@@ -3,6 +3,7 @@ import {
   VIBE64_SESSION_PRESENCE_IDLE_MS
 } from "@local/vibe64-runtime/shared";
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { vibe64SessionViewersRoom } from "@local/vibe64-core/server/sessionRealtimeEvents";
 import { BROWSER_KEY_PATTERN } from "./inputPatterns.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEvents} RuntimeEvents */
@@ -107,8 +108,9 @@ function createSessionPresencePublisher({ events }) {
         id: null
       }),
       occurredAt: presence.updatedAt,
+      // Only the pages showing the session hear who types in it, as with every session change.
       realtime: Object.freeze({
-        audience: "all_users",
+        audience: Object.freeze({ room: vibe64SessionViewersRoom(presence.projectSlug, presence.sessionId) }),
         event: VIBE64_SESSION_PRESENCE_CHANGED_EVENT,
         payload: presence
       })

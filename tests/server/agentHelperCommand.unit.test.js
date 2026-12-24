@@ -6,12 +6,21 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { prepareAgentHelperCommand } from "../../packages/vibe64-terminals/src/server/agentHelperCommand.js";
+import { VIBE64_HELPER_GROUP_NAMES, prepareAgentHelperCommand } from "../../packages/vibe64-terminals/src/server/agentHelperCommand.js";
 import { createAgentDatabaseCommandService, prepareAgentDatabaseCommand } from "../../packages/vibe64-terminals/src/server/agentDatabaseCommand.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { endChildInput } from "./childInputTestHelpers.js";
 
-const HELPER_GROUPS = ["preview", "playwright", "env", "database", "github", "session", "raise-problem", "secret"];
+// Every group vibe64-helper has, written out so that dropping one fails here. These run their own command beside it
+// (vibe64-<group>); the routed ones do not: staging is the Env command asked for staging, training and spec run
+// vibe64's, and services runs through the session command. Each has its own test below.
+const HELPER_GROUPS = ["preview", "playwright", "env", "database", "github", "pages", "session", "reply", "browser", "plan",
+  "passes", "coverage", "raise-problem", "secret"];
+const ROUTED_GROUPS = ["staging", "services", "training", "spec"];
+
+test("this file covers every group vibe64-helper has", () => {
+  assert.deepEqual([...HELPER_GROUPS, ...ROUTED_GROUPS].sort(), [...VIBE64_HELPER_GROUP_NAMES].sort());
+});
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64 helper's "));
@@ -43,8 +52,8 @@ test("helper help lists its fixed groups and invalid groups cannot select anothe
   for (const args of [[], ["--help"], ["-h"]]) {
     const result = await run(helper, args);
     assert.equal(result.code, 0, result.stderr);
-    for (const group of HELPER_GROUPS) {
-      assert.match(result.stdout.toString(), new RegExp(`  ${group} +`, "u"));
+    for (const group of [...HELPER_GROUPS, ...ROUTED_GROUPS]) {
+      assert.match(result.stdout.toString(), new RegExp(`^ {2}${group} +\\S`, "mu"));
     }
   }
   for (const group of ["git", "gh", "session-command", "../preview", "--unknown"]) {
@@ -169,19 +178,24 @@ test("helper and individual database commands use the same authenticated session
     async readCurrentProject() { return { slug: "demo", projectRoot: root }; },
     async runInProjectContext(slug, operation) { assert.equal(slug, "demo"); return operation(); }
   }, readDatabaseTools: () => databaseTools });
-  t.after(() => command.closeAllForSession("helper-session"));
-  const prepared = await prepareAgentDatabaseCommand({ commandService: command, sessionId: "helper-session", wrapperHostDir: root });
-  const env = { ...process.env, ...prepared.env };
-  for (const [executable, args] of [[helper, ["database", "refresh", "--json"]], [prepared.hostWrapperPath, ["refresh", "--json"]]]) {
-    const result = await run(executable, args, { env });
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).tableCount, 0);
-    const denied = await run(executable, args, { env: { ...env, VIBE64_AGENT_DATABASE_COMMAND_TOKEN: "wrong-token" } });
-    assert.equal(denied.code, 1);
+  // The session's command service closes in the finally, before the after hooks remove the test's folder
+  // (node:test runs after hooks in the order they were added).
+  try {
+    const prepared = await prepareAgentDatabaseCommand({ commandService: command, sessionId: "helper-session", wrapperHostDir: root });
+    const env = { ...process.env, ...prepared.env };
+    for (const [executable, args] of [[helper, ["database", "refresh", "--json"]], [prepared.hostWrapperPath, ["refresh", "--json"]]]) {
+      const result = await run(executable, args, { env });
+      assert.equal(result.code, 0, result.stderr);
+      assert.equal(JSON.parse(result.stdout).tableCount, 0);
+      const denied = await run(executable, args, { env: { ...env, VIBE64_AGENT_DATABASE_COMMAND_TOKEN: "wrong-token" } });
+      assert.equal(denied.code, 1);
+    }
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every((input) => input.sessionId === "helper-session"));
+    const help = await run(helper, ["database", "--help"], { env });
+    assert.equal(help.code, 0, help.stderr);
+    assert.match(help.stdout.toString(), /vibe64-helper database erd apply/u);
+  } finally {
+    await command.closeAllForSession("helper-session");
   }
-  assert.equal(calls.length, 2);
-  assert.ok(calls.every((input) => input.sessionId === "helper-session"));
-  const help = await run(helper, ["database", "--help"], { env });
-  assert.equal(help.code, 0, help.stderr);
-  assert.match(help.stdout.toString(), /vibe64-helper database erd apply/u);
 });

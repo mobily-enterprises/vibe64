@@ -640,19 +640,14 @@ describe("session renewal dialog", () => {
     expect(html).toContain("Open fresh session");
   });
 
+  // Tapping Renew in the header or in Session actions, and the advisory's name on Session actions, are tested by using
+  // the header (vibe64AutopilotSessionHeader.vitest.js); the view hands the trigger to the renewal model.
   it("makes the advisory available by tap from JSKIT-sized header buttons", () => {
-    expect(autopilotSource).toContain(":title=\"sessionRenewalActionPresentation.reason\"");
-    expect(autopilotSource).toContain('ref="sessionActionsTrigger"');
-    expect(autopilotSource).toContain('@click="requestSessionRenewal(sessionActionsTrigger?.$el)"');
-    expect(autopilotSource).toContain('@click="requestSessionRenewal($event.currentTarget)"');
     expect(autopilotSource).toContain("props.sessionRenewal.request({ returnFocusTarget });");
     expect(autopilotSource).toContain('icon="$autorenew"');
     expect(autopilotSource).not.toContain("--session-action-size");
     // The name strip's room counts each header action as a 40dp icon button and its gap.
     expect(autopilotSource).toContain("const HEADER_ACTION_WIDTH = 42;");
-    expect(autopilotSource).toContain(":aria-label=\"sessionActionsLabel\"");
-    expect(autopilotSource).toContain('sessionRenewalActionPresentation.value.attention ? sessionRenewalActionPresentation.value.label : ""');
-    expect(autopilotSource).toContain('].filter(Boolean).join(": ")');
     expect(autopilotSource).toContain('icon="$moreVert"');
     expect(autopilotSource).toContain("studio-autopilot__session-action-item");
     expect(autopilotSource).toContain("headerActions.overflow.includes('renew')");

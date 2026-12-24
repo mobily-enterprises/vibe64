@@ -57,3 +57,18 @@ test("an index's own redirects are followed: the project's page is read where th
   assert.equal(read.published, true);
   assert.deepEqual(read.proof.files.map(({ name }) => name), [FILE]);
 });
+
+// A PEP 503 page may list a file with no #sha256= on its link: the index then gives nothing to compare, so the read-back
+// says it cannot prove the files instead of calling the files it just accepted "different contents".
+test("an index that lists the release's files without their sha256 is refused as unprovable, not as a conflict", async (t) => {
+  const index = await listen(t, (request, response) => {
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end(`<!doctype html><html><body><a href="/packages/${FILE}">${FILE}</a></body></html>`);
+  });
+  const target = { id: "demo", destination: "pypi", package: "demo", settings: { repository: `${index}/`, index: `${index}/simple/` } };
+  const artifacts = { directory: "/nowhere", manifest: { files: [{ path: FILE, sha256: `sha256:${SHA}`, size: 1 }] } };
+  await assert.rejects(pypiDestination.readBack({ target, version: "1.0.0", artifacts }), {
+    code: "VIBE64_PUBLISH_PYPI_INDEX_HASHES_ABSENT",
+    message: `The Python index lists ${FILE} without its sha256, so Vibe64 cannot prove what it holds.`
+  });
+});

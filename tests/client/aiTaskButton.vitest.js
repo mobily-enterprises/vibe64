@@ -10,7 +10,7 @@ import { VIBE64_AI_TASKS_KEY, useAiTaskHost } from "@local/vibe64-ai-tasks/clien
 import ButtonComponent from "../../packages/vibe64-ai-tasks/src/client/Vibe64AiTaskButton.vue";
 
 // Fix it with AI on a page whose problem already has an open task (one Colleague opened, say): the person's press shows
-// that task's window and still reaches the server, which counts their press for it.
+// that task's window and still reaches the server, which counts their press for it when it takes it.
 
 /** The component with its template compiled to resolve Vuetify's components by name, so v-btn stays a tag. */
 function byTag(component) {
@@ -129,11 +129,15 @@ it("a refused start toasts its refusal while the task window is closed, even wit
   expect(host.toast).toEqual({ text: "Another fix runs in this session.", action: false });
 });
 
-it("a refused press on the open task's button shows its window and toasts nothing over it", async () => {
-  const { button, host, posts } = await mounted({ refusal: "Another fix runs in this session." });
+// The server refuses the press when the kind's problem moved while its own task works on it (a data overview the AI's
+// edits changed, say), with the kind's busy words. The window shows that very task, so the press only shows it: no
+// alert inside the window telling the person to finish the task they are looking at, and no toast over it.
+it("a refused press on the open task's button shows its window, with no refusal in it or over it", async () => {
+  const { button, host, posts } = await mounted({ refusal: "Publish to staging is being fixed. Finish that first." });
   button.props.onClick({ currentTarget: null });
   await settle();
   expect(posts).toHaveLength(1);
   expect(host.open).toBe(true);
+  expect(host.error).toBe("");
   expect(host.toast).toBe(null);
 });

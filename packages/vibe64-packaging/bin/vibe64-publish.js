@@ -23,6 +23,9 @@ Commands:
   publish            Build every planned package once, then check (--dry-run) or
                      upload each target and read it back. A real publish asks you
                      to type the plan id in this terminal; nothing else confirms it.
+                     It creates no tag: tag the saved commit with each release tag
+                     of the plan (such as v1.5.0) and push it first; publish
+                     refuses a plan whose tags are missing or on another commit.
   keygen <package>   Create the app's sideload distribution key (for
                      "install on my phone") in --out, readable only by you.
                      Keep a copy: phones accept updates only with this key.
@@ -224,6 +227,21 @@ async function keygen(options, packageId) {
   ].join("\n"));
 }
 
+// The plan's release tags, each on the saved commit or not: this command creates none (the editor tags when it
+// publishes), and GitHub Releases needs each one pushed.
+function untaggedReleaseTags(project, commit, tags) {
+  return tags.flatMap((tag) => {
+    let tagged = null;
+    try {
+      tagged = git(project, ["rev-parse", "--verify", "--quiet", "--end-of-options", `refs/tags/${tag}^{commit}`]);
+    } catch {
+      tagged = null;
+    }
+    if (tagged === commit) return [];
+    return [{ tag, elsewhere: tagged, problem: tagged ? `${tag} points at ${tagged.slice(0, 7)}` : `${tag} does not exist` }];
+  });
+}
+
 async function confirmInTerminal(displayId, summary) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     throw new Error("Publishing needs you at an interactive terminal to confirm. Run it yourself, or use --dry-run.");
@@ -246,6 +264,18 @@ async function publish(options) {
   ]);
   const { commit, packaging } = await loadProject(options);
   const { plan: releasePlan, planHash } = createPublishPlan(planInput(options, commit, packaging));
+  const untagged = untaggedReleaseTags(options.project, commit, releasePlan.tags);
+  if (untagged.length) {
+    const tags = untagged.map(({ tag }) => tag).join(" ");
+    if (!options.dryRun) {
+      const taken = untagged.find(({ elsewhere }) => elsewhere);
+      if (taken) throw new Error(`Tag ${taken.tag} already points at ${taken.elsewhere.slice(0, 7)}, not ${commit.slice(0, 7)}: choose a new version.`);
+      const commands = untagged.map(({ tag }) => `git tag ${tag} ${commit}`).join(", ");
+      throw new Error(`Tag ${commit.slice(0, 7)} with ${tags} first: ${commands}, then push ${untagged.length === 1 ? "it" : "them"} (git push <remote> ${tags}).`);
+    }
+    const problems = untagged.map(({ problem }) => problem).join("; ");
+    process.stderr.write(`Not tagged yet: ${problems}. Publishing refuses until ${commit.slice(0, 7)} carries ${tags}.\n`);
+  }
   const obtainCredential = async (spec) => {
     const file = options.credentials[spec.id];
     if (!file) throw new Error(`${spec.label} is needed: pass --credential ${spec.id}=<file>.`);

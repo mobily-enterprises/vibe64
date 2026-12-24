@@ -46,7 +46,7 @@ async function fixture(t) {
     assert.equal(currentProjectRequestContext().slug, "one");
     return { store, getSession: store.readSession, getSessionWithoutSource: store.readSession };
   }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } } });
-  t.after(async () => { service.close(); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
   const locate = (value, { role = "member", sessionId = "session-1" } = {}) => runWithProjectRequestContext({
     slug: "one", targetRoot: path.join(root, "one"), vibe64User: { username: role, role }
   }, () => service.locateFileAreaLink({ ...(sessionId ? { sessionId } : {}), path: value }));

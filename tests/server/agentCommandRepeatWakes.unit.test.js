@@ -48,6 +48,21 @@ test("a fifth run that crosses the notice's line gets only the notice, not a wak
   assert.deepEqual(wakes, []);
 });
 
+// The catch-up review (23 Dec 2026): a cheap command's fifth run can cross the line by the turn's repeated time, which
+// another command made; the notice then names that other command, so the loop is woken all the same.
+test("a fifth run that crosses the line by other commands' time still wakes its loop, since the notice names another command", () => {
+  const wakes = [];
+  const repeats = createAgentCommandRepeats({ wake: (_sessionId, message) => wakes.push(message) });
+  // Seven minutes twice: fourteen minutes of repeats, under the fifteen-minute line.
+  for (let run = 0; run < 2; run += 1) assert.equal(repeats.record(SESSION, "turn-1", TEST_COMMAND, 7 * MINUTE), "");
+  for (let run = 0; run < 4; run += 1) assert.equal(repeats.record(SESSION, "turn-1", "git status", 1), "");
+  // The fifth git status takes a minute: the turn's repeats cross the line now, and the notice names the test command.
+  const notice = repeats.record(SESSION, "turn-1", "git status", MINUTE);
+  assert.match(notice, /`npm test -- tests\/server\/shop\.test\.js 2>&1 \| tail -40` has run 2 times/u);
+  assert.equal(wakes.length, 1, "the loop the notice does not name is woken");
+  assert.match(wakes[0], /`git status` has run 5 times in this turn/u);
+});
+
 // The terminals' command services wake a looping turn as they wake a quiet one (serviceCommandServices.js
 // createRoutedTurnWakes): through the routed turn's note, Vibe64's note to Main chat for the person whose request the
 // turn runs.

@@ -10,10 +10,11 @@ import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { registerVibe64ActionContext, createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
 import { createStudioProjectContext } from "../../packages/vibe64-core/src/server/studioProjectContext.js";
 import { addGenesisStack, initializeGenesisProject } from "../../packages/vibe64-genesis/src/server/index.js";
+import { DEPLOYMENT_SERVICES_MAX } from "../../packages/vibe64-genesis/src/shared/deploymentServiceNames.js";
 import { createProjectActions } from "../../packages/vibe64-project/src/server/projectActions.js";
 import { registerRoutes } from "../../packages/vibe64-project/src/server/registerRoutes.js";
 import { createService } from "../../packages/vibe64-project/src/server/service.js";
-import { STACK_SERVICE_KINDS } from "../../packages/vibe64-project/src/server/stackServices.js";
+import { STACK_SERVICE_KINDS, createStackServices } from "../../packages/vibe64-project/src/server/stackServices.js";
 import { recordChildProcessStarts } from "./childProcessStarts.js";
 import { findRegisteredRoute, routeProjectParams, testReply, testRouteApp, withRouteProject } from "./vibe64RouteTestHelpers.js";
 import { projectServiceCollaborators, sourceMetadata, sourcePath, withTemporaryRoot } from "./vibe64TestHelpers.js";
@@ -206,6 +207,130 @@ test("Add is refused while an AI task runs in the session, and in a session this
     }
     const unknown = await service.addStackService({ sessionId: SESSION, kind: "mongodb" });
     assert.equal(unknown.code, "vibe64_stack_service_kind_unknown");
+  });
+});
+
+/**
+ * Add a service over stand-ins: a session as the store reads it, and a Stack with these components and catalogue
+ * pieces. What it would write is recorded, never written.
+ */
+function stackServicesFor(targetRoot, {
+  session = {},
+  components = ["jskit"],
+  pieces = [],
+  resources = [],
+  deployment = async () => ({ status: "ready", services: [{ id: "web", exposure: "public" }] }),
+  addStack = async () => ({ addedResources: [], changedFiles: [] })
+} = {}) {
+  const writes = [];
+  const services = createStackServices({
+    selection: {
+      sessionStore: () => ({
+        readSession: async () => ({ status: "active", agentRuns: [], ...session }),
+        listSessionConversations: async () => []
+      }),
+      sourceForInput: async () => ({ sourceRoot: path.join(targetRoot, "source") }),
+      selectedProjectRuntimeRoot: () => targetRoot
+    },
+    sessionWork: { runSessionSourceWorkExclusive: (_scope, work) => work() },
+    resourceEnvironmentProvider: null,
+    addStack: async (input) => { writes.push(input); return addStack(input); },
+    inspectEnvironment: async () => ({ stackHash: "stack", resources, components }),
+    inspectDeployment: deployment,
+    listStackPieces: async () => pieces
+  });
+  return { services, writes };
+}
+
+const REDIS_PIECE = { id: "jskit-redis", requires: ["jskit"], conflicts: [], resourceDeclarations: [{ id: "redis", kind: "redis" }] };
+
+test("Add is refused, writing nothing, in a session that is not open", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const { services, writes } = stackServicesFor(targetRoot, { session: { status: "archived" }, pieces: [REDIS_PIECE] });
+    await assert.rejects(services.addService({ sessionId: SESSION, kind: "redis" }),
+      { code: "vibe64_stack_service_session_closed", message: "Open the session first: Add writes its genesis/stack.md." });
+    assert.deepEqual(writes, []);
+  });
+});
+
+test("Add is refused, writing nothing, while the session's AI is in a turn", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const { services, writes } = stackServicesFor(targetRoot, { session: { agentRuns: [{ active: false }, { active: true }] }, pieces: [REDIS_PIECE] });
+    await assert.rejects(services.addService({ sessionId: SESSION, kind: "redis" }), { code: "vibe64_stack_service_session_busy" });
+    assert.deepEqual(writes, []);
+  });
+});
+
+test("Add is refused, writing nothing, while the session's Workspace setup runs", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const { services, writes } = stackServicesFor(targetRoot, { session: { workspaceSetup: { status: "running" } }, pieces: [REDIS_PIECE] });
+    await assert.rejects(services.addService({ sessionId: SESSION, kind: "redis" }), { code: "vibe64_workspace_setup_running" });
+    assert.deepEqual(writes, []);
+    const done = stackServicesFor(targetRoot, { session: { workspaceSetup: { status: "succeeded" } }, pieces: [REDIS_PIECE] });
+    await done.services.addService({ sessionId: SESSION, kind: "redis" });
+    assert.deepEqual(done.writes.map(({ pieces }) => pieces), [["jskit-redis"]], "a finished setup lets Add write");
+  });
+});
+
+test("a catalogue piece that conflicts with a selected component is refused, naming both, either way the conflict is declared", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    for (const { components, pieces } of [
+      { components: ["jskit", "realtime-off"], pieces: [{ ...REDIS_PIECE, conflicts: ["realtime-off"] }] },
+      { components: ["jskit", "realtime-off"], pieces: [REDIS_PIECE, { id: "realtime-off", requires: [], conflicts: ["jskit-redis"], resourceDeclarations: [] }] }
+    ]) {
+      const { services, writes } = stackServicesFor(targetRoot, { components, pieces });
+      const redis = (await services.serviceChoices({ sessionId: SESSION })).choices.find((entry) => entry.kind === "redis");
+      const refusal = "Stack component jskit-redis conflicts with realtime-off, which this project selects.";
+      assert.deepEqual([redis.piece, redis.needsAi, redis.refused], [null, false, refusal]);
+      await assert.rejects(services.addService({ sessionId: SESSION, kind: "redis" }), { code: "vibe64_stack_service_refused", message: refusal });
+      assert.deepEqual(writes, []);
+    }
+  });
+});
+
+test("a kind whose resource id another kind already holds is refused, naming the rename, and writes nothing", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const { services, writes } = stackServicesFor(targetRoot, { pieces: [REDIS_PIECE], resources: [{ resource: { id: "redis", kind: "bucket" } }] });
+    const redis = (await services.serviceChoices({ sessionId: SESSION })).choices.find((entry) => entry.kind === "redis");
+    const refusal = "genesis/stack.md already declares redis as a bucket resource: rename it in `## Resources` first.";
+    assert.deepEqual([redis.present, redis.needsAi, redis.refused], [false, false, refusal]);
+    await assert.rejects(services.addService({ sessionId: SESSION, kind: "redis" }),
+      { code: "vibe64_stack_service_refused", message: refusal, status: 409 });
+    assert.deepEqual(writes, []);
+  });
+});
+
+test("another App Service is refused while the Deployment does not parse, is blocked, is not described or is full", async (t) => {
+  const full = Array.from({ length: DEPLOYMENT_SERVICES_MAX }, (_, index) => ({ id: index ? `worker-${index}` : "web", exposure: "internal" }));
+  for (const [name, deployment, refusal] of [
+    ["does not parse", async () => { throw new Error("line 4: unknown entry."); }, "The Deployment does not parse: line 4: unknown entry."],
+    ["blocked", async () => ({ status: "blocked", diagnostics: [{ message: "web has no start command." }] }),
+      "The Deployment does not parse: web has no start command."],
+    ["not described", async () => ({ status: "unconfigured", services: [] }),
+      "Describe how the app runs in genesis/stack.md's `## Deployment` first: a new service joins it."],
+    ["full", async () => ({ status: "ready", services: full }), `A Deployment has at most ${DEPLOYMENT_SERVICES_MAX} services.`]
+  ]) {
+    await t.test(name, async () => {
+      await withTemporaryRoot(async (targetRoot) => {
+        const { services, writes } = stackServicesFor(targetRoot, { deployment });
+        const another = (await services.serviceChoices({ sessionId: SESSION })).choices.find((entry) => entry.kind === "service");
+        assert.equal(another.refused, refusal);
+        await assert.rejects(services.addService({ sessionId: SESSION, kind: "service", serviceId: "mailer" }),
+          { code: "vibe64_stack_service_refused", message: refusal, status: 409 });
+        assert.deepEqual(writes, []);
+      });
+    });
+  }
+});
+
+test("Genesis refusing the piece's resource id as taken reaches the person as a 409 refusal with Genesis's own fix", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const message = "genesis/stack.md declares redis as a bucket resource; rename it first.";
+    const { services, writes } = stackServicesFor(targetRoot, { pieces: [REDIS_PIECE],
+      addStack: async () => { throw Object.assign(new Error(message), { code: "STACK_RESOURCE_CONFLICT" }); } });
+    await assert.rejects(services.addService({ sessionId: SESSION, kind: "redis" }),
+      { code: "vibe64_stack_service_refused", message, status: 409 });
+    assert.deepEqual(writes.map(({ pieces }) => pieces), [["jskit-redis"]]);
   });
 });
 

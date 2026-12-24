@@ -41,6 +41,7 @@ import { registerEditorFraming } from "@local/vibe64-core/server/editorFraming";
 import { registerSlowRequestLog } from "./server/lib/slowRequestLog.js";
 import { registerAnswerCompression } from "./server/lib/answerCompression.js";
 import { createBrowserLifecycleMonitor, registerBrowserLifecycleWebSocketRoute } from "./server/lib/browserLifecycle.js";
+import { EDITOR_WEBSOCKET_OPTIONS } from "./server/lib/editorSockets.js";
 import { handleUpgradeSocketErrors } from "./server/lib/upgradeSocketErrors.js";
 import { destroyUpgradedSockets, trackUpgradedSockets } from "./server/lib/upgradedSockets.js";
 import { STOP_DRAIN_MS, endRunningCommands, killRuntimeTerminals, registerStopGate, stopAcceptingConnections } from "./server/lib/stopGate.js";
@@ -428,9 +429,7 @@ async function createServer(options = {}) {
       "Invalid Vibe64 log level; using the default log level."
     );
   }
-  await app.register(fastifyWebsocket, {
-    options: { maxPayload: 1024 * 1024 }
-  });
+  await app.register(fastifyWebsocket, EDITOR_WEBSOCKET_OPTIONS);
 
   const requestedProjectsRoot = runtimeProfile.projectCatalogEnabled === false
     ? String(options.projectsRoot || "").trim()
@@ -695,39 +694,41 @@ async function startServer(options = {}) {
     app.browserLifecycleMonitor.enableShutdown(closeAndExit);
   }
   let listenAddress = "";
-  if (listenTarget.transport === "socket") {
-    await prepareListenSocket(listenTarget.socketPath, { privateDirectory: listenTarget.privateDirectory });
-    try {
+  // A start that cannot listen (its socket folder unusable, its port taken) closes what it made, its runtime and the
+  // stop handlers above, before failing: nothing of a half-started editor stays behind.
+  try {
+    if (listenTarget.transport === "socket") {
+      await prepareListenSocket(listenTarget.socketPath, { privateDirectory: listenTarget.privateDirectory });
       listenAddress = await app.listen({
         path: listenTarget.socketPath
       });
       await publishListenSocket(listenTarget.socketPath);
-    } catch (error) {
-      await app.close();
-      throw error;
+      app.vibe64Listen = {
+        address: listenAddress,
+        socketPath: listenTarget.socketPath,
+        transport: "socket"
+      };
+    } else {
+      const selectedPort = strictPort ? listenTarget.port : await getPort({
+        port: preferredPortRange(listenTarget.port)
+      });
+      if (localAccessToken) {
+        requireLocalAccessToken(app.server, { token: localAccessToken });
+      }
+      listenAddress = await app.listen({
+        host: listenTarget.host,
+        port: selectedPort
+      });
+      app.vibe64Listen = {
+        address: listenAddress,
+        host: listenTarget.host,
+        port: app.server.address().port,
+        transport: "tcp"
+      };
     }
-    app.vibe64Listen = {
-      address: listenAddress,
-      socketPath: listenTarget.socketPath,
-      transport: "socket"
-    };
-  } else {
-    const selectedPort = strictPort ? listenTarget.port : await getPort({
-      port: preferredPortRange(listenTarget.port)
-    });
-    if (localAccessToken) {
-      requireLocalAccessToken(app.server, { token: localAccessToken });
-    }
-    listenAddress = await app.listen({
-      host: listenTarget.host,
-      port: selectedPort
-    });
-    app.vibe64Listen = {
-      address: listenAddress,
-      host: listenTarget.host,
-      port: app.server.address().port,
-      transport: "tcp"
-    };
+  } catch (error) {
+    await app.close();
+    throw error;
   }
   crashWatch = startCrashWatch({
     systemRoot: app.vibe64SystemRoot,

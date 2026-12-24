@@ -110,6 +110,8 @@ test("a slow final check that fails at lint: one check at a time, a message is a
   assert.equal(first.request.signal.aborted, false, "Resume leaves the running check running");
   assert.equal(await runState(f), "checking");
   assert.equal(f.sends.length, aiTurns, "nothing went to the AI");
+  // Resume answers that it turned the plan on and sent nothing.
+  assert.deepEqual(await pressed, { ok: true, delivered: false, messageId: "resume-1", planAction: "resume" });
 
   // 3b. A message while the check runs is never refused: the AI answers it, and the check runs on (E81, 8 Dec 2026: a
   // message pauses the AI's work, never a running check). Only Stop stops the check.
@@ -163,7 +165,9 @@ test("a slow final check that fails at lint: one check at a time, a message is a
   await restarted.reconcile("session-1", f.context);
   assert.equal(next.runs.length, 1, "the restart reran the check once");
   runner.answer(1, { command: "npm run lint", counts: null, exit: 0, runId: "c-1", parts: [] });
-  await retrying.catch(() => null);
+  // That check's end settles as an ordinary turn end does, with no failure.
+  assert.deepEqual(await retrying.then((value) => ({ value }), (error) => ({ error: `${error.code}: ${error.message}` })),
+    { value: undefined });
   assert.equal(second.request.signal.aborted, false);
   assert.equal(await runState(f), "working");
   assert.equal((await readWorkPlan(f.context)).status, "active", "nothing finished the plan: the fix works on it");

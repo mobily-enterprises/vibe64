@@ -15,6 +15,7 @@ import { createSessionMessages } from "../../packages/vibe64-sessions/src/server
 import { zapHandover } from "../../packages/vibe64-terminals/src/shared/conversationZap.js";
 
 const GB = 1024 ** 3;
+const CHECK_MS = 10;
 const SESSION_ID = "main";
 const WARNING = "This session's AI conversation is 1.4 GB. At 2 GB you'll need to press **Zap context** to go on. " +
   "Zap context starts a fresh AI conversation (your chat and files stay) and saves the old one, compressed, in " +
@@ -49,6 +50,8 @@ async function world(t, engineId, { bytes = 0, measure = true } = {}) {
       measured.push(binding);
       return state.bytes;
     } : measureNothing,
+    // A waiting message checks again every 10 ms here, not the product's 2 s, so a test never waits out its clock.
+    conversationSizeCheckMs: CHECK_MS,
     logger: silentLogger,
     mainBrowserAuthority: () => ({}),
     project: { createRuntimeWithoutSource: async () => ({ store, getSessionChange: async () => null }) },
@@ -97,7 +100,8 @@ for (const engineId of Object.keys(ENGINES)) {
     }
     assert.ok((await w.notices()).includes(BLOCK), "the chat says why the message waits");
     // A third measure means the gate's first re-check found the conversation still full and kept the message waiting.
-    for (let attempt = 0; attempt < 800 && w.measured.length < 3; attempt += 1) {
+    // Two checks of CHECK_MS each come far inside these two seconds; the product's own 2 s clock would take four.
+    for (let attempt = 0; attempt < 200 && w.measured.length < 3; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     assert.ok(w.measured.length >= 3, "the gate checks the conversation again while the message waits");

@@ -6,8 +6,9 @@ import {
 import {
   readLocalStorageJson,
   stableLocalStorageKeyPart,
-  writeLocalStorageJson
+  writeRecentLocalStorageJson
 } from "@/lib/browserLocalStorage.js";
+import { findTreeDirectory } from "@/lib/vibe64SourceEditorTree.js";
 
 const SOURCE_EDITOR_TREE_STATE_STORAGE_KEY = "vibe64:source-editor:tree-state";
 
@@ -37,7 +38,8 @@ function parentDirectoryPathsFor(filePath = "") {
 }
 
 /**
- * The source tree's open folders, remembered in this browser per session. The
+ * The source tree's open folders, remembered in this browser per session (for
+ * the sessions used most recently) and loaded once the tree reaches them. The
  * folders that reveal the selected file, or a newly created one, open too.
  * @param {object} options
  * @param {import("@/types.js").Vibe64SourceEditor} options.editor
@@ -98,6 +100,22 @@ function useVibe64SourceTreeExpansion({
     addExpandedDirectoryPaths(paths);
   });
 
+  // A folder remembered open shows its contents: each one the tree reaches is loaded, unless it is loading or its
+  // load failed (opening it again retries).
+  watch([editor.tree, expandedDirectoryPaths], ([root, paths]) => {
+    for (const path of paths) {
+      const directory = findTreeDirectory(root, path);
+      if (
+        directory &&
+        directory.loaded !== true &&
+        !editor.treeLoadingPaths.value.includes(path) &&
+        !editor.treeLoadErrors.value[path]
+      ) {
+        editor.loadDirectory(path);
+      }
+    }
+  });
+
   watch(treeStateStorageKey, (storageKey = "") => {
     expandedDirectoryPaths.value = normalizeSourceEditorDirectoryPaths(
       readLocalStorageJson(storageKey, [])
@@ -108,7 +126,11 @@ function useVibe64SourceTreeExpansion({
 
   watch(expandedDirectoryPaths, (paths) => {
     if (treeStateStorageKey.value) {
-      writeLocalStorageJson(treeStateStorageKey.value, normalizeSourceEditorDirectoryPaths(paths));
+      writeRecentLocalStorageJson(
+        SOURCE_EDITOR_TREE_STATE_STORAGE_KEY,
+        treeStateStorageKey.value,
+        normalizeSourceEditorDirectoryPaths(paths)
+      );
     }
   });
 

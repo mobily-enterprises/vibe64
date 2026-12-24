@@ -23,6 +23,7 @@ import {
   initializeGenesisProject
 } from "@local/vibe64-genesis/server";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { CAPTURE_OUTPUT_TOO_LARGE } from "@local/vibe64-execution/server/capture";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 function initialProjectError(result = {}, fallback = "Initial project materialization failed.") {
@@ -420,27 +421,35 @@ async function verifyManagedProjectSource({
 
   // Inspect the resolved immutable object, never a branch that can move between
   // inventory and byte checks. Do not exclude unexpected canonical files.
-  const encodedListing = await runGit([...gitArgs, "ls-tree", "-r", "-t", "-z", "--long", commit], {
-    ...commandOptions,
-    maxBuffer: maxSourceBytes,
-    outputEncoding: "base64"
-  });
+  // Every mismatch below keeps vibe64_managed_project_source_mismatch, which composing hosts read; each
+  // sentence has its own messageCode.
+  const inventoryMismatch = () => vibe64Error(
+    "Canonical source inventory differs from the pinned exercise; inspect the project before retrying.",
+    "vibe64_managed_project_source_mismatch",
+    { messageCode: "vibe64_managed_project_source_inventory_mismatch" }
+  );
+  let encodedListing;
+  try {
+    encodedListing = await runGit([...gitArgs, "ls-tree", "-r", "-t", "-z", "--long", commit], {
+      ...commandOptions,
+      maxBuffer: maxSourceBytes,
+      outputEncoding: "base64"
+    });
+  } catch (error) {
+    // A listing past its bound holds more entries than the pinned files can.
+    if (error?.code === CAPTURE_OUTPUT_TOO_LARGE) throw inventoryMismatch();
+    throw error;
+  }
   const listingBytes = Buffer.from(encodedListing, "base64");
   const listing = listingBytes.toString("utf8");
   const records = listing ? listing.split("\0") : [];
   if (listing) records.pop();
-  // Every mismatch below keeps vibe64_managed_project_source_mismatch, which composing hosts read; each
-  // sentence has its own messageCode.
   if (
     !listingBytes.equals(Buffer.from(listing, "utf8")) ||
     (listing && !listing.endsWith("\0")) ||
     records.length !== expected.size + expectedDirectories.size
   ) {
-    throw vibe64Error(
-      "Canonical source inventory differs from the pinned exercise; inspect the project before retrying.",
-      "vibe64_managed_project_source_mismatch",
-      { messageCode: "vibe64_managed_project_source_inventory_mismatch" }
-    );
+    throw inventoryMismatch();
   }
   const seen = new Set();
   for (const record of records) {

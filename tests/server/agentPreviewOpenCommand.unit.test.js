@@ -4,6 +4,7 @@ import test from "node:test";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { AGENT_PREVIEW_USAGE } from "../../packages/vibe64-execution/src/server/index.js";
 import { createSessionChangedPublisher } from "../../packages/vibe64-core/src/server/sessionRealtimeEvents.js";
+import { writeSessionUiSyncPreviewState } from "../../packages/vibe64-core/src/server/sessionUiSyncState.js";
 import { createAgentPreviewCommandService } from "../../packages/vibe64-terminals/src/server/agentPreviewCommand.js";
 import { previewAppPathError } from "../../packages/vibe64-terminals/src/shared/launchPreviewProtocol.js";
 import { sessionPreviewStateInputValidator } from "../../packages/vibe64-sessions/src/server/inputSchemas.js";
@@ -60,8 +61,12 @@ function openCommand({ onEvent = () => {}, status = runningStatus, timeoutMs = 2
     logger: silentLogger,
     previewOpenTimeoutMs: timeoutMs,
     publishSessionChanged,
-    readSessionUiState: () => ({ preview: { route: "/", title: "Home" }, projectSlug: PROJECT, sessionId: SESSION })
+    readSessionUiState: ({ projectSlug, sessionId }) => (projectSlug === PROJECT && sessionId === SESSION
+      ? { preview: { route: "/", title: "Home" }, projectSlug: PROJECT, sessionId: SESSION }
+      : null)
   });
+  // The session's assistant commands were prepared for its project, as every session's are.
+  command.registerBrowserWorker(SESSION, { project: { slug: PROJECT }, socketPath: "/nonexistent/vibe64-preview-open.sock" });
   return {
     events,
     run: (...args) => command.run({ args: ["open", ...args], sessionId: SESSION })
@@ -171,6 +176,26 @@ test("preview open says when nobody has the session's Preview open, or why it di
   assert.equal(stopped.code, "vibe64_agent_preview_open_not_running");
   assert.match(stopped.error, /The Preview is not running, so it cannot show a page; nothing moved\./u);
   assert.equal(published, 0);
+});
+
+// A session's id is unique only in its project: another project's session of the same id is never what the AI's
+// command reads or moves.
+test("preview open and status never take another project's session of the same id", async () => {
+  const sessionId = "session-open-elsewhere";
+  writeSessionUiSyncPreviewState({ originId: "tab:theirs", projectSlug: "another-project", route: "/theirs", sessionId, title: "Theirs" });
+  const events = [];
+  const command = createAgentPreviewCommandService({
+    launchTarget: { launchStatus: async () => runningStatus() },
+    logger: silentLogger,
+    previewOpenTimeoutMs: 50,
+    publishSessionChanged: createSessionChangedPublisher({ events: { async publish(event) { events.push(event); return true; } } })
+  });
+  const opened = await command.run({ args: ["open", "/orders/42"], sessionId });
+  assert.equal(opened.code, "vibe64_agent_preview_open_not_moved");
+  assert.deepEqual(events.map((event) => event.realtime?.audience), [], "nothing reaches another project's session room");
+  const status = await command.run({ args: ["status", "--json"], sessionId });
+  assert.equal(status.ok, true, status.error);
+  assert.doesNotMatch(status.stdout, /theirs/iu, "another project's page is not this session's");
 });
 
 test("an editor's answer travels in its Preview state, with or without a page", async () => {

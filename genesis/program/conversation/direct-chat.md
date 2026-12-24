@@ -289,7 +289,9 @@ snapshots. This grant is not a model tool, HTTP route, native turn admission or
 teacher implementation; actual application tools still require the original
 native owner and explicit trusted learning composition.
 
-For an explicitly configured no-exercise Learning Runtime, one typed Training
+For an explicitly configured Learning Runtime (a practice scope, the only kind:
+`validateLearningSessionScope` in `sessionRecordRules.js` refuses any other with
+`vibe64_learning_scope_invalid`), one typed Training
 teaching facility now supplies the original Codex, OpenCode and supported Claude Main bindings with the same
 service-tool catalogue at early readiness and Send. The original Manager forwards
 only that Send's server-owned browser authority through its private context
@@ -305,7 +307,7 @@ wrapper identity and generation retirement fence; there is no second runtime cac
 Routing retains trusted captured question data only for this configured Learning
 branch, including its original uncertain-receipt repair; duplicate UUIDs preserve
 their first accepted words and association. The original completed native
-checkpoint projects exact question delivery and keeps source-less no-Git behavior.
+checkpoint projects exact question delivery.
 OpenCode's original final projection now has a closed receipt-capture option.
 The default projection return remains its original failure fields; streaming and
 reasoning-only projection cannot claim a final receipt. The same retained native
@@ -325,18 +327,23 @@ Teaching still verifies the exact written assistant output and latest accepted
 request; these owner/component additions do not establish a narrated-cue trial,
 installed package adoption or Claude teacher composition.
 
-The existing native-context root reader validates both Learning scopes against
-their durable session. Only noExercise:true supplies the private source-less
-override; practicals retain their original source-availability, environment and
-worktree branches. The same completion callback precedes checkpoint projection
-for either configured Learning scope. Practicals then retain the original Git
+The existing native-context root reader validates the Learning scope against
+its durable session. Practicals retain their original source-availability,
+environment and worktree branches; the `noExercise === true` branches left in
+`runtime.js`, `sessionRuntimeChecks.js`, `sessionCreation.js`,
+`mainConversationContext.js` and `claudeConversationEnvironment.js`, and every
+branch taken on a root from `mainConversationContext.js`'s
+`learningSessionExecutionRoot` (`sessionTurnCheckpoint.js`'s
+`learning_session_no_git_checkpoint` among them; the Codex binding paragraphs
+below list the rest), served the retired source-less scope and are
+unreachable, since no such scope passes `validateLearningSessionScope`. The same completion callback precedes checkpoint
+projection for a configured Learning scope. Practicals then retain the original Git
 checkpoint task, failure and publication path; ordinary Working callbacks do not
 enter Training. This physical-scope correction does not enable practice teaching
 tools or prove native/package/browser acceptance.
-The existing automatic Workspace setup owner reads the actual Runtime/session,
-then leaves its setup state unchanged only for server-owned noExercise:true.
-Native after-turn routing still drains normally; ordinary and source-bearing
-practice setup retain the existing source preparation and result path.
+The existing automatic Workspace setup owner reads the actual Runtime/session.
+Native after-turn routing still drains normally; ordinary and practice setup
+retain the existing source preparation and result path.
 OpenCode reuses its original shared server, native input/tool-use match, originating
 receipt and completion monitor. Its existing native message projection supplies
 the native-derived output identity required by the same final delivery proof;
@@ -416,8 +423,8 @@ fresh pinned instructions through the same native instruction boundary. Ordinary
 Working and scoped/Helper defaults remain unchanged.
 
 The original-file component proof covers supplied-owner ACK/tool custody,
-steering, tool-work drain, unchanged default argv and actual no-exercise Main
-question delivery/answer capture/Stop. The original Public file passes66/66
+steering, tool-work drain, unchanged default argv and, while the now retired
+source-less scope existed, its Main question delivery/answer capture/Stop. The original Public file passes66/66
 through the normally installed local Core archive, with all234 installed package
 files matching its canonical source. Its new native MCP fixture uses the original
 search, exact-contract and execution protocol; final evidence matches the original
@@ -877,8 +884,12 @@ afresh on every action, and the session's conversation grant read through it. Wi
 application tool call is refused (`vibe64_main_goal_control_request_required`),
 as every Continue implementation turn's was until 24 Nov. A person the
 host no longer resolves, or who may no longer open the session, gets no
-authority: the turn still runs, each tool call is refused, and
-`vibe64.agent_message.tool_authority_refused` records why. The person's own
+authority: the turn still runs, `vibe64.agent_message.tool_authority_refused`
+records why, and the turn carries that refusal (`turnAuthorityRefusal`), so
+each tool call is answered with the real reason (for a person whose access is
+gone, `vibe64_assistant_actor_unavailable`), never the missing goal-control
+request; a check that failed rather than refused answers that access could not
+be confirmed (`vibe64_main_turn_authority_unavailable`). The person's own
 message that carries a plan on, Resume or Check delivery is their browser Send
 and keeps its authority.
 Vibe64's own send runs without any request (`runWithoutActionRequest`), as
@@ -968,7 +979,11 @@ server before still runs it: its intent ends with the error and "Choose
 Continue to try again.", Main chat's history gets its red `not-resumed` entry with that
 reason (`stopUnrecoverableGoal`), and `vibe64.agent_goal.recovery_stopped` is
 logged once, so no later restart retries it unseen; the goal's Continue above
-the message box or the person's next message continues it.
+the message box or the person's next message continues it. A goal the server
+before still runs keeps its intent, left to that server: the refusal
+(`requirePreviousServerStopped`) promises no attempt itself, and after the last
+pass the error ends "Choose Continue if the goal does not carry on." instead of
+saying Vibe64 tries again.
 Main OpenCode's common driver consumes the original shared runtime directly.
 Its native-state read selects the existing target/thread, reads the existing PTY
 snapshot, then projects the same native turn map. Vibe64 supplies current context,
@@ -1290,6 +1305,10 @@ With assistant-core 0.2.146, Main's working turn carries each open item as
 the count, ids or statuses change; Codex's on its turn snapshot, republished as
 `codex-background-items` under a new session revision when the list changes (a
 presentation change: viewers apply it, and no page reads the session again for it).
+Only Main's thread's commands are Main's: a list Codex gives before a turn snapshot is
+held for the session (a server start, or after a Main turn ended with nothing listed)
+waits under its thread, and the next snapshot takes only its own thread's, so a
+helper's commands never show on Main's working line.
 A session's read carries the same `backgroundTasks` and `backgroundItems` while its
 turn is active (`withShownBackgroundItems` in `backgroundItems.js`, the last list
 shown for that turn: Claude's `withBackgroundItems` in `claudeConversationEvents.js`,
@@ -1893,7 +1912,9 @@ session change with a `main-chat-approval-*` reason and a project change;
 `listWorkspaceProjects` adds `approvalsWaiting` through the registered approval
 count reader. The client reader `useVibe64MainChatApprovals` drives the member
 composer (Send for approval), the `Vibe64MainChatApprovals` stack or phone
-sheet, the owner's header chip, title count and Review snackbar.
+sheet, the owner's header chip, title count and Review snackbar. Review opens the
+reviewed chat, and that chat's own session host reveals its messages once it is
+shown and its queue read, whichever host showed the snackbar.
 
 ## Sources
 
@@ -2180,6 +2201,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/serviceGoalsAfterAccountSet.js`
 - `packages/vibe64-terminals/src/server/turnInterruptions.js`
 - `packages/vibe64-terminals/src/shared/turnInterruptionText.js`
+- `packages/vibe64-terminals/src/shared/sentenceText.js`
 - `src/components/studio/vibe64-session/Vibe64TurnInterruption.vue`
 - `tests/server/turnInterruptions.unit.test.js`
 - `tests/server/assistantRoutingTurnResume.unit.test.js`
@@ -2344,7 +2366,14 @@ not-sent) honour the tombstone. An orphaned local attempt never stops a newer
 turn. A message shown only from its route joins the delivery first, a cancelled
 route never returns its text to the draft, and an unreachable server leaves
 the message with Cancel again. Accepted history remains. Retry resends after
-proof of non-admission even when the route is failed.
+proof of non-admission even when the route is failed. A delivery refused with
+proof that its message never reached the AI (a missing attachment, found while
+its input was prepared, even after its attempt was recorded) ends unsent the
+same way wherever it was sent from: the first send, the same message sent
+again, the person's Continue and a restart's resend. The routed delivery's
+dispatch (`assistantRoutingDelivery.js`) drops the recorded attempt for such a
+refusal, so the request is failed with Retry, or pending for a step Vibe64
+prepared, never uncertain, and holds neither its chat nor Zap.
 
 An unconfirmed message never holds its chat for good. JSKIT's changeover keeps
 one native attempt per engine, and while that attempt's receipt is undecided it
@@ -2564,7 +2593,9 @@ pass ends and any other waits for the person's Continue), and strips the
 `## Passes` section from current active plans, leaving completed and archived
 plans as they are; schema seven is refused at runtime until it runs. `20261211-requests-never-wait` (`requestsNeverWaitUpgrade.js`) ends every saved
 request still waiting, complete, everything else kept: a request never waits,
-and one left waiting is refused at runtime until it runs. The
+and one left waiting is refused at runtime until it runs; its check leaves a
+schema seven request to `20261205-plan-review-only` while that is still to run
+in the same apply. The
 chat-mode menu shows Automatically save changes under Chat settings, then Work
 in parallel, then Run full test suite after plan, each a comfortable switch on a
 48px row its label toggles; turning save or the full test
@@ -2660,7 +2691,8 @@ orchestrator, including when its native status is temporarily unavailable.
 Chat modes are `custom`, `senior`, `junior` and `auto`; `fix` is only a temporary
 chat's or an AI task conversation's mode. Model assignments additionally include `router`, `colleague`,
 `fix`, `explain` and `quickHelper`; none is selectable as a main-chat mode.
-Configuration and request snapshots use schema 5. The simplified classifier uses
+Routing configuration uses schema 5 (`assistantRoutingStore.js`) and request
+snapshots schema 8 (`ASSISTANT_ROUTING_REQUEST_SCHEMA`). The simplified classifier uses
 new reason values in ordinary new requests; existing saved roles, review decisions,
 receipts and history remain valid without rewriting or classifying past requests. The numbered stopped-service
 role upgrade renames owned routing fields in settings, sessions, temporary chats,
@@ -2734,14 +2766,17 @@ headline cut with an ellipsis whose tooltip shows the whole of it
 (`useTruncatedTooltip`; a headline leads with its status, "Needs you: 2 of 6
 built, 0 tested · …", so the cut takes the work's title, never what waits or runs; a plan waiting on the person reads as its own line
 does, "Plan: 11 of 12 built, 9 tested · waits for you on: <each waiting item's title>", `workPlanWaitingWork`), More, and its small JSKIT action buttons; nothing on
-the row wraps, and an action's error stays in view as one cut line. More opens
+the row wraps, and an action's error stays in view as one cut line. Report a problem,
+offered when the request has an error, is a button on the row. More opens
 the rest: the supporting line, the plan's freshness line, why an action waits,
-a closed Details (the request's status label and error) with Report a problem
-when the request has an error, and, on a phone, the secondary actions the row
-has no room for (View plan); Stop stays on the row. It
+a closed Details (the request's status label and error), and, on a phone or in
+a card narrower than the row needs (`compact`, under 448 px: a narrowed chat
+column on a computer too), the actions the row has no room for, View plan and
+Report a problem (`movedSecondary`, `reportMoved`); Stop and Pause always stay
+on the row (`pinned`). It
 closes again whenever the step changes. A request that ended goes on with the
 person's next message, so Send is never held by a message whose delivery is
-unconfirmed once no turn runs (the owner, 20 Dec 2026: forking-lift's Send stayed
+unconfirmed once no turn runs (the owner, 20 Dec 2026: a project's Send stayed
 grey until Cancel). JSKIT's conversation runtime owns that (assistant-runtime
 0.2.192): once no turn runs it offers Send, and settles each unconfirmed message,
 a draft retry included, by the AI's receipt first, never sending it twice:
@@ -2801,14 +2836,17 @@ Its buttons emit the step's own kinds (`press`); the chat sends Pause through
 `planAction`: Pause adds nothing to the chat, and Resume only the request it
 starts, shown as "Resume"), and a pressed
 secondary Pause keeps its focus (`pendingAction`, `v-pending`). It has at most
-one filled action (Implement plan, Check delivery, Resume, a goal's or lost
-progress's Continue), which follows the shared disabled-says-why pattern: held
+one filled action (Implement plan, Check delivery, Resume, a waiting plan's
+Retry, an unreported request's, a goal's or lost progress's Continue), which follows the shared disabled-says-why pattern: held
 by other chat work, it stays greyed out with its reason as its tooltip and
 accessible
 description ("available when this answer ends"), while Check delivery, which
-only reads the saved attempt, stays available. A request never offers a
-Continue of its own (10 Dec 2026): one that ended shows its error (a `notice`
-card, no action), and the person's next message goes on. A refused action (a
+only reads the saved attempt, stays available. A request that ended offers no
+Continue of its own (10 Dec 2026): it shows its error (a `notice` card, no
+action), and the person's next message goes on. Only an open request whose
+turn ended without a report it can act on offers one, reading `unreported`
+("The AI stopped without saying where it got", Continue sending its step again,
+Pause beside it while the plan is on). A refused action (a
 Pause, Resume, Implement plan, Check delivery,
 or the finished plan's Yes or No) goes through the shell's action feedback to
 the snackbar and stays beside its control until the person acts again or the
@@ -3001,8 +3039,10 @@ Leftovers: line and its list; fenced code is not read) has an item naming a
 test that fails or flakes, and an agent's complete while the current Progress
 has one: the guidance's `PLAN_LEFTOVERS_RULE` (`assistantFinishing.js`, read by
 every role's plan guidance and every step's endings) says such a test is a
-defect to fix, and the last step (`PLAN_FINISHING_STEP`) fixes what the session
-can before the closing message, which offers no plan for what is left.
+defect to fix, and that what the session can fix is fixed before the plan
+completes, so the closing message (`PLAN_CLOSING_MESSAGE`) lists only the
+Leftovers that need the person or another repository and offers no plan for
+what is left.
 
 Deep run coverage. A part of a deep run is ticked only on Vibe64's proof that
 its files were read in full, never on the agent's word. A deep run's plan names
@@ -3049,8 +3089,8 @@ asks for each part's files since it, judged at the working tree, counting the
 session agent and the helpers whose brief carries the `Deep run:` request, so
 a file changed since its read is read again, and a file the run deleted needs
 no read. The session's own changes never un-read the parts they fix, at any
-tick (the owner, 23 Dec 2026; `ownChangeVersions` in `deepRunOwnChanges.js`,
-`OWN_CHANGES_RULE`, the one sentence the refusal and the plan command's help
+tick (the owner, 23 Dec 2026; `ownChangeVersions` in `deepRunOwnChanges.js`, read
+by `partCounts`; `OWN_CHANGES_RULE`, the one sentence the refusal and the plan command's help
 both say): a file not read in full as it is now stays read when it is now
 exactly as in the snapshot and was read in full, in the run's window, as it
 was before one of the session's own changes on the first-parent line from the
@@ -3097,8 +3137,8 @@ history since then, every commit Save did not record as this session's
 (`sessionSavedCommits` in vibe64-core's `savedVersions.js`, the newest 200 of
 the project's Saves) is from outside (`outsideCommits`, one `rev-list`), as
 main's commits an Update brought in are, and so is a merge on the line, so a
-version of a file before one that changed it never counts (whs2: 609 of 1,527
-files un-read after 9 Saves). A commit from outside cuts only the files it
+version of a file before one that changed it never counts (a project: 609 of
+1,527 files un-read after 9 Saves). A commit from outside cuts only the files it
 changed: an Update rebuilds the session's line on main's commits, its own
 commits since its saved version now uncommitted, so the versions the run's
 reads saw are on the line no more; once commits from outside are on the line,
@@ -3166,7 +3206,10 @@ yes, else the AI's why) in the run's record and in one Progress section under
 the AI is busy or not; a plan the AI changed between the read and the
 acceptance is read again, up to three times. A listed part with nothing unread is refused by name
 (vibe64_deep_run_part_read when every one is) while the others are accepted,
-and a listed title no part has is named in the notice. A yes meant for an
+and a listed title no part has is named in the notice. An acceptance Vibe64
+cannot record (the run's record unreadable, say) names its parts by their
+titles in the notice (“<title>” was not accepted: <why>), never by their
+checklist index (`deepRunCoverage.test.js`). A yes meant for an
 accept question that accepted no part (a title no part has, no active plan, a
 plan that is no deep run, several questions answered without `[N]`, and, only
 while a deep run is the plan, a question that named no part by title or the
@@ -3358,7 +3401,7 @@ which draws what `passRunPage/view.js` makes of the status, sent as `data.json`.
 - **Hand-made pages:** a page someone changed is `handMade` for good. It keeps
   its layout, its data stays current, a newer layout is logged once, and the
   page answers `keptLayout`, which the Master pass's chat note states. An
-  id-only record counts as hand-made (beepollen's AI-made page, 20 Dec 2026). A
+  id-only record counts as hand-made (a project's AI-made page, 20 Dec 2026). A
   page gone or archived is published again. The status lives in the session's
 Git directory, which a page's scheduled refresh never sees, so the session
 updates it: after each saved agent plan change that carries a `Deep run:` line,
@@ -3394,8 +3437,11 @@ is recorded once; the chat's note says what was recorded, and a failure's note
 carries Retry (`#vibe64-master-pass-record-retry`, `POST
 /sessions/:sessionId/master-pass/record-retry`, action
 `vibe64.terminals.master-pass.record-retry`, no assistant tool), which records
-it again. Then the Master pass's work is saved once, as automatic save saves a
-finished plan's (`saveFinished`: Update then Save when it needs one), with
+it again. Retry is refused as `vibe64_master_pass_record_running` only while
+another call makes that record; a Retry whose record fails is refused with that
+failure (`vibe64_master_pass_record_failed`), and a chat line that can't be
+written is logged, the record standing. Then the Master pass's work is saved
+once, as automatic save saves a finished plan's (`saveFinished`: Update then Save when it needs one), with
 **Automatically save changes** on, after a record and after a refused one (no
 run log, or another run's: the work is still saved, unrecorded); a failed record
 saves nothing, its Retry records and then saves once, and a kept record
@@ -3442,8 +3488,10 @@ words. While it runs (`runningMasterPass` in `masterPassRecord.js`: task
   nothing about saving, and the pass's commit rule (its own fixes in small
   commits, none left uncommitted, never pushed or deployed); its final check
   follows the chat's "Run full test suite after plan" as for any plan. A
-  resumed or retried review hears only "Continue the plan's review from where
-  it stopped." and keeps its snapshot (`prepareFollowup`, `planReviewSent`), as
+  review that goes on (after a restart, Continue, Retry, or its own report that
+  it goes on: the stage stays the review's, with its snapshot recorded,
+  `reviewContinues`) hears only "Continue the plan's review from where it
+  stopped." and keeps its snapshot (`prepareFollowup`, `planReviewSent`), as
   a Review and Deslop outside a Master pass does with its own words.
 - **No per-pass record or save:** `finishPlan` records no pass
   (`finishPlanPass` is skipped), saves nothing and leaves the request running
@@ -3468,7 +3516,21 @@ words. While it runs (`runningMasterPass` in `masterPassRecord.js`: task
   refused as `conversation_busy` was left `sending`, and the next reconcile
   ended the whole Master pass). Its waiting card offers Stop where a plan's offers Pause
   (`assistantNextStep.js`), since Stop of a request that asked ends it, which
-  records and saves it once. The person's own reply carries it on (`carryMasterPass` in
+  records and saves it once. `awaitingAnswer` is set whatever the wait, and
+  `waitInMasterPass` clears the outcome and error, so with no pass plan
+  waiting for something else the card can't tell the AI's question from its
+  own wait. A pass plan that waits for anything but an answer (its final check
+  stopped or run on stale code, a turn that couldn't start, no progress) shows
+  the plan's own waiting line and Retry, with the wait's own message in Details
+  where no AI explains it, and Stop beside them (`planWaitsOtherwise`).
+  Otherwise a wait whose request carries an error again (two stalled turns, a
+  refused next pass or step) reads "Waiting for you: the Master pass" and
+  "Your next message carries the Master pass on.", the error in Details with
+  Report a problem, and Stop; every other wait reads as a question
+  (`asksQuestion`: "It asked you something. Reply below", or the count of the
+  numbered questions the chat offers), with Stop: answer choices, a question
+  only in the turn's commentary, dismissed questions, and the AI's own `wait`
+  too, which only the chat's notice names. The person's own reply carries it on (`carryMasterPass` in
   `assistantRoutingContinue.js`): their words first, then the request's next
   turn, with its task and record; a reply with attachments, a pass, Implement
   plan, Colleague's or another session's message is refused unsent
@@ -3495,11 +3557,16 @@ words. While it runs (`runningMasterPass` in `masterPassRecord.js`: task
   question the person answers (`MASTER_PASS_REPORT` in `reportWords`); a
   complete or handoff it reports anyway is treated as a wait
   (`assistantRoutingOutcomes.js`), so the Master pass never ends there.
-- **The end save:** `saveFinished` with `masterPass` asks `automaticSaveWait`
-  to skip only the Master pass's own pass plan (its chat's plan recorded no
-  earlier than the request's `createdAt`), which a Stop mid pass can leave
-  waiting; a plan of the person's made before it, still waiting or paused,
-  holds the save, which waits with its notice, saying so.
+- **The end save:** only when the chat's Automatically save changes is on
+  (`savesAutomatically`; with it off nothing saves, and Save and Update's
+  refusal said so), `saveFinished` with `masterPass` asks `automaticSaveWait`
+  to skip only the Master pass's own pass plan: the plan of its chat whose
+  record names the request (`record.masterPass`, its `messageId`, which
+  `startPassPlan` records), which a Stop mid pass can leave waiting. A plan
+  whose record names no Master pass is the person's, also once its `at` moved
+  while the Master pass ran (a Pause, then Resume), and so is a pass plan's
+  record made before 23 Dec 2026: still waiting or paused, it holds the save,
+  which waits with its notice, saying so.
 
 Read coverage (`readCoverage/`). For any of a session's files (paths or
 globs from its source's root; a name that is a file is that file, as
@@ -3590,11 +3657,13 @@ workflow identity a read returns under the same names (`status`, when given,
 must match the request's) and refuses any other field. The server derives the
 turn's authority from the admitted turn, never a caller's claimed role
 (`PLAN_WRITERS` in `assistantWorkPlan.js`): a Senior or Junior turn alike (the
-owner, 22 Dec 2026: a level is only a choice of model), the plan's Review and
-Deslop and Vibe64's start of a queued plan make, change, reopen and archive the
-plan. Checklist items carry three marks: `[ ]` not done yet, `[~]` built
-(implemented, and its own focused checks pass) and `[x]` proven. Any other turn
-(a pass the person started on its own, a Custom or repair chat, a turn with no
+owner, 22 Dec 2026: a level is only a choice of model), a Genesis pass the
+person started (the Master pass among them) and a Custom chat's turn, both as
+Senior (`assistantPlanRole`), the plan's Review and Deslop and Vibe64's start
+of a queued plan make, change, reopen and archive the plan. Checklist items
+carry three marks: `[ ]` not done yet, `[~]` built (implemented, and its own
+focused checks pass) and `[x]` proven. Any other turn (Deslop or the UI pass
+the person typed on its own, a Fix it with AI repair chat, a turn with no
 running request) writes paired Progress and moves only marks, State and Checked
 lines: its Plan writes mask only those using the fence-aware parser
 (`workPlanScope`) and refuse every other content change, including edits to
@@ -3661,23 +3730,32 @@ remain fully visible. Plan/document/archive/session changes reset expansion;
 updating only Progress retains expansion of the same Plan.
 Progress shows actual work, evidence and blockers. Checklist marks update as the
 work goes: the guidance half-ticks an item (`[~]`) as soon as it is implemented
-and its own focused checks pass, full-ticks it (`[x]`) once the plan's Review
-and Deslop proves it,
+and its own focused checks pass, full-ticks it (`[x]`) as soon as it is
+proven: once its plan check passes, or, where no automated check can cover it,
+once its Checked line says how it was proven by hand (`MANUAL_PROOF_FORM`,
+`Checked: by hand — <why no automated check can cover it, and how it was proven>`).
+An agent's write that full-ticks an item with neither is refused, naming it
+(`refuseUnprovenTicks`, `vibe64_work_plan_tick_unproven`, `details.items`); an
+item already ticked before the write keeps its tick, and a deep run's part is
+proven by its reads. It
  never writes the whole-project checks as an item, never leaves a built item empty, ticks each item the moment it is
 built rather than at the end of the turn, walks the whole checklist when work on
 one item builds parts of others, and moves unsupported or regressed
 claims back to `[~]` or `[ ]`. Senior writes an indented `Depends on:` line under
 every item (`none`, or the numbers of the items it needs built first) and splits a
 foundation item that others build on. The implementing turn writes `State:
-working` and `State: blocked: <why>` lines under items (plans made before item
-checks may hold `Checked:` lines too); `workPlanScope` leaves the marks and those lines to Junior and every other
+working` and `State: blocked: <why>` lines under items, and the hand-proof
+`Checked:` line under an item no automated check can cover; `workPlanScope` leaves the marks and those lines to Junior and every other
 line, Depends on included, to Senior. `workPlanItems` reads each item's status;
 `Vibe64WorkPlanSections` shows it in words beside an icon (Not started, Waiting,
-Working on, Needs you with its reason, Built, Built, tests pass, Proven by
-review) under a legend of the statuses shown, and hides the State and Checked
-lines from the prose. No line of the plan's text makes an item Built, tests
-pass: a Checked line is the agent's word, and an agent's write that adds one is
-refused (`vibe64_work_plan_check_unrecorded`). Senior's `Tests:` line names an
+Working on, Needs you with its reason, Built, Built, tests pass, Proven, Proven
+by hand: `WORK_PLAN_ITEM_STATUS`) under a legend of the statuses shown, and hides
+the State and Checked lines from the prose; an item proven by hand shows how it
+was proven, from its Checked line, beside its status. No line of the plan's text makes an item Built, tests
+pass: only Vibe64's record of its check does. An agent's write that adds any
+other Checked line, one claiming a pass no run recorded, is refused
+(`refuseClaimedChecks`, `vibe64_work_plan_check_unrecorded`, naming the hand-proof
+form); the hand-proof line lets the item be full-ticked. Senior's `Tests:` line names an
 item's test files (or `refactor`). `vibe64-helper plan check --item N`
 (`planItemChecks.js`, `checkPlanItem`) resolves the files' runner through
 `namedFilesPlan` for each of the Stack's Verification checks (its `## Test files`
@@ -3923,8 +4001,10 @@ accepted native turn is active. It cannot become an accidental steering request.
 after a server restart becomes visibly retryable. A new request cannot overtake
 an unresolved pending request. Active-turn steering bypasses classification.
 
-The original routing coordinator retains schema-seven workflow state independently
-of delivery: working/complete (schema 8: a request never waits, 20261211-requests-never-wait) plus
+The original routing coordinator retains schema-8 workflow state
+(`ASSISTANT_ROUTING_REQUEST_SCHEMA`, since `20261205-plan-review-only`) independently
+of delivery: working/complete (a request never waits, since
+`20261211-requests-never-wait`, which kept schema 8) plus
 implementation/review/queued-start. Router picks only the model of a new Auto
 request, Senior or Junior (`parseRoutingDecision` accepts `{ mode }` alone and
 refuses any other field, a reason included): the owner, 22 Dec 2026, made a level
@@ -3955,20 +4035,27 @@ making, changing or agreeing to a plan never authorises building it
 acts as the running turn's role (`assistantPlanRole`: the routed role, also for
 a turn that only answers, so a Senior chat's "Are you going to do it?" ticks the
 plan as Senior and a Junior chat's as Junior; review for the plan's Review and
-Deslop; none, read only, for a task or a turn with no working, accepted
-request). Senior and Junior make, change, reopen and archive a plan alike, in any
+Deslop; Senior for a Genesis pass the person started and for a Custom chat's
+turn, Deslop and the UI pass run by name (`genesisTask`, from Passes) among
+them; none, read only, for Deslop or the UI pass typed on its own
+(`typedOutsidePlan`, which plan start refuses too) or a turn with no working,
+accepted request). Senior and Junior make, change, reopen and archive a plan alike, in any
 chat mode, also in a turn that only answers (the owner, 22 Dec 2026: a level is
 only a choice of model). Until then a Junior or conversation turn in Auto
 handed a plan change to Senior's planning turn (`vibe64-helper plan handoff`,
-`planHandoff`, `resumeImplementation`), which is gone with the rule it served. A role outside `PLAN_WRITERS` (none, Custom, Fix it with AI) hears
+`planHandoff`, `resumeImplementation`), which is gone with the rule it served. A role outside `PLAN_WRITERS` (none, Fix it with AI) hears
 `readOnlyPlanRefusal` (`vibe64_work_plan_read_only`, in
 `assistantRoutingRequests.js`) for a new plan, a scope change, reopen or
 archive, while its ticks, State lines and Progress are saved: which turn it is
 and how the person gets the change. While the plan is Building its chat's
-request works it (`worksPlan`): its question or wait, a refusal, stall,
-interruption, Stop or unreported end leaves the plan waiting for the person with
-why (`waitWithRequest`, `records.waitForPerson`), still on, and their next
-message carries it on, so a plan never reads Working with nothing to build it.
+request works it (`worksPlan`): its question or wait, a refusal, stall, Stop,
+or a resume after a restart that could not be sent leaves the plan waiting for
+the person with why (`waitWithRequest`, `records.waitForPerson`), still on, and
+their next message carries it on. A turn that ends without a report it can act
+on (none, a failed or interrupted turn, a report naming another turn, a plan
+changed since) records no wait and ends nothing: its request stays open and
+reads `unreported`, with Continue. So a plan never reads Working with nothing
+to build it.
 
 Any turn acts on what it was asked, at once: the act handoff, by which a turn
 that might only answer or only plan ran `vibe64-helper plan act` and the same
@@ -4017,9 +4104,10 @@ differs from its recorded one, or from the HEAD of then), naming the files
 (`vibe64_assistant_workflow_plan_items_unmoved`). A person's Save during the
 turn, and HEAD moved by Save or Update, change no file's content, so they are
 never the turn's change, and Progress alone never satisfies it. Implementation turns are also told that no step of a plan runs the whole-project checks
-(`planNoWholeChecks`): each item runs its own focused checks; with the chat's
+(`workPlanInstructions({ fullTestSuite })`): each item runs its own focused checks; with the chat's
 "Run full test suite after plan" switch off they hear that the plan is Done once
-its Review and Deslop completes it, rather than that a final check follows. Only reports
+its Review and Deslop completes it, or, where the host has a quick check, once
+that passes (`PLAN_NO_FULL_TEST_SUITE`), rather than that the suite follows. Only reports
 without progress count toward the two turns that stop the work (`stalledTurns`);
 no limit counts automatic steps. The person's message that carries a waiting
 implementation on, or their Resume, follows the plan as it now is.
@@ -4092,12 +4180,14 @@ Resume are refused there too, unsent (`vibe64_assistant_routing_plan_action_main
 `vibe64_assistant_routing_plan_action_goal`), as the card never offers them.
 Resume beside a turn that isn't the plan's, or a message still being prepared,
 is refused unsent ("The AI's turn is still running: choose Resume once it
-ends.", `vibe64_assistant_routing_plan_resume_turn_active`): only the plan's own
-work, running or waiting, takes the flag alone. Colleague's message, like
+ends.", `vibe64_assistant_routing_plan_resume_turn_active`), and a waiting
+plan's Retry beside any turn, check or preparation the same ("choose Retry once
+it ends."): only the plan's own running work, or a paused plan's wait, takes the
+flag alone. Colleague's message, like
 another session's, never joins a plan between its turns
 (`vibe64_assistant_routing_colleague_message_plan_between_turns`), and a request
-from either works the plan only when it already does (`planInvolved`,
-`resumeImplementation`; `worksPlan`). A paused plan starts no Review and Deslop
+from either works the plan only when it already does (`planInvolved`;
+`worksPlan`). A paused plan starts no Review and Deslop
 of its own, also where an earlier editor checked it before that review
 (`reviewFirst`): Resume starts it.
 
@@ -4164,14 +4254,14 @@ message beside the host's check is a request of its own. That one reading decide
 whether a message joins the plan, whether Stop, an interruption or a turn's
 unfinished end leaves it waiting for the person, and whether a turn's end moves
 it on (and only while the plan is on) (11 Dec 2026,
-daniela: Stop ended a request whose AI had started the plan, and the plan stayed
+a project: Stop ended a request whose AI had started the plan, and the plan stayed
 Building with nothing running, as the request's fields said it wasn't the plan's).
 Once the plan is gone (archived), no state is left to say so: a request that was
-one of its steps (`wasPlanStep`: `planInvolved` at its Review and Deslop or an
-implementation from it, or Senior's change to it, `resumeImplementation`) can't
+one of its steps (`wasPlanStep`: `planInvolved` at its Review and Deslop, an
+implementation from it, or Senior's start of it from the queue, by its stage alone) can't
 outlive that plan, however it ends: `endWithPlan`
-completes it and clears its follow-up, outcome, error, answer wait and
-`resumeImplementation`, so nothing of a plan that is gone is offered. `finishPlan`
+completes it and clears its follow-up, outcome, error and answer wait
+(`STEP_FIELDS`), so nothing of a plan that is gone is offered. `finishPlan`
 ends it so, as does a plan completed during a goal and archived at once. The
 person's **Archive** (`changeSessionWorkPlan`, under the session's agent-write
 lock, which routing's own writes take) calls routing's `planEnded`, which ends
@@ -4188,7 +4278,7 @@ revisions that would tell a replacement from a rewrite.
 A plan's state is kept simple (the owner, 7 Dec 2026: "We need to keep the state
 machine SIMPLE. Really, really SIMPLE."), and since 15 Dec 2026 a plan is on
 until the person pauses it (the owner, 14 Dec 2026: "It's insane that it asks
-me to retry"; the whs2 bar said a plan had stopped while its work was done).
+me to retry"; a project's bar said a plan had stopped while its work was done).
 One record beside the plan keeps it (`plans/state.json`, schemaVersion 2,
 `readPlanState`/`writePlanState` in `assistantWorkPlan.js`, which refuse any
 other schema as unreadable): `{ on, phase: "building" | "checking", at, part?,
@@ -4237,16 +4327,20 @@ Checking). A plan the person approves by asking in chat starts when the turn's
 AI runs `vibe64-helper plan start` (no input) before any work on it, as the
 plan guidance tells an implementing turn (`workPlanInstructions`), so the plan
 bar says Working from the start, never "Plan not started yet" while the plan is
-being built (11 Dec 2026: whs2's bar said so for the whole turn that built Plan
+being built (11 Dec 2026: a project's bar said so for the whole turn that built Plan
 B). Routing's `startPlan` (`assistantRoutingHandoffs.js`) checks, under the
-routing lock, that it is the running request's active native turn, never a pass
-or a task (every other turn may act, 22 Dec 2026), with an active plan: a plan with no record becomes
+routing lock, that it is the running request's active native turn and not
+Deslop or the UI pass typed on its own (`typedOutsidePlan`,
+`vibe64_assistant_plan_start_task`; a Genesis pass the person started, Deslop
+and the UI pass run by name from Passes among them, may start its plan, and
+every other turn may act, 22 Dec 2026), with an active plan: a plan with no record becomes
 Building and on, one already running stays as it is, and a paused plan is
 refused (`vibe64_assistant_plan_start_paused`, `PLAN_PAUSED_REFUSAL`: "The
 person paused this plan: only their Resume turns it back on."). Building, the
 chat's request works the plan (`worksPlan`), so Stop, a turn that ends
 unfinished and Pause act on it however it started. Only an explicit start
-builds a plan (23 Dec 2026): a Senior or Junior turn's plan write that marks
+builds a plan (23 Dec 2026): a Senior or Junior turn's plan write (a Genesis
+pass's and a Custom chat's turn's among them, as Senior) that marks
 more items built than the plan had, on an active plan with no record, is
 refused before anything is saved (`refuseUnstartedBuild` in
 `agentSessionCommand.js`, `vibe64_work_plan_not_started`). The refusal tells
@@ -4255,11 +4349,12 @@ again, and, asked only to change the plan, to tick nothing built, so the plan
 stays ready (23 Dec 2026: a Senior chat asked only to add an item ticked one
 built, and the backstop that then started the plan from that tick had it
 Building, reviewed and archived with no Implement plan). A turn the person
-asked in chat that forgot `plan start` (whs2's) hears so at its first built
+asked in chat that forgot `plan start` (a project's) hears so at its first built
 tick, so its plan is Building from then. A paused plan keeps its ticks and
-stays paused; a pass, a Custom or repair chat tick as before. A report never
+stays paused; Deslop or the UI pass typed on its own and a repair chat tick as
+before. A report never
 starts a plan: a turn that only made the plan reports on it too (11 Dec 2026,
-daniela: a Senior chat's new plan, waiting for approval, went Building on the
+a project: a Senior chat's new plan, waiting for approval, went Building on the
 report and stopped as the turn ended). So a plan runs only once someone starts
 it: the person's Implement plan or Resume, or the AI's `plan start`.
 
@@ -4302,14 +4397,19 @@ the automatic fix or a report turn), and nothing starts after it; with no record
 plan runs (no turn of the plan, no check, no request being prepared, and the
 plan not waiting) it starts the plan's next step as a request of the person's
 own, with the message "Resume" and no words to answer (`planActionStep`):
-implement, review or check; otherwise it only sets the flag, and the running
-turn's end goes on, or, for a plan that waited, its wait shows again and the
-person's next message carries it on. `planActionStep` chooses the step by one rule: at a failed
+implement, review or check. A plan that is on and waits for the person takes
+Resume as its Retry: with nothing running it starts the plan's next step the
+same way, as the person's message would, and with a turn, a check or a request
+being prepared it is refused, unsent ("The AI's turn is still running: choose
+Retry once it ends.", `vibe64_assistant_routing_plan_resume_turn_active`).
+Otherwise Resume only sets the flag, and the running turn's end goes on, or, for
+a paused plan that waited, its wait shows again and the person's next message
+(or Retry) carries it on. `planActionStep` chooses the step by one rule: at a failed
 final check (`waiting.kind` `check-failed`, outside a Custom chat) one more fix
 and check (`fix`, the plan's implementation told what failed, as the automatic
 fix is, a completed plan opening again for it); else a plan its Review and
 Deslop completed goes to its final check (E75, 8 Dec 2026: a message paused
-Katie's plan in its Review and Deslop, which then completed it, and going on
+a project's plan in its Review and Deslop, which then completed it, and going on
 reopened it as "Continue implementing", each report starting another Review and
 Deslop); else every item proven is its Review and Deslop; else its
 implementation (`implementationContinued`). It refuses only where nothing can
@@ -4332,16 +4432,20 @@ next message starts it. Where Building can't go on by itself the plan waits for
 the person, still on (`waitWithRequest` in `assistantRoutingPlanChecks.js`:
 `records.waitForPerson`, the request ended with the plan, `endWithPlan`): a
 question the turn asked (`question`, `NEEDS_ANSWER`: "The AI needs your answer:
-your reply in chat carries the plan on."), a turn that ended without a
-confirmed outcome (`ended`, with `endedWithoutReport`'s words), the AI's `wait`
+your reply in chat carries the plan on."), the AI's `wait`
 (`outside`, its `waitsFor`, read as "Waiting for: <what>"), two turns without
 progress (`stalled`), the person's Stop (`assistantRoutingCancellation.js`,
 `ended`: "you stopped the AI's turn"), a next turn that couldn't start
 (`ended`: "the plan's next turn couldn't start"; one whose message may have left
 waits for Check delivery instead, and one refused beside the person's own turn,
-or the plan's own turn its engine resumed, waits for that turn's end, `takePersonsTurn`), or an interruption (B2's
-`assistantRoutingInterruptions.js`, `interrupted`). Each ends the request, so
-nothing continues the plan but the person's next message.
+or the plan's own turn its engine resumed, waits for that turn's end, `stepWaitsForIdle`), or an interrupted turn
+whose resume after a restart couldn't be sent (B2's `assistantRoutingInterruptions.js`, `interrupted`; an
+interrupted turn not resumed leaves its request open, as below). Each ends the request, so
+nothing continues the plan but the person's next message. A turn that ends
+without a confirmed outcome leaves nothing waiting: a turn's end is no act (the
+owner, 22 Dec 2026), so its request stays open, the plan as it is, and reads
+`unreported` (`requestView`): the AI stopped without saying where it got, with
+Continue.
 
 Checking (`assistantRoutingPlanChecks.js`) follows the Review and Deslop's
 completion: the host's check runner (the optional
@@ -4475,11 +4579,12 @@ the person's Stop stops it, and a code change makes its result not count).
 The person's message never stops or pauses a plan; only Pause holds it, and
 Stop ends the AI's turn, leaving it waiting (items 31-34, 8 Dec 2026, the owner:
 "A plan continues when a person speaks"). Steered into the plan's running turn
-(the plan on), it joins that turn (`joinSteering`, which makes the turn's report
-stale) and the plan goes on: the turn's next report moves it as any report
-does. Steered as that turn ends, and started by the engine as a turn of its
-own, it carries the plan: the step the ended turn decided waits for its end
-(`takePersonsTurn`, above). One exception: a Review and Deslop that completed
+(the plan on), it joins that turn (`joinSteering`; the AI's report stands until
+it reports again, one truth, 22 Dec 2026) and the plan goes on: the turn's end
+acts on its report as long as the plan is as the report found it. Steered as
+that turn ends, and started by the engine as a turn of its own, it carries the
+plan: the step the ended turn decided waits for its end (`stepWaitsForIdle`,
+above). One exception: a Review and Deslop that completed
 the plan, and whose final reply is there, goes to the final check at its turn's
 end, report stale or not (`afterTurn`; the owner, 11 Dec 2026, after a status
 question ran public's whole review again). The plan's state decides, and the
@@ -4555,10 +4660,14 @@ refused unsent with `vibe64_assistant_routing_pass_unknown` or
 one `passRun` (`passesRunRequest` in `planPasses.js`: Genesis's request for each
 pass's run, in its Master pass order, one after another in one request), and
 both run in their own Senior turn (a Custom chat's on its own model). Deslop
-or the UI pass started outside the plan may only read it; a Genesis pass makes
-and builds its own plan (see the running Master pass above), and a Custom
-chat's turn, a pass the person typed among them, makes and changes a plan as
-Senior (`assistantPlanRole`). A direct implementation turn that
+or the UI pass typed on its own (`typedOutsidePlan`) updates a plan's ticks, State
+lines and Progress but can't make, start, reopen or archive one or change its
+scope (`assistantPlanRole` gives it no plan role; `readOnlyPlanRefusal`); a Genesis
+pass, Deslop and the UI pass run by name from Passes among them, makes and builds
+its own plan (see the running Master pass above), and a Custom
+chat's other turns (a typed Master pass among them; a typed Deslop or UI pass is
+read only there too) make and change a plan as Senior (`assistantPlanRole`
+checks `typedOutsidePlan` before the chat's mode). A direct implementation turn that
 reports complete changed only a plan; one that ends without reporting is an
 ordinary reply. A direct request's first turn (`directWorkflowInstructions`,
 implementation without a follow-up) is told that an answer, or work that changed
@@ -4579,16 +4688,24 @@ starts again by itself, except a goal at its usage limit, which Vibe64
 continues once the limit resets. Precedence, top wins: a decision while the
 plan isn't paused (questions the chat shows, or a request awaiting the person's
 answer: with the plan on, "Waiting for you: …", "It asked 2 questions. Answer
-below; your reply carries the plan on." and Pause; otherwise "Needs you: …"
+below; your reply carries the plan on." and Pause, or Stop for a running
+Master pass; otherwise "Needs you: …"
 ("The assistant needs you" without a stage), "It asked 2 questions. Answer
-below; your reply goes back to it.", with no Stop: nothing runs); a plan not
-yet started ("Plan ready: 3 items", or "Plan ready: 2 of 6 built", "Implement
+below; your reply goes back to it.", with no Stop: nothing runs, but for a
+running Master pass's Stop, where every wait with no error and no pass plan
+waiting for something else reads as a question); a running Master pass whose
+wait carries an error and no pass plan's wait ("Waiting for you: the Master
+pass", "Your next message carries the Master pass on.", the request's error in
+Details, and Stop); a plan not yet started ("Plan ready: 3 items", or "Plan ready: 2 of 6 built", "Implement
 plan starts …", with Implement plan and View plan); a paused plan ("Paused · N
 of M built", "Resume carries the plan on.", Resume, never held by a turn, Stop
 beside it while the turn Pause let finish runs); a plan waiting for the person
 (`planWaitingLine`: "Waiting for you: <why>", or "Waiting for: <what>", "Your
-next message carries the plan on.", Pause, and the wait's own message in
-Details where no AI explains it); the chat's routing request when it shows,
+next message carries the plan on.", Retry and Pause, and the wait's own message in
+Details where no AI explains it); a request whose turn ended without a report
+it can act on, nothing running (`unreported`: "The AI stopped without saying
+where it got", "Continue sends its step again; your next message goes on too.",
+Continue, and Pause while the plan is on); the chat's routing request when it shows,
 which never waits (10 Dec 2026): a delivery left unconfirmed ("Did the AI get
 …?", Check delivery), or a request that ended with an error ("Stopped before it
 finished." and why, no action: the person's next message goes on); a request
@@ -4787,8 +4904,9 @@ outside a plan is offered none. Save is a separate choice. A wait ends the reque
 plan's waits, and the person's next message carries it on); while the plan is paused, a continue or handoff ends the
 request and starts nothing; accepted steering invalidates an older outcome and retains the running role; once the steered
 turn reports again and succeeds, it advances, completes and saves as an unsteered turn would. Stop prevents late work.
-Failed/interrupted turns, missing outcomes, changed plans and missing final-explanation proof end the request with why
-(a plan's leave it waiting for the person). Two no-progress turns end it the same way (a plan's waits, `stalled`); the
+Failed/interrupted turns, missing outcomes and changed plans end a reply-only request (`requestReports` false) with
+why; a request that reports stays open, its plan as it is, and reads `unreported` with Continue. Missing
+final-explanation proof ends the request with why. Two no-progress turns end it the same way (a plan's waits, `stalled`); the
 person's message that carries the plan on starts that count again, and no limit counts automatic steps. Making a plan never authorises building it, as every turn's plan guidance says.
 
 The same durable follow-up owner captures fresh message identity, full original
@@ -4812,8 +4930,10 @@ are disabled during that submission.
 
 A plan not yet approved (Plan ready, nothing built) offers View plan and
 Implement plan once what answered since has ended, in an Auto, Senior or Junior
-chat (`approvable`; a Custom chat's model only reads a plan, and refuses it,
-`plan_requires_role`). In a Senior or Junior Main chat it starts the plan's
+chat (`approvable`). A Custom chat's turn makes and changes plans, but Vibe64
+starts no building turn there, so Implement plan is refused
+(`plan_requires_role`), while a turn asked in chat to build the plan still
+builds it on the Custom model (`plan start` refuses no chat mode). In a Senior or Junior Main chat Implement plan starts the plan's
 implementation on that role, as Resume does there, never through Router (21
 Dec 2026, mobilynet: a Senior chat's saved plan read "Plan ready: approve it"
 with no way to approve it), a lesson's too (the owner, 23 Dec 2026). View plan opens the existing viewer. Implement plan sends a
@@ -5864,7 +5984,11 @@ through the existing account dialog. The refusal names the account the selection
 needs as AI Accounts does ("Claude isn't connected. Reconnect it in AI Accounts
 or choose another model."): each access reader supplies `missingAccountLabel`
 (see [Connections and health](../accounts/connections-and-health.md)), and the
-shared `assertCanUseVibe64Assistant` writes the sentence. Only a refusal the
+shared `unavailableAssistantError` writes the sentence for `assertCanUseVibe64Assistant`,
+the routing resolver and the AI setup screen's role errors alike. A signed-out account,
+whose reader reports no connection identity, is refused this way, never as a connection
+Models no longer recognises ("Review Models" is only for a selection no access reader
+answers for). Only a refusal the
 reader cannot name says "The selected AI connection is unavailable."; the chat
 shows its own generic text only when the refusal carried no message. Every link or button to AI
 Accounts reads **Go to AI Accounts**, never "Open AI Accounts", which reads as
@@ -6707,7 +6831,7 @@ its user-authorized connection workflow remains separate from ordinary chat.
 | [codexAttachments.js](../../../packages/vibe64-terminals/src/server/codexAttachments.js): `storeCodexAttachment`, `renewCodexAttachments`, `withUploadedAgentAttachment`; [codexAttachmentExpiry.js](../../../packages/vibe64-terminals/src/server/codexAttachmentExpiry.js): `cleanupCodexAttachments`, `releaseCodexSessionAttachments`; [codexAttachmentFolders.js](../../../packages/vibe64-terminals/src/server/codexAttachmentFolders.js): `withAttachmentDirectoryLock`, `acquireAttachmentSessionLock`; [codexAttachmentPaths.js](../../../packages/vibe64-runtime/src/server/codexAttachmentPaths.js): `codexAttachmentHostRoot`, `prepareCodexAttachmentRoot` | `sessionAttachments`, upload routes, terminal input and session/renewal cleanup use application-owned files, leases, locks, size limits and authorized roots. They do not own model input or native turn delivery. |
 | [codexHelperPreparation.js](../../../packages/vibe64-terminals/src/server/codexHelperPreparation.js): `createCodexHelperPreparation` | The application validates the original persisted record against its current project, session and worktree, then supplies lazy account/runtime options and cleanup notices. Restoration and inventory reuse the same provider-host and native run-owner facilities; the original closing fence and observation/resource reads remain deferred until the native owner requests them. This facility creates no ledger, native map or restore/retire loop. |
 | [codexHelperThreadLedger.js](../../../packages/vibe64-terminals/src/server/codexHelperThreadLedger.js): `strictExecutionProfile`, `codexAppServerHelperExecutionProfileMatches`, `codexHelperThreadLedgerOwner` | Codex host preparation supplies the existing profile codec/error prefix to JSKIT's actual ledger owner. Record format, atomic storage, locking and Helper lifecycle stay JSKIT-owned. |
-| [codexContextRenewalSignals.js](../../../packages/vibe64-terminals/src/server/codexContextRenewalSignals.js): `createCodexContextRefreshMarker`, `recordCodexContextUsageSignal`, `recordCodexContextRenewalSignal`, `writeCodexAppServerContextRefreshPending`, `clearCodexAppServerContextRefreshPending`; [codexTurnOutcomeNotice.js](../../../packages/vibe64-terminals/src/server/codexTurnOutcomeNotice.js): `writeCodexTurnOutcomeNotice` | Native event/result callbacks update current-session usage, deduplicated renewal advice and product notices. The signal owner retains the bounded briefing/current-thread reads and stale-event fence before writing its original advisory receipts. JSKIT decodes native usage/outcomes; these modules own metadata, wording, message IDs and publication. |
+| [codexContextRenewalSignals.js](../../../packages/vibe64-terminals/src/server/codexContextRenewalSignals.js): `createCodexContextCompactionRecorder`, `recordCodexContextUsageSignal`, `recordCodexContextRenewalSignal`; [codexTurnOutcomeNotice.js](../../../packages/vibe64-terminals/src/server/codexTurnOutcomeNotice.js): `writeCodexTurnOutcomeNotice` | Native event/result callbacks update current-session usage, deduplicated renewal advice and product notices. The signal owner retains the bounded briefing/current-thread reads and stale-event fence before counting a compaction, the evidence renewal advice reads; it keeps no pending-refresh state, since no prompt carries a refresh. JSKIT decodes native usage/outcomes; these modules own metadata, wording, message IDs and publication. |
 | [codexGitCommand.js](../../../packages/vibe64-terminals/src/server/codexGitCommand.js): `createCodexGitCommandService`, `prepareCodexGitCommand` | `service` and `agentCommandEnvironment` use the existing authenticated Git/GitHub command broker, actor/source-root checks and Save policy across engines. Its historical name does not make it an engine protocol owner. |
 | [claudeConversationEnvironment.js](../../../packages/vibe64-terminals/src/server/claudeConversationEnvironment.js): `createClaudeConversationEnvironment` | The original managed command/project environment, selected provider configuration and Genesis registry preparation share one private application facility. It creates no native owner or lifecycle state; the same native owner invokes those facts at their original phases. Its private session-environment preparation is also reused by `createTerminalAccess`: native acquisition and confirmed Stop precede application environment/Git effects, native resume/argument preparation and managed PTY launch. Existing terminal methods retain their authorized namespaces. |
 | [openCodeConversationEvents.js](../../../packages/vibe64-terminals/src/server/openCodeConversationEvents.js): `createOpenCodeConversationEvents`, `openCodeMessageError` | Application checkpoint, run-record, transcript and realtime effects retain the original awaited order. Native frames, monitoring and error decoding remain JSKIT-owned; this facility supplies Genesis diagnostics, actor attribution, visible notices and cosmetic-summary publication using the existing presentation facility. |
@@ -6725,7 +6849,7 @@ its user-authorized connection workflow remains separate from ordinary chat.
 | [codexAuthState.js](../../../packages/vibe64-core/src/server/codexAuthState.js): `readCodexAuthStatus`, `readCodexLoginId`, `codexAuthStateSignature`, marker/reconnect writers; [codexAuth.js](../../../packages/vibe64-core/src/shared/codexAuth.js) | Accounts, provider preparation and connection replacement use application connection-generation records and shared reconnect presentation. These are not a native credential parser or login implementation. |
 | [curatedCodexProviders.js](../../../packages/vibe64-core/src/shared/curatedCodexProviders.js): `CURATED_CODEX_PROVIDERS`, `curatedCodexProvider`, `curatedCodexModel` | Accounts, routing, settings and capability presentation select product labels, defaults and supported plans. Native provider routes/model capabilities come from JSKIT's `nativeAiProvider` / `nativeAiModel`. |
 | [useCodexProviderConnections.js](../../../packages/vibe64-accounts/src/client/composables/useCodexProviderConnections.js); [claude-auth-browser](../../../packages/vibe64-accounts/bin/claude-auth-browser) | Accounts settings use the supplied HTTP resource/command owners. The login browser handoff validates the CLI's authorized URL and writes the private remote-browser handoff; the unmodified CLI owns OAuth exchange and credential storage. |
-| [Vibe64CodexSession.vue](../../../src/components/studio/Vibe64CodexSession.vue), [useCodexTerminalSession.js](../../../src/composables/useCodexTerminalSession.js), [useVibe64CodexCommands.js](../../../src/composables/useVibe64CodexCommands.js), [useCodexTerminalOutput.js](../../../src/composables/useCodexTerminalOutput.js), [useCodexTerminalLifecycle.js](../../../src/composables/useCodexTerminalLifecycle.js), [useCodexTerminalPresentation.js](../../../src/composables/useCodexTerminalPresentation.js) | `Vibe64SessionRuntimeHost` mounts the actual Codex terminal; its session composable projects the server terminal record and wires the terminal runtime, output, lifecycle and attachments. Its command shorthand reuses common terminal/attachment commands; the lifecycle composable starts, attaches, reconnects and closes the terminal, and the presentation composable words its start panel. Local output/activity timers affect terminal presentation, not chat admission, inference or completion. |
+| [Vibe64CodexSession.vue](../../../src/components/studio/Vibe64CodexSession.vue), [useCodexTerminalSession.js](../../../src/composables/useCodexTerminalSession.js), [useVibe64CodexCommands.js](../../../src/composables/useVibe64CodexCommands.js), [useCodexTerminalLifecycle.js](../../../src/composables/useCodexTerminalLifecycle.js), [useCodexTerminalPresentation.js](../../../src/composables/useCodexTerminalPresentation.js) | `Vibe64SessionRuntimeHost` mounts the actual Codex terminal; its session composable projects the server terminal record and wires the terminal runtime, lifecycle and attachments. Its command shorthand reuses common terminal/attachment commands; the lifecycle composable starts, attaches, reconnects and closes the terminal, and the presentation composable words its start panel. The terminal keeps no activity state of its own: chat admission, inference and completion come from the session's native turn. |
 | [codexOutput.js](../../../src/lib/codexOutput.js): `stripTerminalControlSequences`, `terminalLastMeaningfulLine`; [vibe64CodexTerminalAttention.js](../../../src/lib/vibe64CodexTerminalAttention.js): attention/reconnect predicates | Terminal surfaces and session presentation strip terminal control bytes, build bounded summaries and show saved-state attention/reconnect indicators. No native command or chat transport is created. |
 
 `src/assets/codex-device-code-authorize.png` and
@@ -7053,7 +7177,7 @@ never joins that turn as steering of the ended request. It stops the background 
 engine keeps a turn open while any runs: live on 23 Dec 2026, a Monitor the turn had armed again held the new
 request's own turn open after its reply), interrupts the turn, waits for it to end (refused, unsent, if
 it outlasts ten seconds) and goes as the chat's new request, at the chat's mode,
-answered in a turn of its own (22 Dec 2026, big mesh: the person's messages
+answered in a turn of its own (22 Dec 2026, a project: the person's messages
 joined such a turn, its plan writes were judged on the ended request's Junior
 role while the chat said Senior, and its replies were refused). Vibe64's own
 notes and generated work steer it as before. `assistantRequestState.unit.test.js`
@@ -7084,11 +7208,14 @@ person's own action context only for their own request (`personTyped`: channel
 `api`, never Colleague's in-app tools or MCP door), and the terminals' send
 (`answeringPersonActs`) runs each act as that person, Save through Save's own
 actions and the others through the action each names, then tells the AI
-what each did with the message. Each act is read from the AI's open question
-only; an accept question looked back for past the AI's later words
-(`questionAsked`) accepts its parts and does no other act its message asked
-(23 Dec 2026: `[1] Yes\n[2] Yes` to an old Accept question and Deploy to
-Production deployed as the person). `personActs.unit.test.js`.
+what each did with the message. A yes is an answer that starts with yes; only
+accepting a deep run's part also takes accept. Each act is read from the AI's
+open question only; an accept question looked back for past the AI's later
+words (`questionAsked`) accepts its parts and does no other act its message
+asked (23 Dec 2026: `[1] Yes\n[2] Yes` to an old Accept question and Deploy to
+Production deployed as the person). Each act runs once, from the first question
+that asks it, however many of the question set's questions ask it.
+`personActs.unit.test.js`.
 
 Each act's action is a `PERSON_ACT` ([actionContext.js](../../../packages/vibe64-core/src/server/actionContext.js)):
 the action policy runs it only for the person's own request (`personTyped`),
@@ -7099,8 +7226,9 @@ packages is the Packages page's own
 `vibe64.publishing.publish.answered`, which a host's publishing registers in
 its place): the yes confirms the current plan of every target as the person,
 with Publish's checks, and leaves to the page a release preflight stops, one
-that needs the person's acknowledgement, and one whose versions the question
-didn't name ([answeredRelease.js](../../../packages/vibe64-packaging/src/server/release/answeredRelease.js)).
+that needs the person's acknowledgement, and one whose question doesn't name
+each package with only its own plan version, a version named for no package
+included ([answeredRelease.js](../../../packages/vibe64-packaging/src/server/release/answeredRelease.js)).
 No assistant asks for a publish confirmation any more: the AI's question is
 the request.
 
@@ -7130,7 +7258,7 @@ lock after the usual wait, until it runs or routing closes, as `exclusiveAfterWr
 Update, so no page has to reconcile the session for the request's next step to start.
 Focused evidence: `assistantNextStep.unit.test.js`, `assistantRoutingTurnResume.unit.test.js`.
 
-## Source-less learning uses the same native Main owners
+## Learning uses the same native Main owners
 
 The mounted Learning Main uses the original `agent-session.prepare` terminal
 action and `ensureAgentSession` service through the same HTTP route builder.
@@ -7166,12 +7294,13 @@ still calls `ensureAgentSession` directly and waits for it.
 Its explicit Learning write grant rechecks the saved learner/attempt/session
 before preparation; the Learning transport exposes this one readiness operation
 without exposing manual/global terminals, attachments or temporary conversations.
-No-exercise scopes need no practice source and retain the original native
-readiness, sharing and thread owners. Preparation sends no teaching turn.
+Only practice scopes exist (`noExercise: false`, with the practice source): the
+source-less no-exercise scope is retired and the Runtime refuses it
+(`vibe64_learning_scope_invalid`). Preparation sends no teaching turn.
 
 
 An authenticated host may construct the original Runtime/Store with an exact
-Training-authorized no-exercise learning scope and fresh instruction owner. The
+Training-authorized practice learning scope and fresh instruction owner. The
 native context reader calls `getNativeExecutionRoot` for that exact durable active
 session; it never accepts a caller purpose flag, metadata cwd or source-path
 alias. The original Codex/Claude/OpenCode account access, conversation identity,
@@ -7184,33 +7313,42 @@ v2 retired the Main lesson teacher and its instructions in the runtime and the
 Codex, Claude and OpenCode adapters (20 Oct 2026), and `renderPrompt` preserves
 the actual user request. Learning is durable Main context, never an ephemeral or
 Helper scope.
-No workspace Git/Env/database/Preview command wrappers are fabricated.
+A practice session's commands get the workspace's managed Git, Env, database
+and Preview wrappers as any session's do: `claudeConversationEnvironment.js`
+leaves them out only for the retired source-less scope (`noExercise === true`),
+which no session reaches.
 
 The bounded Codex native descriptor reads original metadata/status/run files
-without transcript hydration. Its private cwd is an identity/display projection;
-execution reacquisition separately validates the active directory through Runtime.
-JSKIT's existing output-context callback is awaited before provider reuse so a
-trusted host can perform that validation; ordinary synchronous callbacks remain
-valid. Git checkpointing returns `learning_session_no_git_checkpoint` with
-`checkpoint.applicable: false` and the exact outer turn/outcome. It creates no
-Git success task or lesson pass and does not replace canonical turn completion.
+without transcript hydration. Its cwd is the practice's source root, which
+`getNativeExecutionRoot` (`runtime.js`) validates for the exact active learning
+session, as `requireSessionSourceRoot` does for any session. JSKIT's existing
+output-context callback is awaited before provider reuse so a trusted host can
+perform that validation; ordinary synchronous callbacks remain valid. Git
+checkpointing is the ordinary one: `learningSessionExecutionRoot`
+(`mainConversationContext.js`) answers a root only for the retired source-less
+scope, so `sessionTurnCheckpoint.js`'s `learning_session_no_git_checkpoint`
+branch, like that reader's other source-less branches (`agentCommandEnvironment.js`,
+`claudeConversationEnvironment.js`, `codexConversationPreparation.js`,
+`codexLifecyclePreparation.js`, `codexRuntimeHost.js`,
+`codexSessionEnvironment.js`, `codexSessionProviderHost.js`,
+`mainConversationMessages.js` and `openCodeHostPreparation.js`), is unreachable.
 
 The original interruption caller marks only `interruptTurn` as a closing control
 before opening Main. Cleanup, observation recovery and admitted turn completion
-may validate the same active private directory with the explicit server-only
-`allowClosing: true` exception; fresh admission, readiness, prompt rendering and
-teaching instructions continue to refuse closing sessions. This exception keeps
-all exact durable actor/attempt/pin, status and directory checks. The original
-serial terminal closure still interrupts before releasing its native owner, even
-though a learning session truthfully has no source workspace. Codex cleanup
-unsubscribes by its captured private cwd/thread identity, leaving shared-account
-participants attached. Historical storage controls use the same bounded saved
-identity without admitting work, resuming a thread or recreating a directory.
+may validate the same active practice source root with the explicit server-only
+`allowClosing: true` exception of `getNativeExecutionRoot`; fresh admission,
+readiness, prompt rendering and teaching instructions continue to refuse
+closing sessions. This exception keeps all exact durable actor/attempt/pin,
+status and directory checks. The original serial terminal closure still
+interrupts before releasing its native owner. Codex cleanup unsubscribes by its
+captured cwd/thread identity, leaving shared-account participants attached.
+Historical storage controls use the same bounded saved identity without
+admitting work, resuming a thread or recreating a directory.
 
 These native prerequisites do not establish the Main Learning launcher, lesson
 authorization, practical assessment, installed package adoption or a successful
-native/browser/device teaching trial. The host must supply the real pinned brief
-and private namespace; source operations retain their original refusal.
+native/browser/device teaching trial. The host must supply the real pinned brief;
+a practice's source operations are the ordinary session's.
 
 
 ## Learning shell and separate remembered selection
@@ -7240,7 +7378,7 @@ project-scoped Working sessions; no client builds a learner/attempt binding,
 draft key or `/api/learning/...` path. Session realtime matchers still refuse
 events that carry a `learningAttemptId`; the server no longer emits them.
 
-Opted source-less learning Codex bindings retain the shared native application
+Opted learning Codex bindings retain the shared native application
 tool schema hash in their original identity transaction. Early readiness can
 receive the same supplied schemas that JSKIT injects for Send; Public does not
 build another catalogue or native dispatcher. Fresh reads validate the original
@@ -7263,10 +7401,11 @@ The session panel mounts only the project's Working hosts, with no purpose
 filter, keyed Learning records or separate Working/Learning load errors.
 
 The original Codex callback context owner also restores a captured Learning
-scope without a source root. Its existing notification queue can then invoke
-the original Main checkpoint against that attempt's Runtime and actor after
-Send returns. Working roots and unscoped callbacks retain their original
-behavior; Learning still returns the existing no-Git checkpoint result. This
+scope (a practice scope, the only kind left, with its practice source). Its
+existing notification queue can then invoke the original Main checkpoint
+against that attempt's Runtime and actor after Send returns. Working roots and
+unscoped callbacks retain their original behavior; a practice keeps the original
+Git checkpoint path. This
 necessary new-host adaptation supplies no teaching manifest or completion
 promotion, and its source-graph callback proof is not installed native acceptance.
 
@@ -7456,12 +7595,12 @@ session. An exact ID of a blocked or renewing session still reaches the
 inactive-session refusal.
 
 `vibe64-helper session list-project <project> [--json]` uses the same socket,
-actor and access check. `listProjectSessions` refuses a closed project, then
-lists the active, non-closing sessions with their names, marking the caller's
-own session (`own`) and the selected one (`selected`). It reads only: it never
-selects, renews, closes or recovers archives. The helper prints one `ID  name`
-line per session, and a closing line when no other session can receive a
-message. Agent instructions and the helper usage tell the assistant to list
+actor and access check. `listProjectSessions` refuses a closed or closing project
+with its own `vibe64_project_sessions_project_closed`, then lists the active,
+non-closing sessions with their names, marking the caller's own session (`own`)
+and the selected one (`selected`). It reads only: it never selects, renews,
+closes or recovers archives. The helper prints one `ID  name` line per session,
+and a closing line when no other session can receive a message. Agent instructions and the helper usage tell the assistant to list
 before addressing another session by name or as “the other session”, to use the
 one other active session when exactly one is listed, and to ask only when
 several could be meant.
@@ -7471,7 +7610,8 @@ socket, actor and access check (`authorizeProjectMessage`). `readProjectPreview`
 in `projectMessage.js` resolves the destination session as messaging does and
 returns that session's current Preview proxy URL from `launchStatus`, re-read on
 every call because a restart can move the Preview. It never starts the other
-Preview and fails clearly for a closed project, inactive session or own session;
+Preview and fails clearly for a closed or closing project
+(`vibe64_project_preview_project_closed`), inactive session or own session;
 a Preview that is not ready is polled for at most about ten seconds.
 
 Signed-in admission re-reads the actor and checks destination project access. A
@@ -7505,9 +7645,9 @@ same command with the exact source project and session ID. Reply instructions
 include `--session`, so selection and pin changes cannot redirect the reply.
 
 The native context also accepts optional host guidance bounded to 6144 UTF-8
-bytes (`VIBE64_HOST_GUIDANCE_MAX_BYTES`: 1280 until a host's rules had been squeezed to fit it, 1700 until held mn keys'
-rules took a host's guidance to that end, then 2400, 2800 and 3584 until 11 Dec 2026, when every hosted session was told
-what it can reach, and 4096 until 12 Dec 2026, when sessions were told that `mn` reaches only Vibe64's own Production:
+bytes (`VIBE64_HOST_GUIDANCE_MAX_BYTES`: 1280 until a host's rules had been squeezed to fit it, 1700 until the rules for the keys a host holds
+took its guidance to that end, then 2400, 2800 and 3584 until 11 Dec 2026, when every hosted session was told
+what it can reach, and 4096 until 12 Dec 2026, when sessions were told that the host's deploy command reaches only the host's own Production:
 the bound is raised rather than a host's detail trimmed), which a host may also use to describe its own
 `vibe64-helper` groups.
 Every capability combination with that maximum stays at least 2 KiB under the
@@ -7535,11 +7675,13 @@ other field). Only the running turn of the session's routing request may run it
 (`queueingRequest`, else `vibe64_assistant_plan_queue_turn_inactive`), and
 `refuseQueueing` refuses, saying why: a turn answering another session's message
 (`vibe64_assistant_plan_queue_project_message`) or Colleague's
-(`vibe64_assistant_plan_queue_colleague`), and any turn but a Senior or Junior
-one: a pass started on its own, a Custom or repair chat or the plan's Review and
-Deslop (`vibe64_assistant_plan_queue_task`). A Senior or Junior turn queues a plan
-alike, also one that only answers (the owner, 22 Dec 2026: a level is only a
-choice of model).
+(`vibe64_assistant_plan_queue_colleague`), and any turn whose plan role is not
+Senior or Junior (`assistantPlanRole`): Deslop or the UI pass typed on its own,
+a Fix it with AI repair chat, the plan's Review and Deslop, or a turn with no
+working request (`vibe64_assistant_plan_queue_task`). A Senior or Junior turn
+queues a plan alike, also one that only answers (the owner, 22 Dec 2026: a level
+is only a choice of model), and so do a Genesis pass the person started and a
+Custom chat's turn, which act as Senior (23 Dec 2026).
 Anyone who may not start work in the target's main chat is refused, in their
 own session too (`refuseQueueingForOthers`: the workspace owner, local Studio,
 or a learner in their own practice project may; else
@@ -7574,7 +7716,7 @@ With `session`, `queueProjectPlan` (`projectPlanQueue.js`) asks routing's
 `queueingTurn` for the same turn checks, authorizes the actor with the host's
 project check (`authorizeProjectMessage`), and resolves the session with
 `addressedSession` as messages do. It refuses an empty address
-(`vibe64_plan_queue_session_required`), a closed project
+(`vibe64_plan_queue_session_required`), a closed or closing project
 (`vibe64_plan_queue_project_closed`), the sender's own session
 (`vibe64_plan_queue_own_session`), an inactive session
 (`vibe64_plan_queue_session_unavailable`) and, as above, anyone who may not
@@ -7810,20 +7952,24 @@ retry is up to the user") decides the rest, with one automatic step:
   again instead of resuming a turn.
 - **Anything else stops it** (`stopTurn`): a crash, the engine stopping, a lost
   connection, an overloaded service, a sign-out, a usage limit, any other error.
-  The request ends with one plain error (`interruptionStop`: what ended it,
-  then "Send a message to go on.", "Sign in to it again in AI Accounts, then
-  send a message." after a sign-out, "Once the limit resets, send a message."
-  at a usage limit), and its red entry (`not-resumed`, `sign-in` or
-  `usage-limit`) is written once. A request that works the plan (`worksPlan`)
-  leaves the plan waiting for the person instead, still on
-  (`records.waitForPerson`, kind `interrupted` with a few words such as "the
-  connection to the AI was lost", `interruptionStop`'s `summary`), and ends; its
-  one message says to send a message (a resume that can't be sent the same).
-  A send an earlier run left unsent keeps its
+  Its red entry (`not-resumed`, `sign-in` or `usage-limit`) is written once. A
+  request that reports where it got (`requestReports`: one that works the plan,
+  `worksPlan`) stays open, its plan as it is, and reads `unreported`, with
+  Continue: the turn's end is the engine's, not an act of the request's, so
+  nothing waits. Only a request that asks for a reply ends, with one plain
+  error (`interruptionStop`: what ended it, then "Send a message to go on.",
+  "Sign in to it again in AI Accounts, then send a message." after a sign-out,
+  "Once the limit resets, send a message." at a usage limit). A plan is left
+  waiting for the person, still on (`planWaits`: `records.waitForPerson`, kind
+  `interrupted`, "the turn could not be resumed after the restart"), only when
+  Vibe64 could not resume its turn: a resume that can't be sent, or a turn
+  recovery could not settle (`stopUnrecovered`); its request ends, its one
+  message saying to send a message. A send an earlier run left unsent keeps its
   delivery, so an uncertain one is checked, never sent twice. Nothing is
   scheduled: no backoff, no wait for a usage limit's reset, no continuation when
   an AI account is set, and no loop rule, since nothing repeats by itself. The
-  person's next message (which carries a waiting plan on) is the only way on, and the AI reads
+  person's Continue or next message (which carries a waiting plan on) is the
+  only way on, and the AI reads
   the red entry with the conversation; a message the AI account still refuses
   is refused unsent with that reason.
 
@@ -7841,7 +7987,9 @@ connected now, an API key saved, an OpenCode provider connected; never GitHub, a
 sign-out or a removal) continues only a Main chat goal that waits for one
 (`continueGoalsAfterAccountSet`,
 [serviceGoalsAfterAccountSet.js](../../../packages/vibe64-terminals/src/server/serviceGoalsAfterAccountSet.js),
-`goalWaitsForAccount`, below); a chat's request is never continued by it.
+`goalWaitsForAccount`, below); a chat's request is never continued by it. The
+sweep judges each open session from the saved intent its listing carries, so
+it reads again only a session whose goal waits.
 
 Each decision writes one system message in the chat's history, its id
 `vibe64-turn-interrupted:<interruption>:<outcome>` so a second writer adds
@@ -8122,7 +8270,9 @@ out of credit, the session is open and no turn is running; Pause, Stop, Cancel o
 the person's Resume meanwhile leave it alone. When a continuation meets the same
 reset again, or fails (its error recorded on the intent), the next waits the
 startup retry spacing (30 seconds, 2 minutes, 10 minutes), after which the goal
-waits for the person. Goal reads carry `resumesAt` while that timer is pending.
+waits for the person: a failure's error ends "Vibe64 tries again shortly." while
+a try follows, and "Choose Continue to try again." after the last. Goal reads
+carry `resumesAt` while that timer is pending.
 Out of credit, or with no known reset, Resume stays the person's choice.
 Cancel, and for Claude Pause, work while it waits. Before JSKIT's fix a usage-limited goal
 read paused whenever no turn was running, while the next deploy's recovery
@@ -8190,9 +8340,11 @@ run, or a one-off pass, can't be. The bar above the list keeps one line: its tic
 of Genesis's order when none is selected and clears the selection otherwise
 (`toggleAll`), then `N selected` and Run. Run opens a dialog with two choices:
 **Since it last ran**, the default, and **The full codebase**. One pass sends its
-`since-last` run, or its `whole` run when it has none (it never completed) or the
-full codebase is chosen; the dialog says a pass that never ran covers the full
-codebase, and with several names those that never ran. The dialog has no option
+`since-last` run, or its `whole` run when it has none (it never completed, or
+its last record names no commit in the app's history) or the full codebase is
+chosen; the dialog says such a pass covers the full codebase (it never ran, or
+Vibe64 can't tell what changed since it last ran), and with several names each
+(`wholeApp` in `Vibe64PassesMenu.vue`). The dialog has no option
 of its own for a `deep` run and labels nothing Deep: it sends Genesis's
 `since-last` and `whole` runs as Genesis gives them. `passRun` takes only
 `whole` and `since-last` (`inputSchemas.js`, `RUN_SCOPES` in `planPasses.js`); any

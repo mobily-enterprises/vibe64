@@ -24,6 +24,10 @@ const busy = ref(false);
 const error = ref("");
 const left = ref(0);
 let timer = null;
+// Each start and stop counts here, so a share that answers after the dialog closed is stopped, not shown, and one that
+// answers or fails after a newer start changes nothing the newer one shows.
+let attempt = 0;
+let closed = false;
 
 const qr = computed(() => share.value?.url ? qrSvg(share.value.url, { level: "M", margin: 2, title: "QR code that downloads the app" }) : "");
 const minutes = computed(() => `${Math.floor(left.value / 60)}:${String(left.value % 60).padStart(2, "0")}`);
@@ -34,25 +38,44 @@ function tick() {
 }
 
 async function start() {
+  const started = ++attempt;
+  closed = false;
   busy.value = true;
   error.value = "";
   try {
-    share.value = (await props.call("/share", { body: { releaseId: props.releaseId, targetId: props.targetId }, refreshAfter: false })).share;
+    const answered = (await props.call("/share", { body: { releaseId: props.releaseId, targetId: props.targetId }, refreshAfter: false })).share;
+    if (started !== attempt) {
+      // Closed meanwhile: stop what just started. Opened again: the newer start replaces it.
+      if (closed) await stopSharing(answered);
+      return;
+    }
+    share.value = answered;
     tick();
     clearInterval(timer);
     timer = setInterval(tick, 1000);
   } catch (failure) {
-    error.value = failure.message;
+    // A share the dialog gave up on changes nothing the newer one shows.
+    if (started === attempt) error.value = failure.message;
   } finally {
-    busy.value = false;
+    if (started === attempt) busy.value = false;
   }
 }
 
+// Best effort: the share expires on its own within minutes anyway. The stop names its share, so one that reaches the
+// server after a newer start leaves the newer share running.
+const stopSharing = (shared) => props.call("/share", { method: "DELETE", body: { shareId: shared?.id || "" }, refreshAfter: false })
+  .catch(() => {});
+
+// The dialog forgets its share before stopping it, so a newer share shown while the stop is answered stays shown.
 async function stop() {
+  attempt += 1;
+  closed = true;
+  busy.value = false;
   clearInterval(timer);
-  // Best effort: the share expires on its own within minutes anyway.
-  if (share.value) await props.call("/share", { method: "DELETE", refreshAfter: false }).catch(() => {});
+  timer = null;
+  const stopping = share.value;
   share.value = null;
+  if (stopping) await stopSharing(stopping);
 }
 
 watch(() => props.modelValue, (open) => (open ? (showQr.value ? start() : null) : stop()));

@@ -5,7 +5,6 @@ import { upstreamMessageId } from "./openCodeConversationStorage.js";
 import { recordOpenCodeTurnPerson } from "./openCodeTurnPeople.js";
 import { vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { recordSessionGitCommandActor, sessionGitCommandActorFromMetadata } from "./sessionGitCommandActor.js";
-import { clearCodexAppServerContextRefreshPending } from "./codexContextRenewalSignals.js";
 import { openCodeModel } from "@jskit-ai/assistant-core/server/opencode-process";
 import { conversationActorMetadata, conversationReviewActorMetadata } from "./conversationActor.js";
 import { VIBE64_ASSISTANT_ENGINE_IDS } from "@local/vibe64-runtime/shared";
@@ -126,8 +125,6 @@ function createCodexMainMessagePreparation(sessionId, env, nativePreparation) {
     if (actorResult?.ok === false) {
       throw new Error(actorResult.error || "GitHub identity is not available for the user who authorized this Codex prompt.");
     }
-    const refreshMetadata = preparedSession.metadata || {};
-    const providerContextRefreshPending = codexContextRefreshPending(preparedSession);
     stageStartedAt = Date.now();
     const genesisTask = normalizeText(input.genesisTask);
     const needsOpeningPrompt = sessionNeedsOpeningPrompt(preparedSession);
@@ -155,8 +152,6 @@ function createCodexMainMessagePreparation(sessionId, env, nativePreparation) {
       sessionId,
       threadId: thread.threadId
     });
-    prepared.refreshMetadata = refreshMetadata;
-    prepared.providerContextRefreshPending = providerContextRefreshPending;
     return {
       renderedPrompt,
       get turnSettings() {
@@ -182,7 +177,7 @@ function createCodexMainMessagePreparation(sessionId, env, nativePreparation) {
 
 async function recordCodexMainMessageDelivery(sessionId, prepared) {
   const { runtime } = prepared;
-  const { preparedSession, effectiveSettings, providerContextRefreshPending, refreshMetadata, thread } = prepared;
+  const { preparedSession, effectiveSettings } = prepared;
   const briefingWasDelivered = !sessionBriefingIsDelivered(preparedSession);
   const deliveredAt = new Date().toISOString();
   await runtime.store.mutateSession(sessionId, async () => {
@@ -197,14 +192,6 @@ async function recordCodexMainMessageDelivery(sessionId, prepared) {
       ] : [])
     ]);
   });
-  if (providerContextRefreshPending) {
-    await clearCodexAppServerContextRefreshPending(runtime.store, sessionId, {
-      delivery: "prompt",
-      reason: refreshMetadata.codex_context_refresh_reason,
-      threadId: refreshMetadata.codex_context_refresh_thread_id || thread.threadId,
-      turnId: refreshMetadata.codex_context_refresh_turn_id
-    });
-  }
 }
 
 function sessionBriefingIsDelivered(session = {}) {
@@ -259,10 +246,6 @@ function claudeSteerPrompt(input, message, prompt) {
   if (message.startsWith("/") || input.turnMetadata?.projectMessage) return prompt;
   const label = input.turnMetadata?.[MAIN_CHAT_NOTE_TURN_METADATA_KEY] ? VIBE64_NOTE_STEER_LABEL : PERSON_STEER_LABEL;
   return `${label}\n\n${prompt}`;
-}
-
-function codexContextRefreshPending(session = {}) {
-  return normalizeText(session.metadata?.codex_context_refresh_pending) === "yes";
 }
 
 /**

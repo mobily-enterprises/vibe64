@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -53,18 +53,35 @@ test("terminal state preserves the stable outer turn independently of provider s
   assert.equal(state.codexAgentTurn.turnId, "provider-successor-turn");
 });
 
-test("a new chat turn claims its client message id and stable terminal outcomes checkpoint it", async () => {
-  const source = await readFile(new URL(
-    "../../packages/vibe64-terminals/src/server/sessionTurnCheckpoint.js",
-    import.meta.url
-  ), "utf8");
-  // Native dispatch lives in the common driver; application checkpoint projection
-  // lives in the shared checkpoint owner. Inspect each operation at its current owner.
-  const driverSource = await readFile(new URL("./providers/codexDriverTurns.js",
-    import.meta.resolve("@jskit-ai/assistant-core/server/conversation")), "utf8");
-  assert.match(driverSource, /owner\.dispatchMessage\(sessionId, input/u);
-  assert.match(source, /checkpointCodexAppServerTurn\(sessionId/u);
-  assert.match(source, /checkpointSessionTurn\(\{/u);
+/** A checkpoint callback over one session whose checkpoint task's patches the test reads. */
+function codexCheckpointFixture(session) {
+  const patches = [];
+  const runtime = {
+    async getSession() { return session; },
+    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    store: { async writeBackgroundTaskEvent(_id, _task, { patch }) { patches.push(patch); return patch; } }
+  };
+  const checkpoint = createCodexSessionTurnCheckpoint({
+    project: { async createRuntime() { return runtime; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); }, async readCurrentProject() { return {}; } },
+    publishSessionChanged: async () => {},
+    trackShutdownWork
+  });
+  return { checkpoint, patches };
+}
+
+/** A session whose Main Codex run claimed `client-message-1`, the chat message that began it, as its outer turn. */
+function mainCodexSession() {
+  return { sessionId: "session-1", sourcePath: "/missing/session-source", metadata: {}, agentRuns: [{
+    id: "codex_app_server", outerTurnId: "client-message-1", providerThreadId: "provider-thread",
+    providerTurnId: "provider-successor-turn", state: "completed"
+  }] };
+}
+
+test("a Main chat turn's checkpoint takes the client message id its run claimed, never the provider's turn", async () => {
+  const { checkpoint, patches } = codexCheckpointFixture(mainCodexSession());
+  await checkpoint("session-1", { status: "completed", threadId: "provider-thread", turnId: "provider-successor-turn" });
+  assert.equal(patches.at(-1).checkpointTurnId, "client-message-1");
+  assert.equal(patches.at(-1).checkpointOutcome, "completed");
 });
 
 test("shared turn checkpoints preserve outcome and expose recovery failures", async () => {
@@ -253,21 +270,15 @@ test("source-bearing Learning retains the original native source and Git checkpo
 });
 
 test("temporary and Main Codex turns record the same checkpoint outcome for a turn outcome", async () => {
-  const patches = [];
-  const session = { sessionId: "session-1", sourcePath: "/missing/session-source", metadata: {} };
-  const runtime = {
-    async getSession() { return session; },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
-    store: { async writeBackgroundTaskEvent(_id, _task, { patch }) { patches.push(patch); return patch; } }
-  };
-  const checkpoint = createCodexSessionTurnCheckpoint({
-    project: { async createRuntime() { return runtime; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); }, async readCurrentProject() { return {}; } },
-    publishSessionChanged: async () => {},
-    trackShutdownWork
-  });
+  const { checkpoint, patches } = codexCheckpointFixture(mainCodexSession());
   for (const [turnOutcome, outcome] of [["user_cancelled", "cancelled"], ["response_delivery_failure", "failed"]]) {
     await checkpoint("session-1", { outerTurnId: `codex:temporary:${turnOutcome}`, status: "completed", turnOutcome });
-    assert.equal(patches.at(-1).checkpointOutcome, outcome, turnOutcome);
+    assert.equal(patches.at(-1).checkpointOutcome, outcome, `temporary ${turnOutcome}`);
+    assert.equal(patches.at(-1).checkpointTurnId, `codex:temporary:${turnOutcome}`);
+    // A Main turn names no outer turn: its own run's claimed client message id is the one it checkpoints.
+    await checkpoint("session-1", { status: "completed", turnOutcome });
+    assert.equal(patches.at(-1).checkpointOutcome, outcome, `Main ${turnOutcome}`);
+    assert.equal(patches.at(-1).checkpointTurnId, "client-message-1");
   }
 });
 

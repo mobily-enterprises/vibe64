@@ -1,10 +1,19 @@
 import { readFileSync } from "node:fs";
 import * as Vue from "vue";
+import { renderToString } from "vue/server-renderer";
+import { createVuetify } from "vuetify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ data: null, reload: null, run: null, sessionId: null, slug: null }));
+const mocks = vi.hoisted(() => ({ data: null, fetching: false, initialLoading: false, reload: null, resourceOptions: null, run: null, sessionId: null, slug: null }));
+// As JSKIT's resource answers: isLoading is the first read or any read again (isInitialLoading || isFetching).
 vi.mock("@jskit-ai/http-web/client/composables/useEndpointResource", () => ({
-  useEndpointResource: () => ({ data: mocks.data, isLoading: Vue.ref(false), loadError: Vue.ref(""), reload: () => mocks.reload?.() })
+  useEndpointResource: (options) => {
+    mocks.resourceOptions = options;
+    const isInitialLoading = Vue.ref(mocks.initialLoading);
+    const isFetching = Vue.ref(mocks.fetching);
+    return { data: mocks.data, isFetching, isInitialLoading, isLoading: Vue.computed(() => isInitialLoading.value || isFetching.value),
+      loadError: Vue.ref(""), reload: () => mocks.reload?.() };
+  }
 }));
 vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({ useCommand: () => ({ run: (context) => mocks.run?.(context) }) }));
 vi.mock("@/composables/useVibe64ProjectScope.js", () => ({ useVibe64ProjectSlug: () => mocks.slug }));
@@ -88,6 +97,18 @@ describe("an unsaved managed app identity draft", () => {
     return app._instance.setupState;
   }
 
+  // JSKIT's resource reads again for every event of its kind unless its matches says otherwise.
+  it("reads the saved list again on a change of its own project that can change its files, never for another project or a runtime opening", () => {
+    mount([admin]);
+    const matches = mocks.resourceOptions.realtime.matches || (() => true);
+    const readsAgain = (payload) => matches({ event: "vibe64.project.changed", payload }) === true;
+    expect(readsAgain({ projectSlug: "books" })).toBe(true);
+    expect(readsAgain({ projectSlug: "shop" })).toBe(false);
+    for (const reason of ["runtime-opened", "runtime-closed", "github-refreshed", "main-chat-approvals", "repository-workflow-settings"]) {
+      expect(readsAgain({ projectSlug: "books", reason }), reason).toBe(false);
+    }
+  });
+
   it("follows a newer saved list while it has no edits", async () => {
     const state = mount([admin]);
     mocks.data.value = { identities: [admin, editor] };
@@ -140,6 +161,20 @@ describe("an unsaved managed app identity draft", () => {
     expect(state.identities).toEqual([admin, editor]);
   });
 
+  // The command presents its own refusal and rethrows it: the click must not let it escape.
+  it("keeps the draft and reads the saved list again when the server refuses the save, which the command already reported", async () => {
+    const state = mount([admin]);
+    state.addIdentity();
+    Object.assign(state.identities[1], editor);
+    mocks.run = async () => { throw new Error("The saved identities changed."); };
+    let reloads = 0;
+    mocks.reload = async () => { reloads += 1; };
+    await expect(state.save()).resolves.toBeUndefined();
+    expect(reloads).toBe(1);
+    expect(state.changed).toBe(true);
+    expect(state.identities).toEqual([admin, editor]);
+  });
+
   it("keeps the draft when the save did not run", async () => {
     const state = mount([admin]);
     state.addIdentity();
@@ -169,7 +204,7 @@ describe("a saved identity list with invalid entries", () => {
     mocks.run = null;
   });
   const admin = { name: "admin", type: "email", value: "admin@example.test" };
-  const you = { name: "you", type: "login", value: "merc" };
+  const you = { name: "you", type: "login", value: "kim" };
   const reason = "The name \"you\" is reserved by Vibe64 (default, guest and you are). Choose another, such as admin or user.";
 
   function mount(data) {
@@ -255,5 +290,35 @@ describe("a saved identity list with invalid entries", () => {
     expect(state.savedListNotice).toBe(`${fileProblem} Preview runs without managed app identities until it is replaced: ` +
       "add the identities you need and choose Save.");
     expect(state.canSave).toBe(true);
+  });
+});
+
+describe("the editor while the saved identities are read", () => {
+  const admin = { name: "admin", type: "email", value: "admin@example.test" };
+  afterEach(() => {
+    mocks.fetching = false;
+    mocks.initialLoading = false;
+  });
+
+  async function render(data) {
+    mocks.data = Vue.ref(data);
+    mocks.sessionId = Vue.ref("s1");
+    mocks.slug = Vue.ref("books");
+    const app = Vue.createSSRApp({ render: () => Vue.h(PreviewIdentitySettings) });
+    app.use(createVuetify());
+    return renderToString(app);
+  }
+
+  it("stays while a saved list it already shows is read again, and only the first read shows loading", async () => {
+    mocks.fetching = true;
+    const refetching = await render({ identities: [admin] });
+    expect(refetching).toContain("Add identity");
+    expect(refetching).not.toContain("vibe64-async-module-state");
+    expect(refetching).toMatch(/>\s*Refreshing…\s*</u);
+
+    mocks.initialLoading = true;
+    const first = await render(null);
+    expect(first).toContain("vibe64-async-module-state");
+    expect(first).not.toContain("Add identity");
   });
 });

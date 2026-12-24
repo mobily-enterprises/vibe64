@@ -103,9 +103,11 @@ test("an exercise lesson may declare a small list of in-app request routes for L
 
 test("topic files cannot escape the root through relative paths, absolute paths or symlinks", async t => {
   const f = await fixture(t);
-  for (const document of ["../../../../outside.md", "/etc/passwd", "https://example.com/lesson.md"]) {
+  // Each is refused for its own reason: containment, an absolute path, and a URL that names no topic file.
+  for (const [document, expected] of [["../../../../outside.md", /Path escapes topic/u], ["/etc/passwd", /Invalid topic-relative path/u],
+    ["https://example.com/lesson.md", { code: "ENOENT" }]]) {
     await f.write("training/lessons/LESSON-01/lesson.json", { ...f.lesson, document });
-    await assert.rejects(() => validateTopic(f.root));
+    await assert.rejects(() => validateTopic(f.root), expected, document);
   }
   await f.write("training/lessons/LESSON-01/lesson.json", f.lesson);
   await rm(path.join(f.root, "training/visuals/flow/controller.js"));
@@ -120,6 +122,28 @@ test("visual contracts validate declared states and command identity", async t =
     { ...f.visual, commands: [...f.visual.commands, f.visual.commands[0]] }]) {
     await f.write("training/visuals/flow/visual.json", visual);
     await assert.rejects(() => validateTopic(f.root), /state|duplicate/u);
+  }
+});
+
+// The lesson player shows a diagram only with a non-blank single-line title and a non-blank description without
+// control characters other than line breaks and tabs (visualPlayer.js); bundling refuses what it would refuse.
+test("visual titles and descriptions the lesson player refuses are refused when bundling", async t => {
+  const f = await fixture(t);
+  for (const change of [{ title: "   " }, { title: "Flow\tdiagram" }, { title: "Flow\ndiagram" }, { description: " \n " },
+    { description: "A flow\u0007." }]) {
+    await f.write("training/visuals/flow/visual.json", { ...f.visual, ...change });
+    await assert.rejects(() => validateTopic(f.root), /title|description/u, JSON.stringify(change));
+  }
+  await f.write("training/visuals/flow/visual.json", { ...f.visual, description: "Two lines,\n\ttabbed." });
+  assert.equal((await validateTopic(f.root)).bundles.length, 1);
+});
+
+// A topic installed before bundling refused such text keeps reading for the learners with attempts on it.
+test("an installed snapshot whose visual title or description bundling now refuses still reads", async t => {
+  const f = await fixture(t);
+  for (const change of [{ title: "Flow\ndiagram" }, { description: "A flow\u0007." }]) {
+    await f.write("training/visuals/flow/visual.json", { ...f.visual, ...change });
+    assert.equal((await validateTopic(f.root, { installed: true })).bundles.length, 1, JSON.stringify(change));
   }
 });
 

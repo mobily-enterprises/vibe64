@@ -78,7 +78,9 @@ belongs to the host's own Staging Env.
   its one-line `label` (at most 200 characters; the values capability's
   `label` when absent). `label` is a display field in Env views; it is never
   stored.
-- `VIBE64_`-reserved names and `NODE_OPTIONS` are dropped.
+- `VIBE64_`-reserved names, `NODE_OPTIONS` and the names a host sets itself
+  (`APP_ENV`, `SIDE_EFFECTS`, `STAGING_REACHES_REAL_PEOPLE`) are dropped
+  (`runtimeConfigKeyIsUnlinkable`).
 - Layering is `{ ...Stack defaults, ...user values, ...saved values, ...managed resources }`:
   a linked value replaces a Stack default and any stale value typed for the
   project, and a managed resource binding always replaces a linked value.

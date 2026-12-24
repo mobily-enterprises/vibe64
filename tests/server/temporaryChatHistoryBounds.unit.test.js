@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -12,6 +12,7 @@ import { serializeVibe64AssistantSelection } from "@local/vibe64-runtime/shared"
 import { sendWithAssistantChangeover } from "../../packages/vibe64-terminals/src/server/assistantChangeover.js";
 import { recentChatContext } from "../../packages/vibe64-terminals/src/server/temporaryConversationRules.js";
 import { createTemporaryConversationTurns } from "../../packages/vibe64-terminals/src/server/temporaryConversationTurns.js";
+import { IO_COUNTED, bytesRead } from "./processIo.js";
 
 // A temporary chat's AI change and the delivery check of a message its changeover attempted read what the engine
 // missed, through the chat's history reader after the engine's saved revision, never the chat; and the recent Main
@@ -61,10 +62,6 @@ function selection(engineId) {
     modelProviderId: engineId === "codex" ? "openai" : "anthropic",
     modelId: engineId === "codex" ? "gpt-6-astra" : "claude-sonnet",
     variantId: "", catalogRevision: `sha256:${"a".repeat(64)}` };
-}
-
-async function bytesRead() {
-  return Number(/^rchar: (\d+)$/mu.exec(await readFile("/proc/self/io", "utf8"))[1]);
 }
 
 /** Writes a chat's files in history format `version` (release 12 wrote 3). */
@@ -200,7 +197,7 @@ function report(context, results, label) {
 }
 
 for (const version of [4, 3]) {
-  test(`a temporary chat's AI change and a changeover's delivery check read what the engine missed, the same bounded bytes at 50 turns as at 12,000 (history version ${version})`, async (context) => {
+  test(`a temporary chat's AI change and a changeover's delivery check read what the engine missed, the same bounded bytes at 50 turns as at 12,000 (history version ${version})`, IO_COUNTED, async (context) => {
     const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-temporary-bounds-"));
     context.after(() => rm(root, { recursive: true, force: true }));
     const results = {};
@@ -235,7 +232,7 @@ function newestContext(record) {
 }
 
 for (const version of [4, 3]) {
-  test(`a temporary chat's recent Main context reads Main's newest turns, the same bounded bytes at 50 turns as at 12,000 (history version ${version})`, async (context) => {
+  test(`a temporary chat's recent Main context reads Main's newest turns, the same bounded bytes at 50 turns as at 12,000 (history version ${version})`, IO_COUNTED, async (context) => {
     const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-recent-context-bounds-"));
     context.after(() => rm(root, { recursive: true, force: true }));
     const store = createVibe64SessionStore({ projectContextRoot: root, projectRuntimeRoot: path.join(root, "state", "projects", "example") });

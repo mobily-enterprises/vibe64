@@ -144,7 +144,11 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       assert.equal(fromHttp.method, serviceMethod);
       assert.equal(fromHttp.actor, owner);
       assert.equal(fromHttp.project, slug);
-      const execute = (input = { ...actionInput, projectSlug: slug }) => actions.execute({ actionId, input, context: { channel: "automation", surface: "app" } });
+      // Every global Codex terminal operation but its status checks the person's Codex access, so each gets who asked.
+      if (operation.startsWith("global-terminal.") && operation !== "global-terminal.status") {
+        assert.equal(fromHttp.args.at(-1)?.vibe64User, owner, operation);
+      }
+      const execute =(input = { ...actionInput, projectSlug: slug }) => actions.execute({ actionId, input, context: { channel: "automation", surface: "app" } });
       await execute();
       assert.equal(fromHttp.args[1]?.requestedBy, operation === "output-target.start" ? "http" : undefined, operation);
       assert.deepEqual(calls.at(-1), assistantCallFor(fromHttp), operation);
@@ -375,7 +379,7 @@ test("opt-in Preview diagnostics retain module identity without credentials and 
   const entries = [];
   let time = 60_000;
   const record = createPreviewDiagnosticRecorder({ logger: { warn: entry => entries.push(entry) }, now: () => time });
-  const scope = { projectSlug: "compas-next", sessionId: "session-1" };
+  const scope = { projectSlug: "books", sessionId: "session-1" };
   const input = { enabled: true, event: "resource.failed", timestamp: "2026-10-16T03:14:00Z",
     resourceKind: "script", resourceUrl: "https://user:password@preview.example/src/jobs.js?token=secret#private",
     frameUrl: "https://preview.example/jobs?session=secret", retryCount: 1, willRetry: true,

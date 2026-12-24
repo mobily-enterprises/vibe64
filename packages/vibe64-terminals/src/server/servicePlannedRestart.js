@@ -149,9 +149,10 @@ function createServicePlannedRestart(
     reader.recordStop();
   }
 
+  /** Stops steering and following the notice; resolves once the notice's record writes, the stop's included, landed. */
   function close() {
     steering.close();
-    void reader.stop();
+    return reader.stop();
   }
 
   return Object.freeze({

@@ -26,7 +26,12 @@ vi.mock("vuetify/components/VSheet", () => ({
 }));
 
 vi.mock("@/components/studio/StudioErrorNotice.vue", () => ({
-  default: defineComponent({ render: () => null })
+  default: defineComponent({
+    props: { error: { default: "", type: String }, title: { default: "", type: String } },
+    render() {
+      return h("error-notice", { error: this.error, title: this.title });
+    }
+  })
 }));
 
 import Vibe64TerminalSurface from "../../src/components/studio/Vibe64TerminalSurface.vue";
@@ -155,6 +160,13 @@ describe("Vibe64TerminalSurface", () => {
     expect(nodeText(summary)).toContain("Downloaded 90%");
     expect(nodeText(container)).toContain("running");
     expect(toggle.props["aria-expanded"]).toBe("false");
+    const body = findNode(container, (node) => String(node.props?.class || "").includes("vibe64-terminal-surface__body"));
+    expect(toggle.props["aria-controls"]).toBe(body.props.id);
+    expect(body.style.display).toBe("none");
+    // Outside the phone's full-screen takeover it is a named region, not a modal dialog.
+    const region = findNode(container, (node) => node.props?.role === "region");
+    expect(region.props["aria-label"]).toBe("Preview terminal");
+    expect(region.props["aria-modal"]).toBeUndefined();
     app.unmount();
   });
 
@@ -215,6 +227,86 @@ describe("Vibe64TerminalSurface", () => {
     expect(nodeText(body)).toContain("Recorded output");
     expect(expand).toBeNull();
     app.unmount();
+  });
+
+  it("keeps a failure behind an inline disclosure that names, opens and closes its details", async () => {
+    const retries = [];
+    const container = { children: [], parent: null, type: "root" };
+    const Root = defineComponent({
+      render: () => h(Vibe64TerminalSurface, {
+        error: "Port 3000 is already in use.",
+        expanded: true,
+        onRetry: () => retries.push("retry"),
+        output: "Starting",
+        retryable: true,
+        title: "Preview terminal"
+      })
+    });
+    const { app } = mountSurface(Root, container);
+    const toggle = () => findNode(container, (node) => (
+      String(node.props?.class || "").includes("vibe64-terminal-surface__error-toggle")
+    ));
+    const details = () => findNode(container, (node) => node.props?.id === toggle().props["aria-controls"]);
+
+    // Screen readers hear the failure at once; the details wait behind their button.
+    const alert = findNode(container, (node) => node.props?.role === "alert");
+    expect(nodeText(alert).trim()).toBe("Terminal needs attention. Port 3000 is already in use.");
+    expect(toggle().props).toMatchObject({
+      "aria-expanded": "false", "aria-label": "Show terminal error details", color: "error", icon: "$error"
+    });
+    expect(details().style.display).toBe("none");
+    expect(findNode(details(), (node) => node.type === "error-notice").props.error).toBe("Port 3000 is already in use.");
+    // The details sit beside the terminal, never over its stage.
+    const stage = findNode(container, (node) => String(node.props?.class || "").includes("vibe64-terminal-surface__stage"));
+    expect(findNode(stage, (node) => node.type === "error-notice")).toBeNull();
+
+    toggle().props.onClick();
+    await nextTick();
+    expect(toggle().props["aria-expanded"]).toBe("true");
+    expect(toggle().props["aria-label"]).toBe("Hide terminal error details");
+    expect(details().style.display).not.toBe("none");
+
+    findNode(container, (node) => node.type === "button" && nodeText(node) === "Retry").props.onClick();
+    await nextTick();
+    expect(retries).toEqual(["retry"]);
+    expect(toggle().props["aria-expanded"]).toBe("false");
+    expect(details().style.display).toBe("none");
+    app.unmount();
+  });
+
+  it("opens a failure's details at once when its owner asks", () => {
+    const container = { children: [], parent: null, type: "root" };
+    const Root = defineComponent({
+      render: () => h(Vibe64TerminalSurface, { error: "Sign-in failed.", openErrorDetails: true, title: "Sign in" })
+    });
+    const { app } = mountSurface(Root, container);
+    const toggle = findNode(container, (node) => String(node.props?.class || "").includes("vibe64-terminal-surface__error-toggle"));
+    expect(toggle.props["aria-expanded"]).toBe("true");
+    expect(findNode(container, (node) => node.props?.id === toggle.props["aria-controls"]).style.display).not.toBe("none");
+    app.unmount();
+  });
+
+  it("shows bounded operation output as a read-only log, and a live terminal with its mount and footer", () => {
+    const render = (props) => {
+      const container = { children: [], parent: null, type: "root" };
+      const { app } = mountSurface(defineComponent({ render: () => h(Vibe64TerminalSurface, props) }), container);
+      return { app, container };
+    };
+    const log = render({ bodyMode: "log", collapsible: false, output: "Built in 2 s", status: "Done", title: "Build" });
+    const pre = findNode(log.container, (node) => node.props?.role === "log");
+    expect(pre.type).toBe("pre");
+    expect(pre.props).toMatchObject({ "aria-label": "Build output", "aria-live": "off" });
+    expect(nodeText(pre)).toBe("Built in 2 s");
+    expect(findNode(log.container, (node) => String(node.props?.class || "").includes("vibe64-terminal-surface__mount"))).toBeNull();
+    expect(findNode(log.container, (node) => node.type === "footer")).toBeNull();
+    expect(nodeText(findNode(log.container, (node) => node.props?.role === "status"))).toContain("Done");
+    log.app.unmount();
+
+    const live = render({ bodyMode: "terminal", expanded: true, output: "Ready", status: "running", title: "Preview terminal" });
+    expect(findNode(live.container, (node) => node.props?.role === "log")).toBeNull();
+    expect(findNode(live.container, (node) => String(node.props?.class || "").includes("vibe64-terminal-surface__mount"))).not.toBeNull();
+    expect(nodeText(findNode(live.container, (node) => node.type === "footer"))).toContain("No command running.");
+    live.app.unmount();
   });
 
   it("shows expanded terminal status once in the footer", () => {

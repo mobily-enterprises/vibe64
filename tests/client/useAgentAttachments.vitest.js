@@ -909,7 +909,7 @@ describe("useAgentAttachments", () => {
       clipboardData: {
         getData: (type) => {
           if (type === "x-special/gnome-copied-files") {
-            return "copy\nfile:///home/merc/Pictures/screenshot.png";
+            return "copy\nfile:///home/kim/Pictures/screenshot.png";
           }
           return "";
         },

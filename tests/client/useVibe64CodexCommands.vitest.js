@@ -274,6 +274,36 @@ describe("useVibe64CodexCommands attachment uploads", () => {
     expect(result).toEqual({ ok: true });
   });
 
+  it("renews a draft's unsent uploads with one POST of their ids, leaving out blank ones", async () => {
+    const answer = { missing: ["attachment-2"], ok: true, renewed: ["attachment-1"] };
+    commandHarness.run.mockResolvedValue(answer);
+    const commands = useVibe64CodexCommands();
+    const renewOptions = commandHarness.options.find((options) => (
+      options.placementSource === "vibe64.agent-attachment.renew"
+    ));
+    const context = { attachmentIds: ["attachment-1", "attachment-2"], sessionId: "session / one" };
+
+    expect(renewOptions.buildCommandOptions({}, { context })).toEqual({
+      method: "POST",
+      path: "/api/vibe64/sessions/session%20%2F%20one/agent-attachments/renew"
+    });
+    expect(renewOptions.buildRawPayload({}, { context })).toEqual({
+      attachmentIds: ["attachment-1", "attachment-2"]
+    });
+    await expect(commands.renewAttachments(" session / one ", [" attachment-1 ", "", null, "attachment-2"]))
+      .resolves.toEqual(answer);
+    expect(commandHarness.run).toHaveBeenCalledExactlyOnceWith({
+      attachmentIds: ["attachment-1", "attachment-2"],
+      sessionId: "session / one"
+    });
+
+    await expect(commands.renewAttachments("  ", ["attachment-1"])).resolves.toEqual({
+      error: "Vibe64 session id is required.",
+      ok: false
+    });
+    expect(commandHarness.run).toHaveBeenCalledOnce();
+  });
+
   describe("sending a file again", () => {
     beforeEach(() => {
       vi.useFakeTimers();
@@ -511,8 +541,7 @@ describe("useVibe64CodexCommands attachment uploads", () => {
         expect((await uploaded).map(attachment => attachment.fileName)).toEqual(["second.txt"]);
         await expectNoFurtherAttempt(2);
       } finally {
-        // Disposal waits for every upload to settle: a cancelled one still waiting settles once its wait has passed.
-        await vi.advanceTimersByTimeAsync(60_000);
+        // Disposal cancels every upload and waits for each to settle; a cancel ends a wait at once, so no clock moves.
         await attachments.disposeAttachments();
       }
     });

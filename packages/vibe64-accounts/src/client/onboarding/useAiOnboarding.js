@@ -153,9 +153,10 @@ function useAiOnboarding({ endpoint = "", enabled = true, routingShown = true } 
   // Empty until every list is read.
   const setUpState = computed(() => loaded.value ? aiSetUpState(lists.value) : "");
   const isSetUp = computed(() => setUpState.value === "set-up");
-  // The AI setup is read once something is connected and the setup shows, or when finishing asks for it.
-  const routing = useModelRouting({ enabled: computed(() => Boolean(unref(enabled)) &&
-    (routingWanted.value || (isSetUp.value && Boolean(unref(routingShown))))) });
+  // While the setup shows, the AI setup is read once something is connected, or when finishing asks for it; a
+  // closed dialog's host reads none, whatever it read while open.
+  const routing = useModelRouting({ enabled: computed(() => Boolean(unref(enabled)) && Boolean(unref(routingShown)) &&
+    (routingWanted.value || isSetUp.value)) });
   const card = (provider) => {
     const through = loaded.value ? aiOnboardingConnections(provider, lists.value) : [];
     return { ...provider, through, connected: through.length > 0 };

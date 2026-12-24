@@ -75,6 +75,13 @@ test("all project HTTP operations share canonical actions and current authority 
     registerRoutes(app.http, { localhostCheckBypassed: true, projectContext, routeRelativePath: "vibe64", routeSurface: "app" });
     assert.equal(app.registeredRoutes.length, cases.length);
     assert.equal(actions.listDefinitions().length, cases.length);
+    // Each owner-only flag is listed here, so dropping one fails as surely as the member refusal below.
+    const ownerOnly = cases.map(([, , operation]) => operation)
+      .filter((operation) => actions.getDefinition(`vibe64.project.${operation}`).extensions.vibe64.ownerRequired);
+    assert.deepEqual(ownerOnly, [
+      "repository.workflow.save", "projects.create", "env.secret.reveal", "env.download",
+      "connections.save", "collaboration.save", "prompt-hints.save"
+    ]);
     for (const [method, suffix, operation, serviceMethod, data] of cases) {
       const actionId = `vibe64.project.${operation}`;
       const route = findRegisteredRoute(app, { method, path: `${apiRouteBase}/vibe64${suffix}` });
@@ -114,7 +121,7 @@ test("all project HTTP operations share canonical actions and current authority 
       assert.equal(calls.length, count);
       allowed = true;
       await assert.rejects(execute({ ...actionInput, projectSlug: slug, vibe64User: { role: "owner" } }), { code: "ACTION_VALIDATION_FAILED" });
-      if (["repository.workflow.save", "env.secret.reveal", "env.download", "connections.save", "collaboration.save", "prompt-hints.save"].includes(operation)) {
+      if (ownerOnly.includes(operation)) {
         user = { username: "member", role: "member" };
         await assert.rejects(route.handler(request, reply), { code: "vibe64_owner_required", statusCode: 403 });
         await assert.rejects(execute(), { code: "vibe64_owner_required", statusCode: 403 });

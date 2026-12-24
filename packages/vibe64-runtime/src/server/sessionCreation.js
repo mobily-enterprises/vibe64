@@ -106,10 +106,19 @@ function createSessionCreation({
           `${resolvedSessionId}.${process.pid}.${randomUUID()}`
         );
         const stagedPaths = storePaths.pathsForSessionRoot(resolvedSessionId, stagedSessionRoot);
+        // The trusted records are written straight to the editor's private state (sessionStoreLayout.js's
+        // metadataFilePath), outside the stage its rename publishes: a creation that stops before publishing removes
+        // them itself, and one that finds them with no session of its id (left by a creation or a removal that was
+        // killed part way) removes them first, so a session never starts with another's person, AI or approvals.
+        let ownsTrustedRecords = false;
         let published = false;
         try {
           if (await sessionRecordExists(rootPaths, resolvedSessionId)) {
             throw vibe64Error(`Vibe64 session already exists: ${resolvedSessionId}`, "vibe64_session_exists");
+          }
+          if (stagedPaths.trustedRecordsRoot) {
+            ownsTrustedRecords = true;
+            await removeTree(stagedPaths.trustedRecordsRoot);
           }
           await mkdir(stagedSessionRoot, { recursive: true });
           await Promise.all([
@@ -137,13 +146,16 @@ function createSessionCreation({
             sessionId: resolvedSessionId,
             updatedAt: createdAt
           };
-          await Promise.all([
+          // Every write ends before a failure is thrown, so none lands after the cleanup below.
+          const writes = await Promise.allSettled([
             writeJsonFile(stagedPaths.manifestPath, manifest),
             writeTextFile(stagedPaths.statusPath, `${normalizedStatus}\n`),
             ...Object.entries(normalizedMetadata).map(([name, value]) => {
               return (metadataIsPrivate(stagedPaths, name) ? writePrivateTextFile : writeTextFile)(metadataFilePath(stagedPaths, name), `${value}\n`);
             })
           ]);
+          const failedWrite = writes.find((write) => write.status === "rejected");
+          if (failedWrite) throw failedWrite.reason;
           if (await sessionRecordExists(rootPaths, resolvedSessionId)) {
             throw vibe64Error(`Vibe64 session already exists: ${resolvedSessionId}`, "vibe64_session_exists");
           }
@@ -159,6 +171,10 @@ function createSessionCreation({
         } finally {
           if (!published) {
             await removeTree(stagedSessionRoot);
+            // A session that took this id meanwhile keeps its own records.
+            if (ownsTrustedRecords && !await sessionRecordExists(rootPaths, resolvedSessionId)) {
+              await removeTree(stagedPaths.trustedRecordsRoot);
+            }
           }
         }
       });

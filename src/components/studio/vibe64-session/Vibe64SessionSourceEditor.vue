@@ -358,8 +358,16 @@ const {
   closeExplanationPanel,
   collapseExplanation,
   expandExplanation,
-  explanationCollapsed
-} = useVibe64SourceExplanationDock({ editor, sourceEditorElement });
+  explainCurrentSelection,
+  explanationCollapsed,
+  retryExplanation,
+  sendExplanationFollowup
+} = useVibe64SourceExplanationDock({
+  assistantAvailable: () => props.assistantAvailable,
+  editor,
+  selectionRange: () => currentEditorSelectionRange(),
+  sourceEditorElement
+});
 const { smAndDown: mobile } = useDisplay();
 const fileListCollapsed = ref(mobile.value);
 
@@ -427,30 +435,6 @@ function newFileCreated(filePath) {
   if (mobile.value) {
     collapseFileList();
   }
-}
-
-function explainCurrentSelection() {
-  if (!props.assistantAvailable) {
-    return false;
-  }
-  void editor.explainSelection(currentEditorSelectionRange());
-  return true;
-}
-
-function retryExplanation() {
-  if (!props.assistantAvailable) {
-    return false;
-  }
-  void editor.retryExplanation();
-  return true;
-}
-
-function sendExplanationFollowup() {
-  if (!props.assistantAvailable) {
-    return false;
-  }
-  void editor.sendExplanationFollowup();
-  return true;
 }
 
 function openExplanationRange(explanation = {}) {

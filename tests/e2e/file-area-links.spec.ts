@@ -229,8 +229,9 @@ const dropZone = (page: Page) => sessionFiles(page).getByLabel("Session Dropzone
 const projectArea = (page: Page, label: string) => page.getByLabel("Project files", { exact: true }).getByLabel(label, { exact: true });
 const editor = (page: Page) => page.getByLabel("Session source editor", { exact: true });
 
-// Each kind of link, what it opens, and what is checked there.
-const CASES: { name: string; run: (page: Page) => Promise<void> }[] = [
+// Each kind of link, what it opens, and what is checked there; a case with owner: false runs as a person who does
+// not own the session.
+const CASES: { name: string; owner?: boolean; run: (page: Page) => Promise<void> }[] = [
   { name: "session-dropzone-file", async run(page) {
     // An absolute path into the Session Dropzone opens the file there, once.
     await clickLink(page, LINKS.dropZoneFile);
@@ -288,6 +289,20 @@ const CASES: { name: string; run: (page: Page) => Promise<void> }[] = [
     await expectSelectedTab(page, "Session");
     await expectAreaFile(sessionFiles(page).getByLabel("Session files, read only", { exact: true }), "private.txt", FILES.session["private.txt"], { readOnly: true });
   } },
+  { name: "session-area-as-non-owner", owner: false, async run(page) {
+    // The Session area is the owner's: for anyone else a link into it is outside their Files, and stays put.
+    const before = page.url();
+    await clickLink(page, LINKS.session);
+    const refusal = page.getByText("“private.txt” is not in this session's or this project's Files, so Vibe64 cannot open it.", { exact: true });
+    await shown(refusal);
+    await expect(refusal).toBeVisible();
+    expect(page.url()).toBe(before);
+    // Their Session Dropzone still opens, and the session's Files have no Session tab for them.
+    await clickLink(page, LINKS.dropZoneFile);
+    await expectSelectedTab(page, "Session Dropzone");
+    await expectAreaFile(dropZone(page), "q3.csv", FILES["drop-zone"]["reports/q3.csv"]);
+    await expect(sessionFiles(page).getByRole("tab", { name: "Session", exact: true })).toHaveCount(0);
+  } },
   { name: "repo-file", async run(page) {
     await clickLink(page, LINKS.repoFile);
     await expectSelectedTab(page, "Repo");
@@ -324,13 +339,13 @@ const COPIED_FOLDER = `${ROOTS["drop-zone"]}/reports`;
 
 for (const width of [390, 1280]) {
   for (const scheme of ["light", "dark"] as const) {
-    for (const { name, run } of CASES) {
+    for (const { name, owner = true, run } of CASES) {
       mainChatTest(`@file-links ${name} at ${width}px in ${scheme}`, async ({ page, context, mainChatServer }, testInfo) => {
         page.setDefaultTimeout(15_000);
         await page.setViewportSize({ width, height: 900 });
         await page.emulateMedia({ colorScheme: scheme });
         await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
-        await mockSession(page);
+        await mockSession(page, { owner });
         await mainChat(page, mainChatServer, `Here is everything:\n\n${reply}\n- [the copied folder](${COPIED_FOLDER})`);
         const errors: string[] = [];
         page.on("pageerror", (error) => errors.push(error.message));
@@ -536,10 +551,11 @@ for (const width of [390, 1280]) {
         ok: true, pagination: { count: 1, totalTurnCount: 1 },
         conversationLog: [{ turnId: "old", assistant: { at: "2026-11-30T09:00:00.000Z", role: "assistant", text: `See [the brief](${ROOTS["project-drop-zone"]}/brief.md).` } }]
       }));
-      await page.goto(`${BASE_URL}${DASHBOARD_PATH}/history/archived-1`);
+      // Listening before the page loads, so an error while History loads the archived chat fails the test too.
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       try {
+        await page.goto(`${BASE_URL}${DASHBOARD_PATH}/history/archived-1`);
         // On a phone the chat stays in front; History is on the project side.
         if (width < 600) await clickWhenShown(page.getByRole("button", { name: "Show project", exact: true }));
         await clickWhenShown(page.locator(".studio-archived-session-detail__conversation .assistant-transcript").getByRole("link", { name: "the brief", exact: true }));

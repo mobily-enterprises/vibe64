@@ -174,6 +174,22 @@ it("does not mistake an unloaded or failed OpenCode catalogue for exhaustion", (
   expect(state.canAddConnection).toBe(true);
 });
 
+it("says a replacement key stops no running work: a reply in flight keeps its earlier key", async () => {
+  mocks.connections.reloadCatalog = vi.fn().mockResolvedValue({});
+  mocks.connections.catalogProvider.value = {
+    id: "opencode",
+    label: "OpenCode Zen",
+    definitionRevision: `sha256:${"a".repeat(64)}`,
+    connectionPolicy: { billingLabel: "Billed to your provider account", accessLabel: "Personal use" }
+  };
+  const state = mount();
+  await state.chooseProvider({ id: "opencode" });
+  expect(state.editorRouteExplanation).toBe("Billed to your provider account. Only the Vibe64 owner may use this "
+    + "connection; members can suggest main-chat messages for approval. Saving a replacement stops nothing that is "
+    + "running: a reply already being written finishes on the earlier key, and the next message uses the new one.");
+  expect(state.editorRouteExplanation).not.toMatch(/restarts/u);
+});
+
 it("does not turn a stale Add choice into replacement of an existing OpenCode connection", async () => {
   const state = mount();
   await state.chooseProvider({ id: "opencode" }, { origin: "provider-picker" });

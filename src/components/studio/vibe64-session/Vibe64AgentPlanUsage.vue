@@ -36,6 +36,7 @@ const enabled = computed(() => goalEnabled.value && (Boolean(findVibe64AgentProv
 const PLAN_USAGE_POLL_MS = 60_000;
 // A reading that states how long it stays current is shown only that long after it
 // arrived; re-check while shown and when the tab returns, before any refetch lands.
+// Every reset-time check reads `now`, never Date.now(), so the clock re-runs it.
 const visible = ref(!globalThis.document?.hidden);
 const now = ref(Date.now());
 const tick = () => {
@@ -120,7 +121,7 @@ const readingCurrent = computed(() => currentUsage.value?.status === "available"
   (!Number.isFinite(currentUsage.value.currentForMs) || now.value < usage.query.dataUpdatedAt.value + currentUsage.value.currentForMs));
 const available = computed(() => {
   if (!enabled.value || usage.loadError.value || !readingCurrent.value) return false;
-  return balance.value || (allowance.value && (!allowance.value.resetsAt || allowance.value.resetsAt * 1000 > Date.now()));
+  return balance.value || (allowance.value && (!allowance.value.resetsAt || allowance.value.resetsAt * 1000 > now.value));
 });
 // Plan allowance says when it cannot be checked; key balances stay hidden until their next turn.
 const cantCheck = computed(() => enabled.value && !keyUsage.value && !available.value &&
@@ -161,12 +162,12 @@ const details = computed(() => {
   if (weekly.value?.resetsAt) lines.push(`Weekly resets ${new Date(weekly.value.resetsAt * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.`);
   const shortTerm = snapshot.windows.find((window) => window.windowDurationMins === 300);
   if (shortTerm) {
-    const expired = shortTerm.resetsAt && shortTerm.resetsAt * 1000 <= Date.now();
+    const expired = shortTerm.resetsAt && shortTerm.resetsAt * 1000 <= now.value;
     lines.push(expired ? "5h allowance: awaiting update." : `5h allowance remaining: ${Math.floor(shortTerm.remainingPercent)}%.`);
     if (shortTerm.resetsAt) lines.push(`5h resets ${new Date(shortTerm.resetsAt * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.`);
   }
   for (const window of snapshot.windows.filter((window) => window.id?.startsWith("seven_day_") &&
-    (!window.resetsAt || window.resetsAt * 1000 > Date.now()))) {
+    (!window.resetsAt || window.resetsAt * 1000 > now.value))) {
     lines.push(`${window.id.slice(10).replaceAll("_", " ")}: ${Math.floor(window.remainingPercent)}% weekly remaining.`);
   }
   lines.push("Shared across sessions.");

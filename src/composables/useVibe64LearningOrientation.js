@@ -1,6 +1,7 @@
 import { onBeforeMount, onBeforeUnmount, watch } from "vue";
 import { useVibe64Learning } from "@/composables/useVibe64Learning.js";
 import { usePageActivity } from "@/lib/vibe64PageActivity.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 // The practice App's orientation protocol: the App announces itself with
 // `orientation-available`, and Learning answers with `orientation-init`
@@ -158,7 +159,7 @@ function useVibe64LearningOrientation({ preview, frameVisible }) {
     orientation = { frame: current.frame, window: event.source, origin: event.origin,
       frameRequestId: current.frameRequestId, projectSlug: current.projectSlug,
       sessionId: current.sessionId, terminalSessionId: current.terminalSessionId,
-      instanceId: event.data.instanceId, playerInstanceId: crypto.randomUUID(), ready: false, port: null, pending: null };
+      instanceId: event.data.instanceId, playerInstanceId: pageRandomUUID(), ready: false, port: null, pending: null };
     connect();
   }
 

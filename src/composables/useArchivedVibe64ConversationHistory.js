@@ -19,6 +19,8 @@ import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 
 // An archived session's saved history: read once, page back on request. It has
 // no live turn, stream or patches, so nothing here subscribes to realtime.
+// Its read keeps no placeholder: its key changes only with the session and its
+// project, so the previous data would be another session's history.
 function useArchivedVibe64ConversationHistory({ active = true, projectSlug, session, sessionsApiPath } = {}) {
   const httpClient = getHttpWebClient();
   const sessionId = computed(() => String(readRefOrGetterValue(session)?.sessionId || "").trim());
@@ -33,7 +35,6 @@ function useArchivedVibe64ConversationHistory({ active = true, projectSlug, sess
       sessionId.value, readRefOrGetterValue(projectSlug))),
     queryOptions: {
       queryFn: ({ signal }) => httpClient.request(path.value, { method: "GET", query: conversationLogReadQuery(), signal }),
-      placeholderData: (previousData) => previousData,
       refetchOnMount: false,
       refetchOnWindowFocus: false
     },

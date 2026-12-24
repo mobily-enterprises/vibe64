@@ -430,6 +430,71 @@ test("a node the isolated world cannot resolve counts as sensitive, so writing i
   assert.deepEqual(sent(context, "DOM.setAttributeValue"), []);
 });
 
+// Runs a command and declines the confirmation it asks: { prompt, result }, prompt null when it ran without asking.
+async function declining(context, command) {
+  const opened = context.windowOpened();
+  const running = context.extension.runCommand(command);
+  const window = await Promise.race([opened, running.then(() => null)]);
+  if (window) await answer(context, window, "decline");
+  return { prompt: window && promptOf(window), result: await running };
+}
+
+// The tab's next page commits as the debugger attaches, as a navigation that was loading does.
+function commitOnAttach(context, tab, next = tab.pendingUrl) {
+  const attach = context.chrome.debugger.attach;
+  context.chrome.debugger.attach = async (target, version) => {
+    Object.assign(tab, { url: next, pendingUrl: undefined });
+    return attach(target, version);
+  };
+}
+
+test("a tab still loading an authorization page asks before it is driven, as the page itself does", async () => {
+  const click = (tabId) => ({ tabId, method: "Input.dispatchMouseEvent", params: { type: "mousePressed", x: 10, y: 10, button: "left" } });
+  // Straight after open: the tab shows nothing yet and loads the authorization page.
+  const opened = await lent({ allowed: ["https://accounts.example"] });
+  Object.assign(opened.tabs.get(opened.firstTab), { url: "", pendingUrl: CONSENT });
+  const fresh = await declining(opened, { id: "c1", op: "cdp", params: click(opened.firstTab) });
+  assert.deepEqual([fresh.prompt?.confirm, fresh.prompt?.site, fresh.result.error?.reason], ["authorization", "https://accounts.example", "declined"]);
+  assert.deepEqual(sent(opened, "Input.dispatchMouseEvent"), []);
+
+  // A navigation within one site, from an ordinary page to its authorization page, that commits as the debugger attaches.
+  const authorize = `${SHOP}/oauth/authorize?client_id=app&response_type=code`;
+  const moving = await on(`${SHOP}/account`);
+  const tab = moving.tabs.get(moving.firstTab);
+  tab.pendingUrl = authorize;
+  commitOnAttach(moving, tab);
+  const pending = await declining(moving, { id: "c2", op: "eval", params: { tabId: moving.firstTab, expression: "document.forms[0].submit()" } });
+  assert.deepEqual([pending.prompt?.confirm, pending.prompt?.site, pending.result.error?.reason], ["authorization", SHOP, "declined"]);
+  assert.equal(sent(moving, "Runtime.evaluate").some(([, , params]) => /submit/u.test(params.expression)), false);
+});
+
+test("a tab that reaches an authorization page of the same site only after it was checked is refused, never driven", async () => {
+  const context = await on(`${SHOP}/account`);
+  commitOnAttach(context, context.tabs.get(context.firstTab), `${SHOP}/oauth/authorize?client_id=app&response_type=code`);
+  const click = { tabId: context.firstTab, method: "Input.dispatchMouseEvent", params: { type: "mousePressed", x: 10, y: 10, button: "left" } };
+  const { prompt, result } = await declining(context, { id: "c1", op: "cdp", params: click });
+  assert.deepEqual([prompt, result.ok, result.error?.reason], [null, false, "refused-url"]);
+  assert.deepEqual(sent(context, "Input.dispatchMouseEvent"), []);
+});
+
+test("typing into a tab that is still loading a page asks: the field it lands in is not known yet", async () => {
+  // Straight after open, the tab loading a sign-in page.
+  const opened = await lent({ allowed: [SHOP] });
+  Object.assign(opened.tabs.get(opened.firstTab), { url: "", pendingUrl: `${SHOP}/login` });
+  opened.page.focused = { type: "password", autocomplete: "", name: "pw", id: "" };
+  const fresh = await declining(opened, typing(opened.firstTab));
+  assert.deepEqual([fresh.prompt?.confirm, fresh.prompt?.site, fresh.result.error?.reason], ["sensitive-field", SHOP, "declined"]);
+  assert.deepEqual(sent(opened, "Input.insertText"), []);
+
+  // A search page whose focused field is harmless, loading the site's sign-in page, which may focus its password field.
+  const moving = await on(`${SHOP}/search`);
+  moving.tabs.get(moving.firstTab).pendingUrl = `${SHOP}/login`;
+  moving.page.focused = { type: "search", autocomplete: "off", name: "q", id: "q" };
+  const pending = await declining(moving, typing(moving.firstTab, "c2"));
+  assert.deepEqual([pending.prompt?.confirm, pending.result.error?.reason], ["sensitive-field", "declined"]);
+  assert.deepEqual(sent(moving, "Input.insertText"), []);
+});
+
 test("the field probes reuse one isolated world per page for the loan, and make a new one after a navigation", async () => {
   const context = await on(`${SHOP}/search`);
   context.page.focused = { type: "search", autocomplete: "off", name: "q", id: "q" };

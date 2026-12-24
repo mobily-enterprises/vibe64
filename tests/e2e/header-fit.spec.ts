@@ -19,7 +19,7 @@ import { unusableControls } from "./support/other-widths";
 const WIDTHS = [360, 600, 840, 1280];
 
 // GitHub logins are at most 39 characters.
-const LONG_LOGIN = "a-contributor-with-the-longest-login-xyz";
+const LONG_LOGIN = "a-contributor-with-the-longest-login-xy";
 // A project's slug, its name in the app bar, is at most 48 characters.
 const LONG_PROJECT = "customer-loyalty-and-rewards-for-every-region-eu";
 const SESSION_NAMES = [
@@ -213,18 +213,26 @@ for (const width of WIDTHS) {
       for (const status of ["approvals"]) {
         if (!await header.locator(`[data-vibe64-header-status=${status}]`).isVisible()) away.push(status);
       }
-      if (away.length) {
-        const sessionActions = header.getByRole("button", { name: /^Session actions/u });
-        await expect(sessionActions).toHaveAccessibleName(/^Session actions: .*waiting for your approval/u);
+      // Every session action is offered, in the header or in Session actions: without all five the header is not full.
+      const actions = new Set(await header.locator("[data-vibe64-header-action]").evaluateAll((elements) => elements
+        .map((element) => (element as HTMLElement).dataset.vibe64HeaderAction)));
+      const sessionActions = header.getByRole("button", { name: /^Session actions/u });
+      if (away.length || await sessionActions.isVisible()) {
+        if (away.length) await expect(sessionActions).toHaveAccessibleName(/^Session actions: .*waiting for your approval/u);
         await sessionActions.click();
         for (const status of away) {
           await expect(page.locator(`.v-overlay--active [data-vibe64-header-status-item=${status}]`)).toBeVisible();
         }
+        await expect(page.getByRole("list", { name: "Session actions" })).toBeVisible();
+        for (const action of await page.locator(".v-overlay--active [data-vibe64-header-action-item]").evaluateAll((elements) =>
+          elements.map((element) => (element as HTMLElement).dataset.vibe64HeaderActionItem))) actions.add(action);
         await page.screenshot({ path: info.outputPath(`header-${width}-${scheme}-session-actions.png`), animations: "disabled" });
         expect.soft({ width, scheme, menu: await unusableControls(page, SESSION_HEADER) }).toEqual({ width, scheme, menu: [] });
         await page.keyboard.press("Escape");
-        await expect(page.locator(".v-overlay--active [data-vibe64-header-status-item]")).toHaveCount(0);
+        await expect(page.getByRole("list", { name: "Session actions" })).toHaveCount(0);
       }
+      expect.soft({ width, scheme, actions: [...actions].sort() }).toEqual({ width, scheme,
+        actions: ["pin", "prepare-workspace", "pull-request", "renew", "temporary-ai"] });
     }
     expect(errors).toEqual([]);
   });

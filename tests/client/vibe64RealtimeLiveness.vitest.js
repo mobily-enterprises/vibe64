@@ -79,22 +79,51 @@ it("leaves a connection pinged 10 s ago alone when the tab becomes visible", () 
   expect(socket.connect).not.toHaveBeenCalled();
 });
 
+// A connected socket silent for 5 min, so only the hidden tab can hold the watch back.
 it("does nothing while the tab is hidden, even when the connection is overdue", () => {
-  const socket = createSocket({ connected: false, active: false });
   const silent = createSocket();
-  detach = attachVibe64RealtimeLiveness({ realtime: { socket } });
-  const detachSilent = attachVibe64RealtimeLiveness({ realtime: { socket: silent } });
+  detach = attachVibe64RealtimeLiveness({ realtime: { socket: silent } });
   vi.setSystemTime(Date.now() + 5 * 60_000);
 
   vi.advanceTimersByTime(60_000);
   globalThis.document.dispatchEvent(new Event("visibilitychange"));
   globalThis.window.dispatchEvent(new Event("focus"));
   globalThis.window.dispatchEvent(new Event("online"));
-  detachSilent();
+  globalThis.window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
 
-  expect(socket.connect).not.toHaveBeenCalled();
   expect(silent.disconnect).not.toHaveBeenCalled();
   expect(silent.connect).not.toHaveBeenCalled();
+});
+
+// Each is a moment a socket the browser still reports open may be dead: the window regains focus, the network comes
+// back, or the page is restored from the back/forward cache (a `pageshow` that says `persisted`).
+it.each([
+  ["focus", () => new Event("focus")],
+  ["online", () => new Event("online")],
+  ["pageshow from the back/forward cache", () => Object.assign(new Event("pageshow"), { persisted: true })]
+])("cycles a connection silent for 60 s once on %s", (_name, event) => {
+  globalThis.document.hidden = false;
+  const socket = createSocket();
+  detach = attachVibe64RealtimeLiveness({ realtime: { socket } });
+  vi.setSystemTime(Date.now() + 60_000);
+
+  globalThis.window.dispatchEvent(event());
+  globalThis.window.dispatchEvent(event());
+
+  expect(socket.disconnect).toHaveBeenCalledTimes(1);
+  expect(socket.connect).toHaveBeenCalledTimes(1);
+});
+
+it("leaves a silent connection alone on a page shown fresh rather than from the back/forward cache", () => {
+  globalThis.document.hidden = false;
+  const socket = createSocket();
+  detach = attachVibe64RealtimeLiveness({ realtime: { socket } });
+  vi.setSystemTime(Date.now() + 60_000);
+
+  globalThis.window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: false }));
+
+  expect(socket.disconnect).not.toHaveBeenCalled();
+  expect(socket.connect).not.toHaveBeenCalled();
 });
 
 it("cycles once when a tick arrives 5 min late because the machine slept", () => {

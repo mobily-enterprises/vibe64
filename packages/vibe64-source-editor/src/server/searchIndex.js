@@ -21,17 +21,27 @@ function createSourceEditorSearchIndex() {
   function entryFor(sourceRoot) {
     let entry = entries.get(sourceRoot);
     if (!entry) {
-      entry = { dirty: false, pending: null, error: "", attemptedAt: 0 };
+      entry = { dirty: false, dirtyAt: 0, pending: null, settledAt: 0, error: "", attemptedAt: 0 };
       entries.set(sourceRoot, entry);
     }
     return entry;
   }
 
+  /**
+   * An invalidation that outlived its source's last refresh by MAX_AGE_MS protects nothing: any status that refresh
+   * wrote is stale by then, so the next search refreshes anyway.
+   */
+  function invalidationExpired(entry) {
+    return Date.now() - Math.max(entry.dirtyAt, entry.settledAt) >= MAX_AGE_MS;
+  }
+
   function trimEntries(currentRoot) {
-    // Pending refreshes retain their owner until they finish.
+    // Pending refreshes retain their owner until they finish, and an
+    // invalidation stays until the next search of its source uses it, or
+    // until it has expired.
     for (const [key, entry] of entries) {
       if (entries.size <= 8) break;
-      if (key !== currentRoot && !entry.pending) entries.delete(key);
+      if (key !== currentRoot && !entry.pending && (!entry.dirty || invalidationExpired(entry))) entries.delete(key);
     }
   }
 
@@ -87,6 +97,7 @@ function createSourceEditorSearchIndex() {
         entry.error = String(error.message || error);
       }).finally(() => {
         entry.pending = null;
+        entry.settledAt = Date.now();
       });
       queue = entry.pending;
     }
@@ -110,7 +121,9 @@ function createSourceEditorSearchIndex() {
   }
 
   function invalidate(sourceRoot) {
-    entryFor(sourceRoot).dirty = true;
+    const entry = entryFor(sourceRoot);
+    entry.dirty = true;
+    entry.dirtyAt = Date.now();
     trimEntries(sourceRoot);
   }
 
@@ -128,7 +141,11 @@ function createSourceEditorSearchIndex() {
     search,
     invalidate,
     idle,
-    close
+    close,
+    /** How many sources the index keeps bookkeeping for. */
+    get size() {
+      return entries.size;
+    }
   });
 }
 

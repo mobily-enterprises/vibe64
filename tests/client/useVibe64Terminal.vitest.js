@@ -638,10 +638,18 @@ describe("useVibe64Terminal", () => {
     }));
   });
 
-  it("does not send repeated resize control messages when live resize is disabled", async () => {
+  // The reopened socket is opened before its snapshot arrives, so a resize could be sent on it: with live resize
+  // disabled none is, and with it enabled the same steps send the size again.
+  it.each([
+    { liveResize: false, reopenedMessages: [] },
+    { liveResize: true, reopenedMessages: [{ cols: 93, rows: 28, type: "resize" }] }
+  ])("reports the size again after a reconnect only with live resize (live resize: $liveResize)", async ({
+    liveResize,
+    reopenedMessages
+  }) => {
     const terminal = useVibe64Terminal({
       driver: testTerminalDriver(),
-      liveResize: false
+      liveResize
     });
     terminal.terminalHost.value = fakeTerminalHost();
 
@@ -662,19 +670,25 @@ describe("useVibe64Terminal", () => {
     }]);
 
     terminal.closeTerminalSocket();
-    terminal.applyTerminalSession({
-      id: "terminal-1",
-      status: "running"
+    const reconnected = terminal.connectTerminalSocket();
+    const reopenedSocket = FakeWebSocket.instances[1];
+    reopenedSocket.dispatch("open");
+    await expect(reconnected).resolves.toBe(true);
+    reopenedSocket.dispatch("message", {
+      data: JSON.stringify({
+        session: {
+          id: "terminal-1",
+          status: "running"
+        },
+        type: "snapshot"
+      })
     });
     await terminal.setupTerminalUi();
     await flushPromises();
 
-    const resizeMessages = FakeWebSocket.instances.flatMap((socket) => socket.sentMessages());
-    expect(resizeMessages).toEqual([{
-      cols: 93,
-      rows: 28,
-      type: "resize"
-    }]);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(reopenedSocket.sentMessages()).toEqual(reopenedMessages);
+    terminal.closeTerminalSocket();
   });
 });
 

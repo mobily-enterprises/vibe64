@@ -324,6 +324,16 @@ function createStandInNetwork(world) {
       tagged.set(one.arn, tagsOfList(listOf(params.Tags, "member")));
       return { TargetGroups: members([targetGroupView(one)]) };
     },
+    DeleteTargetGroup: (params) => {
+      const one = [...targetGroups.values()].find((group) => group.arn === params.TargetGroupArn);
+      if (!one) throw fault(400, "TargetGroupNotFound", "One or more target groups not found");
+      if ([...listeners.values()].some((listener) => listener.actions.some((action) => action.TargetGroupArn === one.arn))) {
+        throw fault(400, "ResourceInUse", `Target group '${one.arn}' is currently in use by a listener or a rule`);
+      }
+      targetGroups.delete(one.name);
+      tagged.delete(one.arn);
+      return {};
+    },
     ModifyTargetGroup: (params) => {
       const one = [...targetGroups.values()].find((group) => group.arn === params.TargetGroupArn);
       if (!one) throw fault(400, "TargetGroupNotFound", "One or more target groups not found");

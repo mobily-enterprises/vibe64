@@ -19,6 +19,36 @@ const S3_NAMESPACE = "http://s3.amazonaws.com/doc/2006-03-01/";
 const members = (items) => ({ member: items });
 const keyValues = (tags) => Object.entries(tags).map(([Key, Value]) => ({ Key, Value }));
 
+/** CloudWatch Logs' log groups (JSON 1.1), with their retention and tags. @param {any} world @param {Map<string, any>} logGroups */
+function standInLogs(world, logGroups) {
+  const logGroupArn = (group) => `arn:aws:logs:${world.region}:${world.account}:log-group:${group.name}`;
+  return {
+    CreateLogGroup: (body) => {
+      const name = required(body, "logGroupName");
+      if (logGroups.has(name)) throw fault(400, "ResourceAlreadyExistsException", "The specified log group already exists");
+      logGroups.set(name, { name, retention: null, tags: body.tags ?? {} });
+      return {};
+    },
+    PutRetentionPolicy: (body) => {
+      const group = logGroups.get(required(body, "logGroupName"));
+      if (!group) throw fault(400, "ResourceNotFoundException", "The specified log group does not exist.");
+      if (!RETENTION_DAYS.has(Number(body.retentionInDays))) throw fault(400, "InvalidParameterException", "1 validation error detected: Value at 'retentionInDays' failed to satisfy constraint");
+      group.retention = Number(body.retentionInDays);
+      return {};
+    },
+    DescribeLogGroups: (body) => ({
+      logGroups: [...logGroups.values()].filter((one) => one.name.startsWith(body.logGroupNamePrefix ?? "")).map((one) => ({
+        logGroupName: one.name, arn: `${logGroupArn(one)}:*`, logGroupArn: logGroupArn(one), ...(one.retention ? { retentionInDays: one.retention } : {})
+      }))
+    }),
+    ListTagsForResource: (body) => {
+      const group = [...logGroups.values()].find((one) => logGroupArn(one) === required(body, "resourceArn"));
+      if (!group) throw fault(400, "ResourceNotFoundException", "The specified resource does not exist.");
+      return { tags: { ...group.tags } };
+    }
+  };
+}
+
 /** @param {any} world */
 function createStandInData(world) {
   const at = () => world.now().getTime() / 1000;
@@ -489,21 +519,7 @@ function createStandInData(world) {
     ListTagsForCertificate: (body) => ({ Tags: Object.entries(certificateOf(required(body, "CertificateArn")).tags).map(([Key, Value]) => ({ Key, Value })) })
   };
 
-  const logs = {
-    CreateLogGroup: (body) => {
-      const name = required(body, "logGroupName");
-      if (logGroups.has(name)) throw fault(400, "ResourceAlreadyExistsException", "The specified log group already exists");
-      logGroups.set(name, { name, retention: null, tags: body.tags ?? {} });
-      return {};
-    },
-    PutRetentionPolicy: (body) => {
-      const group = logGroups.get(required(body, "logGroupName"));
-      if (!group) throw fault(400, "ResourceNotFoundException", "The specified log group does not exist.");
-      if (!RETENTION_DAYS.has(Number(body.retentionInDays))) throw fault(400, "InvalidParameterException", "1 validation error detected: Value at 'retentionInDays' failed to satisfy constraint");
-      group.retention = Number(body.retentionInDays);
-      return {};
-    }
-  };
+  const logs = standInLogs(world, logGroups);
 
   // --- S3 ---------------------------------------------------------------------------------------------------------
 
@@ -527,6 +543,9 @@ function createStandInData(world) {
     const sub = ["tagging", "publicAccessBlock", "list-type"].find((one) => query.has(one)) ?? null;
     if (method === "PUT" && !key && !sub) {
       if (othersBuckets.has(name)) throw s3Error(409, "BucketAlreadyExists", "The requested bucket name is not available.");
+      // In us-east-1 S3 answers a bucket the account owns made again with 200 OK, as a new one (its ACLs reset);
+      // everywhere else BucketAlreadyOwnedByYou.
+      if (bucket && world.region === "us-east-1") return { status: 200, body: "", headers: { location: `/${name}` } };
       if (bucket) throw s3Error(409, "BucketAlreadyOwnedByYou", "Your previous request to create the named bucket succeeded and you already own it.");
       if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/u.test(name)) throw s3Error(400, "InvalidBucketName", "The specified bucket is not valid.");
       const constraint = /<LocationConstraint>([^<]+)<\/LocationConstraint>/u.exec(body.toString("utf8"))?.[1] ?? "us-east-1";

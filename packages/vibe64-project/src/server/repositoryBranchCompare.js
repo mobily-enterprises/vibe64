@@ -2,7 +2,6 @@ import { runVibe64Command } from "@local/vibe64-execution/server";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { validRepositoryBranch } from "@local/vibe64-core/server/projectRepository";
 import { branchRepository, githubRepositoryRead } from "./repositoryBranches.js";
-import { runProjectSourceExclusive } from "./projectSourceMutationLock.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
@@ -215,26 +214,24 @@ async function localCompare(git, { base, branch }) {
  * A page of the project's branches compared with a base branch (the project's branch unless `base` names another),
  * read only: each branch's last commit, its author, date and subject, and how many commits it has that the base lacks
  * (`ahead`) and the base has that it lacks (`behind`). The base itself is left out; `nextOffset` continues the list.
+ * Like every branch read, it holds no project source lock (repositoryBranches says why).
  * @param {object} project
  * @param {{ base?: string, search?: string, offset?: number, limit?: number, vibe64User?: object }} input
- * @param {{ runCommand?: Function, env: RuntimeEnv, runExclusive?: Function }} options
+ * @param {{ runCommand?: Function, env: RuntimeEnv }} options
  */
 async function repositoryBranchesOverview(project, input, {
   runCommand = runVibe64Command,
-  env,
-  runExclusive = runProjectSourceExclusive
+  env
 }) {
   const { api, repository, git } = branchRepository(project, input, { runCommand, env });
   const base = branchName(input.base ?? project.repository?.defaultBranch);
   const offset = input.offset || 0;
   const limit = Math.min(input.limit || OVERVIEW_PAGE, OVERVIEW_PAGE);
   const asked = { base, search: input.search, offset, limit };
-  return runExclusive(project.projectRuntimeRoot, async () => {
-    const { baseCommit, total, nextOffset, branches } = api
-      ? await githubOverview(api, repository, asked)
-      : await localOverview(git, asked);
-    return { ok: true, base, baseCommit, branches, total, offset, nextOffset };
-  }, { operation: "read-repository-branches" });
+  const { baseCommit, total, nextOffset, branches } = api
+    ? await githubOverview(api, repository, asked)
+    : await localOverview(git, asked);
+  return { ok: true, base, baseCommit, branches, total, offset, nextOffset };
 }
 
 /**
@@ -243,20 +240,17 @@ async function repositoryBranchesOverview(project, input, {
  * most 300, each with whether more were left out.
  * @param {object} project
  * @param {{ branch: string, base?: string, vibe64User?: object }} input
- * @param {{ runCommand?: Function, env: RuntimeEnv, runExclusive?: Function }} options
+ * @param {{ runCommand?: Function, env: RuntimeEnv }} options
  */
 async function repositoryBranchCompare(project, input, {
   runCommand = runVibe64Command,
-  env,
-  runExclusive = runProjectSourceExclusive
+  env
 }) {
   const { api, repository, git } = branchRepository(project, input, { runCommand, env });
   const base = branchName(input.base ?? project.repository?.defaultBranch);
   const branch = branchName(input.branch);
-  return runExclusive(project.projectRuntimeRoot, async () => {
-    const compared = api ? await githubCompare(api, repository, { base, branch }) : await localCompare(git, { base, branch });
-    return { ok: true, base, branch, ...compared };
-  }, { operation: "read-repository-branches" });
+  const compared = api ? await githubCompare(api, repository, { base, branch }) : await localCompare(git, { base, branch });
+  return { ok: true, base, branch, ...compared };
 }
 
 export { repositoryBranchCompare, repositoryBranchesOverview };

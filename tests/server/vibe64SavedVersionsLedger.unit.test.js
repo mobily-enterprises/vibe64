@@ -95,8 +95,17 @@ test("a corrupt or unreadable record only loses the session names: reading never
   await mkdir(file);
   assert.equal((await readSavedVersions({ projectRuntimeRoot: root, commits: [commit("a")] })).size, 0);
   assert.equal(await recordSavedVersions({ projectRuntimeRoot: root, saves: [save("b", "s-2", "Inbox")] }), false);
-  // A lock that fails is the same: the Save it follows is not failed by it.
-  const failingLock = async () => { throw new Error("Another project source operation is still running."); };
-  assert.equal(await recordSavedVersions({ projectRuntimeRoot: "", runExclusive: failingLock, saves: [save("c", "s-3", "")] }), false);
-  assert.equal((await readSavedVersions({ projectRuntimeRoot: "", commits: [commit("c")] })).size, 0);
+  // A lock that fails is the same: the Save it follows is not failed by it, and the record stays as it was.
+  await rm(file, { recursive: true });
+  assert.equal(await recordSavedVersions({ projectRuntimeRoot: root, saves: [save("b", "s-2", "Inbox")] }), true);
+  const before = await readFile(file, "utf8");
+  let lockAsked = 0;
+  const failingLock = async () => {
+    lockAsked += 1;
+    throw new Error("Another project source operation is still running.");
+  };
+  assert.equal(await recordSavedVersions({ projectRuntimeRoot: root, runExclusive: failingLock, saves: [save("c", "s-3", "")] }), false);
+  assert.equal(lockAsked, 1);
+  assert.equal(await readFile(file, "utf8"), before);
+  assert.equal((await readSavedVersions({ projectRuntimeRoot: root, commits: [commit("c")] })).size, 0);
 });

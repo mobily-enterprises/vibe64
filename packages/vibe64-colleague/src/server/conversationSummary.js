@@ -7,7 +7,7 @@ import { createSchema } from "@jskit-ai/kernel/shared/validators";
 
 const summarySchema = createSchema({
   summary: { type: "string", required: true, minLength: 1, maxLength: 1600 },
-  citations: { type: "array", required: true, maxLength: 6, items: { type: "string", maxLength: 128 } }
+  citations: { type: "array", required: true, maxItems: 6, items: { type: "string", maxLength: 128 } }
 });
 const outputSchema = {
   type: "object",

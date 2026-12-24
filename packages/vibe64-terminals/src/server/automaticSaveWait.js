@@ -10,21 +10,27 @@
 // reads each plan's one record (shared/planState.js planRunState), as everything that shows a plan does, and a plan's own
 // pass archives it, which ends the wait. 22 Dec 2026: while the session's Master pass request runs, every save the
 // person didn't choose waits too, since its passes keep commit ids a save would rewrite; Vibe64 saves its work once, when
-// the request ends (assistantRoutingPlanFinish.js masterPassEnded).
+// the request ends (assistantRoutingPlanFinish.js masterPassEnded), only when the chat that runs it has Automatically save
+// changes on, as Save's own refusal says (sessionMasterPassRunning's `autoSave`).
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
-import { assistantRoutingRequestFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
+import { ASSISTANT_ROUTING_METADATA } from "@local/vibe64-runtime/shared/assistantRouting";
 import { readPlanState } from "./assistantWorkPlan.js";
 import { STATE_KEY } from "./assistantRoutingRequests.js";
-import { runningMasterPass, temporaryChatRunsMasterPass } from "./masterPassRecord.js";
+import { sessionMasterPassRunning } from "./serviceSessionRecords.js";
 import { planRunState } from "../shared/planState.js";
 
 /** The plan's run states (planRunState) that hold saves the person didn't choose. */
 const HOLDING_STATES = Object.freeze(["checking", "waiting", "paused"]);
 const SAVED_AFTER_CHECK = "its work is saved once its final check passes.";
-const MASTER_PASS_WAIT = Object.freeze({
+const MASTER_PASS_WAITING = "Automatic save waits: the Master pass is running.";
+/** The Master pass's hold, by whether its end saves its work: the switch of the chat that runs it. */
+const masterPassWait = (autoSave) => ({
   state: "master-pass",
   plan: "the Master pass",
-  notice: "Automatic save waits: the Master pass is running. Vibe64 saves its work once, when it ends."
+  notice: autoSave
+    ? `${MASTER_PASS_WAITING} Vibe64 saves its work once, when it ends.`
+    : `${MASTER_PASS_WAITING} Its chat's Automatically save changes is off, so nothing saves its work when it ends: ` +
+      "choose Save once it ends."
 });
 
 /**
@@ -80,8 +86,10 @@ async function openTemporaryChats(store, sessionId) {
  */
 async function automaticSaveWait({ runtime, session, routingConversationId = "" }, { masterPass = null } = {}) {
   const { sessionId } = session;
-  const request = assistantRoutingRequestFromMetadata({ [STATE_KEY]: await runtime.store.readMetadataValue(sessionId, STATE_KEY) });
-  if (runningMasterPass(request) || await temporaryChatRunsMasterPass(runtime.store, sessionId)) return MASTER_PASS_WAIT;
+  const metadata = {};
+  for (const name of [STATE_KEY, ASSISTANT_ROUTING_METADATA]) metadata[name] = await runtime.store.readMetadataValue(sessionId, name);
+  const masterPassRunning = await sessionMasterPassRunning(runtime, { sessionId, metadata });
+  if (masterPassRunning) return masterPassWait(masterPassRunning.autoSave);
   // The ended Master pass's own pass plan: in its chat, its record naming the request.
   const own = (conversationId, record) => Boolean(masterPass?.messageId) && conversationId === routingConversationId &&
     record?.masterPass === masterPass.messageId;

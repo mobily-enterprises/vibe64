@@ -1179,11 +1179,12 @@ test("session cleanup racing upload startup leaves no untracked attachment direc
       lockWaitMs: 250,
       sessionId: "session-start-race"
     });
+    // A busy cleanup's retry waits out this test (busyRetryMs), so whichever side wins, what it left is still on disk.
     const cleaning = cleanupCodexAttachments(
       "/source/project",
       "session-start-race",
       "",
-      { env, lockWaitMs: 25 }
+      { busyRetryMs: 60_000, env, lockWaitMs: 25 }
     );
     upload.write("racing");
 
@@ -1191,8 +1192,11 @@ test("session cleanup racing upload startup leaves no untracked attachment direc
     await waitForAttachmentStage(root);
     upload.end("-complete");
     const result = await storing;
-    assert.ok(cleanupResult === true || cleanupResult === false);
     const ids = await attachmentIds(root);
+    // A cleanup that reports success removed the session's attachments (the seed); one that found the upload busy
+    // removed nothing.
+    assert.equal(typeof cleanupResult, "boolean");
+    assert.equal(ids.includes(seed.attachmentId), !cleanupResult, `cleanup returned ${cleanupResult}`);
     assert.equal(ids.includes(result.attachmentId), true);
     assert.equal(ids.every((id) => [seed.attachmentId, result.attachmentId].includes(id)), true);
     assert.equal(await readFile(result.path, "utf8"), "racing-complete");
@@ -1702,13 +1706,13 @@ test("Codex attachment namespace follows project identity instead of its absolut
   const sessionId = "attachment-scope-session";
   const oldProjectsRoot = path.join(root, "old-root");
   const newProjectsRoot = path.join(root, "new-root");
-  const oldTargetRoot = path.join(oldProjectsRoot, "beepollen");
-  const newTargetRoot = path.join(newProjectsRoot, "beepollen");
+  const oldTargetRoot = path.join(oldProjectsRoot, "shop");
+  const newTargetRoot = path.join(newProjectsRoot, "shop");
   try {
     const env = attachmentRootEnv(root);
     const oldResult = await runWithProjectRequestContext({
       projectsRoot: oldProjectsRoot,
-      slug: "beepollen",
+      slug: "shop",
       targetRoot: oldTargetRoot
     }, () => storeCodexAttachment({
       env,
@@ -1718,7 +1722,7 @@ test("Codex attachment namespace follows project identity instead of its absolut
     }));
     const newResult = await runWithProjectRequestContext({
       projectsRoot: newProjectsRoot,
-      slug: "beepollen",
+      slug: "shop",
       targetRoot: newTargetRoot
     }, () => storeCodexAttachment({
       env,

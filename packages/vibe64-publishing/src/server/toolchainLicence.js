@@ -9,7 +9,7 @@ import {
 } from "@local/vibe64-packaging/server/toolchains";
 
 import { publishingError } from "./publishingError.js";
-import { readJsonFile, writeJsonFile } from "./state/jsonFile.js";
+import { readJsonFile, serialized, writeJsonFile } from "./state/jsonFile.js";
 
 const LICENCES_CONTRACT = "vibe64.publishing-licences.v1";
 
@@ -50,6 +50,7 @@ function createToolchainManager({
   const androidHome = path.join(toolchainsRoot, "android-sdk");
   let licenceCache = null;
   let install = null; // { startedAt, status, message }
+  const startingInstall = serialized();
 
   async function acceptances() {
     const value = await readJsonFile(licencesFile, () => ({ contract: LICENCES_CONTRACT, accepted: [] }));
@@ -99,9 +100,14 @@ function createToolchainManager({
   }
 
   /**
-   * Downloads the JDK and SDK in the background after the recorded acceptance.
+   * Downloads the JDK and SDK in the background after the recorded acceptance, once at a time: a request that comes
+   * while one is starting or running gets that install.
    */
-  async function installAndroid() {
+  function installAndroid() {
+    return startingInstall(startInstall);
+  }
+
+  async function startInstall() {
     if (install?.status === "running") return { ...install };
     const recorded = (await acceptances()).find((entry) => entry.id?.startsWith("android-sdk"));
     if (!recorded) throw licenceError("Accept the Android SDK licence first.", "vibe64_publishing_licence_not_accepted");

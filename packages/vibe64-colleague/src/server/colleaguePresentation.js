@@ -67,15 +67,15 @@ function colleagueBrowserState(current) {
   };
 }
 /**
- * A streamed partial may end halfway through a surrogate pair.
- */
-/**
  * A thread's reply projection while no worker runs: browser events carry no projected reply.
  */
 function projectNoReply() {
   return null;
 }
 
+/**
+ * A streamed partial may end halfway through a surrogate pair.
+ */
 const trimIncompleteSurrogate = text => text.replace(/[\uD800-\uDBFF]$/, "");
 function colleagueBrowserStream(streaming) {
   return streaming ? {

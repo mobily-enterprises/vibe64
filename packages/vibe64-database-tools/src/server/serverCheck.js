@@ -202,8 +202,15 @@ async function postgresqlCheck(endpoint, { timeoutMs }) {
   const client = await pgClient(endpoint, timeoutMs);
   client.on("error", () => {});
   try {
-    // Closing the client is best-effort cleanup; the check's own result or error is what the caller gets.
-    await withTimeout(client.connect(), timeoutMs + 500, () => client.end().catch(() => {}));
+    // Closing the client is best-effort cleanup; the check's own result or error is what the caller gets. pg's own
+    // connection timeout, which comes first, ends the attempt with "timeout expired" and no code: it is a server that
+    // did not answer in time, as mysql2's ETIMEDOUT says.
+    const connected = client.connect().catch((error) => {
+      throw !error?.code && /^timeout expired$/iu.test(String(error?.message || ""))
+        ? Object.assign(error, { code: "ETIMEDOUT" })
+        : error;
+    });
+    await withTimeout(connected, timeoutMs + 500, () => client.end().catch(() => {}));
     const result = await withTimeout(client.query("SHOW server_version"), timeoutMs);
     return { product: "PostgreSQL", version: String(result.rows?.[0]?.server_version || "").split(" ")[0] };
   } finally {

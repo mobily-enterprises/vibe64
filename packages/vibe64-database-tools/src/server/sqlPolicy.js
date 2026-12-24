@@ -9,6 +9,7 @@ import {
 import {
   databaseDialect
 } from "./databaseDialect.js";
+import { postgresqlDollarQuoteAt, statementCommand } from "../shared/sqlStatement.js";
 
 const QUERY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 const MAX_QUERY_TEXT_BYTES = 512 * 1024;
@@ -27,60 +28,58 @@ function normalizedSql(value = "") {
   return sql;
 }
 
-function dollarQuoteDelimiterAt(sql = "", index = 0) {
-  const match = sql.slice(index).match(/^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/u);
-  return match?.[0] || "";
-}
-
-function escapedByBackslash(sql = "", index = 0) {
-  let count = 0;
-  for (let cursor = index - 1; cursor >= 0 && sql[cursor] === "\\"; cursor -= 1) {
-    count += 1;
-  }
-  return count % 2 === 1;
-}
-
-function sqlSegments(sql = "", engine = "postgresql") {
+// How many statements `sql` holds, the editor's first answer: PostgreSQL and MySQL refuse a second statement themselves
+// (PostgreSQL's prepared statement, MySQL's connection without multiple statements; databaseDialect), so there this count
+// gives the refusal its own words. SQLite refuses nothing: it prepares the first statement and drops the rest without an
+// error (sqliteWorker.js), so nothing after the first ever runs, and this count is SQLite's only refusal. It splits
+// where the server splits: a part between semicolons counts when it holds any SQL beyond comments. Comments follow the
+// engine (`comments` of its dialect): PostgreSQL nests block comments and ends a line comment at a carriage return too;
+// MySQL also starts a line comment with #, starts one with -- only before a space or a control character, and runs the
+// SQL of a block comment that begins with ! (MariaDB's M! too). Only PostgreSQL has dollar quotes (sqlStatement.js's
+// postgresqlDollarQuoteAt, the one reader of their tags). Whether a backslash escapes in a '...' string is
+// `singleQuoteBackslashEscapes`, one of the dialect's `stringRules`.
+function sqlStatementCount(sql = "", engine = "postgresql", singleQuoteBackslashEscapes = databaseDialect(engine).stringRules[0]) {
   const dialect = databaseDialect(engine);
-  const segments = [];
-  let segment = "";
+  const comments = dialect.comments || {};
+  const lineEnds = comments.lineEnds || "\n";
+  let statements = 0;
+  let code = false;
   let state = "normal";
+  let commentDepth = 0;
   let dollarDelimiter = "";
-  let singleQuoteBackslashEscapes = false;
+  let backslashEscapes = false;
   for (let index = 0; index < sql.length; index += 1) {
     const character = sql[index];
     const next = sql[index + 1] || "";
-    segment += character;
 
     if (state === "line-comment") {
-      if (character === "\n") {
+      if (lineEnds.includes(character)) {
         state = "normal";
       }
       continue;
     }
     if (state === "block-comment") {
       if (character === "*" && next === "/") {
-        segment += next;
         index += 1;
-        state = "normal";
+        commentDepth -= 1;
+        if (commentDepth === 0) state = "normal";
+      } else if (comments.nested && character === "/" && next === "*") {
+        index += 1;
+        commentDepth += 1;
       }
       continue;
     }
     if (state === "single-quote") {
-      if (character === "'" && next === "'") {
-        segment += next;
+      // An escaping backslash takes the next character first, so `\'` is a quote and a ' after it ends the string.
+      if ((backslashEscapes && character === "\\") || (character === "'" && next === "'")) {
         index += 1;
-      } else if (
-        character === "'" &&
-        (!singleQuoteBackslashEscapes || !escapedByBackslash(sql, index))
-      ) {
+      } else if (character === "'") {
         state = "normal";
       }
       continue;
     }
     if (state === "double-quote") {
       if (character === "\"" && next === "\"") {
-        segment += next;
         index += 1;
       } else if (character === "\"") {
         state = "normal";
@@ -89,7 +88,6 @@ function sqlSegments(sql = "", engine = "postgresql") {
     }
     if (state === "backtick") {
       if (character === "`" && next === "`") {
-        segment += next;
         index += 1;
       } else if (character === "`") {
         state = "normal";
@@ -102,23 +100,34 @@ function sqlSegments(sql = "", engine = "postgresql") {
     }
     if (state === "dollar-quote") {
       if (sql.startsWith(dollarDelimiter, index)) {
-        segment += dollarDelimiter.slice(1);
         index += dollarDelimiter.length - 1;
         state = "normal";
       }
       continue;
     }
 
-    if (character === "-" && next === "-") {
-      segment += next;
-      index += 1;
+    const dashLine = character === "-" && next === "-" &&
+      !(comments.dashLineNeedsSpace && /[!-~\u{80}-\u{10FFFF}]/u.test(sql[index + 2] || ""));
+    if (dashLine || (comments.hashLine && character === "#")) {
+      if (character === "-") index += 1;
       state = "line-comment";
-    } else if (character === "/" && next === "*") {
-      segment += next;
+      continue;
+    }
+    if (character === "/" && next === "*") {
+      if (comments.executable && (sql[index + 2] === "!" || sql.startsWith("M!", index + 2))) code = true;
       index += 1;
+      commentDepth = 1;
       state = "block-comment";
-    } else if (character === "'") {
-      singleQuoteBackslashEscapes = dialect.singleQuoteBackslashEscapes(sql, index);
+      continue;
+    }
+    if (character === ";") {
+      if (code) statements += 1;
+      code = false;
+      continue;
+    }
+    if (!/\s/u.test(character)) code = true;
+    if (character === "'") {
+      backslashEscapes = singleQuoteBackslashEscapes(sql, index);
       state = "single-quote";
     } else if (character === "\"") {
       state = "double-quote";
@@ -126,54 +135,28 @@ function sqlSegments(sql = "", engine = "postgresql") {
       state = "backtick";
     } else if (character === "[" && engine === "sqlite") {
       state = "bracket";
-    } else if (character === "$") {
-      dollarDelimiter = dollarQuoteDelimiterAt(sql, index);
+    } else if (character === "$" && dialect.engine === "postgresql") {
+      dollarDelimiter = postgresqlDollarQuoteAt(sql, index);
       if (dollarDelimiter) {
-        segment += dollarDelimiter.slice(1);
         index += dollarDelimiter.length - 1;
         state = "dollar-quote";
       }
-    } else if (character === ";") {
-      segments.push(segment.slice(0, -1));
-      segment = "";
     }
   }
-  segments.push(segment);
-  return segments;
+  return statements + (code ? 1 : 0);
 }
 
-function segmentHasSql(segment = "") {
-  return String(segment || "")
-    .replace(/--[^\n]*(?:\n|$)/gu, " ")
-    .replace(/\/\*[\s\S]*?\*\//gu, " ")
-    .trim().length > 0;
-}
-
+// One statement under every string rule its server may read it by (the dialect's `stringRules`), or the count's
+// reading could pair a quote otherwise than the server and hide the statements after it.
 function assertSingleStatement(value = "", engine = "postgresql") {
   const sql = normalizedSql(value);
-  const statements = sqlSegments(sql, engine).filter(segmentHasSql);
-  if (statements.length !== 1) {
+  if (databaseDialect(engine).stringRules.some((rule) => sqlStatementCount(sql, engine, rule) !== 1)) {
     throw vibe64Error(
       "Run exactly one SQL statement at a time.",
       "vibe64_database_single_statement_required"
     );
   }
   return sql;
-}
-
-/**
- * The statement's verb, read from its SQL rather than from a driver that labels
- * every row-returning statement alike. A WITH statement is a SELECT only when
- * no data-changing keyword appears anywhere in it; the search deliberately
- * ignores quoting, so a false match only makes the statement look writing.
- */
-function statementCommand(sql = "") {
-  const code = String(sql || "").replace(/^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/u, "");
-  const verb = (code.match(/^[A-Za-z]+/u)?.[0] || "").toUpperCase();
-  if (verb !== "WITH") {
-    return verb || "COMMAND";
-  }
-  return code.match(/\b(?:DELETE|INSERT|MERGE|UPDATE|REPLACE(?!\s*\())\b/iu)?.[0].toUpperCase() || "SELECT";
 }
 
 function queryId(value = "") {

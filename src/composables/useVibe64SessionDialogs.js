@@ -5,6 +5,7 @@ import { vibe64SessionPath } from "@/lib/vibe64SessionRequestConfig.js";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { vibe64RealtimeOriginPayload } from "@/lib/vibe64BrowserTabOrigin.js";
 import { followHeldRequest } from "@/lib/vibe64HeldRequest.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 const ARCHIVE_FAILED = "Vibe64 session could not be archived.";
 const ARCHIVE_LOST_CONTACT =
@@ -52,7 +53,7 @@ function useVibe64SessionDialogs({
 
   /** Sends the page's archive of the session until its outcome (`followHeldRequest`). */
   async function archiveFollowed(sessionId) {
-    const request = vibe64RealtimeOriginPayload({ requestId: globalThis.crypto.randomUUID() });
+    const request = vibe64RealtimeOriginPayload({ requestId: pageRandomUUID() });
     const path = vibe64SessionPath(resolvedSessionsApiPath.value, sessionId, "/archive");
     const response = await followHeldRequest(repeat => archiveResource.save(repeat ? { ...request, repeat } : request,
       { method: "POST", path }), { heldAs: "archiving", lostContact: ARCHIVE_LOST_CONTACT, notWorded: ARCHIVE_FAILED });

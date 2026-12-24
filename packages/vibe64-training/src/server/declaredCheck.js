@@ -231,7 +231,16 @@ function createTrainingDeclaredCheckOwner({
             result.code || "VIBE64_TRAINING_CHECK_FAILED"
           );
         }
-        const row = JSON.parse(stdout.trim());
+        let row = null;
+        try {
+          row = JSON.parse(stdout.trim());
+        } catch { /* Not one JSON row: refused below. */ }
+        if (!row || typeof row !== "object" || Array.isArray(row)) {
+          throw failure(
+            commandFailureMessage("The check result is not one JSON object.", result),
+            "VIBE64_TRAINING_CHECK_RESULT_INVALID"
+          );
+        }
         if (result.exitCode === 1 &&
             result.ok === false &&
             canonicalJson(Object.keys(row).sort()) === canonicalJson(["check", "outcome", "reason"]) &&

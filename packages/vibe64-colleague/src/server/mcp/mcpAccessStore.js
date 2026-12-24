@@ -162,6 +162,7 @@ function createMcpAccessStore({ systemRoot, now = Date.now }) {
       clientId: request.clientId,
       clientName: request.clientName,
       redirectUri: request.redirectUri,
+      redirectUriNamed: request.redirectUriNamed !== false,
       codeChallenge: request.codeChallenge,
       resource: request.resource,
       person,
@@ -186,13 +187,15 @@ function createMcpAccessStore({ systemRoot, now = Date.now }) {
   /**
    * The token request's authorization code grant. Refuses an unknown, used or expired code, another client's or
    * redirect address's code, and a verifier that does not match the code's challenge (the code is spent either way).
+   * A code whose authorization request named no redirect (the client's one registered address) needs none here.
    * @param {{ code: string, clientId: string, redirectUri: string, codeVerifier: string }} input
    */
   async function exchangeCode({ code, clientId, redirectUri, codeVerifier }) {
     const key = hash(code);
     const issued = codes.get(key);
     codes.delete(key);
-    if (!issued || issued.expiresAt <= now() || issued.clientId !== clientId || issued.redirectUri !== redirectUri) return null;
+    if (!issued || issued.expiresAt <= now() || issued.clientId !== clientId) return null;
+    if (redirectUri ? issued.redirectUri !== redirectUri : issued.redirectUriNamed) return null;
     if (!pkceMatches(codeVerifier, issued.codeChallenge)) return null;
     if (!await readClient(clientId)) return null;
     return change(current => {

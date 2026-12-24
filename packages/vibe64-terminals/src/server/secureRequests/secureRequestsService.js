@@ -23,6 +23,9 @@ import { questionName, questionValue } from "../secretQuestions/secretQuestionsS
 // A destination's refusal of the person (a host's owner-only Env) ends the request; any other failure leaves it
 // waiting, so the person can try again or decline.
 const PERSON_REFUSALS = new Set(["vibe64_owner_required", "vibe64_operation_owner_required"]);
+// A session that no longer takes answers (closed, archived or gone) has no card left to decline, and a decline writes
+// nothing: the person's decline still ends its request.
+const SESSION_GONE = new Set(["vibe64_secret_question_session_closed", "vibe64_session_not_found"]);
 
 /** Who a request is for: the key the answer must match, and the name the outcome and the timeline say. */
 function personOf(actor) {
@@ -264,12 +267,22 @@ function createSecureRequestsService({
   async function waitForOutcome(id, { actor = null, signal } = {}) {
     const record = personsRequest(id, actor);
     await followSessionCard(record);
-    if (record.state !== "pending") return { ok: true, request: view(record) };
+    // A signal aborted already fires no abort event: the request as it is, now.
+    if (record.state !== "pending" || signal?.aborted) return { ok: true, request: view(record) };
     const request = await new Promise((resolve) => {
-      const list = waiters.get(record.id) || [];
-      list.push(resolve);
-      waiters.set(record.id, list);
-      signal?.addEventListener("abort", () => resolve(view(record)), { once: true });
+      const ended = (value) => {
+        signal?.removeEventListener("abort", aborted);
+        resolve(value);
+      };
+      // An aborted wait leaves the request's waiters, so nothing holds it until the request ends.
+      function aborted() {
+        const rest = (waiters.get(record.id) || []).filter((waiter) => waiter !== ended);
+        if (rest.length) waiters.set(record.id, rest);
+        else waiters.delete(record.id);
+        resolve(view(record));
+      }
+      waiters.set(record.id, [...(waiters.get(record.id) || []), ended]);
+      signal?.addEventListener("abort", aborted, { once: true });
     });
     return { ok: true, request };
   }
@@ -330,7 +343,9 @@ function createSecureRequestsService({
     try {
       if (decision === "decline") {
         if (record.secret.destination === "session") {
-          await secretQuestions.decline(record.secret.sessionId, { name: record.secret.name, actor });
+          await secretQuestions.decline(record.secret.sessionId, { name: record.secret.name, actor }).catch((error) => {
+            if (!SESSION_GONE.has(error?.code)) throw error;
+          });
         }
         end(record, "declined", `The person declined ${record.secret.name}.`);
       } else {
@@ -343,6 +358,9 @@ function createSecureRequestsService({
       }
     } finally {
       record.answering = false;
+      // An answer in flight held back the expiry; one that failed after the request's time ran out ends it now, as its
+      // timer, which fired meanwhile, could not.
+      settle(record);
     }
     return { ok: true, request: view(record) };
   }

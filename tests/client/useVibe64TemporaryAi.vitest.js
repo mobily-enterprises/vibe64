@@ -178,6 +178,7 @@ describe("useVibe64TemporaryAi", () => {
     const task = await temporary.createTask({ includeRecentChatContext: true });
     const create = mocks.requests.find(([, options]) => options.method === "POST");
     expect(create[1].body.includeRecentChatContext).toBe(true);
+    expect(create[1].body, "the chat's mode decides its model, so creation sends no model settings").not.toHaveProperty("agentSettings");
     expect(temporary.tasks.value.find(value => value.id === task.id).recentChatContext).toEqual({ messages: [], truncated: false });
     expect(mocks.requests.filter(([url]) => url.endsWith("/turns"))).toHaveLength(0);
     await temporary.createTask({ taskId: task.id });

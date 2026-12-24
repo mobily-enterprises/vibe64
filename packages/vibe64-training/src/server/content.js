@@ -3,6 +3,7 @@ import path from "node:path";
 import { lessonHasSteps, topicSchema, visualSchema, validateContent, validateLesson } from "./contentSchemas.js";
 import { declaredLearningVocabulary, trainingGuideRequest } from "../shared/learningVocabulary.js";
 import { TRAINING_BEAT_CHECKS, beatNeedsPracticeProject, splitStepBeats } from "../shared/beats.js";
+import { visualText } from "../shared/visualText.js";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 
 const excludedExerciseEntries = new Set([".git", "node_modules", ".genesis"]);
@@ -314,6 +315,10 @@ async function bundleLesson(reader, entry, { authoring, installed, vocabulary })
     const visualFile = await reader.json(resource.descriptor, base);
     const visual = validateContent(visualSchema, visualFile.value, resource.id);
     if (visual.id !== resource.id) throw new Error(`Visual ID mismatch: ${resource.id}.`);
+    // The lesson player would refuse it. An installed snapshot still reads as it was bundled.
+    if (!installed && (!visualText(visual.title, 256) || !visualText(visual.description, 2000, true))) {
+      throw new Error(`Visual ${resource.id} needs a single-line title and a description, neither blank nor holding control characters.`);
+    }
     const states = uniqueIds(visual.states, null, "Visual states");
     if (!states.has(visual.initialState)) throw new Error(`Unknown initial visual state: ${visual.initialState}.`);
     uniqueIds(visual.commands, "name", "Visual commands");

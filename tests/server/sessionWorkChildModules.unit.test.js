@@ -4,7 +4,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { Readable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { readSessionWorkOperationInput } from "../../packages/vibe64-terminals/src/server/sessionWorkOperations.js";
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const child = path.join(repository, "packages/vibe64-terminals/src/server/sessionWorkOperationCommand.js");
@@ -70,4 +73,17 @@ test("the session work child loads neither a logger nor the kernel's server runt
     .map((file) => file.split(`${path.sep}@jskit-ai${path.sep}kernel${path.sep}`)[1].split(path.sep).join("/"));
   assert.deepEqual(kernel.filter((file) => file !== "server/runtime/errors.js" && !file.startsWith("shared/")), [],
     "the child loads only the kernel's errors and shared helpers");
+});
+
+// The child's request arrives in pipe reads of up to 64 KiB, whose edges fall anywhere: a commit message, a path list or
+// a file name with a character of several bytes split between two reads reaches its operation as it was sent. Each read
+// was once decoded on its own, so the split character became two replacement characters.
+test("the session work child reads its request whole, so a character split between two reads arrives intact", async () => {
+  const message = `Rename caf\u00e9.txt to \u20ac-r\u00e9sum\u00e9.txt ${"\u{1F600}".repeat(3)}`;
+  const bytes = Buffer.from(JSON.stringify({ input: { message }, operation: "save" }), "utf8");
+  const split = bytes.indexOf(Buffer.from("\u20ac", "utf8")) + 1;
+  const reads = Readable.from([bytes.subarray(0, split), bytes.subarray(split, split + 1), bytes.subarray(split + 1)]);
+  assert.deepEqual(await readSessionWorkOperationInput(reads), { input: { message }, operation: "save" });
+  await assert.rejects(readSessionWorkOperationInput(Readable.from([Buffer.alloc(1024 * 1024 + 1, 0x20)])),
+    /Session repository operation input is too large\./u);
 });

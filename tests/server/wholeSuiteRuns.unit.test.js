@@ -29,6 +29,19 @@ test("a shell command line is read as the shell runs it: after cd, environment w
   assert.equal(wholeSuiteShellRun("echo 'npm run verify'", VERIFY), "");
 });
 
+test("a whole-suite run is found behind timeout's options with their values, and inside a shell's -c script", () => {
+  for (const line of ["timeout -s KILL 600 npm run verify", "timeout -k 5 600 npm run verify",
+    "timeout --signal TERM --kill-after 5 --foreground 10m npm run verify", "timeout --kill-after=5 600 npm run verify"]) {
+    assert.equal(wholeSuiteShellRun(line, VERIFY), "npm run verify", line);
+  }
+  assert.equal(wholeSuiteShellRun("timeout -k 5 600 npm test", VERIFY), "npm test");
+  assert.equal(wholeSuiteShellRun("bash -lc 'npm run verify'", VERIFY), "npm run verify");
+  assert.equal(wholeSuiteShellRun("cd /work/shop && sh -c \"CI=1 npx vitest run 2>&1 | tail\"", VERIFY), "npx vitest run");
+  assert.equal(wholeSuiteShellRun("/bin/bash -o pipefail -c 'cd app && npm test'", VERIFY), "npm test");
+  assert.equal(wholeSuiteShellRun("bash -lc 'npm test -- tests/server/form.test.js'", VERIFY), "", "a named file is an item's own check");
+  assert.equal(wholeSuiteShellRun("bash scripts/run.sh -c 'npm test'", VERIFY), "", "-c after a script is the script's own");
+});
+
 test("a transcript's shell commands since a cursor: Claude Code's Bash calls and Codex's shell calls", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-whole-suite-"));
   t.after(() => rm(root, { force: true, recursive: true }));

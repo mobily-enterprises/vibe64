@@ -6,6 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
+  __testables as workPlanTestables,
   acceptDeepRunPartAsIs,
   manageWorkPlan,
   readDeepRunStatus,
@@ -246,7 +247,7 @@ test("shell reads count when their output is exactly the files: cat -n globs, fo
   await f.tick(2);
 });
 
-// whs2's Master pass, 23 Dec 2026 (PR-GJQMGED7, PR-DKB2GSMM): every plan read failed from 15:32 UTC, thrown while a
+// A project's Master pass, 23 Dec 2026 (PR-GJQMGED7, PR-DKB2GSMM): every plan read failed from 15:32 UTC, thrown while a
 // shell read of a CRLF import template was matched line by line, its lines' CRs breaking the numbered-line match. A
 // line ends at LF or CRLF (ff78e0eb8, 8e38d34b5): such reads count, and the plan read goes on.
 test("a CRLF file printed by cat -n and sed -n inside longer commands counts, and the plan read goes on", async (t) => {
@@ -419,6 +420,29 @@ test("the person's own yes accepts the part with their name and reason, busy AI 
   assert.equal(typeof conversations.acceptSessionDeepRunPart, "undefined", "no operation of its own accepts a part");
 });
 
+// Review, part 072: a yes Vibe64 could not record named the part by its 0-based checklist index ("Part 0 was not
+// accepted"), a number the plan view never shows; the question named the part by its title, and so does the notice.
+test("a yes Vibe64 cannot record names the part by its title in the plan's notice", async (t) => {
+  const f = await fixture(t);
+  f.context.session.metadata = { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: f.source };
+  const asking = "[1] Accept “Part 1: server” as it is? Two files.";
+  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: "m-0", text: REQUEST }, assistant: { messageId: "a-0", text: asking },
+    messages: [{ role: "user", messageId: "m-0", text: REQUEST }, { role: "assistant", messageId: "a-0", text: asking }] }];
+  // The run's record, left half-written, cannot be read: the acceptance cannot be kept.
+  await writeFile(path.join(path.dirname(workPlanTestables.workPlanPath(f.context)), "deep-run.json"), "{");
+  const notices = [];
+  const conversations = createServiceAgentConversations({
+    deepRunHomes: { claudeConfigRoot: () => path.join(f.root, "claude-home"), codexHome: path.join(f.root, "codex-home") },
+    assistantContext: { assistantSessionOptions: async () => f.context },
+    publishAgentSessionChanged: async (_id, event) => notices.push(event.payload.planNotice)
+  });
+  await conversations.acceptPartsFromAnswer(f.context.session.sessionId, { messageId: "m-1", message: "Yes" },
+    { vibe64User: { preferredName: "Ada", username: "ada" } });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /^Your answer accepted no part: “Part 1: server” was not accepted: \S/u);
+  assert.doesNotMatch(notices[0], /Part 0/u);
+});
+
 // 23 Dec 2026, production: a part's title is matched as the person reads it, so the AI's typography in its question
 // (’ or ', “ ” or straight quotes, a `code` span or none, spacing) never makes a yes accept nothing.
 test("a part's title in the question matches the plan's whatever its quotes, apostrophes, code spans and spacing", () => {
@@ -446,16 +470,25 @@ test("one question lists several parts, and a yes to it accepts every listed par
 });
 
 test("several parts are accepted with one coverage query, one Progress section and one publish", async (t) => {
-  const f = await fixture(t, { plan: THREE_PARTS });
+  // A fourth part, not accepted, so the query is seen to cover only the accepted parts' files.
+  const f = await fixture(t, { plan: deepPlan(REQUEST, ["- [ ] Part 1: server", "  Files: `src/server/`", "- [ ] Part 2: client",
+    "  Files: `src/client/app.js`", "- [ ] Part 3: docs", "  Files: `README.md`", "- [ ] Part 4: big", "  Files: `src/client/big.js`"]) });
   const queries = countQueries(f);
+  // Each publish of Progress saves its document under its revision: one publish adds one.
+  const progressDocuments = path.join(path.dirname(workPlanTestables.workPlanPath(f.context)), "progress");
+  const published = async () => (await readdir(progressDocuments).catch(() => [])).length;
+  const before = await published();
   const parts = [0, 1, 2].map((item) => ({ item, reason: "Generated code; the person reviewed it." }));
   const accepted = await acceptDeepRunPartAsIs(f.context, { parts, ...await revisions(f.context) }, "Ada", async () => f.sources);
   assert.equal(queries.reads, 1, "one coverage query for the three parts");
+  assert.deepEqual(queries.files, [["README.md", "src/client/app.js", "src/server/orders.js", "src/server/users.js"]],
+    "the query covers only the accepted parts' files");
   assert.equal(accepted.notice, "Accepted “Part 1: server”, “Part 2: client” and “Part 3: docs” as they are.");
   assert.equal(accepted.progressText.match(/## Accepted as is/gu).length, 1);
   assert.equal(accepted.progressText.match(/accepted as is by Ada/gu).length, 3);
-  assert.equal((await readWorkPlanPage(f.context)).progressRevision, accepted.progressRevision, "one publish");
-  assert.deepEqual((await f.status()).parts.map((part) => part.accepted?.by), ["Ada", "Ada", "Ada"]);
+  assert.equal(await published() - before, 1, "one publish");
+  assert.equal((await readWorkPlanPage(f.context)).progressRevision, accepted.progressRevision);
+  assert.deepEqual((await f.status()).parts.map((part) => part.accepted?.by), ["Ada", "Ada", "Ada", undefined]);
   assert.equal(queries.reads, 1, "the kept counts carry the acceptance: the plan view needs no new query");
 });
 
@@ -603,7 +636,7 @@ test("a run since a commit cuts a range at its file's end and lets a part read a
   await f.tick(1);
 });
 
-// 21 Dec 2026: a run since a commit keeps its plan's `Files:` lines as they were when it started (BeePollen's plan stays
+// 21 Dec 2026: a run since a commit keeps its plan's `Files:` lines as they were when it started (a project's plan stays
 // the one the run uses), while its own fixes move the lines below them. A range counts as read once the reads cover where
 // its lines are now, mapped through Git's diff from the commit the run started at; reads of where they were do not.
 test("a run since a commit follows its ranges to where its own changes moved them", async (t) => {
@@ -667,9 +700,10 @@ test("a run Genesis 1.10.63 words without “deeply” is gated as a deep run, w
 });
 
 // 23 Dec 2026, a project's Review pass: its fixer commits changed 677 files in 124 of its 149 parts after they were read, so
-// its plan completed only once the person had accepted each of those parts as it is. The owner: a file read in full whose
-// later changes all came from the session's own commits, which the plan's Review and Deslop reviewed, stays read; only a
-// change from outside, a commit after that review's, or an uncommitted edit needs a new read.
+// its plan completed only once the person had accepted each of those parts as it is. The owner (OWN_CHANGES_RULE): a file
+// read in full stays read through the session's own changes, committed or not; it needs a new read only after a change
+// from outside (main's commits an Update or Save brought in, a merge) or an edit made after Vibe64's last snapshot, the one it
+// takes as it sends the plan's Review and Deslop (with none sent, each tick's own fresh snapshot: further below).
 const head = (f) => execFileSync("git", ["-C", f.source, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 const commitAll = (f, message) => {
   execFileSync("git", ["-C", f.source, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", message]);
@@ -707,7 +741,7 @@ test("a file read in full stays read after the session's own commits the plan's 
   assert.deepEqual(planReviewedCommits({ metadata: { ...session.metadata, ...written } }), { commit: "", canonical: "" });
 });
 
-test("an own change after the reviewed commit, or not committed, still needs a new read", async (t) => {
+test("an own change after the reviewed commit, committed or edited after the snapshot, still needs a new read", async (t) => {
   const f = await fixture(t, { committed: true });
   const canonical = head(f);
   await readServer(f);
@@ -1042,9 +1076,11 @@ test("the refusal and the plan command's help say one rule about when a file nee
 function countQueries(f) {
   const inner = createReadCoverage({ sourceRoot: f.source, transcripts: f.sources.transcripts,
     stateDirectory: path.join(f.root, "deep-run-session", "plans", "read-coverage"), resolveTurn: async () => null, git: f.sources.git });
-  const counted = { reads: 0 };
+  // reads: the coverage queries made; files: each query's files.
+  const counted = { reads: 0, files: [] };
   f.sources.coverage = { ...inner, read: (query) => {
     counted.reads += 1;
+    counted.files.push([...query.files].sort());
     return inner.read(query);
   } };
   return counted;
@@ -1077,7 +1113,7 @@ test("two plan reads with nothing changed make one coverage query; new reads, a 
   assert.equal(queries.reads, 4);
 });
 
-// whs2, 23 Dec 2026: 609 of 1,527 files read again after 9 Saves. Each Save made a commit on the saved version and moved
+// A project, 23 Dec 2026: 609 of 1,527 files read again after 9 Saves. Each Save made a commit on the saved version and moved
 // the canonical commit, so the session's own changes started again there, and every fix saved before then un-read its
 // file. Own changes now run from the canonical commit as the deep run started; only main's commits an Update brought in,
 // which are no Save of this session's, are from outside.

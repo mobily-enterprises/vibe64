@@ -11,11 +11,12 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { runVibe64Command } from "@local/vibe64-execution/server";
+import { CAPTURE_OUTPUT_TOO_LARGE } from "@local/vibe64-execution/server/capture";
 import { writeManagedGitExcludes } from "@local/vibe64-project/server/projectEnvironmentFiles";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { vibe64RuntimePacks } from "@local/vibe64-terminals/server/vibe64OutputTargets";
 import { runVibe64AgentWriteExclusive } from "@local/vibe64-runtime/server/agentWriteLock";
-import { createHeldWork } from "@local/vibe64-core/server/heldWork";
+import { createHeldWork, HELD_ANSWER_MS, HELD_OUTCOME_MS } from "@local/vibe64-core/server/heldWork";
 import { pathExists, pathInsideOrEqual, vibe64Error } from "@local/vibe64-core/server/core";
 import {
   sessionSourcePath
@@ -232,6 +233,9 @@ async function runArchitectureInspector({ inspector, request, current, signal, p
     signal
   });
   if (signal.aborted) throw architectureCancelled();
+  const oversized = () => systemError(`${inspector.title} returned oversized output.`, "vibe64_architecture_output_too_large");
+  // Its output passed maxBuffer: what came back is only its first part, though the inspector may have exited 0.
+  if (execution?.code === CAPTURE_OUTPUT_TOO_LARGE) throw oversized();
   if (!execution?.ok) {
     throw systemError(
       execution?.timedOut
@@ -244,9 +248,7 @@ async function runArchitectureInspector({ inspector, request, current, signal, p
       }
     );
   }
-  if (typeof execution.stdout !== "string" || Buffer.byteLength(execution.stdout) > inspector.maxBuffer) {
-    throw systemError(`${inspector.title} returned oversized output.`, "vibe64_architecture_output_too_large");
-  }
+  if (typeof execution.stdout !== "string" || Buffer.byteLength(execution.stdout) > inspector.maxBuffer) throw oversized();
   try {
     return JSON.parse(execution.stdout);
   } catch {
@@ -323,8 +325,14 @@ function relationView(relation) {
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  * @param {RuntimeLogger} dependencies.logger
  * @param {typeof refreshGenesisCities} [dependencies.refresher]
+ * @param {number} [dependencies.answerMs] how long a refresh request waits for its scan before answering that it is
+ *   refreshing (`createHeldWork`), by default two seconds
+ * @param {number} [dependencies.outcomeMs] how long a finished scan's status stays readable, by default the held
+ *   outcome's fifteen minutes
  */
 function createService({
+  answerMs = HELD_ANSWER_MS,
+  outcomeMs = HELD_OUTCOME_MS,
   cityReader = readGenesisCity,
   inspectorReader = inspectVibe64ArchitectureInspection,
   layoutReader = inspectVibe64ArchitectureLayout,
@@ -338,7 +346,7 @@ function createService({
   const refreshes = new Map();
   // A scan, a configured inspector included, can run longer than the hosted edge lets a request wait (about a
   // minute): its request answers within two seconds, and the refresh status follows the rest.
-  const heldScans = createHeldWork({ component: "vibe64.architecture_refresh", logger });
+  const heldScans = createHeldWork({ component: "vibe64.architecture_refresh", logger, answerMs, outcomeMs });
 
   function refreshSnapshot(pending) {
     if (!pending) return null;
@@ -598,9 +606,14 @@ function createService({
         } finally {
           pending.progress = { ...pending.progress, finishedAt: Date.now(), updatedAt: Date.now() };
           // Keep only the last small status for this source, never the City results.
-          // A returning view can observe completion or failure without replaying work.
+          // A returning view can observe completion or failure without replaying work,
+          // for as long as the held outcome: kept longer, the editor would hold one for
+          // every session it ever scanned.
           pending.controller = null;
           complete();
+          setTimeout(() => {
+            if (refreshes.get(context.sourceRoot) === pending) refreshes.delete(context.sourceRoot);
+          }, outcomeMs).unref();
           await publishRefresh(context);
         }
       };

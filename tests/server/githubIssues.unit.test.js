@@ -588,3 +588,50 @@ test("issue label and mention reads optionally page and search their existing co
     assert.equal(invalid.calls.length, 0);
   }
 });
+
+// GitHub answers a GraphQL lookup of a missing issue or comment as it really does: null where it would be, a NOT_FOUND
+// error beside it, and gh's failed exit.
+function graphqlNotFound(data, message) {
+  return { ok: false, stdout: JSON.stringify({ data, errors: [{ type: "NOT_FOUND", path: Object.keys(data), message }] }),
+    stderr: `gh: ${message}` };
+}
+
+test("an issue GitHub cannot find is refused as unavailable, before any write, for every issue action", async () => {
+  const missing = () => graphqlNotFound({ repository: { viewerPermission: "WRITE", issue: null } },
+    "Could not resolve to an Issue with the number of 9.");
+  for (const input of [
+    { operation: "read" }, { operation: "comment", body: "Thanks" }, { operation: "edit", title: "Title", body: "" },
+    { operation: "state", state: "closed" }
+  ]) {
+    const f = fixture([missing()]);
+    await assert.rejects(githubIssues(project, { ...input, number: 9, vibe64User: user }, f.options),
+      { code: "vibe64_issue_not_found", message: "This issue is unavailable or you no longer have access." }, input.operation);
+    assert.equal(f.calls.length, 1, `${input.operation} writes nothing`);
+  }
+  const labelled = fixture([labelPage([bug], "TRIAGE"), missing()]);
+  await assert.rejects(githubIssues(project, { operation: "set-labels", number: 9, labels: ["bug"], vibe64User: user }, labelled.options),
+    { code: "vibe64_issue_not_found" });
+  assert.equal(labelled.calls.length, 2);
+  const comment = fixture([graphqlNotFound({ node: null }, "Could not resolve to a node with the global id of 'IC_gone'")]);
+  await assert.rejects(githubIssues(project, { operation: "edit-comment", number: 7, commentId: "IC_gone", body: "Text", vibe64User: user },
+    comment.options), { code: "vibe64_issue_comment_not_found" });
+  // Any other GraphQL error is still GitHub's failure, never a missing issue.
+  const failed = fixture([{ ok: false, stdout: JSON.stringify({ data: { repository: { issue: null } },
+    errors: [{ type: "INTERNAL", message: "private details" }] }) }]);
+  await assert.rejects(githubIssues(project, { operation: "read", number: 9, vibe64User: user }, failed.options),
+    { code: "vibe64_github_issues_failed" });
+});
+
+test("a read that fails before a write is GitHub's ordinary failure, never a write that could not be confirmed", async () => {
+  const boom = { ok: false, stderr: "upstream timeout" };
+  for (const input of [
+    { operation: "create", title: "New issue", labels: ["bug"] },
+    { operation: "create-label", name: "Ready", color: "0075ca" },
+    { operation: "comment", number: 7, body: "Thanks" }
+  ]) {
+    const f = fixture([boom]);
+    await assert.rejects(githubIssues(project, { ...input, vibe64User: user }, f.options),
+      { code: "vibe64_github_issues_failed", message: "GitHub could not complete this request. Refresh and try again." }, input.operation);
+    assert.equal(f.calls.length, 1, `${input.operation} stops at its read`);
+  }
+});

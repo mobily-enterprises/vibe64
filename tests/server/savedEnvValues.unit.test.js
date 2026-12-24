@@ -86,7 +86,13 @@ test("linked values become non-editable rows with the host's label, beat Stack d
       { key: "PAYMENTS_MODE", value: "live", secret: false, label: "From Test vault: Payments — main" },
       { key: "PUBLIC_TOKEN", value: "pk_public", secret: false },
       { key: "VIBE64_PRIVATE", value: "never" },
-      { key: "NODE_OPTIONS", value: "--require evil" }
+      { key: "NODE_OPTIONS", value: "--require evil" },
+      // Names a host gives a process itself: a development server refuses to start with SIDE_EFFECTS and
+      // STAGING_REACHES_REAL_PEOPLE, and a host's Staging refuses V64_MACHINE_PROFILE, which it sets itself.
+      { key: "APP_ENV", value: "production", secret: false },
+      { key: "SIDE_EFFECTS", value: "real", secret: false },
+      { key: "STAGING_REACHES_REAL_PEOPLE", value: "true", secret: false },
+      { key: "V64_MACHINE_PROFILE", value: "production", secret: false }
     ]);
     host.use(vault);
 
@@ -100,12 +106,17 @@ test("linked values become non-editable rows with the host's label, beat Stack d
     assert.equal(record(env, "PUBLIC_TOKEN").secret, false);
     assert.equal(record(env, "VIBE64_PRIVATE"), undefined);
     assert.equal(record(env, "NODE_OPTIONS"), undefined);
+    for (const hostOnly of ["APP_ENV", "SIDE_EFFECTS", "STAGING_REACHES_REAL_PEOPLE", "V64_MACHINE_PROFILE"]) {
+      assert.equal(record(env, hostOnly), undefined, `${hostOnly} is never an Env value`);
+    }
     assert.equal(vault.calls.at(-1).projectContextRoot, targetRoot);
 
     const environment = await service.projectInspectionEnvironment({});
     assert.equal(environment.PAYMENTS_KEY, "sk_test_linked");
     assert.equal(environment.PAYMENTS_MODE, "live");
     assert.equal(environment.NODE_OPTIONS, undefined);
+    assert.equal(environment.STAGING_REACHES_REAL_PEOPLE, undefined);
+    assert.equal(environment.V64_MACHINE_PROFILE, undefined);
 
     const refused = await service.saveEnvUserValues({ environment: "dev", values: { PAYMENTS_KEY: { value: "typed" } } });
     assert.equal(refused.ok, false);

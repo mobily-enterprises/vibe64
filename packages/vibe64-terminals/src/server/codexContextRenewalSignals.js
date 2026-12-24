@@ -12,13 +12,6 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
 
 const CONTEXT_COMPACTION_REASON = "context_compacted";
-const CODEX_CONTEXT_REFRESH_PENDING_METADATA = Object.freeze([
-  "codex_context_refresh_pending",
-  "codex_context_refresh_pending_at",
-  "codex_context_refresh_reason",
-  "codex_context_refresh_thread_id",
-  "codex_context_refresh_turn_id"
-]);
 
 function nonNegativeInteger(value) {
   if (value === null || value === undefined || String(value).trim() === "") {
@@ -67,6 +60,23 @@ function contextCompactionKey({
 } = {}) {
   const fields = [reason, threadId, turnId, eventId].map(toText);
   return fields.slice(1).some(Boolean) ? fields.join(":") : "";
+}
+
+// The compactions already counted, newest last: a provider event that arrives again, even after a newer one, counts
+// once. Renewal advice reads counts of 2 and 3, so the last 16 keys hold far more than it can be moved by.
+const RECENT_CONTEXT_COMPACTION_KEYS = 16;
+
+function recentContextCompactionKeys(recorded, lastKey = "") {
+  let keys = [];
+  try {
+    const parsed = JSON.parse(toText(recorded) || "[]");
+    keys = Array.isArray(parsed) ? parsed.map(toText).filter(Boolean) : [];
+  } catch {
+    keys = [];
+  }
+  // A session counted before the list existed has only its last key.
+  if (lastKey && !keys.includes(lastKey)) keys.push(lastKey);
+  return keys.slice(-RECENT_CONTEXT_COMPACTION_KEYS);
 }
 
 /**
@@ -182,7 +192,11 @@ async function recordCodexContextRenewalSignal(store, sessionId = "", options = 
     const previousCount = nonNegativeInteger(
       await store.readMetadataValue(id, "agent_context_compaction_count")
     );
-    if (previousKey === key) {
+    const countedKeys = recentContextCompactionKeys(
+      await store.readMetadataValue(id, "agent_context_compaction_keys"),
+      previousKey
+    );
+    if (countedKeys.includes(key)) {
       return {
         at: toText(await store.readMetadataValue(id, "agent_context_compaction_last_at")),
         count: previousCount,
@@ -195,7 +209,12 @@ async function recordCodexContextRenewalSignal(store, sessionId = "", options = 
     await Promise.all([
       store.writeMetadataValue(id, "agent_context_compaction_count", String(count)),
       store.writeMetadataValue(id, "agent_context_compaction_last_at", recordedAt),
-      store.writeMetadataValue(id, "agent_context_compaction_last_key", key)
+      store.writeMetadataValue(id, "agent_context_compaction_last_key", key),
+      store.writeMetadataValue(
+        id,
+        "agent_context_compaction_keys",
+        JSON.stringify([...countedKeys, key].slice(-RECENT_CONTEXT_COMPACTION_KEYS))
+      )
     ]);
     return {
       at: recordedAt,
@@ -208,87 +227,16 @@ async function recordCodexContextRenewalSignal(store, sessionId = "", options = 
 }
 
 /**
- * @param {Vibe64SessionStore} store
- * @param {string} [sessionId]
- * @param {object} [options]
- * @param {string} [options.reason]
- * @param {string} [options.threadId]
- * @param {string} [options.turnId]
- */
-async function writeCodexAppServerContextRefreshPending(store, sessionId = "", options = {}) {
-  const {
-    reason = "",
-    threadId = "",
-    turnId = ""
-  } = options;
-  const normalizedSessionId = String(sessionId || "").trim();
-  if (!normalizedSessionId || !store) {
-    return null;
-  }
-  const at = new Date().toISOString();
-  await store.mutateSession(normalizedSessionId, async () => {
-    await Promise.all([
-      store.writeMetadataValue(normalizedSessionId, "codex_context_refresh_pending", "yes"),
-      store.writeMetadataValue(normalizedSessionId, "codex_context_refresh_pending_at", at),
-      store.writeMetadataValue(normalizedSessionId, "codex_context_refresh_reason", reason),
-      store.writeMetadataValue(normalizedSessionId, "codex_context_refresh_thread_id", threadId),
-      store.writeMetadataValue(normalizedSessionId, "codex_context_refresh_turn_id", turnId)
-    ]);
-  });
-  return {
-    at,
-    reason,
-    threadId,
-    turnId
-  };
-}
-
-/**
- * @param {Vibe64SessionStore} store
- * @param {string} [sessionId]
- * @param {object} [options]
- * @param {string} [options.deliveredAt]
- * @param {string} [options.delivery]
- * @param {string} [options.reason]
- * @param {string} [options.threadId]
- * @param {string} [options.turnId]
- */
-async function clearCodexAppServerContextRefreshPending(store, sessionId = "", options = {}) {
-  const {
-    deliveredAt = new Date().toISOString(),
-    delivery = "prompt",
-    reason = "",
-    threadId = "",
-    turnId = ""
-  } = options;
-  const normalizedSessionId = String(sessionId || "").trim();
-  if (!normalizedSessionId || !store) {
-    return false;
-  }
-  await store.mutateSession(normalizedSessionId, async () => {
-    await Promise.all([
-      store.deleteMetadataValues(normalizedSessionId, CODEX_CONTEXT_REFRESH_PENDING_METADATA),
-      store.writeMetadataValue(normalizedSessionId, "codex_context_refresh_delivered_at", deliveredAt),
-      store.writeMetadataValue(normalizedSessionId, "codex_context_refresh_delivery", delivery),
-      store.writeMetadataValue(normalizedSessionId, "codex_context_refresh_delivered_reason", reason),
-      store.writeMetadataValue(normalizedSessionId, "codex_context_refresh_delivered_thread_id", threadId),
-      store.writeMetadataValue(normalizedSessionId, "codex_context_refresh_delivered_turn_id", turnId)
-    ].filter(Boolean));
-  });
-  return true;
-}
-
-/**
- * The application's context-renewal receipt: a bounded read with a stale-thread fence.
- * Native event interpretation stays in the shared codecs.
+ * The application's context-renewal evidence: a bounded read with a stale-thread fence, then the compaction count that
+ * renewal advice reads. Native event interpretation stays in the shared codecs.
  * @param {object} dependencies
  * @param {ProjectService} dependencies.project
  * @param {CodexAppServerRunOwner} dependencies.runOwner
  */
-function createCodexContextRefreshMarker({ project, runOwner }) {
+function createCodexContextCompactionRecorder({ project, runOwner }) {
   const { readAgentRunForSession: readCodexAppServerAgentRunForSession } = runOwner;
 
-  async function markCodexAppServerContextRefreshPending(sessionId = "", threadId = "", notification = {}, options = {}) {
+  async function recordCodexAppServerContextCompaction(sessionId = "", threadId = "", notification = {}, options = {}) {
     const {
       reason = codexAppServerContextRefreshReason(notification)
     } = options;
@@ -324,7 +272,7 @@ function createCodexContextRefreshMarker({ project, runOwner }) {
 
     const turn = codexAppServerTurnStateFromAgentRun(run || {}, normalizeVibe64AgentRunState);
     const turnId = toText(codexAppServerNotificationTurnId(notification) || turn.turnId);
-    await recordCodexContextRenewalSignal(store, normalizedSessionId, {
+    const renewal = await recordCodexContextRenewalSignal(store, normalizedSessionId, {
       eventId: toText(
         codexAppServerNotificationItemId(notification) ||
         codexAppServerNotificationEvent(notification)?.id
@@ -333,25 +281,20 @@ function createCodexContextRefreshMarker({ project, runOwner }) {
       threadId: normalizedThreadId,
       turnId
     });
-    const pending = await writeCodexAppServerContextRefreshPending(store, normalizedSessionId, {
-      reason,
-      threadId: normalizedThreadId,
-      turnId
-    });
-    vibe64SessionDebugLog("server.codexTerminal.appServerContextRefresh.pending", {
+    vibe64SessionDebugLog("server.codexTerminal.appServerContextRefresh.recorded", {
+      compaction: Boolean(renewal),
       reason,
       sessionId: normalizedSessionId,
       threadId: normalizedThreadId,
       turnId
     });
-    return pending;
+    return renewal;
   }
 
-  return markCodexAppServerContextRefreshPending;
+  return recordCodexAppServerContextCompaction;
 }
 
 export {
-  createCodexContextRefreshMarker,
-  clearCodexAppServerContextRefreshPending,
+  createCodexContextCompactionRecorder,
   recordCodexContextUsageSignal
 };

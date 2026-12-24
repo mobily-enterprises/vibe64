@@ -27,7 +27,7 @@ import {
 } from "@/lib/vibe64SessionWorkOutcome.js";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { vibe64RealtimeOriginPayload } from "@/lib/vibe64BrowserTabOrigin.js";
-import { writePageClipboardText } from "@/lib/browser.js";
+import { writeClipboardText } from "@/lib/clipboard.js";
 
 const SESSION_WORK_TASK_IDS = ["codex_turn_checkpoint", "save-work", "update-session"];
 
@@ -324,7 +324,8 @@ function useVibe64SessionRuntimeHost(props, emit) {
   ));
   const guardedPage = computed(() => ({
     busy: Boolean(mounted.detailState.value?.loading),
-    copyText: async (value = "") => writePageClipboardText(String(value || "")),
+    // True once the text is on the clipboard; throws where the page cannot copy, so nothing says Copied for it.
+    copyText: (value = "") => writeClipboardText(value),
     error: pageError.value,
     launchBusy: Boolean(mounted.detailState.value?.loading)
   }));
@@ -472,21 +473,26 @@ function useVibe64SessionRuntimeHost(props, emit) {
     if (!sessionId) {
       return false;
     }
-    const result = await workRequestOutcome("save", () => getHttpWebClient().request(
-      vibe64SessionPath(
-        readRefOrGetterValue(props.sessionData.sessionsApiPath),
-        sessionId,
-        "/save"
-      ),
-      {
-        body: { ...vibe64RealtimeOriginPayload(), destinationReview },
-        method: "POST"
-      }
-    ), { failureMessage: "Session work could not be saved." });
-    await Promise.allSettled([
-      refreshSessionData({ reason: "session-work-save" }),
-      refreshWorkState()
-    ]);
+    let result;
+    try {
+      result = await workRequestOutcome("save", () => getHttpWebClient().request(
+        vibe64SessionPath(
+          readRefOrGetterValue(props.sessionData.sessionsApiPath),
+          sessionId,
+          "/save"
+        ),
+        {
+          body: { ...vibe64RealtimeOriginPayload(), destinationReview },
+          method: "POST"
+        }
+      ), { failureMessage: "Session work could not be saved." });
+    } finally {
+      // A refused Save changes what Save and Update offer next as much as a finished one does.
+      await Promise.allSettled([
+        refreshSessionData({ reason: "session-work-save" }),
+        refreshWorkState()
+      ]);
+    }
     if (result?.ok === false && result?.code === "vibe64_session_save_update_required") {
       return result;
     }

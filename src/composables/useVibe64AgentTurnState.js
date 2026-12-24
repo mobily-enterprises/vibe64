@@ -12,8 +12,9 @@ function useVibe64AgentTurnState(props, { assistantCanRouteChat, projectSlug, re
     return turn && typeof turn === "object" && !Array.isArray(turn) ? turn : {};
   });
   const agentActive = computed(() => activeAgentTurn.value.active === true);
-  watch(agentActive, (active, was) => {
-    if (was && !active) reportActivity("agent-finished", { projectSlug: projectSlug.value, sessionId: sessionId.value });
+  // Only the same session's turn ending finishes it: switching away from a working session ends no turn.
+  watch([agentActive, sessionId], ([active, id], [was, previousId]) => {
+    if (was && !active && id === previousId) reportActivity("agent-finished", { projectSlug: projectSlug.value, sessionId: id });
   });
   const agentObservationLost = computed(() => activeAgentTurn.value.status === "observation_lost");
   // The only source of the chat's working indicator: the server's live native

@@ -1464,13 +1464,17 @@ test("cancelling one coalesced subscriber leaves the shared generation available
   assert.equal(fixture.calls.delete.length, 1);
 });
 
-test("the session's cancel requested before thread ids arrive interrupts as soon as the exact turn is known", async () => {
+// The service's part of a cancel is aborting the running turn's signal; holding the interrupt until the turn's ids
+// are known is the conversation runtime's, which this fixture's runEphemeralChatTurn stands in for.
+test("the session's cancel before the turn's ids arrive aborts the running turn's signal, and the hint ends cancelled and deleted", async () => {
   const runStarted = deferred();
   const publishIds = deferred();
   const idsPublished = deferred();
   const interrupted = deferred();
+  let turnSignal = null;
   const fixture = createFixture({
     async runAgentTurn({ options }) {
+      turnSignal = options.signal;
       runStarted.resolve();
       await publishIds.promise;
       await options.onEvent({
@@ -1497,9 +1501,10 @@ test("the session's cancel requested before thread ids arrive interrupts as soon
   const input = generateInput("hint:late-ids");
   const generation = fixture.service.generateSessionPromptHints("session-1", input);
   await runStarted.promise;
+  assert.equal(turnSignal.aborted, false);
   const cancellation = fixture.service.cancelSessionPromptHintsForSession("session-1");
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(fixture.calls.interrupt.length, 0);
+  assert.equal(turnSignal.aborted, true, "the session's cancel did not abort the running turn");
 
   publishIds.resolve();
   await idsPublished.promise;
@@ -1924,12 +1929,12 @@ test("internal session cancellation settles optional hint generation", async () 
   assert.equal(fixture.calls.delete.length, 1);
 });
 
-test("prompt hint cleanup waits for pending interruption before deleting the thread", async () => {
+// Waiting for the interrupt itself before the turn returns is the conversation runtime's; the service's part is
+// deleting the thread only once the cancelled turn has returned.
+test("prompt hint cleanup deletes the thread only once the cancelled turn has returned", async () => {
   const started = deferred();
   const finishTurn = deferred();
-  const finishInterrupt = deferred();
   const fixture = createFixture({
-    interruptResult: () => finishInterrupt.promise,
     async runAgentTurn({ options }) {
       await options.onEvent({ threadId: "thread-wait", turnId: "turn-wait", type: "turn" });
       started.resolve();
@@ -1941,11 +1946,10 @@ test("prompt hint cleanup waits for pending interruption before deleting the thr
   const generation = fixture.service.generateSessionPromptHints("session-1", input);
   await started.promise;
   const cancellation = fixture.service.cancelSessionPromptHintsForSession("session-1");
-  finishTurn.resolve();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(fixture.calls.interrupt.length, 1);
-  assert.equal(fixture.calls.delete.length, 0);
-  finishInterrupt.resolve({ ok: true });
+  assert.equal(fixture.calls.delete.length, 0, "the thread was deleted while its cancelled turn still ran");
+  finishTurn.resolve();
   await Promise.all([generation, cancellation]);
   assert.equal(fixture.calls.delete.length, 1);
 });

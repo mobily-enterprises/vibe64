@@ -69,9 +69,12 @@ scoped to this refresh and waits for cleanup. `Re-scan project` reads source and
 existing Genesis explanations; it does not rewrite Program or generate function
 explanations. Explicit runtime, workdir and Required files checks precede scanning.
 `refresh.status` reports the actual stage and elapsed seconds from the running
-refresh, with no index reads. The client polls once per second while refreshing
-and shows bounded failed-command diagnostics inline, without another blocking
-shell dialog. The request budget reaches the HTTP client through endpoint
+refresh, with no index reads. The client reads it on opening, on reconnecting
+and on each session change event of reason `architecture-refresh`, never by
+polling; while a scan runs it only ticks a once-per-second clock for the
+elapsed time. A scan that outlasts two seconds is answered `{ refreshing: true }`
+and followed through those events. Failed-command diagnostics show bounded and
+inline, without another blocking shell dialog. The request budget reaches the HTTP client through endpoint
 resource write options. Re-scan project is only an Architecture toolbar option;
 file views expose no project-scan action. Opening/Reload only reads indexes.
 `Explain file` requests a short informational overview without requiring an index.
@@ -154,9 +157,12 @@ what it reaches. `src/server/usageWeb.js` answers five read actions
 - function: one function's calls, callers and unresolved calls;
 - join: recorded functions matched to the call web by hash and start, else
   by name within three lines;
-- routes: up to 200 recorded requests' route templates, each the first route
-  entry whose template matches its method and path (`:name` and `*` stand for
-  one segment), so Recording names requests without reading every route.
+- routes: up to 200 recorded requests' route templates, each the most specific
+  route whose template matches its method and path, as a router serves it
+  (`:name` and `*` stand for one segment; at the first segment where two
+  routes differ, a literal beats `:name`, which beats `*`; routes equally
+  specific keep their order), so Recording names requests without reading
+  every route.
 
 Refresh first keeps `.genesis/call-web.json` out of Git through a managed
 block in the clone's `.git/info/exclude`, because Genesis writes the call web
@@ -167,7 +173,7 @@ why in `reason`: `not-ignored`, or `language` for a file without call coverage.
 Answers stay bounded: subsystem counts always, nodes only for a zoomed
 subsystem or a reach within `maxNodes` (300, at most 1,000), 50 unresolved
 calls, 200 rows per function list, 1 MiB, `truncated` when cut. One parsed call
-web per session source is cached for two sessions and ten idle minutes.
+web per session source is cached for two sessions and two idle minutes.
 
 `src/client/usage/` holds the view. `Vibe64UsageView` keeps its address state
 (`view`, `entry`, `mode`, `subsystem`, `recording`, `request`) with the

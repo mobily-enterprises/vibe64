@@ -7,11 +7,12 @@
 // Copied out of this package, it needs a package.json saying "type": "module" beside it on a Node before 22.12.
 import { PROBE_REQUEST_MAX, probeRequestText } from "./probe.js";
 
+// One byte past the limit is kept, cut from the chunk that crosses it, so an oversized request is answered as one.
 const chunks = [];
 let size = 0;
 for await (const chunk of process.stdin) {
+  if (size <= PROBE_REQUEST_MAX) chunks.push(chunk.subarray(0, PROBE_REQUEST_MAX + 1 - size));
   size += chunk.length;
-  if (size <= PROBE_REQUEST_MAX + 1) chunks.push(chunk);
 }
 const answer = await probeRequestText(Buffer.concat(chunks).toString("utf8"));
 process.stdout.write(`${JSON.stringify(answer)}\n`);

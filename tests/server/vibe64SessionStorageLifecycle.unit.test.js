@@ -6,6 +6,7 @@ import test from "node:test";
 import { createSessionsService as createService } from "./vibe64SessionsTestHelpers.js";
 import { Vibe64SessionsFeature } from "../../packages/vibe64-sessions/src/server/Vibe64SessionsFeature.js";
 import { prepareNothingForArchive } from "../../packages/vibe64-sessions/src/server/sessionArchive.js";
+import { runVibe64AgentWriteExclusive } from "@local/vibe64-runtime/server/agentWriteLock";
 import { createVibe64SessionStore } from "../../packages/vibe64-runtime/src/server/sessionStore.js";
 import { Vibe64SessionRuntime } from "../../packages/vibe64-runtime/src/server/runtime.js";
 import { withTemporaryRoot } from "./vibe64TestHelpers.js";
@@ -19,18 +20,19 @@ function archiveFixture(phase = "", archivePreparation = prepareNothingForArchiv
     session.metadata.session_closing_reason = "archived";
     session.metadata.session_archive_operation = JSON.stringify({ status: "running", phase });
   }
-  let busy = false;
+  // Like the store, each lock name is its own lock: holding one never refuses another.
+  const busy = new Set();
   const runtime = {
     store: {
       async assertSessionNotPinned(sessionId) { assert.equal(sessionId, session.sessionId); },
       async listSessionConversations() { return []; },
       async listSessionsForRenewal() { return []; },
       async writeMetadataValue(_id, key, value) { session.metadata[key] = value; },
-      async runSessionExclusive(_id, _name, operation) {
-        if (busy) return { acquired: false };
-        busy = true;
+      async runSessionExclusive(_id, name, operation) {
+        if (busy.has(name)) return { acquired: false };
+        busy.add(name);
         try { return { acquired: true, value: await operation() }; }
-        finally { busy = false; }
+        finally { busy.delete(name); }
       }
     },
     async getSession() { return structuredClone(session); },
@@ -129,10 +131,15 @@ test("preparation stays inside the session agent-write lock", { timeout: 10_000 
   await Promise.race([entered.promise, archiving.then(result => assert.fail(
     `Archiving returned before preparation entered: ${JSON.stringify(result)}`))]);
   try {
-    const competing = await f.runtime.store.runSessionExclusive("session-a", "agent-write", () => {
+    // A competing writer takes the agent-write lock the way every writer does.
+    const competing = await runVibe64AgentWriteExclusive(f.runtime, "session-a", () => {
       throw new Error("A competing writer entered preparation");
     });
     assert.equal(competing.acquired, false);
+    assert.equal(competing.value.code, "vibe64_agent_write_mode_busy");
+    // Any other lock stays free: the refusal above is the agent-write lock's.
+    assert.deepEqual(await f.runtime.store.runSessionExclusive("session-a", "another-lock", () => "free"),
+      { acquired: true, value: "free" });
     assert.deepEqual(f.calls, ["stop", "prepare"]);
   } finally {
     release.resolve();
@@ -418,6 +425,9 @@ test("open, incomplete and retained-closing sessions cannot enter archived work"
 test("archived operations serialize across store instances", async () => {
   await withTemporaryRoot(async (root) => {
     const first = await storedFixture(root);
+    await first.createSession({ sessionId: "session-b", runtimeKind: "genesis" });
+    await first.writeStatus("session-b", "archived");
+    await first.publishSessionArchive("session-b");
     const second = createVibe64SessionStore({ projectContextRoot: root, projectRuntimeRoot: path.join(root, "state") });
     const entered = Promise.withResolvers();
     const release = Promise.withResolvers();
@@ -429,10 +439,20 @@ test("archived operations serialize across store instances", async () => {
       calls.push("first-finished");
     });
     await entered.promise;
-    const queued = second.withArchivedSession("session-a", async () => { calls.push("second"); });
-    release.resolve();
+    let queued;
+    try {
+      queued = second.withArchivedSession("session-a", async () => { calls.push("second"); }, {
+        beforeWork: async () => { calls.push("second-checked"); }
+      });
+      // The same archive work on another session, started after the second call and with one more
+      // archive command to run, is done while the second call still waits for the first's lock.
+      assert.equal(await second.withArchivedSession("session-b", () => "opened"), "opened");
+      assert.deepEqual(calls, ["first"]);
+    } finally {
+      release.resolve();
+    }
     await Promise.all([active, queued]);
-    assert.deepEqual(calls, ["first", "first-finished", "second"]);
+    assert.deepEqual(calls, ["first", "first-finished", "second-checked", "second"]);
   });
 });
 

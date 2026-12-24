@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { throwIfAgentWriteBusy } from "@local/vibe64-runtime/server/agentWriteLock";
 import { AI_TASK_PHASES, aiTaskEnded } from "../shared/aiTaskPhases.js";
 import { createAiTaskKinds } from "./aiTaskKinds.js";
 import { createAiTask } from "./aiTaskMachine.js";
@@ -16,6 +17,16 @@ import { recordSessionTimelineEvent, timelineActor } from "@local/vibe64-core/se
 /** @typedef {import("@local/vibe64-terminals/server/types").TerminalsService} TerminalsService */
 
 const taskClosed = () => new AppError(404, "This AI task has been closed.", { code: "vibe64_ai_task_closed" });
+const taskIdTaken = taskId => new AppError(409, "Another chat in this session already has this task's id.", {
+  code: "vibe64_ai_task_id_taken",
+  details: { taskId }
+});
+// Why a task's chat takes no message now, by the phase that refuses it.
+const NOT_LISTENING = Object.freeze({
+  [AI_TASK_PHASES.CHECKING]: "Wait for Vibe64 to finish checking before you send a message.",
+  [AI_TASK_PHASES.CANCELLING]: "This task is being cancelled, so it takes no more messages.",
+  ended: "This task has ended, so it takes no more messages."
+});
 
 /**
  * A person as a task shows them; the rest of their identity stays on the server.
@@ -122,7 +133,8 @@ function createAiTasksService({
   }
 
   async function closeEnded(sessionId, record, vibe64User) {
-    await terminals.deleteTemporaryConversation(sessionId, { conversationId: record.conversationId });
+    // Terminals answers a busy session as a value: a Close that removed nothing is refused, as a retryable 409.
+    throwIfAgentWriteBusy(await terminals.deleteTemporaryConversation(sessionId, { conversationId: record.conversationId }));
     recordTaskTimeline(sessionId, "task-closed", record.conversationId, vibe64User);
     runner.forget(record.conversationId);
     await publishSessionChanged(sessionId, {
@@ -146,8 +158,11 @@ function createAiTasksService({
     const records = await taskRecords(sessionId);
     const named = requestedId && records.find(record => record.conversationId === requestedId);
     if (named) return { ok: true, task: presentAiTask(named) };
-    const open = records.find(record => !aiTaskEnded(record.task));
     const runtime = await project.createRuntimeWithoutSource();
+    // Read before anything changes: the store refuses an id it can't keep, and another chat, or a task still closing,
+    // may hold this one.
+    if (requestedId && await runtime.store.readSessionConversation(sessionId, requestedId)) throw taskIdTaken(requestedId);
+    const open = records.find(record => !aiTaskEnded(record.task));
     const problem = await kind.problem({ runtime, sessionId, vibe64User, byPerson: byPerson === true }, input).catch((error) => {
       if (open?.task.kind === kind.id) return null;
       throw error;
@@ -179,7 +194,8 @@ function createAiTasksService({
       at: new Date().toISOString(),
       sendId: `message_${randomUUID()}`
     });
-    await terminals.createTemporaryConversation(sessionId, {
+    let saved = false;
+    throwIfAgentWriteBusy(await terminals.createTemporaryConversation(sessionId, {
       ...problem.conversation,
       conversationId: taskId,
       presentation: { title: task.title },
@@ -189,9 +205,12 @@ function createAiTasksService({
       aiTask(conversations) {
         const other = conversations.find(record => record.task && !aiTaskEnded(record.task));
         if (other) throw openTaskRefusal(other);
+        saved = true;
         return task;
       }
-    });
+    }));
+    // Terminals hands an id that exists, made meanwhile, back unchanged, with no task in it.
+    if (!saved) throw taskIdTaken(taskId);
     runner.remember(taskId);
     recordTaskTimeline(sessionId, "task-started", taskId, vibe64User, { operation: kind.id, projectRuntimeRoot: runtime.stateRoot });
     const shown = presentAiTask({ conversationId: taskId, task });
@@ -246,10 +265,8 @@ function createAiTasksService({
     const { store } = await project.createRuntimeWithoutSource();
     const record = await store.readSessionConversation(sessionId, conversationId);
     if (!record?.task || record.task.pending?.id === messageId) return;
-    const { phase } = record.task;
-    if (aiTaskEnded(record.task) || [AI_TASK_PHASES.CHECKING, AI_TASK_PHASES.CANCELLING].includes(phase)) {
-      throw new AppError(409, "Wait for Vibe64 to finish checking before you send a message.", { code: "vibe64_ai_task_not_listening" });
-    }
+    const refusal = aiTaskEnded(record.task) ? NOT_LISTENING.ended : NOT_LISTENING[record.task.phase];
+    if (refusal) throw new AppError(409, refusal, { code: "vibe64_ai_task_not_listening" });
     await runner.apply(sessionId, conversationId, { type: "person_message", messageId });
   }
 
@@ -290,13 +307,13 @@ function createAiTasksService({
   }
 
   /**
-   * Picks up what a previous server left, in every open session of the project this server holds.
+   * Picks up what a previous server left, in every open session of the project this server holds, all at once: a
+   * session's drive lasts as long as its checks (a Save or an Update), so no session waits for another's.
    */
   async function resumeInterruptedTasks() {
     const runtime = await project.createRuntimeWithoutSource();
-    for (const session of await runtime.listSessionSummaries({ statusGroup: "open" })) {
-      await runner.wake(session.sessionId);
-    }
+    const open = await runtime.listSessionSummaries({ statusGroup: "open" });
+    await Promise.all(open.map(session => runner.wake(session.sessionId)));
   }
 
   return Object.freeze({

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -465,12 +465,14 @@ test("a query that finds nothing new leaves the index as it was; a new read writ
   await f.read("src/a.js");
   await f.coverage.read({ files: ["src/a.js"] });
   const index = path.join(f.root, "state", "index.json");
-  const written = (await stat(index)).mtimeMs;
   const text = await readFile(index, "utf8");
-  // jskit-test: fixed-wait - the window lets a write move the index's mtime, so an unchanged mtime proves none happened
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  // An hour ago, with no wait: a write now, in place or by replacing the file, would show another time or file.
+  const past = new Date(Date.now() - 3_600_000);
+  await utimes(index, past, past);
+  const written = await stat(index);
   assert.equal(byPath(await f.coverage.read({ files: ["src/a.js"] }))["src/a.js"].status, "full");
-  assert.equal((await stat(index)).mtimeMs, written);
+  const after = await stat(index);
+  assert.deepEqual([after.ino, after.mtimeMs], [written.ino, written.mtimeMs]);
   await f.read("src/c.js");
   assert.equal(byPath(await f.coverage.read({ files: ["src/c.js"] }))["src/c.js"].status, "full");
   assert.notEqual(await readFile(index, "utf8"), text);

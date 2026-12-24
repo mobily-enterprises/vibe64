@@ -168,7 +168,8 @@ const { answer, loading, loadError } = stack;
 const chosenSessionId = ref(props.sessionId || props.sessions[0]?.sessionId || "");
 const selectedKind = ref("");
 const serviceName = ref("");
-const reachedBy = ref("");
+// The person's own Reached by, kept for the session they chose it in.
+const reachedByChoice = ref(null);
 const adding = ref(false);
 const addError = ref("");
 const resultMessage = ref("");
@@ -182,6 +183,20 @@ const reachedByItems = computed(() => [
   ...services.value.map(({ id }) => ({ title: id, value: id })),
   { title: "Nothing: it works on its own", value: "" }
 ]);
+// Reached by offers the chosen session's own services: the person's choice there while that session still has it,
+// else its public service.
+const reachedBy = computed({
+  get() {
+    const choice = reachedByChoice.value;
+    if (choice?.sessionId === chosenSessionId.value && (choice.value === "" || services.value.some(({ id }) => id === choice.value))) {
+      return choice.value;
+    }
+    return services.value.find(({ exposure }) => exposure === "public")?.id || "";
+  },
+  set(value) {
+    reachedByChoice.value = { sessionId: chosenSessionId.value, value: String(value ?? "") };
+  }
+});
 const serviceNameError = computed(() => serviceNameRefusal(serviceName.value, services.value));
 const canAdd = computed(() => Boolean(selectedRow.value) && !selectedRow.value.disabled && !adding.value &&
   (selectedKind.value !== "service" || (Boolean(serviceName.value) && !serviceNameError.value)));
@@ -197,10 +212,7 @@ function sessionLabel(sessionId) {
 
 async function load() {
   if (!props.modelValue || !chosenSessionId.value) return;
-  const read = await stack.load(chosenSessionId.value);
-  // The service that reaches a new one is the public one, until the person chooses.
-  const choice = read?.choices?.find((entry) => entry.kind === "service");
-  if (!reachedBy.value) reachedBy.value = choice?.services?.find(({ exposure }) => exposure === "public")?.id || "";
+  await stack.load(chosenSessionId.value);
 }
 
 watch(() => [props.modelValue, chosenSessionId.value], () => {

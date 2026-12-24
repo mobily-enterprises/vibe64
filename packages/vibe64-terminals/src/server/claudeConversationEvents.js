@@ -298,11 +298,6 @@ function createClaudeConversationEvents({
     }
   }
 
-  /**
-   * A session read's Main turn with the background tasks its working line last showed, while that turn is active.
-   * @param {string} sessionId
-   * @param {Record<string, any> | null | undefined} turn the turn as the session's read has it
-   */
   /** Whether Claude's word about its tasks differs from what the session's working line shows. */
   function backgroundChanged(sessionId, event) {
     const shown = shownBackground.get(sessionId);
@@ -310,6 +305,11 @@ function createClaudeConversationEvents({
       backgroundItemsKey(backgroundItemsFrom(event.tasks)) !== backgroundItemsKey(shown?.backgroundItems || []);
   }
 
+  /**
+   * A session read's Main turn with the background tasks its working line last showed, while that turn is active.
+   * @param {string} sessionId
+   * @param {Record<string, any> | null | undefined} turn the turn as the session's read has it
+   */
   function withBackgroundItems(sessionId, turn) {
     return withShownBackgroundItems(turn, shownBackground.get(sessionId));
   }

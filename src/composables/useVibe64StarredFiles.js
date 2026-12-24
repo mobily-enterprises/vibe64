@@ -65,6 +65,10 @@ function useVibe64StarredFiles({ projectSlug, sessionId, sessionsApiPath } = {})
     const previousIndex = files.value.findIndex((file) => file.path === filePath);
     const previous = files.value[previousIndex];
     const starred = !previous;
+    // A read this toggle cuts off is read again once no toggle is pending, or the saved list would be lost.
+    if (loading.value) {
+      needsRefresh = true;
+    }
     readSequence += 1;
     loading.value = false;
     pendingPaths.value = [...pendingPaths.value, filePath];

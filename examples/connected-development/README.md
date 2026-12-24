@@ -13,7 +13,15 @@ They are evidence for the adapters in
 `packages/vibe64-project/src/server/connectedAdapters/` and for
 `docs/colleague-usage/connected-projects.md`; they are not part of the
 published packages. `tests/server/vibe64ConnectedAdapterProofs.unit.test.js`
-runs them in the toolchain proof run (`VIBE64_CONNECTED_TOOLCHAIN_PROOFS=1`).
+runs every one of them, the custom CMake proof included, in the toolchain proof
+run: `npm run test:connected-proofs`, which sets
+`VIBE64_CONNECTED_TOOLCHAIN_PROOFS=1`. No suite run gives it (each proof skips
+there, in milliseconds): it needs the toolchains, takes minutes, and Maven's
+first run on a host goes online (below), so a person or a session runs it by
+hand on a host with the toolchains on `PATH`, after changing an adapter. A
+proof whose tools are missing, or too old (the Cargo proof needs Cargo 1.97 or
+newer, the NuGet proof a .NET SDK 10 or newer), skips, naming them; the same test checks that each proof, and
+`run-all.sh`, names every tool its scripts run.
 
 | Type | Mechanism | Tracked files left unchanged |
 |---|---|---|
@@ -34,8 +42,15 @@ Run every proof whose toolchain is installed:
 examples/connected-development/run-all.sh          # or: run-all.sh gomod cargo
 ```
 
-Each `prove.sh` works offline in a temporary directory and removes it. See each
-directory's README for what the adapter does, versions used and limitations.
+Each `prove.sh` works in a temporary directory and removes it. All but two run
+offline and keep nothing: `maven/prove.sh` fills a persistent cache on its
+first run on a host, online (the published library 1.0.0 is installed there,
+and Maven fetches the library's build plugins, `exec-maven-plugin` and
+`maven-dependency-plugin` from Maven Central), and is offline from then on;
+`maven/prove.sh` and `gradle/prove.sh` keep their caches under
+`${TMPDIR:-/tmp}/vibe64-connected-proof-cache/` (or `PROOF_CACHE_DIR`), which
+they never remove. See each directory's README for what the adapter does,
+versions used and limitations.
 Only the `dependency` relationship is proven here; a `composition` is assembled
 by the project's own commands, and Save records its pin in
 `vibe64.connections.lock.json`.

@@ -20,6 +20,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync, rmSync } from "node:fs";
 import { readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { crashWaitsForAcknowledgement } from "../shared/crashText.js";
 import { serializeByKey, writeFileAtomic, writeFileAtomicSync, writeJsonFileAtomic } from "./atomicFile.js";
 
 const CRASHES_DIR = "crashes";
@@ -107,7 +108,8 @@ function capRecordsSync(systemRoot, { now }) {
   const excess = ids.slice(0, Math.max(0, ids.length - CRASH_RECORDS_LIMIT));
   if (excess.length === 0) return 0;
   const removed = readRemovedSync(systemRoot);
-  const unacknowledged = excess.filter((id) => !parseRecordText(id, readRecordTextSync(systemRoot, id))?.acknowledged).length;
+  const unacknowledged = excess
+    .filter((id) => crashWaitsForAcknowledgement(parseRecordText(id, readRecordTextSync(systemRoot, id)))).length;
   writeJsonFileAtomicSync(path.join(crashesRoot(systemRoot), REMOVED_FILE), {
     count: removed.count + excess.length,
     unacknowledged: removed.unacknowledged + unacknowledged,
@@ -117,9 +119,11 @@ function capRecordsSync(systemRoot, { now }) {
   return excess.length;
 }
 
+/** A record's text, as readRecord reads it: one larger than any record of ours reads as unreadable. */
 function readRecordTextSync(systemRoot, id) {
   try {
-    return readFileSync(recordPath(systemRoot, id), "utf8");
+    const text = readFileSync(recordPath(systemRoot, id), "utf8");
+    return text.length > MAX_RECORD_BYTES ? "" : text;
   } catch {
     return "";
   }
@@ -193,8 +197,7 @@ async function readVibe64CrashRecords({ systemRoot }) {
   const removed = readRemovedSync(systemRoot);
   return {
     records,
-    // An unreadable record can't be acknowledged, so it is shown, not counted.
-    unacknowledged: records.filter((record) => record.kind !== "unreadable" && !record.acknowledged).length + removed.unacknowledged,
+    unacknowledged: records.filter(crashWaitsForAcknowledgement).length + removed.unacknowledged,
     removed
   };
 }
@@ -213,7 +216,7 @@ async function acknowledgeVibe64Crashes({ systemRoot, through, by, at = new Date
     for (const id of await recordIds(systemRoot)) {
       if (id > through) break;
       const record = await readRecord(systemRoot, id);
-      if (!record || record.acknowledged || record.kind === "unreadable") continue;
+      if (!record || !crashWaitsForAcknowledgement(record)) continue;
       await writeRecord(systemRoot, { ...record, acknowledged });
       count += 1;
     }

@@ -301,6 +301,7 @@ export {
   runtimeArguments,
   stackCommand,
   stackOperationHash,
+  stackOperationSpecMessage,
   stackResourcesById,
   uniqueSorted,
   unknownEntryMessage,

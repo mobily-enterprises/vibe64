@@ -40,14 +40,20 @@ describe("viewing links asked for ahead", () => {
   it("never keeps a link within a minute of its own end, and forgets one that failed", async () => {
     mocks.request.mockResolvedValueOnce(link("short", 90 * 1000))
       .mockResolvedValueOnce(link("ending", 30 * 1000))
-      .mockResolvedValueOnce({ ok: false, error: "This page is archived." });
+      .mockResolvedValueOnce({ ok: false, error: "This page is archived." })
+      .mockResolvedValueOnce(link("kept", 90 * 1000));
     preparePageView("ending", "short", "dark");
     preparePageView("ending", "ending", "dark");
     preparePageView("ending", "failed", "dark");
+    preparePageView("ending", "kept", "dark");
     await flush();
     expect(takePreparedPageView("ending", "ending", "dark")).toBeNull();
     expect(takePreparedPageView("ending", "failed", "dark")).toBeNull();
-    await vi.advanceTimersByTimeAsync(31 * 1000);
+    // A link that lives 90 s is kept for its first 30 s, a minute before its end...
+    await vi.advanceTimersByTimeAsync(20 * 1000);
+    expect(takePreparedPageView("ending", "kept", "dark")).toEqual({ answer: expect.objectContaining({ url: "https://pages.example/kept" }) });
+    // ...and dropped after them.
+    await vi.advanceTimersByTimeAsync(11 * 1000);
     expect(takePreparedPageView("ending", "short", "dark")).toBeNull();
   });
 });

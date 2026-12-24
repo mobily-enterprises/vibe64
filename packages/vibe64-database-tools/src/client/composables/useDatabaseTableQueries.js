@@ -2,6 +2,8 @@ import { computed, ref } from "vue";
 
 import { databaseClientDialect } from "../databaseDialect.js";
 import { defaultTableQuery } from "../../shared/sqlQuoting.js";
+import { statementWrites } from "../../shared/sqlStatement.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 const REPLAY_SAFE_COMMANDS = new Set(["DESC", "DESCRIBE", "EXPLAIN", "SELECT", "SHOW"]);
 const NUMERIC_TYPE = /^(?:smallint|integer|bigint|decimal|numeric|real|double|float|int|tinyint|mediumint)/iu;
@@ -50,7 +52,9 @@ function filteredTableSql(table, filters, engine) {
 /**
  * The Data view's table queries. Opening a table the first time runs its default read-only SELECT; each table keeps
  * its SQL draft, filters and last result while the workspace stays mounted, so returning to it runs nothing.
- * Copilot SQL, a snippet or a history entry put into the editor waits for Run.
+ * Copilot SQL, a snippet or a history entry put into the editor waits for Run. Run runs a reading statement read-only;
+ * a statement that may write, or any statement sent with Run as write, waits in `pendingWrite` until the person
+ * confirms it, which unlocks writes for that one run.
  * @param {{
  *   activeView: import("vue").Ref<string>,
  *   cancelQuery: (queryId: string) => Promise<unknown>,
@@ -68,6 +72,7 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
   const activeQueryId = ref("");
   const resultSearch = ref("");
   const filters = ref([]);
+  const pendingWrite = ref(null);
   const tableQueryStates = new Map();
 
   const selectedTable = computed(() => schema.value.tables.find((table) => table.qualifiedName === selectedTableName.value) || null);
@@ -129,6 +134,7 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
    * Leaves Data with no selected table, draft, result or filters.
    */
   function clearSelectedTable() {
+    pendingWrite.value = null;
     selectedTableName.value = "";
     sqlText.value = "";
     queryResult.value = null;
@@ -221,7 +227,7 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
    * @param {{ column: string, operator: string, value: string }} filter
    */
   function addFilter(filter) {
-    filters.value.push({ id: crypto.randomUUID(), ...filter });
+    filters.value.push({ id: pageRandomUUID(), ...filter });
     regenerateFilteredSql();
   }
 
@@ -234,37 +240,65 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
   }
 
   /**
-   * Runs the editor's SQL as written, writes included.
+   * Runs the editor's SQL: a reading statement at once and read-only, and one that may write only after the person
+   * confirms it (`pendingWrite`, which names the statement and the database).
    */
   async function requestRun() {
     if (!sqlText.value.trim() || running.value) return;
+    if (statementWrites(sqlText.value)) {
+      pendingWrite.value = { database: connection.value.database, sql: sqlText.value };
+      return;
+    }
     await executeQuery();
   }
 
   /**
-   * Runs the editor's SQL. An automatic run (a table's own default query) is read-only and reloads nothing; any
-   * other run reloads the workspace state afterwards.
-   * @param {{ automatic?: boolean }} [options]
+   * Asks first, then runs the editor's SQL as a confirmed write, whatever its verb: for a statement that reads by its
+   * verb but writes (PostgreSQL's `SELECT nextval(...)`, a function that inserts), which Run would send read-only.
    */
-  async function executeQuery({ automatic = currentQueryIsDefault.value } = {}) {
-    const queryId = crypto.randomUUID();
-    const querySql = sqlText.value;
+  function requestRunAsWrite() {
+    if (!sqlText.value.trim() || running.value) return;
+    pendingWrite.value = { database: connection.value.database, sql: sqlText.value };
+  }
+
+  /**
+   * Unlocks writes for the statement the person confirmed and runs it on the session's database.
+   */
+  async function confirmWrite() {
+    const write = pendingWrite.value;
+    pendingWrite.value = null;
+    if (!write || running.value) return;
+    await executeQuery({ write });
+  }
+
+  function cancelWrite() {
+    pendingWrite.value = null;
+  }
+
+  /**
+   * Runs the editor's SQL read-only, or the confirmed write. An automatic run (a table's own default query) reloads
+   * nothing; any other run reloads the workspace state afterwards.
+   * @param {{ automatic?: boolean, write?: { database: string, sql: string } | null }} [options]
+   */
+  async function executeQuery({ automatic = currentQueryIsDefault.value, write = null } = {}) {
+    const queryId = pageRandomUUID();
+    const querySql = write ? write.sql : sqlText.value;
     activeQueryId.value = queryId;
     try {
-      const result = await runQuery({
-        automatic,
-        confirmationDatabase: connection.value.database,
+      const result = await runQuery(write ? {
+        automatic: false,
+        confirmationDatabase: write.database,
         confirmed: true,
         queryId,
-        readOnly: automatic,
+        readOnly: false,
         sql: querySql,
         writeUnlocked: true
-      });
+      } : { automatic, queryId, readOnly: true, sql: querySql });
       if (result) {
         queryResult.value = result;
         rememberSelectedTableState();
       }
-      if (!automatic) await reload();
+      if (write || !automatic) await reload();
     } finally {
       if (activeQueryId.value === queryId) activeQueryId.value = "";
     }
@@ -276,13 +310,14 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
 
   /**
    * Shows the rows again after a row changed: re-runs the editor's SQL only when its result came from a statement
-   * that is safe to repeat, otherwise clears the result and reloads the workspace state.
+   * that is safe to repeat and the SQL itself only reads, otherwise clears the result and reloads the workspace state.
    */
   async function refreshVisibleRows() {
     if (
       queryResult.value?.kind === "result-set" &&
       REPLAY_SAFE_COMMANDS.has(String(queryResult.value.command || "").toUpperCase()) &&
-      sqlText.value.trim()
+      sqlText.value.trim() &&
+      !statementWrites(sqlText.value)
     ) {
       await executeQuery();
       return;
@@ -296,16 +331,20 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
     addFilter,
     admitSchemaTable,
     cancelActiveQuery,
+    cancelWrite,
     clearSelectedTable,
+    confirmWrite,
     filters,
     forgetTableQueries,
     loadSql,
     openTable,
+    pendingWrite,
     queryResult,
     refreshVisibleRows,
     rememberSelectedTableState,
     removeFilter,
     requestRun,
+    requestRunAsWrite,
     resetTableQuery,
     resultSearch,
     selectTable,

@@ -54,6 +54,15 @@ import { createLearnerPreparation } from "./learnerPreparation.js";
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 
 /**
+ * A lesson this Vibe64 can no longer teach reads as none; every other failure stands.
+ * @param {Error & { code?: string }} error
+ */
+function noLessonWhenUnusable(error) {
+  if (error?.code === "VIBE64_TRAINING_LESSON_UNUSABLE") return null;
+  throw error;
+}
+
+/**
  * Callers derive actor from fresh authentication and admit a new start against
  * the course lock. This internal store neither authenticates objects nor owns
  * release enablement, project effects, grading or arbitrary state patches.
@@ -335,26 +344,23 @@ function createTrainingLearnerState({
    * completion is the in-progress attempt's; lessonCompletions lists every
    * completed lesson content and the one in progress. A completed lesson that
    * is not in progress reports no step counts (its results went with its attempt).
+   * A lesson in progress this Vibe64 can no longer teach (unusable, or a retired
+   * format) has no completion, so it still shows and the learner can leave it.
    */
   async function readState({ actor, includeCompletion = false } = {}) {
     const paths = userPaths(actor);
     const state = await loadState(paths);
     if (includeCompletion !== true) return state;
-    const lesson = await verifyActiveLesson(state.progress);
+    const lesson = await verifyActiveLesson(state.progress).catch(noLessonWhenUnusable);
     const attempt = state.progress.attempts.find(value => value.attemptId === state.progress.activeAttemptId);
-    const completion = attempt
+    const completion = attempt && lesson && lessonSteps(lesson)
       ? lessonCompletion(lesson, await steps.readAttemptSteps(paths, attempt, lesson), availableStepIds(lesson, actor)) : null;
     const completed = new Set(state.progress.completedLessons.map(done => canonicalJson({ code: done.code, hash: done.hash })));
-    const lessonCompletions = state.progress.completedLessons.map(done => ({
-      lessonCode: done.code,
-      lessonHash: done.hash,
-      required: 0,
-      passed: 0,
-      completed: true,
-      open: false
-    }));
-    if (completion) {
-      const open = { ...completion, completed: completion.completed || completed.has(canonicalJson(attempt.pin.lesson)), open: true };
+    const counted = (lessonCode, lessonHash, done, open) => ({ lessonCode, lessonHash, required: 0, passed: 0, completed: done, open });
+    const lessonCompletions = state.progress.completedLessons.map(done => counted(done.code, done.hash, true, false));
+    if (attempt) {
+      const counts = completion || counted(attempt.pin.lesson.code, attempt.pin.lesson.hash, false, true);
+      const open = { ...counts, completed: counts.completed || completed.has(canonicalJson(attempt.pin.lesson)), open: true };
       const index = lessonCompletions.findIndex(value => value.lessonCode === open.lessonCode && value.lessonHash === open.lessonHash);
       if (index < 0) lessonCompletions.push(open);
       else lessonCompletions[index] = open;

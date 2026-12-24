@@ -11,7 +11,7 @@
         <button
           class="runtime-config-records-table__copy"
           type="button"
-          @click="copyKey(record.key)"
+          @click="copyKey(record)"
         >
           <span class="runtime-config-records-table__name text-body-medium">{{ record.key }}</span>
           <!-- The name may be cut short, so the tooltip says it in full. -->
@@ -146,6 +146,13 @@
       >
         {{ rowError(record) }}
       </p>
+      <p
+        v-if="copyNote.key === recordKey(record)"
+        class="runtime-config-records-table__copy-note text-body-small"
+        role="status"
+      >
+        {{ copyNote.message }}
+      </p>
     </li>
   </ul>
 </template>
@@ -156,9 +163,10 @@ function writeNothing() {}
 </script>
 
 <script setup>
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import { useVibe64ProjectSlug } from "@/composables/useVibe64ProjectScope.js";
+import { writeClipboardText } from "@/lib/clipboard.js";
 import {
   recordIsSavedEnvValue,
   savedEnvValueEnvironment as savedValueEnvironment,
@@ -394,10 +402,24 @@ async function removeRecord(record = {}) {
     `${record.key || "The value"} could not be removed.`);
 }
 
-async function copyKey(key = "") {
-  const text = String(key || "");
-  if (typeof navigator !== "undefined" && navigator.clipboard && text) {
-    await navigator.clipboard.writeText(text);
+// What the last copy of a value's name did, said on its row: Copied for a moment, or why it failed until the next copy.
+const copyNote = ref({ key: "", message: "" });
+let copyNoteTimer = null;
+onBeforeUnmount(() => clearTimeout(copyNoteTimer));
+
+async function copyKey(record = {}) {
+  const key = recordKey(record);
+  const name = String(record.key || "");
+  clearTimeout(copyNoteTimer);
+  try {
+    await writeClipboardText(name);
+    copyNote.value = { key, message: `Copied ${name}.` };
+    copyNoteTimer = setTimeout(() => {
+      if (copyNote.value.key === key) copyNote.value = { key: "", message: "" };
+    }, 3000);
+  } catch {
+    // The browser refuses without the person's permission or while the page is not focused.
+    copyNote.value = { key, message: `The browser would not copy it. Select ${name} here and copy it yourself.` };
   }
 }
 </script>
@@ -525,9 +547,15 @@ async function copyKey(key = "") {
   min-height: 40px;
 }
 
-.runtime-config-records-table__error {
+.runtime-config-records-table__error,
+.runtime-config-records-table__copy-note {
   grid-column: 1 / -1;
   margin: 0 0 6px;
+}
+
+.runtime-config-records-table__copy-note {
+  color: rgb(var(--v-theme-on-surface-variant));
+  user-select: text;
 }
 
 /* A very narrow pane: the value wraps under the name; the actions stay at the end of the row. */

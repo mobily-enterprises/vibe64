@@ -35,11 +35,11 @@
         v-for="record in records"
         :key="record.id"
         class="vibe64-crashes__record"
-        :class="{ 'vibe64-crashes__record--open': !record.acknowledged }"
+        :class="{ 'vibe64-crashes__record--open': crashWaitsForAcknowledgement(record) }"
         data-testid="vibe64-crash-record"
       >
         <header class="vibe64-crashes__record-header">
-          <v-icon :color="record.acknowledged ? undefined : 'error'" icon="$error" size="20" />
+          <v-icon :color="crashWaitsForAcknowledgement(record) ? 'error' : undefined" icon="$error" size="20" />
           <div class="vibe64-crashes__record-copy">
             <h3 class="vibe64-crashes__record-title">{{ crashBannerHeadline(record, 1) }}</h3>
             <p v-if="crashTurnsText(record)">{{ crashTurnsText(record) }}</p>
@@ -50,7 +50,8 @@
               Acknowledged by {{ record.acknowledged.by?.displayName || record.acknowledged.by?.username || "someone" }}
               at {{ crashTimeText(record.acknowledged.at) }}.
             </p>
-            <p v-else class="vibe64-crashes__unacknowledged">Not acknowledged yet.</p>
+            <p v-else-if="crashWaitsForAcknowledgement(record)" class="vibe64-crashes__unacknowledged">Not acknowledged yet.</p>
+            <p v-else class="vibe64-crashes__facts">This record can't be read, so it can't be acknowledged.</p>
           </div>
           <v-btn class="vibe64-crashes__copy" size="small" variant="tonal" @click="copyReport(record)">
             {{ copiedId === record.id ? "Copied" : "Copy for a bug report" }}
@@ -64,7 +65,7 @@
 
 <script setup>
 import { computed } from "vue";
-import { crashTurnsText } from "@local/vibe64-core/shared/crashText";
+import { crashTurnsText, crashWaitsForAcknowledgement } from "@local/vibe64-core/shared/crashText";
 import Vibe64DashboardPageHeader from "@/components/studio/Vibe64DashboardPageHeader.vue";
 import { useVibe64CrashList } from "@/composables/useVibe64Crashes.js";
 import { crashBannerHeadline, crashTimeText } from "@/lib/vibe64CrashPresentation.js";
@@ -86,7 +87,7 @@ const {
 } = useVibe64CrashList();
 
 // The newest record not yet acknowledged: acknowledging covers it and every older one.
-const firstUnacknowledged = computed(() => records.value.find((record) => record.kind !== "unreadable" && !record.acknowledged));
+const firstUnacknowledged = computed(() => records.value.find(crashWaitsForAcknowledgement));
 
 function facts(record) {
   const parts = [

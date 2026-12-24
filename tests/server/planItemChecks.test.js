@@ -125,7 +125,7 @@ test("plan check runs the item's test files red on the commit before the plan's 
   assert.deepEqual([result.check.exit, result.check.red.exit, result.check.runId, result.check.label], [0, 1, "run-1", "unit"]);
   assert.match(result.check.tree, /^[a-f0-9]{64}$/u);
   // E61, 8 Dec 2026: the copy is beside the source, in the session's check-copies, never inside the project, where its
-  // lint and tests walked it (whs2's final check, 377 lint errors not its own), and it is gone.
+  // lint and tests walked it (a project's final check, 377 lint errors not its own), and it is gone.
   const red = runner.runs.find((run) => run.red);
   assert.equal(path.dirname(path.dirname(red.cwd)), path.dirname(f.source.source), red.cwd);
   assert.equal(path.relative(f.source.source, red.cwd).startsWith(".."), true, `${red.cwd} is outside ${f.source.source}`);
@@ -272,6 +272,31 @@ test("a test that passes before the change too proves nothing: the item stays Bu
   assert.equal(result.check.passed, false);
   assert.match(result.check.reason, /pass before the change too/u);
   assert.equal((await readWorkPlanPage(f.context)).current.step.tested, 0);
+});
+
+// 23 Dec 2026: a run before the change that answered no exit (a host's run ended by a signal) was recorded as "Its tests
+// pass before the change too", sending the agent to rewrite tests that may be right; it gave no result, as on the green side.
+test("a run before the change that answers no exit gave no result, and never says the tests pass before the change", async (t) => {
+  for (const exit of [null, undefined]) {
+    const base = fakeRunner();
+    const runner = {
+      runs: base.runs,
+      runWhole: base.runWhole,
+      async runNamedFiles(request) {
+        const answer = await base.runNamedFiles(request);
+        if (!request.red) return answer;
+        const { exit: _exit, ...rest } = answer;
+        return exit === null ? { ...rest, exit } : rest;
+      }
+    };
+    const { f, check } = await world(t, "`tests/form.test.js`", { runner, onBase: ["tests/form.test.js"] });
+    const result = (await check(1)).check;
+    assert.equal(result.passed, false, JSON.stringify(result));
+    assert.doesNotMatch(result.reason, /pass before the change too/u);
+    assert.match(result.reason, /Its run before the change \(on [0-9a-f]{12}\) gave no result: .* answered no exit\./u);
+    assert.equal(result.fix, "run the item's check again");
+    assert.equal((await readWorkPlanPage(f.context)).current.step.tested, 0);
+  }
 });
 
 // A plan whose base predates the project's `## Test files` section (7 Dec 2026): the red run went by the base's Stack,
@@ -475,6 +500,36 @@ test("an item's files of several parts each run with the part whose listing name
   assert.match(refused.fix, /## Test files \(vibe64-helper spec test-files\)/u);
 });
 
+// 23 Dec 2026: several parts' answer took a part with no exit (a host's run ended by a signal) as exit 0, so the item
+// passed on a part that never finished; one part's answer with no exit fails the item.
+test("several parts' run fails when a part answers no exit status, as one part's does", async (t) => {
+  const parts = {
+    verification: [{ label: "unit", argv: ["node", "--test"] }, { label: "browser", argv: ["npx", "playwright", "test"] }],
+    testFiles: [],
+    scripts: {}
+  };
+  const owns = { unit: ["tests/form.test.js"], browser: ["tests/e2e/form.spec.js"] };
+  const base = fakeRunner();
+  const runner = {
+    runs: base.runs,
+    runWhole: base.runWhole,
+    async runNamedFiles(request) {
+      const listed = request.files.filter((file) => owns[request.label].includes(file));
+      if (listed.length < request.files.length) return { refusal: { reason: "not all listed", fix: "", listed } };
+      const answer = await base.runNamedFiles(request);
+      return request.label === "browser" && !request.red ? { ...answer, exit: null } : answer;
+    }
+  };
+  const { f, check } = await world(t, "`tests/form.test.js`, `tests/e2e/form.spec.js`", { runner, stack: parts, onBase: ["tests/form.test.js"] });
+  await mkdir(path.join(f.source.source, "tests", "e2e"), { recursive: true });
+  await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.js"), "// the refusal shows\n");
+  await commitBase(f, ["tests/e2e/form.spec.js"]);
+  const result = (await check(1)).check;
+  assert.equal(result.passed, false, JSON.stringify(result));
+  assert.equal(result.exit, null);
+  assert.equal(result.red, undefined, "no run before the change follows a green run that failed");
+});
+
 // 6 Dec 2026: a part whose runner takes only some kinds of file (go test, only _test.go files) was dropped for an item
 // that names others too, so its files ran nowhere.
 test("a part whose runner takes only some of an item's files runs those, and the rest run with the part that takes them", async (t) => {
@@ -648,7 +703,7 @@ test("an item naming no browser suite's file never asks the runner whether it ru
   assert.equal(runner.asked, 0);
 });
 
-// daniela, 10 Dec 2026: its test:e2e became `playwright test`, its folder only in the config's testDir, and the item's
+// A project, 10 Dec 2026: its test:e2e became `playwright test`, its folder only in the config's testDir, and the item's
 // spec went to the Node runner, which failed it 0/1.
 test("a suite whose command names no folder owns the specs under its config's testDir, read from the config", async (t) => {
   const scripts = { verify: "jskit test", "test:e2e": "playwright test" };
@@ -672,6 +727,11 @@ test("a suite whose command names no folder owns the specs under its config's te
   assert.equal(await playwrightTestDir(root, ["playwright", "test", "--config=e2e-config/smoke.config.ts"]), "tests/smoke");
   await writeFile(path.join(root, "playwright.config.mjs"), "export default defineConfig({ testDir: TEST_DIR });\n");
   assert.equal(await playwrightTestDir(root, ["playwright", "test"]), null, "a testDir that isn't plain text places nothing");
+  // Of several configs, the one Playwright loads: .ts, .js, .mts, .mjs, .cts, .cjs, in that order.
+  await writeFile(path.join(root, "playwright.config.mts"), 'export default { testDir: "./tests/mts" };\n');
+  assert.equal(await playwrightTestDir(root, ["playwright", "test"]), "tests/mts", "a .mts is loaded before a .mjs");
+  await writeFile(path.join(root, "playwright.config.js"), 'export default { testDir: "./tests/js" };\n');
+  assert.equal(await playwrightTestDir(root, ["playwright", "test"]), "tests/js", "a .js is loaded before a .mts");
 });
 
 test("a runner Vibe64 doesn't know leaves the item Built with the reason and the fix, and runs nothing", async (t) => {

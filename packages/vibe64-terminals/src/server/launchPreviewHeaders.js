@@ -226,6 +226,18 @@ function previewTokenCookieName(proxyOrigin = "") {
   return previewCookieName(PREVIEW_PROXY_TOKEN_COOKIE, proxyOrigin);
 }
 
+// The base names of the cookies the Preview keeps for itself: its access cookie and its held session cookie.
+const PREVIEW_OWN_COOKIES = Object.freeze([PREVIEW_PROXY_TOKEN_COOKIE, PREVIEW_HELD_SESSION_COOKIE]);
+
+/**
+ * Whether `name` is one of the Preview's own cookies on any Preview origin (previewCookieName): a base name, alone or
+ * with a port, with or without a cookie prefix (`__Host-`, `__Secure-`, which a browser reads in any case).
+ */
+function isPreviewOwnCookieName(name = "") {
+  const base = String(name || "").replace(/^__(?:host|secure)-/iu, "");
+  return PREVIEW_OWN_COOKIES.some((own) => base === own || base.startsWith(`${own}_`));
+}
+
 /** The held session a request's page is, from its cookie, or "" for none. */
 function previewRequestHeldSession(request, options = {}) {
   const value = parseCookies(request.headers?.cookie || "")[previewCookieName(PREVIEW_HELD_SESSION_COOKIE, options.proxyOrigin)];
@@ -286,17 +298,21 @@ function crossSiteSetCookie(header = "") {
  * taken off is reported, so a project that tries it shows in the log); a
  * cookie the Preview holds for the page (`holdCookie`, its HttpOnly ones) is
  * kept from the browser; and an HTTPS Preview's other cookies are cross-site
- * ones (crossSiteSetCookie).
+ * ones (crossSiteSetCookie). Every caller passes `reportWidenedCookieDomain`, so no answer of the Preview takes a
+ * Domain off unseen.
  * @param {string | string[] | undefined} value one header, a list of them, or none
- * @param {{ holdCookie?: (header: string) => boolean, proxyOrigin?: string, reportWidenedCookieDomain?: (widened: { cookie: string, domain: string, host: string }) => void }} [options]
+ * @param {{ holdCookie?: (header: string) => boolean, proxyOrigin?: string, reportWidenedCookieDomain: (widened: { cookie: string, domain: string, host: string }) => void }} options
  * @returns {string[] | undefined}
  */
-function previewSetCookies(value, options = {}) {
+function previewSetCookies(value, options) {
   const {
     holdCookie = holdNoCookie,
     proxyOrigin = "",
-    reportWidenedCookieDomain = ignoreWidenedCookieDomain
+    reportWidenedCookieDomain
   } = options;
+  if (typeof reportWidenedCookieDomain !== "function") {
+    throw new TypeError("previewSetCookies needs reportWidenedCookieDomain: a Domain it takes off is always reported.");
+  }
   if (value === undefined) {
     return value;
   }
@@ -317,8 +333,6 @@ function previewSetCookies(value, options = {}) {
 function holdNoCookie() {
   return false;
 }
-
-function ignoreWidenedCookieDomain() {}
 
 /** The host name of a Preview's origin, or "" for none. */
 function previewOriginHost(value = "") {
@@ -370,7 +384,7 @@ function stripPreviewTokenCookie(header = "", options = {}) {
   const {
     proxyOrigin = ""
   } = options;
-  const ownNames = [PREVIEW_PROXY_TOKEN_COOKIE, PREVIEW_HELD_SESSION_COOKIE].map((name) => previewCookieName(name, proxyOrigin));
+  const ownNames = PREVIEW_OWN_COOKIES.map((name) => previewCookieName(name, proxyOrigin));
   return String(header || "")
     .split(";")
     .map((part) => part.trim())
@@ -391,7 +405,7 @@ function responseHeaders(response, options = {}) {
     holdCookie = holdNoCookie,
     injected = false,
     proxyOrigin = "",
-    reportWidenedCookieDomain = ignoreWidenedCookieDomain,
+    reportWidenedCookieDomain,
     targetOrigin = ""
   } = options;
   const headers = {};
@@ -476,6 +490,31 @@ function requestIsPageLoad(request) {
   return fetchDest
     ? PAGE_LOAD_DESTINATIONS.has(fetchDest)
     : HTML_CONTENT_TYPE_PATTERN.test(requestHeader(request, "accept"));
+}
+
+/**
+ * Whether a GET for HTML that is no page load is a waiting page's check of its own address: it names itself
+ * (PREVIEW_CHECK_HEADER), or, from a waiting page that does not (one another host served, or one of an older
+ * release), it asks for the very address it was sent from (its Referer). A page's own script asking for HTML from
+ * another address (a partial, a frame's content) is neither. One asking for HTML from the very address it shows (a
+ * poll of `location.href`) sends what such a waiting page sends, so it counts as a check: the trade-off keeps those
+ * pages waking, and costs at most one wake per sleep, since a check wakes only a Preview no wake was tried for.
+ * @param {import("node:http").IncomingMessage} request
+ * @param {URL} requestUrl the address asked for
+ */
+function requestIsWaitingPageCheck(request, requestUrl) {
+  if (!requestIsBrowserDocumentNavigation(request)) {
+    return false;
+  }
+  if (requestHeader(request, PREVIEW_CHECK_HEADER)) {
+    return true;
+  }
+  try {
+    const referer = new URL(requestHeader(request, "referer"));
+    return referer.pathname === requestUrl.pathname && referer.search === requestUrl.search;
+  } catch {
+    return false;
+  }
 }
 
 function requestShouldCleanPreviewToken(request, requestUrl) {
@@ -594,7 +633,9 @@ export {
   appendPreviewTokenQueryParam,
   cleanPreviewTokenRedirectLocation,
   HTML_CONTENT_TYPE_PATTERN,
+  isPreviewOwnCookieName,
   normalizePreviewEditorOrigin,
+  PREVIEW_OWN_COOKIES,
   normalizePreviewTargetHref,
   presentsOnLoopbackOrigin,
   previewHeldSessionCookie,
@@ -612,6 +653,7 @@ export {
   requestHeader,
   requestIsBrowserDocumentNavigation,
   requestIsPageLoad,
+  requestIsWaitingPageCheck,
   requestPreviewOrigin,
   requestShouldCleanPreviewToken,
   stripPreviewTokenQueryParam,

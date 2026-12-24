@@ -139,17 +139,29 @@ async function readOwnService(ctx, id) {
   return { machine: false, id, name: service.serviceName, service, tags, public: asList(service.loadBalancers).length > 0 };
 }
 
+const revisionNumberOf = (arn) => Number(String(arn).split(":").pop());
+
+/**
+ * The task definition revision an ECS service was last given: its tag's, or its PRIMARY deployment's when that is a newer
+ * revision (ECS took it, and the editor stopped before tagging it). One older than its tag is ECS's rollback.
+ */
+function givenRevision(service) {
+  const tagged = tagsOf(service.tags)[REVISION_TAG];
+  const primary = asList(service.deployments).find((deployment) => deployment.status === "PRIMARY")?.taskDefinition ?? service.taskDefinition;
+  return tagged && !(revisionNumberOf(primary) > revisionNumberOf(tagged)) ? tagged : primary;
+}
+
 /** What a service runs now: the revision it was last given, or its group's template version. */
 function specNow(ctx, current) {
   return current.machine
     ? specOfTemplate(ctx, current.group.LaunchTemplate.LaunchTemplateId, current.group.LaunchTemplate.Version)
-    : specOfRevision(ctx, current.tags[REVISION_TAG] || current.service.taskDefinition);
+    : specOfRevision(ctx, givenRevision(current.service));
 }
 
 /** An ECS service as the inventory reads it, its reached services' items in `reaches`. */
 async function fargateThing(ctx, one) {
   const tags = tagsOf(one.tags);
-  const wanted = tags[REVISION_TAG] || one.taskDefinition;
+  const wanted = givenRevision(one);
   const spec = await specOfRevision(ctx, wanted);
   const deployments = asList(one.deployments);
   const primary = deployments.find((deployment) => deployment.status === "PRIMARY");
@@ -268,15 +280,18 @@ async function servicesNow(ctx) {
   return things.map(({ reaches, specs, revisions, template, ...thing }) => ({ ...thing, connections: reaches.filter((name) => idOf.has(name)).map((name) => ({ to: idOf.get(name), port: SERVICE_PORT })) }));
 }
 
-/** The names of the roles a service's tasks start with, or of the instance profile its machines start with. */
+/**
+ * The names of the roles a service's tasks start with, or of the instance profile its machines start with (named as its
+ * role is), each cut from its ARN.
+ */
 async function rolesUsed(ctx, one) {
+  const arns = [];
   if (one.template) {
     const answer = await ctx.client.query("ec2", "DescribeLaunchTemplateVersions", { LaunchTemplateId: one.template.id, LaunchTemplateVersion: [one.template.version] });
-    return [asList(answer.launchTemplateVersionSet?.item)[0]?.launchTemplateData?.iamInstanceProfile?.arn];
+    arns.push(asList(answer.launchTemplateVersionSet?.item)[0]?.launchTemplateData?.iamInstanceProfile?.arn);
   }
-  const roles = [];
-  for (const revision of one.revisions) roles.push((await ctx.client.json("ecs", "DescribeTaskDefinition", { taskDefinition: revision })).taskDefinition.executionRoleArn);
-  return roles.map((arn) => String(arn ?? "").split("/").pop());
+  for (const revision of one.revisions ?? []) arns.push((await ctx.client.json("ecs", "DescribeTaskDefinition", { taskDefinition: revision })).taskDefinition.executionRoleArn);
+  return arns.map((arn) => String(arn ?? "").split("/").pop());
 }
 
 /**
@@ -458,7 +473,7 @@ async function registerRevision(ctx, base, spec, labels) {
 async function templateVersionFor(ctx, base, spec, labels, group) {
   const { client } = ctx;
   const name = ctx.nameOf(`service-${spec.service}`, 128);
-  const role = await serviceRole(ctx, base, spec.service, true, arnsOf(spec));
+  const role = await serviceRole(ctx, base, spec.service, true, arnsOf(spec), spec.namesService);
   const data = {
     ImageId: AMI,
     InstanceType: spec.size,
@@ -516,8 +531,9 @@ async function roll(ctx, base, current, spec, kind) {
   }
   const revision = await registerRevision(ctx, base, spec, labelsOf(current.tags));
   const refreshId = `${kind}:${revision.split(":").pop()}`;
-  await client.json("ecs", "TagResource", { resourceArn: current.id, tags: [{ key: REVISION_TAG, value: revision }, { key: REFRESH_TAG, value: refreshId }] });
+  // Tagged once ECS took it: a refused update leaves the tag on what the service runs, never a rollback that wasn't.
   await client.json("ecs", "UpdateService", { cluster: base.cluster, service: current.id, taskDefinition: revision });
+  await client.json("ecs", "TagResource", { resourceArn: current.id, tags: [{ key: REVISION_TAG, value: revision }, { key: REFRESH_TAG, value: refreshId }] });
   return refreshId;
 }
 
@@ -608,18 +624,21 @@ async function createService(ctx, { name, exposure, size, instances, app, versio
  */
 async function releaseService(ctx, id, upload, { values = null } = {}) {
   const current = await readOwnService(ctx, id);
-  const base = await ensureBase(ctx);
   const { declaration } = upload;
-  const { version } = await uploadRelease(ctx, declaration.name, upload);
   const spec = await specNow(ctx, current);
+  // A public service's target group has one health check, which judges the tasks or machines serving the release before
+  // and the new ones alike: moved to the new path before the roll, it failed those still serving.
+  if (current.public && declaration.healthPath !== spec.healthPath) {
+    throw adapterError("aws_health_path_changed", `${spec.service}'s Ready when path changes from ${spec.healthPath} to ${declaration.healthPath}. `
+      + "One health check judges what serves it, what serves now and the new release alike, so it can't move while they serve: keep "
+      + `${spec.healthPath} in genesis/stack.md, or take the app offline, then deploy to production.`);
+  }
+  const base = await ensureBase(ctx);
+  const { version } = await uploadRelease(ctx, declaration.name, upload);
   runtimeCheck(declaration, spec.size);
   const image = await builtImage(ctx, declaration.name, version);
   const group = await groupNamed(ctx, base, `service-${spec.service}`);
   const links = await linksOf(ctx, declaration, group);
-  if (current.public && declaration.healthPath !== spec.healthPath) {
-    const target = await targetGroupOf(ctx, { item: spec.service, machine: current.machine, healthPath: declaration.healthPath });
-    await ctx.client.query("elasticloadbalancing", "ModifyTargetGroup", { TargetGroupArn: target, HealthCheckPath: declaration.healthPath });
-  }
   // Its own settings: those it brings, in place of those it has, or those it has.
   const own = values ? await ownSettings(ctx, spec.service, labelsOf(current.tags), values) : { env: pick(spec.env, (name) => !isLink(name)), secrets: pick(spec.secrets, (name) => !isLink(name)) };
   const next = {
@@ -715,11 +734,15 @@ async function unlinkResource(ctx, resourceId, linkId) {
   if (group) await revokeFrom(ctx, group, await groupNamed(ctx, base, `service-${itemOf(current.tags)}`), port);
 }
 
-/** Deletes a service: off the load balancer when public, then its ECS service or its machines. */
+/**
+ * Deletes a service: off the load balancer when it is the deployment's last public one (another public one, made in its
+ * place before it goes, is what the load balancer serves), then its ECS service or its machines.
+ */
 async function deleteService(ctx, id) {
   const current = await readOwnService(ctx, id).catch((error) => (error?.code === "aws_service_gone" ? null : Promise.reject(error)));
   if (!current) return;
-  if (current.public) await routeTo(ctx, null);
+  const others = (await ownServices(ctx)).filter((one) => one.id !== id && one.state !== "deleting");
+  if (current.public && !others.some((one) => one.exposure === "public")) await routeTo(ctx, null);
   if (current.machine) {
     await ctx.client.query("autoscaling", "DeleteAutoScalingGroup", { AutoScalingGroupName: current.name, ForceDelete: true });
   } else {
@@ -732,7 +755,6 @@ async function deleteService(ctx, id) {
   // kind). The role itself, which what is stopping still uses (Fargate's tasks send their logs with it, a machine leaves
   // the private names with it), goes once a Deploy is live and no service has it (narrowSecretReads).
   const role = serviceRoleName(ctx, itemOf(current.tags), current.machine);
-  const others = (await ownServices(ctx)).filter((one) => one.id !== id && one.state !== "deleting");
   if (!others.some((one) => serviceRoleName(ctx, itemOf(one.labels), isGroupId(one.id)) === role)) await allowSecrets(ctx, role, [], { only: true });
 }
 

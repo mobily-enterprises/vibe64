@@ -15,7 +15,7 @@ import { execFileCommand } from "@local/vibe64-execution/server/commandSpawner";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { codexAttachmentHostRoot } from "@local/vibe64-runtime/server/codexAttachmentPaths";
 import { CODEX_GIT_COMMAND_CLIENT_MARGIN_MS, CODEX_GIT_COMMAND_TIMEOUT_MS } from "./codexGitCommandOperations.js";
-import { CODEX_GIT_COMMAND_FORWARDED_ENV_NAMES } from "./codexGitCommandPlaces.js";
+import { CODEX_GIT_COMMAND_FORWARDED_ENV_NAMES, CODEX_GIT_COMMAND_SHELL_HOME_ENV_NAMES } from "./codexGitCommandPlaces.js";
 import { CODEX_GIT_COMMAND_PROGRAM_ENV_NAMES } from "./codexGitCommandToken.js";
 import { writeExecutableFileIfChanged } from "./writeExecutableFileIfChanged.js";
 import { shortCommandHash, unixCommandSocketPath } from "./unixJsonCommand.js";
@@ -35,7 +35,8 @@ const UNSUPPORTED_COMMAND_MESSAGE = "Codex git command wrapper was invoked with 
 const IDENTITY_UNAVAILABLE_MESSAGE = "vibe64_agent_control_unavailable: Managed Git control identity is unavailable. "
   + "The requested command was not submitted. Reconnect the assistant.";
 // What the wrapper sends of the command's own environment.
-const REQUEST_ENV_NAMES = Object.freeze([...CODEX_GIT_COMMAND_FORWARDED_ENV_NAMES, ...CODEX_GIT_COMMAND_PROGRAM_ENV_NAMES]);
+const REQUEST_ENV_NAMES = Object.freeze([...CODEX_GIT_COMMAND_FORWARDED_ENV_NAMES, ...CODEX_GIT_COMMAND_PROGRAM_ENV_NAMES,
+  ...CODEX_GIT_COMMAND_SHELL_HOME_ENV_NAMES]);
 
 // The native git client's source, and the C compiler's limit on building it.
 const NATIVE_CLIENT_SOURCE_PATH = fileURLToPath(new URL("./codexGitCommandClient.c", import.meta.url));
@@ -355,7 +356,8 @@ const response = await requestSocket({
     // Where Git's repository is and who its commits name, as the command's
     // own environment says: the service decides by the repository a command acts on.
     // And any variable naming a program or config, which a command carrying the
-    // session's GitHub token refuses.
+    // session's GitHub token refuses, and the HOME and XDG_CONFIG_HOME whose
+    // global config Git reads.
     env: Object.fromEntries(${JSON.stringify(REQUEST_ENV_NAMES)}
       .filter((name) => typeof process.env[name] === "string")
       .map((name) => [name, process.env[name]])),
@@ -516,6 +518,34 @@ async function nativeGitClient({ env, responseDeadlineMs }) {
   return nativeClients.get(built);
 }
 
+// The session folders being removed (removeWrappers), each with how many removals hold it, and the git writes under
+// way in each folder (writeWrappers): a write never starts in a folder being removed, and a removal waits for one that
+// started (the Review's checkpoint, 23 Dec 2026: a removal failed with ENOTEMPTY on the file a late write made).
+// readable-check: allow no-process-state - per-process: this editor's own writes and removals of its session folders
+const removingFolders = new Map();
+// readable-check: allow no-process-state - per-process: the git writes this editor has under way in its session folders
+const gitWrites = new Map();
+
+/**
+ * Removes a session's wrapper folder: from the call on, no git write of writeWrappers starts there, and one under way
+ * is waited for. `beforeRemoval` runs first, inside that hold (the control's close, whose socket is in the folder).
+ * @param {{ env: RuntimeEnv, sessionId?: string, stateRoot?: string }} options
+ * @param {() => Promise<unknown>} [beforeRemoval]
+ */
+async function removeWrappers(options, beforeRemoval = async () => {}) {
+  const dir = commandHostDir(options);
+  removingFolders.set(dir, (removingFolders.get(dir) || 0) + 1);
+  try {
+    await beforeRemoval();
+    await Promise.allSettled([...gitWrites.get(dir) || []]);
+    await removeTree(dir);
+  } finally {
+    const holds = removingFolders.get(dir) - 1;
+    if (holds > 0) removingFolders.set(dir, holds);
+    else removingFolders.delete(dir);
+  }
+}
+
 /**
  * Writes the session's wrappers: git is the native client, copied into the session's folder, or the Node script when
  * the editor has none or is still building it; gh and vibe64-github are the Node script. Returns at once; `gitClient`
@@ -536,49 +566,30 @@ async function writeWrappers(options) {
     if (command !== "git") await writeExecutableFileIfChanged(wrapperHostPath(options, command), source);
     else if (!git) await writeExecutableFileIfChanged(gitPath, source);
   }));
-  const write = { stopped: false, writing: null };
-  const writes = gitWrites.get(dir) || new Set();
-  gitWrites.set(dir, writes.add(write));
   const gitClient = nativeGitClient({ env: options.env }).then(({ program }) => ({ client: "native", content: program }), (error) => {
     if (!nodeClientReported) {
       nodeClientReported = true;
       options.logger?.info(`Managed git uses the Node client: ${error?.message || error}`);
     }
     return { client: "node", content: source };
-  }).then(async ({ client, content }) => {
-    // A session removed meanwhile gets no git back: its removal stops this write (stopGitWrites), and a folder
-    // removed some other way stays removed.
-    const present = await stat(dir).then(() => true, () => false);
-    if (write.stopped || !present) return client;
-    write.writing = writeExecutableFileIfChanged(gitPath, content);
-    await write.writing;
-    return client;
+  }).then(({ client, content }) => {
+    // A session being removed, or removed meanwhile, gets no git back; a removal waits for a write that began before it.
+    if (removingFolders.has(dir)) return client;
+    const write = (async () => {
+      if (await stat(dir).then(() => true, () => false)) await writeExecutableFileIfChanged(gitPath, content);
+    })();
+    if (!gitWrites.has(dir)) gitWrites.set(dir, new Set());
+    gitWrites.get(dir).add(write);
+    return write.finally(() => {
+      gitWrites.get(dir)?.delete(write);
+      if (!gitWrites.get(dir)?.size) gitWrites.delete(dir);
+    }).then(() => client);
   }).catch((error) => {
     // Nothing awaits this but tests: a failed write keeps the git the session has.
     options.logger?.warn(`Managed git could not write the session's git: ${error?.message || error}`);
     return "unchanged";
-  }).finally(() => {
-    writes.delete(write);
-    if (!writes.size && gitWrites.get(dir) === writes) gitWrites.delete(dir);
   });
   return { gitClient };
-}
-
-// The git writes writeWrappers left running after it returned, by session folder.
-// readable-check: allow no-process-state - per-process: the session git writes this editor process has under way
-const gitWrites = new Map();
-
-/**
- * Stops the session's git writes before its folder is removed: one not yet started never starts, and one under way
- * is waited for. CI, 23 Dec 2026: a removal that ran while the write put the native client in the folder failed with
- * "ENOTEMPTY: directory not empty, rmdir '…/codex-git-command/<session>'" (and a write that began after the removal
- * would have put the folder back with its git).
- * @param {{ env: RuntimeEnv, sessionId?: string, stateRoot?: string }} options
- */
-async function stopGitWrites(options) {
-  const writes = [...(gitWrites.get(commandHostDir(options)) || [])];
-  for (const write of writes) write.stopped = true;
-  await Promise.all(writes.map((write) => write.writing?.catch(() => null)));
 }
 
 /**
@@ -629,7 +640,7 @@ export {
   commandHostDir,
   commandSocketHostPath,
   nativeGitClient,
-  stopGitWrites,
+  removeWrappers,
   VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR_ENV,
   wrapperScriptSource,
   writeControlFile,

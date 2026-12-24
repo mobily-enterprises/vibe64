@@ -10,6 +10,7 @@ import {
   vibe64SessionDebugSummary
 } from "@/lib/vibe64SessionDebugLog.js";
 import { vibe64RealtimeOriginPayload } from "@/lib/vibe64BrowserTabOrigin.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 const CREATION_FAILED = "Vibe64 session could not be created.";
 const CREATION_LOST_CONTACT =
@@ -50,7 +51,7 @@ function useVibe64SessionCreation({
       assistantSelection: assistantSelection || {},
       ...(repositoryBranch ? { repositoryBranch } : {}),
       ...(pullRequestNumber ? { pullRequestNumber } : {}),
-      requestId: globalThis.crypto.randomUUID()
+      requestId: pageRandomUUID()
     });
     return followHeldRequest(repeat => createSessionResource.save(repeat ? { ...request, repeat } : request,
       { method: "POST", path: apiPath }), { lostContact: CREATION_LOST_CONTACT, notWorded: CREATION_FAILED });

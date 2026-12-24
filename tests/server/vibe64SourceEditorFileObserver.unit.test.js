@@ -76,6 +76,80 @@ test("source file observer watches only selected files' immediate directories", 
   assert.equal(watchers[0].watcher.closed, true);
 });
 
+test("source file observer treats a change without a filename as a change to every observed file", async () => {
+  const watchers = [];
+  const observer = createSourceEditorFileObserver({ logger: console,
+    createWatcher: fakeWatcherFactory(watchers),
+    debounceMs: 0
+  });
+  const sourceRoot = path.resolve("/workspace/session/source");
+  const appEvents = [];
+  const testEvents = [];
+  observer.subscribe({
+    relativePath: "src/app.js",
+    sourceRoot
+  }, (event) => appEvents.push(event));
+  observer.subscribe({
+    relativePath: "src/app.test.js",
+    sourceRoot
+  }, (event) => testEvents.push(event));
+  await Promise.resolve();
+
+  watchers[0].listener("rename", null);
+  await nextTimer();
+
+  assert.deepEqual(appEvents.map((event) => event.kind), ["ready", "change"]);
+  assert.deepEqual(testEvents.map((event) => event.kind), ["ready", "change"]);
+  observer.close();
+});
+
+test("source file observer reports a failed watch to every file and replaces it once all leave", async () => {
+  const watchers = [];
+  const warnings = [];
+  const observer = createSourceEditorFileObserver({
+    createWatcher: fakeWatcherFactory(watchers),
+    debounceMs: 0,
+    logger: {
+      warn: (details, message) => warnings.push({ details, message })
+    }
+  });
+  const sourceRoot = path.resolve("/workspace/session/source");
+  const appEvents = [];
+  const testEvents = [];
+  const unsubscribeApp = observer.subscribe({
+    relativePath: "src/app.js",
+    sourceRoot
+  }, (event) => appEvents.push(event));
+  const unsubscribeTest = observer.subscribe({
+    relativePath: "src/app.test.js",
+    sourceRoot
+  }, (event) => testEvents.push(event));
+  await Promise.resolve();
+
+  watchers[0].watcher.emit("error", new Error("gone"));
+
+  assert.deepEqual(appEvents.at(-1), { error: "gone", kind: "error" });
+  assert.deepEqual(testEvents.at(-1), { error: "gone", kind: "error" });
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].details.directoryPath, path.join(sourceRoot, "src"));
+
+  unsubscribeApp();
+  unsubscribeTest();
+  assert.equal(watchers[0].watcher.closed, true);
+
+  const laterEvents = [];
+  observer.subscribe({
+    relativePath: "src/app.js",
+    sourceRoot
+  }, (event) => laterEvents.push(event));
+  await Promise.resolve();
+  assert.equal(watchers.length, 2);
+  watchers[1].listener("change", "app.js");
+  await nextTimer();
+  assert.deepEqual(laterEvents.map((event) => event.kind), ["ready", "change"]);
+  observer.close();
+});
+
 test("source file observer rejects paths outside the source root", () => {
   const observer = createSourceEditorFileObserver({ logger: console,
     createWatcher: fakeWatcherFactory([])

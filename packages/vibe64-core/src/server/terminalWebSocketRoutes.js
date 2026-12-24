@@ -91,89 +91,92 @@ function registerTerminalWebSocketRoute(
       // Close can precede any awaited authority or observer attachment.
       socket.on("close", closeSubscription);
       socket.on("error", closeSubscription);
-      void (async () => {
-        let projectContextValue;
-        try {
-          if (projectScoped) {
-            projectContextValue = await resolveProjectRequestContext({
-              projectContext,
-              request
+
+      let projectContextValue;
+      const withProjectContext = (operation) => {
+        return projectScoped
+          ? runWithProjectRequestContext(projectContextValue, operation)
+          : operation();
+      };
+      // Whether the project is known: true once it is (or the route needs none), false when it cannot be.
+      const authority = (async () => {
+        if (projectScoped) {
+          projectContextValue = await resolveProjectRequestContext({
+            projectContext,
+            request
+          });
+        }
+        return true;
+      })().catch((error) => {
+        closeWithError(1008, String(error?.message || error || "Vibe64 project request failed."));
+        return false;
+      });
+
+      const routeParams = request.params || {};
+      const sessionId = String(routeParams.sessionId || "");
+      const terminalSessionId = String(routeParams.terminalSessionId || "");
+      const toolId = String(routeParams.toolId || "");
+      const jobId = String(routeParams.jobId || "");
+
+      // A socket emits each frame once, to the listeners it has then, and the browser sends its first size and any
+      // queued input as soon as it opens: listen from the first turn, and hold the frames until the project is known.
+      // PTY writes may await authorization or execution; preserve wire order.
+      let messageQueue = authority;
+      socket.on("message", (rawMessage) => {
+        messageQueue = messageQueue.then(async () => {
+          if (closed || !await authority) return;
+          try {
+            await withProjectContext(async () => {
+              const message = JSON.parse(rawMessage.toString());
+              if (message?.type === "input") {
+                const response = await write(service, {
+                  data: message.data,
+                  jobId,
+                  request,
+                  sessionId,
+                  terminalSessionId,
+                  toolId
+                });
+                if (response?.ok === false) {
+                  sendSocketJson(socket, {
+                    error: response.error || "Terminal input failed.",
+                    type: "error"
+                  });
+                }
+                return;
+              }
+              if (message?.type === "resize") {
+                const response = await resize(service, {
+                  cols: message.cols,
+                  jobId,
+                  request,
+                  rows: message.rows,
+                  sessionId,
+                  isClosed: () => closed,
+                  terminalSessionId,
+                  toolId
+                });
+                if (response?.ok === false) {
+                  sendSocketJson(socket, {
+                    error: response.error || "Terminal resize failed.",
+                    type: "resize.error"
+                  });
+                }
+              }
+            });
+          } catch (error) {
+            sendSocketJson(socket, {
+              error: String(error?.message || error || "Terminal socket message failed."),
+              type: "error"
             });
           }
-        } catch (error) {
-          closeWithError(1008, String(error?.message || error || "Vibe64 project request failed."));
-          return;
-        }
-
-        if (closed) return;
-        const withProjectContext = (operation) => {
-          return projectScoped
-            ? runWithProjectRequestContext(projectContextValue, operation)
-            : operation();
-        };
-
-        const routeParams = request.params || {};
-        const sessionId = String(routeParams.sessionId || "");
-        const terminalSessionId = String(routeParams.terminalSessionId || "");
-        const toolId = String(routeParams.toolId || "");
-        const jobId = String(routeParams.jobId || "");
-
-        // PTY writes may await authorization or execution; preserve wire order.
-        let messageQueue = Promise.resolve();
-        socket.on("message", (rawMessage) => {
-          messageQueue = messageQueue.then(async () => {
-            if (closed) return;
-            try {
-              await withProjectContext(async () => {
-                const message = JSON.parse(rawMessage.toString());
-                if (message?.type === "input") {
-                  const response = await write(service, {
-                    data: message.data,
-                    jobId,
-                    request,
-                    sessionId,
-                    terminalSessionId,
-                    toolId
-                  });
-                  if (response?.ok === false) {
-                    sendSocketJson(socket, {
-                      error: response.error || "Terminal input failed.",
-                      type: "error"
-                    });
-                  }
-                  return;
-                }
-                if (message?.type === "resize") {
-                  const response = await resize(service, {
-                    cols: message.cols,
-                    jobId,
-                    request,
-                    rows: message.rows,
-                    sessionId,
-                    isClosed: () => closed,
-                    terminalSessionId,
-                    toolId
-                  });
-                  if (response?.ok === false) {
-                    sendSocketJson(socket, {
-                      error: response.error || "Terminal resize failed.",
-                      type: "resize.error"
-                    });
-                  }
-                }
-              });
-            } catch (error) {
-              sendSocketJson(socket, {
-                error: String(error?.message || error || "Terminal socket message failed."),
-                type: "error"
-              });
-            }
-          });
-          return messageQueue;
         });
+        return messageQueue;
+      });
 
-        if (closed) return;
-        void withProjectContext(() => Promise.resolve(subscribe(service, {
+      void authority.then((known) => {
+        if (closed || !known) return;
+        return withProjectContext(() => Promise.resolve(subscribe(service, {
           jobId,
           request,
           sessionId,
@@ -206,7 +209,7 @@ function registerTerminalWebSocketRoute(
         }).catch((error) => {
           closeWithError(1011, String(error?.message || error || "Terminal stream failed."));
         });
-      })().catch((error) => {
+      }).catch((error) => {
         closeWithError(1008, String(error?.message || error || "Vibe64 project request failed."));
       });
     }

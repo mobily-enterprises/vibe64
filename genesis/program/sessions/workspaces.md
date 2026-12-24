@@ -118,6 +118,7 @@ that turn without dropping either half. No saved history is rewritten.
 - `src/components/studio/Vibe64SessionPanel.vue`
 - `src/components/studio/Vibe64UnavailableSessions.vue`
 - `src/lib/vibe64SessionInfo.js`
+- `tests/client/vibe64SessionInfoPage.vitest.js`
 - `src/lib/vibe64SessionSaveTarget.js`
 - `src/components/studio/vibe64-session/Vibe64SessionSaveTarget.vue`
 - `tests/client/vibe64SessionSaveTarget.vitest.js`
@@ -561,15 +562,22 @@ Required Main message and session identities are validated by the action's full
 input contract, including for HTTP requests, before the service is entered.
 
 
-Open-session and archive lists report unsupported runtime records and unexpectedly
-missing open checkouts separately from usable sessions. The existing summary
-reader can include these diagnostic entries for presentation; operational lists
-retain only usable entries. Known source-creation failures and in-progress archive
-operations keep their existing recovery paths. The UI retains an attention notice
-with Check again and copyable project/session identifiers, paths and recovery
-guidance for an administrator. A successful refreshed inspection clears a resolved
-issue. Reads do not repair, migrate or delete anything, and these unavailable
-records never become chat or Preview targets through the notice.
+Open-session and archive lists report unsupported runtime records, unexpectedly
+missing open checkouts, and archived sessions they cannot open (one whose archive
+could not be published, one whose archive record cannot be read) separately from
+usable sessions. The existing summary reader can include these diagnostic entries
+for presentation; operational lists retain only usable entries, and one unreadable
+archive record never fails the whole list. Known source-creation failures and
+in-progress archive operations keep their existing recovery paths. The UI retains
+an attention notice with Check again and copyable project/session identifiers,
+paths and recovery guidance for an administrator. A successful refreshed
+inspection clears a resolved issue. Reads do not repair, migrate or delete
+anything, with one exception: a list that includes archived sessions first
+finishes publishing each session already archived but not yet packed into its
+archive (`recoverSessionArchives`), as archiving itself would. One that still
+cannot be published keeps its files where they are and is listed as unavailable,
+and the next such list tries again. These unavailable records never become chat
+or Preview targets through the notice.
 
 `inspectCanonicalProjectStack` is a neutral saved-source inspection capability.
 Its caller holds the existing project source lock. It reuses ordinary Add session
@@ -591,8 +599,12 @@ Ordinary session archives and prepared renewal snapshots omit it. Failed archive
 publication retains the closing session's exchange; successful publication removes
 it, including when the remaining closing tree is retained for lifecycle work.
 Project archival also excludes these temporary exchanges. New mutations are
-rejected once closing begins; an admitted upload finishes under the mutation
-lease before archival can detach the session tree.
+rejected once closing begins. An upload streams into the Drop Zone's incoming
+folder without the mutation lease and takes it only to publish, so archival can
+detach the session tree and remove the Drop Zone, staged item included, while an
+upload is still streaming in; that upload's publish is then refused with
+`vibe64_files_drop_zone_closing` and leaves nothing behind
+(`tests/server/vibe64FileTransfers.unit.test.js`).
 
 
 People can create, select, inspect, and archive sessions. A new session receives
@@ -896,7 +908,8 @@ session command listener with a separate, rename-only capability, checked agains
 its bound project, session, and listener generation. It cannot authorize shell
 execution. Each session command reads only its own fields (`SESSION_COMMAND_FIELDS`:
 `name` for rename, `projectSlug` and the rest for the cross-project commands,
-`reviewedConflictId` for Update, none for status, setup retry and Save) and
+`fromBranch` and `reviewedConflictId` for Update, `message` for
+`session save-message`, none for status, setup retry and Save) and
 refuses any other, and a missing one it needs, before acting; the client sends
 each command only its own. Manual names may contain spaces and have a 120-character limit;
 automatic names contain one word of up to 40 characters. The store checks for
@@ -1122,7 +1135,11 @@ the predecessor writable again as failure restoration does, discards the hidden
 successor through the exact successor cleanup, then ends cancelled. A cleanup
 failure keeps the accepted cancellation running and retries with bounded backoff;
 it never returns the renewal to Retry. Running renewals and committed renewals
-still cannot be cancelled.
+still cannot be cancelled. Cancel takes no agent-write lock, so it can be
+accepted while a Retry is still checking eligibility: Retry writes only while
+the renewal it read is still failed at the same stage, and otherwise refuses
+with `vibe64_session_renewal_retry_withdrawn`, leaving the cancellation to end
+cancelled.
 Ordinary Archive checks private renewal reservations under the predecessor's
 agent-write lock before stopping tools or releasing resources. A pending or
 activating successor keeps its predecessor visible and refuses with a message
@@ -1187,6 +1204,8 @@ return concise status and guard values. Approval targets the reviewed draft and
 AI choice, and a return to review requires renewed approval. The projection excludes
 private renewal basis, provider bindings and actor metadata. Missing or empty
 session IDs and missing optimistic guards fail at the canonical action boundary.
+Cancel, confirm, retry and draft edits on a session with no renewal refuse as
+not found (`vibe64_session_renewal_not_found`, 404).
 
 Repository status uses realtime changes as its primary signal and a bounded
 freshness check as fallback. The fallback does no work while the page is hidden

@@ -142,7 +142,6 @@ test targets. External URLs do not acquire this managed Preview transaction.
 
 - `src/lib/studioUrls.js`
 - `tests/client/vibe64ProjectScope.vitest.js`
-- `tests/server/vibe64TrainingVisualPlayer.browser.test.js`
 
 - `packages/vibe64-genesis/src/server/browserSuites.js`
 - `tests/server/vibe64BrowserSuites.unit.test.js`
@@ -251,7 +250,6 @@ test targets. External URLs do not acquire this managed Preview transaction.
 - `src/components/studio/Vibe64PreviewIssueMenu.vue`
 - `src/components/studio/Vibe64PreviewStatus.vue`
 - `src/components/studio/Vibe64OutputOptionsDialog.vue`
-- `src/components/studio/Vibe64PreviewRouteDialog.vue`
 - `src/components/studio/vibe64-session/Vibe64AutopilotView.vue`
 - `src/components/studio/vibe64-session/Vibe64AutopilotProjectPanel.vue`
 - `src/components/studio/vibe64-session/Vibe64ProjectOnboarding.vue`
@@ -444,7 +442,9 @@ panes to a page of the running app. Only a path inside the app is sent
 `//`, backslash, whitespace or control character, no `/__vibe64` page and no
 Preview token), and only while the Preview is ready. The command publishes a
 presentation-only `preview-open-requested` session change to the session's
-viewers; each embedded Preview (`useVibe64PreviewOpenRequests.js`) opens the
+viewers, in the project its assistant commands were prepared for (else the
+request's), and reads the session's Preview state by that project and its id,
+since a session's id is unique only in its project; each embedded Preview (`useVibe64PreviewOpenRequests.js`) opens the
 path through the address bar's own navigation, so token, history and frame
 request match a typed address and the frame never lands on the editor's site.
 It shows **The AI opened <path>** above the Preview for ten seconds and answers
@@ -543,7 +543,10 @@ the identity grant names worker *i* (`previewAuth.js`), the Preview refuses one
 it does not serve, and the identity command gets that server's URL. The
 wrapper makes every worker's state at once in the run's own directory, which
 the daemon makes for each run with a target and removes when it ends however
-it ended, and hands the suite `PLAYWRIGHT_WORKER_TARGETS` (each worker's
+it ended (a removal that fails is logged,
+`vibe64.agent_preview.browser_test_directory_kept`, and leaves the directory in
+the temporary folder: the run still ends, so a cancel waiting for it returns and
+the session's next browser test is not refused as busy), and hands the suite `PLAYWRIGHT_WORKER_TARGETS` (each worker's
 `baseURL` and `storageState`), which the daemon accepts only from a run's own
 suite and only with states in that directory. The suite's execution and the
 target's workflow declare their `workers`, so a host admits them as that many.
@@ -701,6 +704,10 @@ status polling. Later status inspection verifies the bound socket identity and
 republishes a missing or replaced socket. Finite runs snapshot only their
 declared regular files into bounded immutable result storage and expose
 downloads by generated result identity rather than a caller-supplied path.
+Each declared download is at most 256 MB and a run's downloads at most 512 MB
+together; a larger one, or one that is not a single ordinary file inside the
+source, refuses the run's whole snapshot, and the output reports the run as
+failed with the refusal's message.
 A session keeps its newest twenty runs within 2 GB in total (the newest run is
 always kept); each new snapshot removes older runs and their files.
 
@@ -1009,12 +1016,20 @@ its words in a polite live region. It has no bridge,
 so the default application identity waits for the page whose bridge announces
 itself instead of failing there and spending its one automatic attempt.
 Each terminal session's proxy adds `frame-load` records to the session's
-`preview-log.jsonl`: `starting_page` when a page load got that page, and
-`first_page` with its HTTP status when a real page was next served. The starting
+`preview-log.jsonl`: `first_page` with its HTTP status for the first real page
+it served (a normal start serves the app's page first, so every proxy records
+one), `starting_page` when a page load got that page, and `first_page` again when
+a real page was next served after it. The starting
 page's own checks do not count, each terminal session keeps at most 20 records,
 and a record holds only the time and status, because a path can hold a token.
 These records never replace `preview-last.json`, which stays the launch's latest
-record.
+record. That file is replaced whole (`writeFileAtomic`), never written in place,
+and in call order: each output chunk of a running app rewrites it without
+waiting, so while one write is on its way only the newest record waits, and the
+record the process's end writes after them stays the latest. The log keeps its
+newest records within 2 MiB: once an append takes it past that, it is cut to its
+newest whole records within 1 MiB, so a long session's runs cannot grow it
+without end (`launchPreviewDiagnostics.js`).
 Someone looking at a Preview uses its project, as typing does: each proxy calls
 its `onActivity`, which the launch wires to `noteProjectRuntimeActivity` in the
 session's project, so `recent-activity` keeps the project open
@@ -1048,6 +1063,11 @@ records `output_target_preview_asleep_token_hash`, the hash of the access token
 the Preview had (`accessTokenHash`; never the token). Sleep
 is never a Stop: it never sets `output_target_preview_stopped`, so an automatic
 start is not refused, and the saved target and parameters stay for the wake.
+A test target that a finished browser test left running while the person's
+restore waits sleeps as the person's Preview: the close (`closeAllForSession`,
+`outputTargetTerminalSessions.js`) first puts their saved target back and
+removes `output_target_preview_restore`, so the wake starts their target with
+its parameters, never the test target (`previewTestTarget.integration.test.js`).
 Opening a sleeping Preview wakes it. A sleeping proxy keeps the Preview's
 access: a request or upgrade without it is refused (403), as awake
 (`answerSleepingPreviewRequest` and `rejectSleepingPreviewUpgrade`,
@@ -1069,14 +1089,23 @@ reloads into the first answer without it below 500 and asks again after a
 failed request or a 5xx; after 45 seconds it says it is still waking, and after
 five minutes that it takes longer than it should, with **Try again**. Those
 checks are no page load: they get the waking page as the wake stands
-(`sleepingPreviewWake`'s `check`). A check wakes only a Preview no wake was
+(`sleepingPreviewWake`'s `check`). A check is a GET for HTML that names itself
+(`X-Vibe64-Preview-Check`), or one that asks for the very address it was sent
+from (its `Referer`), as a waiting page another host served, or one of an older
+release, does (`requestIsWaitingPageCheck`); a page's own script asking for HTML
+from another address (a partial, a frame's content) is no check. One asking for
+HTML from the very address its page shows (a poll of `location.href`) sends what
+such a waiting page sends, so it counts as a check: a trade-off that keeps those
+pages waking, at the cost of at most one wake per sleep. A check wakes only a Preview no wake was
 tried for since it fell asleep, so a waiting page loaded before a server
 restart, or one another host served, which only checks, wakes it once; once a
 wake ended, checks never start another, so a page left open on a Preview whose
 wake ended, and whose app went down before it was ready, does not start it
 again and again; a page load does. Assets, API
-calls, the bridge's beacon and upgrades get 503 with `Retry-After: 2` and wake
-nothing, so a tab's background requests never start a Preview nobody looks at.
+calls, a page's own requests for HTML from another address, the bridge's beacon
+and upgrades get 503 with `Retry-After: 2` and wake nothing, so a tab's
+background requests never start a Preview nobody looks at, save a poll of the
+page's own address, which wakes it at most once per sleep (above).
 The wake (`wakeSleepingPreview`, `outputTargetTerminal.js`) runs in the project
 the Preview fell asleep in: it opens the project as a start someone asks for
 does (`openProjectRuntimeForStart`), then ensures the Preview as an automatic

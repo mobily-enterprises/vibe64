@@ -475,7 +475,7 @@ test("the project's quick check keeps its pass in the records: a restarted Vibe6
   assert.deepEqual([answered.parts[0].label, answered.runId], ["jskit check", "run_1"]);
 });
 
-// E79, 8 Dec 2026 (moved from the host's runner, which kept passes of its own by the tree alone): Queen Katie's final
+// E79, 8 Dec 2026 (moved from the host's runner, which kept passes of its own by the tree alone): a project's final
 // check was at part 2 of 9 when a message stopped it, and Resume ran it from part 1 again on the same tree.
 test("the plan's final check goes on where it stopped on exactly the same inputs; a changed tree runs every part", async (t) => {
   const root = await scratch(t);
@@ -887,4 +887,31 @@ test("a final check's sharded part whose failed shard named no files reruns only
     }
   });
   assert.equal(await f.passed(), true, "the shard's pass completes the part's");
+});
+
+// Review, 23 Dec 2026: every failed final-check part kept its tree's contents (up to 256 KiB) until 2000 newer records
+// pushed it out, though only a part's newest record is ever compared, so the records file every check reads and
+// rewrites grew with each failure. Counted at two sizes: the contents kept stay those of each part's newest failure.
+test("a final check's failed part keeps its tree's contents only on its newest record, however many failures came before", async (t) => {
+  const f = await finalChecks(t, (label) => (label === "unit" ? { exit: 1, output: failsIn("tests/unit/b.test.js") } : null));
+  const keptContents = async () => {
+    const { records } = JSON.parse(await readFile(path.join(f.stateRoot, "checks", "check-runs.json"), "utf8"));
+    const keeping = records.filter((record) => record.contents);
+    return { count: keeping.length, bytes: keeping.reduce((sum, record) => sum + JSON.stringify(record.contents).length, 0), records: keeping };
+  };
+  // Each check on a tree the app's code changed in: every part runs whole, and the unit part fails again.
+  const failAgain = async (times) => {
+    for (let index = 0; index < times; index += 1) {
+      await appendFile(path.join(f.source, "app.js"), `// change ${index}\n`);
+      assert.equal((await f.check()).exit, 1);
+    }
+  };
+  await failAgain(2);
+  const small = await keptContents();
+  await failAgain(6);
+  const large = await keptContents();
+  assert.deepEqual([small.count, large.count], [1, 1], "only the unit part's newest failure keeps its tree's contents");
+  assert.ok(large.bytes <= small.bytes * 1.5, `kept contents grew from ${small.bytes} to ${large.bytes} bytes`);
+  const newestUnit = (await f.records.readRecords()).find((record) => record.argv.join(" ") === "npm run test:unit");
+  assert.equal(large.records[0].runId, newestUnit.runId, "the newest failure keeps what the next final check compares against");
 });

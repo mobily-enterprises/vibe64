@@ -8,7 +8,8 @@ import { rmSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import nodeTest from "node:test";
+import { AsyncLocalStorage } from "node:async_hooks";
 import Fastify from "fastify";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { createCapabilityHttpRuntime } from "@jskit-ai/kernel/server/http";
@@ -107,6 +108,20 @@ import { steerReplyLine, withSteerReplyRequest } from "../../packages/vibe64-ter
 
 // The server configures the Studio project context before any feature reads it.
 configureStudioProjectContext({ env: process.env });
+
+// Each test of this file, and each of its subtests, runs with its own signal, which node:test aborts once that test
+// ends, by its timeout or otherwise: the waits below read it, so they stop with their test instead of reading on.
+const testSignal = new AsyncLocalStorage();
+function withTestSignal(fn) {
+  return (t) => {
+    const subtest = t.test.bind(t);
+    t.test = (name, ...rest) => subtest(name, ...rest.slice(0, -1), withTestSignal(rest.at(-1)));
+    return testSignal.run(t.signal, () => fn(t));
+  };
+}
+function test(name, ...rest) {
+  return nodeTest(name, ...rest.slice(0, -1), withTestSignal(rest.at(-1)));
+}
 
 const { sessionRenewalHandoverHash } = __testables;
 
@@ -1023,7 +1038,7 @@ for (const startFails of [false, true]) {
         );
         try {
           await stopInputRead.entered;
-          await flushPromises();
+          await nothingHappensWithin();
           stopBeforeAcknowledgement = stopObservation;
           assert.equal(stopBeforeAcknowledgement, null, "Stop must wait for B's identity or startup failure.");
           assert.deepEqual(captures.interrupts, [], "Stop must not interrupt the completed initial turn.");
@@ -1427,9 +1442,18 @@ function flushPromises() {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
+// A check that something does not happen (a late reply changes nothing, a call that must wait has not answered, a
+// duplicate has not read) waits this long first: what it guards against would go through the store's reads and writes
+// on disk, several turns of the event loop, so a check after one turn proved nothing.
+const NOTHING_HAPPENS_WINDOW_MS = 200;
+async function nothingHappensWithin() {
+  // jskit-test: fixed-wait - the window proves a late reply, a waiting call or a duplicate does nothing within it
+  await new Promise((resolve) => setTimeout(resolve, NOTHING_HAPPENS_WINDOW_MS));
+}
+
 // The waits below check once each turn of the event loop and last until what
-// they wait for happens: the test's own deadline (the server suite's testMs)
-// bounds them. A fixed window here failed tests on a busy test host while the
+// they wait for happens: the test's own deadline (the server suite's testMs, or
+// the test's timeout) bounds them, as they stop once their test has ended. A fixed window here failed tests on a busy test host while the
 // work was still on its way. Given the work that produces what they wait for,
 // they stop as soon as that work ends without it, and say how it ended.
 function workSettlement(work) {
@@ -1443,12 +1467,9 @@ function workSettlement(work) {
   return settlement;
 }
 
-// A wait that never comes true fails its test instead of keeping the file running after the test's own timeout.
-const SESSION_VALUE_DEADLINE_MS = 60_000;
-
 async function waitForSessionValue(readValue, predicate, description, work = null) {
   const settlement = workSettlement(work);
-  const deadline = Date.now() + SESSION_VALUE_DEADLINE_MS;
+  const signal = testSignal.getStore();
   for (;;) {
     // Noted before the read, so a value the work wrote as it ended still counts.
     const workEnded = settlement.settled;
@@ -1459,20 +1480,36 @@ async function waitForSessionValue(readValue, predicate, description, work = nul
     if (workEnded) {
       assert.fail(`The work ended before ${description}: ${JSON.stringify(settlement.outcome)}; last read ${JSON.stringify(value)}`);
     }
-    if (Date.now() > deadline) assert.fail(`Timed out waiting for ${description}; last read ${JSON.stringify(value)}`);
+    if (signal?.aborted) assert.fail(`Its test ended before ${description}; last read ${JSON.stringify(value)}`);
     await flushPromises();
   }
 }
 
+// Every wait of this file goes through waitForSessionValue, so each one stops with its test.
 async function waitForCapturedTurns(captures, expectedCount, work = null) {
-  const settlement = workSettlement(work);
-  while (captures.turns.length < expectedCount) {
-    if (settlement.settled) {
-      assert.fail(`Expected ${expectedCount} captured Codex turns; found ${captures.turns.length} when the work ended: ${JSON.stringify(settlement.outcome)}`);
-    }
-    await flushPromises();
-  }
+  await waitForSessionValue(() => captures.turns.length, (count) => count >= expectedCount, `${expectedCount} captured Codex turns`, work);
 }
+
+// Review, 23 Dec 2026: the waits' own deadline was longer than every test's timeout, so a wait that never came true
+// went on reading the store beside the next tests, with its harness's cleanup not yet run, after its test had failed.
+test("a wait whose test has ended fails at once instead of reading on beside the next tests", async (t) => {
+  // Settled only once the check is done, so a wait that ignores its test's end still ends (as work that ended) after it.
+  const done = Promise.withResolvers();
+  let waiting = null;
+  try {
+    await t.test("a test that ends while its wait for Codex turns goes on", () => {
+      waiting = waitForCapturedTurns({ turns: [] }, 1, done.promise).then(() => null, (error) => error);
+    });
+    let failure = null;
+    for (let turn = 0; turn < 100 && failure === null; turn += 1) {
+      failure = await Promise.race([waiting, flushPromises().then(() => null)]);
+    }
+    assert.match(String(failure?.message), /Its test ended before 1 captured Codex turns/u);
+  } finally {
+    done.resolve();
+    await waiting;
+  }
+});
 
 async function waitForHelperLedgerLifecycle(projectRuntimeRoot, lifecycle, work = null) {
   const ledger = createCodexHelperThreadLedger({ projectRuntimeRoot });
@@ -1767,6 +1804,67 @@ process.once("exit", () => {
   for (const root of conversationRoots) rmSync(root, { force: true, recursive: true });
 });
 
+/** A fixture's temporary root, registered so the process's exit removes it once more (finishFixture). */
+async function fixtureRoot(prefix) {
+  const root = await mkdtemp(path.join(os.tmpdir(), prefix));
+  conversationRoots.add(root);
+  return root;
+}
+
+// finishFixture lets a failed check's root removal fail quietly, trusting the exit above to remove it once more, so
+// every temporary root this file makes must be one the exit knows: a root made any other way leaked silently.
+test("every temporary root this file makes is one the process's exit removes once more", async () => {
+  const source = await readFile(new URL(import.meta.url), "utf8");
+  const lines = source.split("\n");
+  const made = lines.flatMap((line, index) => (/\bmkdtemp\(/u.test(line) ? [`line ${index + 1}`] : []));
+  const helper = lines.findIndex((line) => line.startsWith("async function fixtureRoot("));
+  assert.deepEqual(made, [`line ${helper + 2}`],
+    "make each temporary root with fixtureRoot(), which registers it for the exit's removal");
+  const root = await fixtureRoot("vibe64-fixture-root-");
+  try {
+    assert.equal(conversationRoots.has(root), true, "fixtureRoot registers the root it makes");
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+// A fixture's cleanup after its check: every step runs, even when one before it fails, so the environment is restored
+// and the temporary root removed. After a failed check the failure stays the check's own: a step that fails then (a
+// close the check left unable to finish, a late write in the root: ENOTEMPTY) goes with it as `cleanupErrors`, and the
+// process's exit removes the root once more. After a passing check, the first step that failed fails the test.
+async function finishFixture(failure, steps) {
+  const cleanupErrors = [];
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
+  }
+  if (cleanupErrors.length === 0) return;
+  if (!failure) throw cleanupErrors[0];
+  if (typeof failure === "object" && Object.isExtensible(failure)) {
+    failure.cleanupErrors = cleanupErrors.map((error) => String(error?.stack || error));
+  }
+}
+
+function killProcessGroup(child) {
+  if (!child?.pid) return;
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    // The verified shutdown path normally stops the exact process group.
+  }
+}
+
+function restoreRuntimeNamespace(previous) {
+  if (previous === undefined) {
+    delete process.env.VIBE64_RUNTIME_NAMESPACE;
+  } else {
+    process.env.VIBE64_RUNTIME_NAMESPACE = previous;
+  }
+}
+
 async function withConversationController(operation, {
   promptHints = null,
   codexHelperThreadLedgerFactory = null,
@@ -1775,8 +1873,7 @@ async function withConversationController(operation, {
   codexToolHomeSource = undefined,
   codexSystemRoot = undefined
 } = {}) {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-temporary-conversation-"));
-  conversationRoots.add(temporaryRoot);
+  const temporaryRoot = await fixtureRoot("vibe64-temporary-conversation-");
   const previousRuntimeNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = "test";
   const calls = [];
@@ -1925,7 +2022,7 @@ async function withConversationController(operation, {
     project
   });
   let closeController = true;
-  let operationFailed = false;
+  let failure = null;
   try {
     await operation({
       calls,
@@ -1943,24 +2040,51 @@ async function withConversationController(operation, {
       temporaryRoot
     });
   } catch (error) {
-    operationFailed = true;
+    failure = error;
     throw error;
   } finally {
-    if (closeController) {
-      await controller.closeAllForSession("session-1");
-    }
-    if (previousRuntimeNamespace === undefined) {
-      delete process.env.VIBE64_RUNTIME_NAMESPACE;
-    } else {
-      process.env.VIBE64_RUNTIME_NAMESPACE = previousRuntimeNamespace;
-    }
-    // After a failed check, work it released may still be writing here (ENOTEMPTY): the failure stays the check's
-    // own, and the process's exit removes the root once more.
-    await rm(temporaryRoot, { force: true, recursive: true }).catch(error => {
-      if (!operationFailed) throw error;
-    });
+    await finishFixture(failure, [
+      () => (closeController ? controller.closeAllForSession("session-1") : null),
+      () => restoreRuntimeNamespace(previousRuntimeNamespace),
+      () => rm(temporaryRoot, { force: true, recursive: true })
+    ]);
   }
 }
+
+// A check that fails reports its own failure, even when the controller it leaves behind cannot close (a test that left
+// helper deletes failing, say), and the harness still restores the environment it changed and removes its root.
+test("a failing check keeps its own failure when its controller cannot close, and the harness still restores the environment", async () => {
+  const previous = process.env.VIBE64_RUNTIME_NAMESPACE;
+  process.env.VIBE64_RUNTIME_NAMESPACE = "outside-the-harness";
+  const failure = new Error("The check's own failure.");
+  try {
+    await assert.rejects(withConversationController(async ({ captures, controller, subscribers }) => {
+      const pending = controller.runDetachedChatTurn("session-1", {
+        executionProfile: sourceExplanationHelperProfile(),
+        outputSchema: sourceExplanationOutputSchema(),
+        prompt: "Leave a helper thread behind."
+      });
+      await waitForCapturedTurns(captures, 1, pending);
+      completeDetachedTurn(subscribers, { text: JSON.stringify({ answer: "Ready." }) });
+      assert.equal((await pending).ok, true);
+      captures.failDeletes = 100;
+      await assert.rejects(controller.closeAllForSession("session-1"), { code: "vibe64_codex_helper_thread_cleanup_failed" },
+        "the controller this check leaves behind cannot close");
+      throw failure;
+    }), (error) => {
+      assert.equal(error, failure, String(error?.stack || error));
+      assert.match(String(error.cleanupErrors), /could not retire every low-cost assistant thread/u, "the cleanup's own failure goes with it");
+      return true;
+    });
+    assert.equal(process.env.VIBE64_RUNTIME_NAMESPACE, "outside-the-harness");
+  } finally {
+    if (previous === undefined) {
+      delete process.env.VIBE64_RUNTIME_NAMESPACE;
+    } else {
+      process.env.VIBE64_RUNTIME_NAMESPACE = previous;
+    }
+  }
+});
 
 function restartedCaptures(source = {}, overrides = {}) {
   return {
@@ -2045,7 +2169,7 @@ async function withAgentMessageController(operation, {
   runtimeFactory = null,
   codexAppServerActiveReconcileMs = 60_000
 } = {}) {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-agent-message-"));
+  const temporaryRoot = await fixtureRoot("vibe64-agent-message-");
   const codexToolHomeSource = path.join(temporaryRoot, "codex-tool-home");
   await mkdir(path.join(codexToolHomeSource, ".codex"), { recursive: true });
   await writeFile(
@@ -2410,6 +2534,7 @@ async function withAgentMessageController(operation, {
   const terminals = throughTerminalService ? createService() : null;
   const controller = terminals ? null : createCodexTerminalController(controllerOptions);
 
+  let failure = null;
   try {
     await operation({
       captures,
@@ -2422,18 +2547,17 @@ async function withAgentMessageController(operation, {
       store,
       terminals
     });
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    if (terminals) {
-      for (const service of terminalServices) await service.close();
-    } else {
-      await controller.closeAllForSession(session.sessionId);
-    }
-    if (previousRuntimeNamespace === undefined) {
-      delete process.env.VIBE64_RUNTIME_NAMESPACE;
-    } else {
-      process.env.VIBE64_RUNTIME_NAMESPACE = previousRuntimeNamespace;
-    }
-    await rm(temporaryRoot, { force: true, recursive: true });
+    await finishFixture(failure, [
+      ...(terminals
+        ? terminalServices.map((service) => () => service.close())
+        : [() => controller.closeAllForSession(session.sessionId)]),
+      () => restoreRuntimeNamespace(previousRuntimeNamespace),
+      () => rm(temporaryRoot, { force: true, recursive: true })
+    ]);
   }
 }
 
@@ -3830,16 +3954,47 @@ async function holdSessionWrite(terminals, sessionId, options, work) {
 
 // It answers while Save or Update still holds the lock (the test frees it only afterwards): a call that waits for the
 // lock never answers before then, so the timer only ends that wait. A two-second timer failed a call that answered
-// without the lock on an overloaded host.
-const promptlyDuringWrite = (promise, work) => {
-  let guard;
-  return Promise.race([promise, new Promise((_resolve, reject) => {
-    guard = setTimeout(() => reject(new Error(`It waited for ${work} instead of answering.`)), 30_000);
-  })]).finally(() => clearTimeout(guard));
-};
+// without the lock on an overloaded host. The timer ends before the test's own deadline, so a call that waits fails
+// saying so and the test's finally frees the lock: one that outlasted the deadline failed as an anonymous timeout and
+// left Save holding it. A test makes its guard as it starts, and every guarded call of that test shares the guard's one
+// deadline, so a later call gets only what is left of it, however long the setup and the calls before it took.
+const DURING_WRITE_GUARD_MS = 20_000;
+function promptlyDuringWrite() {
+  const deadlineAt = Date.now() + DURING_WRITE_GUARD_MS;
+  return (promise, work) => {
+    let guard;
+    return Promise.race([promise, new Promise((_resolve, reject) => {
+      guard = setTimeout(() => reject(new Error(`It waited for ${work} instead of answering.`)),
+        Math.max(0, deadlineAt - Date.now()));
+    })]).finally(() => clearTimeout(guard));
+  };
+}
+// The deadline of the tests that use it, above the guard's.
+const DURING_WRITE_TEST_TIMEOUT_MS = 30_000;
+
+// Review, 23 Dec 2026: each guarded call started its own 20 s, so on a loaded host the second of two (setup and a slow
+// first call before it) still outlasted the test's own deadline.
+test("the last of a test's guarded calls fails as waiting for Save before the test's own deadline, however late it starts", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const guarded = promptlyDuringWrite();
+  t.mock.timers.tick(15_000); // the test's setup, on a loaded host
+  const slow = Promise.withResolvers();
+  const first = guarded(slow.promise, "Save");
+  t.mock.timers.tick(3_000); // a first call that answers late, without waiting for the lock
+  slow.resolve("answered");
+  assert.equal(await first, "answered");
+  let failure = null;
+  void guarded(new Promise(() => {}), "Save").catch((error) => { failure = error; });
+  t.mock.timers.tick(DURING_WRITE_TEST_TIMEOUT_MS - 18_000 - 1);
+  await flushPromises();
+  assert.match(String(failure?.message), /It waited for Save instead of answering\./u);
+});
 
 for (const work of ["Save", "Update"]) {
-  test(`Stop and a steer while ${work} holds the agent-write lock reach the running turn at once, and the stop is recorded`, async () => {
+  test(`Stop and a steer while ${work} holds the agent-write lock reach the running turn at once, and the stop is recorded`, {
+    timeout: DURING_WRITE_TEST_TIMEOUT_MS
+  }, async () => {
+    const promptly = promptlyDuringWrite();
     await withAgentMessageController(async (harness) => {
       const { captures, runtime, sessionId, store, terminals } = harness;
       const options = { runtime, vibe64User: { ...os.userInfo(), role: "owner" } };
@@ -3855,12 +4010,12 @@ for (const work of ["Save", "Update"]) {
       assert.equal((await routedRequest(store, sessionId)).delivery, "accepted");
       const write = await holdSessionWrite(terminals, sessionId, options, work);
       try {
-        const steered = await promptlyDuringWrite(terminals.sendAgentMessage(sessionId,
+        const steered = await promptly(terminals.sendAgentMessage(sessionId,
           { message: "Also add a label.", messageId: "held-steer", submissionKind: "steer" }, options), work);
         assert.equal(steered.delivered, true, JSON.stringify(steered));
         assert.equal(captures.steers.length, 1, "the steer joins the running turn");
         assert.equal(captures.turns.length, 1);
-        const stopped = await promptlyDuringWrite(terminals.interruptAgentTurn(sessionId, {}, options), work);
+        const stopped = await promptly(terminals.interruptAgentTurn(sessionId, {}, options), work);
         assert.equal(stopped.ok, true, JSON.stringify(stopped));
         assert.deepEqual(interrupts, ["turn-1"], "Stop interrupts the running turn at once");
         const request = await routedRequest(store, sessionId);
@@ -3935,7 +4090,7 @@ test("A Stop recorded as Save ends keeps the request stopped, so the finished tu
       stopping = terminals.interruptAgentTurn(sessionId, {}, options);
       await stopWriting.promise;
       write.release();
-      // jskit-test: fixed-wait - the latency of Stop's record write, which this stand-in holds past Save's end so the finished turn's routing runs first: writesWhileAssistantWorks.hold (writesWhileAssistantWorks.js) keeps Save's lock until its lock-free work, this held Stop write, ends, and the routing queued in exclusiveAfterWrites says nothing while it waits, so no state shows the routing queued; only an event for a queued routing would let a test release the write once it is
+      // jskit-test: fixed-wait - the latency of Stop's record write, which this stand-in holds past Save's end so the finished turn's routing runs first: writesWhileAssistantWorks.hold (writesWhileAssistantWorks.js) keeps Save's lock until its lock-free work, this held Stop write, ends, and the routing queued in exclusiveAfterWrites says nothing while it waits, so no state shows the routing queued; only an event for a queued routing would let a test release the write once it is queued
       await new Promise((resolve) => setTimeout(resolve, 300));
     } finally {
       write.release();
@@ -3993,7 +4148,10 @@ test("A steer sent while another records its entry, both during Save, both join 
   }, { throughTerminalService: true });
 });
 
-test("Cancelling a steer while Save holds the agent-write lock stops the turn it joins once it is sent", async () => {
+test("Cancelling a steer while Save holds the agent-write lock stops the turn it joins once it is sent", {
+  timeout: DURING_WRITE_TEST_TIMEOUT_MS
+}, async () => {
+  const promptly = promptlyDuringWrite();
   await withAgentMessageController(async (harness) => {
     const { captures, runtime, sessionId, terminals } = harness;
     const options = { runtime, vibe64User: { ...os.userInfo(), role: "owner" } };
@@ -4017,7 +4175,7 @@ test("Cancelling a steer while Save holds the agent-write lock stops the turn it
       const sending = terminals.sendAgentMessage(sessionId,
         { message: "Also add a label.", messageId: "cancelled-steer", submissionKind: "steer" }, options);
       await steering.promise;
-      const cancelled = await promptlyDuringWrite(terminals.cancelAgentMessage(sessionId, { messageId: "cancelled-steer" }, options), "Save");
+      const cancelled = await promptly(terminals.cancelAgentMessage(sessionId, { messageId: "cancelled-steer" }, options), "Save");
       assert.equal(cancelled.ok, true, JSON.stringify(cancelled));
       const before = interrupts.length;
       steered.resolve();
@@ -4439,7 +4597,7 @@ for (const deliveryMode of ["opening", "steering"]) {
           } else {
             acknowledgement.resolve();
           }
-          await flushPromises();
+          await nothingHappensWithin();
           assert.deepEqual(await store.readAgentRun(sessionId, "codex_app_server"), currentRun);
           assert.equal(captures.turns.length, 2);
           assert.equal(captures.renderPrompts.length, 1, "The accepted opening briefing was delivered again.");
@@ -5592,7 +5750,7 @@ test("terminal-origin messages inherit the latest UI actor without changing goal
 });
 
 test("a changed session environment retires the previous provider for the same runtime", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-provider-ownership-"));
+  const temporaryRoot = await fixtureRoot("vibe64-provider-ownership-");
   const previousRuntimeNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = "test";
   const {
@@ -5645,6 +5803,7 @@ test("a changed session environment retires the previous provider for the same r
       }
     }
   });
+  let failure = null;
   try {
     const first = await controller.createConversation("session-1");
     assert.equal(first.ok, true, JSON.stringify(first));
@@ -5654,19 +5813,20 @@ test("a changed session environment retires the previous provider for the same r
     assert.equal(providers.length, 2);
     assert.equal(providers[0].closed, 1);
     assert.equal(providers[1].closed, 0);
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    await controller.closeAllForSession("session-1");
-    if (previousRuntimeNamespace === undefined) {
-      delete process.env.VIBE64_RUNTIME_NAMESPACE;
-    } else {
-      process.env.VIBE64_RUNTIME_NAMESPACE = previousRuntimeNamespace;
-    }
-    await rm(temporaryRoot, { force: true, recursive: true });
+    await finishFixture(failure, [
+      () => controller.closeAllForSession("session-1"),
+      () => restoreRuntimeNamespace(previousRuntimeNamespace),
+      () => rm(temporaryRoot, { force: true, recursive: true })
+    ]);
   }
 });
 
 test("Codex sessions retain one shared runtime and concurrent final closes stop it once", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-shared-codex-runtime-"));
+  const temporaryRoot = await fixtureRoot("vibe64-shared-codex-runtime-");
   const previousRuntimeNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = "test";
   const {
@@ -5766,6 +5926,7 @@ test("Codex sessions retain one shared runtime and concurrent final closes stop 
       }
     }
   });
+  let failure = null;
   try {
     const first = await controller.createConversation(firstSession.sessionId);
     const second = await controller.createConversation(secondSession.sessionId);
@@ -5792,18 +5953,19 @@ test("Codex sessions retain one shared runtime and concurrent final closes stop 
       controller.closeAllForSession(thirdSession.sessionId)
     ]);
     assert.equal(stopRuntimeCalls, 1);
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    if (previousRuntimeNamespace === undefined) {
-      delete process.env.VIBE64_RUNTIME_NAMESPACE;
-    } else {
-      process.env.VIBE64_RUNTIME_NAMESPACE = previousRuntimeNamespace;
-    }
-    await rm(temporaryRoot, { force: true, recursive: true });
+    await finishFixture(failure, [
+      () => restoreRuntimeNamespace(previousRuntimeNamespace),
+      () => rm(temporaryRoot, { force: true, recursive: true })
+    ]);
   }
 });
 
 test("an active chat keeps one composed session context while authored turns stay unchanged", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-active-provider-"));
+  const temporaryRoot = await fixtureRoot("vibe64-active-provider-");
   const previousRuntimeNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = "test";
   const projectContextRoot = path.join(temporaryRoot, "authority");
@@ -6001,6 +6163,7 @@ test("an active chat keeps one composed session context while authored turns sta
     }
   });
 
+  let failure = null;
   try {
     const started = await controller.sendMessage("session-1", {
       message: "Start the work.",
@@ -6128,19 +6291,20 @@ test("an active chat keeps one composed session context while authored turns sta
     assert.equal(interrupted.ok, true, JSON.stringify(interrupted));
     assert.equal(providers.length, 2);
     assert.equal(providers[1].closed, 0);
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    await controller.closeAllForSession("session-1");
-    if (previousRuntimeNamespace === undefined) {
-      delete process.env.VIBE64_RUNTIME_NAMESPACE;
-    } else {
-      process.env.VIBE64_RUNTIME_NAMESPACE = previousRuntimeNamespace;
-    }
-    await rm(temporaryRoot, { force: true, recursive: true });
+    await finishFixture(failure, [
+      () => controller.closeAllForSession("session-1"),
+      () => restoreRuntimeNamespace(previousRuntimeNamespace),
+      () => rm(temporaryRoot, { force: true, recursive: true })
+    ]);
   }
 });
 
 test("closing a session without recorded Codex ownership leaves the shared runtime alone", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-unrecorded-runtime-"));
+  const temporaryRoot = await fixtureRoot("vibe64-unrecorded-runtime-");
   const previousRuntimeNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = "test";
   const {
@@ -6187,6 +6351,7 @@ test("closing a session without recorded Codex ownership leaves the shared runti
       }
     }
   });
+  let failure = null;
   try {
     await controller.closeAllForSession("session-1");
     assert.equal(
@@ -6204,13 +6369,14 @@ test("closing a session without recorded Codex ownership leaves the shared runti
       JSON.parse(await readFile(path.join(sharedRuntimeDir, "runtime.json"), "utf8")).runtimeDir,
       sharedRuntimeDir
     );
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    if (previousRuntimeNamespace === undefined) {
-      delete process.env.VIBE64_RUNTIME_NAMESPACE;
-    } else {
-      process.env.VIBE64_RUNTIME_NAMESPACE = previousRuntimeNamespace;
-    }
-    await rm(temporaryRoot, { force: true, recursive: true });
+    await finishFixture(failure, [
+      () => restoreRuntimeNamespace(previousRuntimeNamespace),
+      () => rm(temporaryRoot, { force: true, recursive: true })
+    ]);
   }
 });
 
@@ -8069,7 +8235,7 @@ test("server shutdown serializes with an owned runtime before metadata is publis
     t.skip("Linux process identity is required.");
     return;
   }
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-owned-runtime-race-"));
+  const temporaryRoot = await fixtureRoot("vibe64-owned-runtime-race-");
   const previousRuntimeNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = `shutdown-race-${randomUUID()}`;
   const sourcePath = path.join(
@@ -8186,6 +8352,7 @@ test("server shutdown serializes with an owned runtime before metadata is publis
     }
   });
 
+  let failure = null;
   try {
     const acquiring = controller.createConversation(session.sessionId, {
       ephemeral: true
@@ -8215,25 +8382,21 @@ test("server shutdown serializes with an owned runtime before metadata is publis
     assert.equal(shutdown.stopped, 1);
     assert.equal(stopRuntimeCalls, 1);
     await assertExactProcessExited(child.pid, processIdentity.startTimeTicks);
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    preMetadata.release();
-    if (runtimeDir) {
-      await rm(path.join(runtimeDir, "runtime.lock"), { force: true, recursive: true });
-      await stopCodexAppServerRuntime({ runtimeDir }).catch(() => null);
-    }
-    if (child?.pid) {
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {
-        // The verified shutdown path normally stops the exact process group.
-      }
-    }
-    if (previousRuntimeNamespace === undefined) {
-      delete process.env.VIBE64_RUNTIME_NAMESPACE;
-    } else {
-      process.env.VIBE64_RUNTIME_NAMESPACE = previousRuntimeNamespace;
-    }
-    await rm(temporaryRoot, { force: true, recursive: true });
+    await finishFixture(failure, [
+      () => preMetadata.release(),
+      async () => {
+        if (!runtimeDir) return;
+        await rm(path.join(runtimeDir, "runtime.lock"), { force: true, recursive: true });
+        await stopCodexAppServerRuntime({ runtimeDir }).catch(() => null);
+      },
+      () => killProcessGroup(child),
+      () => restoreRuntimeNamespace(previousRuntimeNamespace),
+      () => rm(temporaryRoot, { force: true, recursive: true })
+    ]);
   }
 });
 
@@ -8242,7 +8405,7 @@ test("server shutdown proves exit of the exact owned detached runtime", async (t
     t.skip("Linux process identity is required.");
     return;
   }
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-owned-runtime-shutdown-"));
+  const temporaryRoot = await fixtureRoot("vibe64-owned-runtime-shutdown-");
   const previousRuntimeNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = `shutdown-${randomUUID()}`;
   const sourcePath = path.join(
@@ -8341,6 +8504,7 @@ test("server shutdown proves exit of the exact owned detached runtime", async (t
     }
   });
 
+  let failure = null;
   try {
     const conversation = await controller.createConversation(session.sessionId, {
       ephemeral: true
@@ -8356,23 +8520,16 @@ test("server shutdown proves exit of the exact owned detached runtime", async (t
     assert.equal(shutdown.providerCount, 1);
     assert.equal(shutdown.stopped, 1);
     await assertExactProcessExited(child.pid, processIdentity.startTimeTicks);
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    if (runtimeDir) {
-      await stopCodexAppServerRuntime({ runtimeDir }).catch(() => null);
-    }
-    if (child?.pid) {
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {
-        // The verified shutdown path normally stops the exact process group.
-      }
-    }
-    if (previousRuntimeNamespace === undefined) {
-      delete process.env.VIBE64_RUNTIME_NAMESPACE;
-    } else {
-      process.env.VIBE64_RUNTIME_NAMESPACE = previousRuntimeNamespace;
-    }
-    await rm(temporaryRoot, { force: true, recursive: true });
+    await finishFixture(failure, [
+      () => (runtimeDir ? stopCodexAppServerRuntime({ runtimeDir }).catch(() => null) : null),
+      () => killProcessGroup(child),
+      () => restoreRuntimeNamespace(previousRuntimeNamespace),
+      () => rm(temporaryRoot, { force: true, recursive: true })
+    ]);
   }
 });
 
@@ -8446,7 +8603,7 @@ test("same raw session closes remain isolated across project request contexts", 
       alpha.context,
       () => controller.closeAllForSession(sessionId)
     );
-    await flushPromises();
+    await nothingHappensWithin();
     assert.equal(reads.alpha, alphaReadsBeforeDuplicate);
 
     const betaHold = createDeterministicHold();
@@ -8465,7 +8622,7 @@ test("same raw session closes remain isolated across project request contexts", 
       beta.context,
       () => controller.closeAllForSession(sessionId)
     );
-    await flushPromises();
+    await nothingHappensWithin();
     assert.equal(reads.beta, betaReadsBeforeDuplicate);
 
     betaHold.release();
@@ -9856,9 +10013,7 @@ test("model catalog resolution aborts at the workload deadline", {
       const pending = controller.executionProfileModelCatalog("session-1", {
         timeoutMs: 25
       });
-      while (captures.modelSignals.length === 0) {
-        await flushPromises();
-      }
+      await waitForSessionValue(() => captures.modelSignals.length, (count) => count > 0, "the model list to start", pending);
       let settled = false;
       void pending.catch(() => {
         settled = true;
@@ -9890,9 +10045,7 @@ test("model catalog resolution follows explicit caller cancellation", async () =
       signal: abortController.signal,
       timeoutMs: 10_000
     });
-    while (captures.modelSignals.length === 0) {
-      await flushPromises();
-    }
+    await waitForSessionValue(() => captures.modelSignals.length, (count) => count > 0, "the model list to start", pending);
 
     const cancellation = new Error("caller cancelled model discovery");
     abortController.abort(cancellation);
@@ -10331,7 +10484,7 @@ test("startup inventory cannot delete a new helper thread before ownership is du
     captures.helperThreadIds = ["conversation-1"];
 
     const reconciliation = controller.reconcileThreads([session]);
-    await flushPromises();
+    await nothingHappensWithin();
     assert.equal(captures.helperThreadInventories, 0);
     releaseStart();
     await waitForCapturedTurns(captures, 1, pending);
@@ -10377,9 +10530,7 @@ test("startup inventory cannot retire a READY thread claimed by a concurrent fol
       releaseInventory = resolve;
     });
     const reconciliation = controller.reconcileThreads([session]);
-    while (captures.helperThreadInventories === 0) {
-      await flushPromises();
-    }
+    await waitForSessionValue(() => captures.helperThreadInventories, (count) => count > 0, "the helper thread inventory to start", reconciliation);
 
     const followUpPending = controller.runDetachedChatTurn("session-1", {
       executionProfile,
@@ -11225,7 +11376,9 @@ test("clearing the current goal releases pending Resume ownership while stale th
     for (const subscriber of captures.subscribers) {
       subscriber({ method: "thread/goal/cleared", params: { threadId: "another-thread" } });
     }
-    assert.equal(sessionHasActiveAgentRun(await runtime.getSession(sessionId)), true);
+    // A wrong release would go through the notification queue and a session write, several turns later.
+    await nothingHappensWithin();
+    assert.equal(sessionHasActiveAgentRun(await runtime.getSession(sessionId)), true, "a stale thread's cleared goal releases nothing");
     for (const subscriber of captures.subscribers) {
       subscriber({ method: "thread/goal/cleared", params: { threadId: goal.threadId } });
     }
@@ -13185,7 +13338,7 @@ test("Main Codex canonical goals preserve original result policy, pinned targets
         let stopSettled = false;
         stopping = terminals.interruptAgentTurn(sessionId, {}, { ...options, session: await store.readSession(sessionId) })
           .then(value => { stopSettled = true; return { value }; }, error => { stopSettled = true; return { error }; });
-        await flushPromises();
+        await nothingHappensWithin();
         assert.equal(stopSettled, false, "service Stop waits for the original routing admission gate");
         assert.equal(settled, false);
         assert.equal(nativeCalls.some(([kind]) => kind === "status" || kind === "clear"), false);
@@ -13732,7 +13885,7 @@ test("Codex real provider refreshes Public commands and current instructions wit
 });
 
 test("Codex real provider restores the same-account Helper after an actual auth generation refresh", async () => {
-  const accountRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-helper-composition-"));
+  const accountRoot = await fixtureRoot("vibe64-helper-composition-");
   const toolHomeSource = path.join(accountRoot, "selected-home");
   const systemRoot = path.join(accountRoot, "system");
   const authPath = path.join(toolHomeSource, ".codex", "auth.json");
@@ -13813,6 +13966,7 @@ test("Codex real provider restores the same-account Helper after an actual auth 
     provider.stopRuntime = fixture.stopRuntime;
     return provider;
   };
+  let failure = null;
   try {
     await withConversationController(async ({ controller, captures, session, project,
       projectRuntimeRoot, simulateControllerCrash }) => {
@@ -13862,9 +14016,14 @@ test("Codex real provider restores the same-account Helper after an actual auth 
         await restored.closeAllForSession("session-1");
       }
     }, { providerFactory, codexToolHomeSource: toolHomeSource, codexSystemRoot: systemRoot });
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    for (const provider of providers) provider.close();
-    await rm(accountRoot, { recursive: true, force: true });
+    await finishFixture(failure, [
+      ...providers.map((provider) => () => provider.close()),
+      () => rm(accountRoot, { recursive: true, force: true })
+    ]);
   }
 });
 
@@ -13922,20 +14081,25 @@ test("R11 original persistent scoped Codex preserves history and excludes stoppe
     assert.equal((await controller.readConversation(sibling.scope.id, { conversationId: sibling.conversationId,
       persistent: true }, sibling.options)).status, "inProgress", "Stop keeps the original sibling native owner active");
     assert.equal(captures.stopRuntimes, 0, "per-conversation Stop cannot terminate the shared server");
+    assert.ok(subscribers.size > 0, "the old writer and its sibling had subscribed their observers");
+    // Noted before the disposal and the shutdown, so a turn either sends, or an event either delivers to the stopped
+    // writer's observer (only its own: the sibling is not stopped), is seen.
+    const turnCount = captures.turns.length;
+    const stoppedWriterEvents = () => events.filter(({ scopeId }) => scopeId === old.scope.id).length;
+    const eventCount = stoppedWriterEvents();
     const disposedProject = await controller.closeAllForProject({ projectContextRoot, reason: "unit-test" });
     assert.equal(disposedProject.ok, true, JSON.stringify(disposedProject));
+    // The native connection reaches only the observers subscribed to it, as a real one does, so this release is what
+    // keeps a late notification from an excluded writer: none is left to deliver one. (The catch-up review, 23 Dec 2026:
+    // late events sent after it went to the emptied set and could reach nobody, whatever the product did; sent to the
+    // released callbacks instead, JSKIT's observer still delivers one, which only a provider calling a released
+    // listener could reach.)
     assert.equal(subscribers.size, 0, "the original project disposal releases each scoped native observer");
     const invalidated = await controller.invalidateAppServerRuntimes({ includeOwned: true, reason: "server-shutdown" });
     assert.equal(invalidated.ok, true, JSON.stringify(invalidated));
     assert.ok(captures.stopRuntimes > 0);
-    const eventCount = events.length;
-    const turnCount = captures.turns.length;
-    emitCodexNotification(subscribers, { method: "item/agentMessage/delta", params: {
-      threadId: old.conversationId, turnId: active.runId, itemId: "late-answer", delta: "Late stopped words" } });
-    emitCodexNotification(subscribers, turnCompleted({ threadId: old.conversationId, turnId: active.runId }));
-    await flushPromises();
-    assert.equal(events.length, eventCount, "an excluded old writer cannot deliver a late observer callback");
-    assert.equal(captures.turns.length, turnCount, "shutdown and delayed output never infer again");
+    assert.equal(captures.turns.length, turnCount, "the project's disposal and the server's shutdown send no turn");
+    assert.equal(stoppedWriterEvents(), eventCount, "the disposal and the shutdown deliver nothing to the stopped writer's observer");
     assert.deepEqual(captures.deletes, [], "stopped-service exclusion retains durable native history");
     const after = restartedCaptures(captures);
     const restarted = createRestartedController({ captures: after, project, providerFactory });
@@ -14131,7 +14295,10 @@ test("Main browser fresh authorization for a local practice project opened as an
       } });
       await waitForSessionValue(() => denied.length, count => count > deniedBeforePublication,
         "the original subscriber's fresh authorization after revocation");
-      await flushPromises();
+      await waitForSessionValue(() => events.slice(beforeRevocation), rows => rows.length > 0,
+        "the revoked subscriber hearing why its subscription ended");
+      // Then the private goal, delivered late, would have arrived.
+      await nothingHappensWithin();
       // Revocation ends the subscription out loud: the page hears why (a 403, which it shows and never retries), and
       // never the private goal.
       assert.deepEqual(events.slice(beforeRevocation), [{ conversationId: sessionId, type: "subscription-ended",
@@ -14206,7 +14373,9 @@ test("Main browser chat subscription whose check fails once is ended out loud an
         checks.failNext = true;
         publishGoal("Lost to the failed check");
         await waitForSessionValue(() => checks.failed, count => count > 0, "the subscriber's failing check");
-        await flushPromises();
+        await waitForSessionValue(() => ended.slice(heardBefore), rows => rows.length > 0, "the subscriber hearing its subscription ended");
+        // Then the goal its check failed for, delivered late, would have arrived.
+        await nothingHappensWithin();
         assert.deepEqual(ended.slice(heardBefore), [{ conversationId: sessionId, type: "subscription-ended",
           code: "assistant_subscription_check_failed", status: 500 }],
         "the subscriber hears exactly one subscription-ended, and not the event its check failed for");
@@ -14220,7 +14389,7 @@ test("Main browser chat subscription whose check fails once is ended out loud an
         publishGoal("Heard after subscribing again");
         await waitForSessionValue(() => goalEvents(resumed, "Heard after subscribing again").length, count => count > 0,
           "the new subscription hearing the next goal");
-        await flushPromises();
+        await nothingHappensWithin();
         assert.equal(ended.length, heardBefore + 1, "the ended subscription hears nothing more");
         assert.equal(checks.failed, 1);
       });

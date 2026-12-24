@@ -4,8 +4,47 @@ import { createSSRApp, defineComponent, h } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { parse } from "@vue/compiler-sfc";
 import { compile, NodeTypes } from "@vue/compiler-dom";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { SHELL_WEB_ERROR_RUNTIME_KEY } from "@jskit-ai/shell-web/client/error";
 import { NO_SESSION_CHECKS, VIBE64_SESSION_CHECKS_KEY } from "../../src/lib/vibe64SessionChecks.js";
+
+// The chat's own setup, mounted as vibe64RoutingActionRefusal.vitest.js mounts it: its children and the composables that
+// read the server are stand-ins, so what it takes from the host is all that differs.
+vi.mock("@jskit-ai/http-web/client/lib/httpClient", () => ({ getHttpWebClient: () => ({ request: vi.fn() }) }));
+vi.mock("@jskit-ai/assistant-core/client/conversation", () => ({
+  AssistantQuestionInputs: { render: () => null }, AssistantComposerSupport: { render: () => null }
+}));
+vi.mock("../../src/composables/useVibe64MainChatPromptHints.js", () => ({ useVibe64MainChatPromptHints: () => ({}) }));
+vi.mock("../../src/composables/useVibe64Passes.js", async (importOriginal) => ({ ...await importOriginal(),
+  useVibe64Passes: () => ({ recommendation: { value: null } }) }));
+vi.mock("../../src/composables/useVibe64SessionTypingPresence.js", () => ({
+  useVibe64SessionTypingPresence: () => ({ blur() {}, noteInputActivity() {}, submit() {}, typingLabel: { value: "" } })
+}));
+for (const child of ["Vibe64AgentPlanUsage", "Vibe64WorkPlan", "Vibe64ChatModeControls", "Vibe64SessionAssistantMenu",
+  "Vibe64StarredMenu", "Vibe64PassesMenu", "Vibe64PassSuggestion", "Vibe64AutopilotPromptTextarea",
+  "Vibe64ConversationLog", "Vibe64ComposerDelivery", "Vibe64MainChatApprovals", "Vibe64TemporaryAiWorkspace"]) {
+  vi.doMock(`../../src/components/studio/vibe64-session/${child}.vue`, () => ({ default: { render: () => null } }));
+}
+
+let mountedChat = null;
+afterEach(() => { mountedChat?.unmount(); mountedChat = null; });
+
+// The component the chat shows for the host's checks, with `provided` under the key or nothing provided.
+async function chatSessionChecks(provided) {
+  const { default: Chat } = await import("../../src/components/studio/vibe64-session/Vibe64AutopilotChat.vue");
+  const props = Vue.reactive({ active: true, session: { sessionId: "shop-session", metadata: {} },
+    conversationRuntime: { continueWorkflow: vi.fn() }, sendAgentMessage: vi.fn(), interruptAgentTurn: vi.fn(async () => true) });
+  const parts = { props, routingRequest: Vue.computed(() => null), numberedQuestions: Vue.ref([]) };
+  const view = new Proxy(parts, { get: (values, key) => key in values ? values[key] : (values[key] = Vue.ref(undefined)) });
+  const chat = Vue.ref();
+  const renderer = Vue.createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
+  mountedChat = renderer.createApp({ render: () => h({ ...Chat, render: () => null }, { view, ref: chat }) });
+  mountedChat.provide(Vue.ssrContextKey, { modules: new Set() });
+  mountedChat.provide(SHELL_WEB_ERROR_RUNTIME_KEY, { report: vi.fn(() => ({})), dismiss: vi.fn() });
+  if (provided) mountedChat.provide(VIBE64_SESSION_CHECKS_KEY, provided);
+  mountedChat.mount({});
+  return chat.value.$.setupState.sessionChecks;
+}
 
 // A host shows a session's running checks in its chat, just above the next-step card, through a component it
 // provides under VIBE64_SESSION_CHECKS_KEY; public Vibe64 provides none, and then the composer is as it was.
@@ -56,13 +95,12 @@ function renderComposer({ sessionChecks, session = { sessionId: "s-7" }, session
   return renderToString(app);
 }
 
-it("injects the host's component under its key, with a default that means none", () => {
-  const script = descriptor.scriptSetup.content;
-  expect(script).toContain('import { NO_SESSION_CHECKS, VIBE64_SESSION_CHECKS_KEY } from "@/lib/vibe64SessionChecks.js";');
-  expect(script).toMatch(/const providedSessionChecks = inject\(VIBE64_SESSION_CHECKS_KEY, NO_SESSION_CHECKS\);/u);
-  expect(script).toMatch(/const sessionChecks = providedSessionChecks === NO_SESSION_CHECKS \? null : providedSessionChecks;/u);
+it("takes the host's component from its key, and shows none when the host provides none", async () => {
   expect(typeof VIBE64_SESSION_CHECKS_KEY).toBe("symbol");
   expect(NO_SESSION_CHECKS.render()).toBeNull();
+  expect(await chatSessionChecks(HostChecks)).toBe(HostChecks);
+  mountedChat.unmount();
+  expect(await chatSessionChecks(null)).toBeNull();
 });
 
 it("places the host's component immediately before the next-step card in the composer", () => {

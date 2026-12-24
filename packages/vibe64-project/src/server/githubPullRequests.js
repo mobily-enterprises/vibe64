@@ -63,7 +63,7 @@ export async function githubPullRequests(project, input = {}, options = {}) {
       repository(owner:$owner, name:$name) { pullRequest(number:$number) { ${FIELDS} } }
     }`,
     variables: { owner, name, number }
-  });
+  }, "POST", { allowNotFound: true });
   const pullRequest = result.data?.repository?.pullRequest;
   if (!pullRequest) {
     throw vibe64Error("This pull request is unavailable or you no longer have access.", "vibe64_pull_request_not_found");

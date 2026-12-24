@@ -364,7 +364,8 @@ finish() {
 trap finish EXIT
 
 command_text="$(printf '%s' "$command_base64" | base64 --decode)" || exit 125
-eval "$command_text"
+# A subshell, so a command that replaces its shell (exec) ends only the subshell and the trap still writes its status.
+( eval "$command_text" )
 `;
 }
 

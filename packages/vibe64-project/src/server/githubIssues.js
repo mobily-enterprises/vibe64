@@ -199,10 +199,11 @@ export async function githubIssues(project, input = {}, options = {}) {
     throw vibe64Error("Choose up to 100 repository labels.", "vibe64_issue_labels_invalid");
   }
   const unconfirmedWrite = UNCONFIRMED_WRITES[operation] || NO_UNCONFIRMED_WRITE;
-  const api = githubApi(input, {
-    ...options,
-    feature: "Issues",
-    failureCode: "vibe64_github_issues_failed",
+  const apiOptions = { ...options, feature: "Issues", failureCode: "vibe64_github_issues_failed" };
+  const api = githubApi(input, apiOptions);
+  // Only the write itself may be unconfirmed: a read before it that fails has written nothing.
+  const write = githubApi(input, {
+    ...apiOptions,
     uncertainWriteMessage: unconfirmedWrite.message,
     uncertainWriteCode: unconfirmedWrite.code
   });
@@ -222,7 +223,7 @@ export async function githubIssues(project, input = {}, options = {}) {
       if (catalog.labels.some((label) => label.name.toLowerCase() === labelName.toLowerCase())) {
         throw vibe64Error("A label with this name already exists. Choose another name.", "vibe64_issue_label_exists");
       }
-      const created = await api(`repos/${fullName}/labels`, { name: labelName, color: input.color.toLowerCase() });
+      const created = await write(`repos/${fullName}/labels`, { name: labelName, color: input.color.toLowerCase() });
       if (typeof created.name !== "string" || !created.name || !/^[a-f\d]{6}$/iu.test(created.color || "")) {
         throw vibe64Error(LABEL_CREATION_UNCONFIRMED, "vibe64_github_issue_label_creation_unconfirmed");
       }
@@ -239,7 +240,7 @@ export async function githubIssues(project, input = {}, options = {}) {
     labelIds = catalog.labels.filter((label) => selectedLabels.includes(label.name)).map((label) => label.id);
   }
   if (operation === "create") {
-    const created = await api(`repos/${fullName}/issues`, {
+    const created = await write(`repos/${fullName}/issues`, {
       title: input.title.trim(),
       body: input.body || "",
       labels: selectedLabels
@@ -334,7 +335,7 @@ export async function githubIssues(project, input = {}, options = {}) {
         viewerCanUpdate issue { number repository { nameWithOwner } }
       } } }`,
       variables: { id: input.commentId }
-    });
+    }, "POST", { allowNotFound: true });
     const comment = result.data?.node;
     if (comment?.issue?.number !== number || comment.issue.repository?.nameWithOwner?.toLowerCase() !== fullName.toLowerCase()) {
       throw vibe64Error("This comment is unavailable on this issue.", "vibe64_issue_comment_not_found");
@@ -359,7 +360,7 @@ export async function githubIssues(project, input = {}, options = {}) {
       } }
     }`,
     variables: { owner, name, number, cursor }
-  });
+  }, "POST", { allowNotFound: true });
   const issue = result.data?.repository?.issue;
   if (!issue) throw vibe64Error("This issue is unavailable or you no longer have access.", "vibe64_issue_not_found");
   if (operation === "read") {
@@ -395,7 +396,7 @@ export async function githubIssues(project, input = {}, options = {}) {
     }, "PATCH");
     return { ok: true, state: String(updated.state).toUpperCase(), stateReason: updated.state_reason };
   }
-  const comment = await api(`repos/${fullName}/issues/${number}/comments`, { body: input.body });
+  const comment = await write(`repos/${fullName}/issues/${number}/comments`, { body: input.body });
   return {
     ok: true,
     comment: {

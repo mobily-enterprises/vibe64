@@ -226,8 +226,16 @@ async function bringIn() {
   bringingIn.value = true;
   bringInRefusal.value = "";
   try {
-    await props.dashboardContext.requestUpdateWork({ fromBranch: branch });
-    broughtIn.value = `Brought ${branch} into this session. Save takes the merge to ${base.value}.`;
+    const result = await props.dashboardContext.requestUpdateWork({ fromBranch: branch });
+    // False: the Update did not finish here (no session selected, or the person left it before its task ended).
+    if (result === false || result?.ok === false) {
+      bringInRefusal.value = `${branch} was not brought in: the session's Update did not finish here.`;
+      return;
+    }
+    // A bring-in records the merge commit it made; with none, the session already had every commit of the branch.
+    broughtIn.value = result?.broughtIn && !result.broughtIn.mergeCommit
+      ? `This session already has ${branch}: nothing was brought in.`
+      : `Brought ${branch} into this session. Save takes the merge to ${base.value}.`;
     detailOpen.value = false;
     await overview.reload();
   } catch (error) {

@@ -17,10 +17,26 @@ const chat = (routingMetadata, fields = {}) => ({ conversationId: "chat-1", stat
 
 test("a Master pass running in a temporary chat holds Save and Update, as Main chat's does", async () => {
   const inChat = records({}, [chat({}, { conversationId: "chat-0" }), chat(request("working"))]);
-  assert.equal(await sessionMasterPassRunning(inChat.runtime, inChat.session), true, "a temporary chat's Master pass");
+  assert.deepEqual(await sessionMasterPassRunning(inChat.runtime, inChat.session), { autoSave: false }, "a temporary chat's Master pass");
   assert.deepEqual(inChat.listed, ["session-1"]);
   const main = records(request("working"));
-  assert.equal(await sessionMasterPassRunning(main.runtime, main.session), true, "Main chat's Master pass");
+  assert.deepEqual(await sessionMasterPassRunning(main.runtime, main.session), { autoSave: false }, "Main chat's Master pass");
+});
+
+// The catch-up review (23 Dec 2026): the hold said "Vibe64 saves its work then" with Automatically save changes off, when
+// the end of the Master pass saves nothing. The hold names the switch of the chat that runs it: Main chat's preferences
+// are the session's, a temporary chat's are its own record's.
+test("the hold says whether the chat running the Master pass saves automatically: Main chat's switch, or the temporary chat's own", async () => {
+  const routing = (autoSave) => ({ assistant_routing: JSON.stringify({ mode: "senior", autoSave }) });
+  const main = records({ ...request("working"), ...routing(true) });
+  assert.deepEqual(await sessionMasterPassRunning(main.runtime, main.session), { autoSave: true }, "Main chat's, on");
+  const mainOff = records({ ...request("working"), ...routing(false) });
+  assert.deepEqual(await sessionMasterPassRunning(mainOff.runtime, mainOff.session), { autoSave: false }, "Main chat's, off");
+  // A temporary chat's Master pass follows that chat's switch, not Main chat's.
+  const inChat = records(routing(true), [chat({ ...request("working"), ...routing(false) })]);
+  assert.deepEqual(await sessionMasterPassRunning(inChat.runtime, inChat.session), { autoSave: false }, "a temporary chat's, off");
+  const inChatOn = records(routing(false), [chat({ ...request("working"), ...routing(true) })]);
+  assert.deepEqual(await sessionMasterPassRunning(inChatOn.runtime, inChatOn.session), { autoSave: true }, "a temporary chat's, on");
 });
 
 test("nothing holds Save and Update once each Master pass has ended, for other requests, or for a closing chat", async () => {
@@ -32,6 +48,6 @@ test("nothing holds Save and Update once each Master pass has ended, for other r
     ["a temporary chat that is closing", {}, [chat(request("working"), { state: "closing" })]]
   ]) {
     const { runtime, session } = records(metadata, conversations);
-    assert.equal(await sessionMasterPassRunning(runtime, session), false, why);
+    assert.equal(await sessionMasterPassRunning(runtime, session), null, why);
   }
 });

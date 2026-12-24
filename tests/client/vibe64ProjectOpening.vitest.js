@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { configureHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 
 const mocks = vi.hoisted(() => ({
-  command: null, requests: [], realtime: [], selectionReload: vi.fn(), listPath: "", send: null, projectsRead: null
+  command: null, requests: [], realtime: [], selectionReload: vi.fn(), listPath: "", send: null, projectsRead: null,
+  otherCommandRuns: []
 }));
 vi.mock("@/lib/vibe64ProjectScope.js", async (importOriginal) => ({
   ...await importOriginal(), projectListPath: () => mocks.listPath
@@ -17,13 +18,13 @@ vi.mock("@jskit-ai/realtime/client/composables/useRealtimeEvent", () => ({ useRe
 vi.mock("@/composables/useVibe64ProjectsResource.js", () => ({
   useVibe64ProjectsResource: () => ({
     loadError: Vue.ref(""), projects: Vue.ref([]), isLoading: Vue.ref(false),
-    targetRoot: Vue.ref("/projects/dogandgroom"),
+    targetRoot: Vue.ref("/projects/shop"),
     resource: { query: { refetch: (options) => mocks.projectsRead(options) } }
   })
 }));
 vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
   useCommand(options) {
-    if (!options.apiSuffix.endsWith("/open")) return { run: vi.fn() };
+    if (!options.apiSuffix.endsWith("/open")) return { run: vi.fn(() => { mocks.otherCommandRuns.push(options.apiSuffix); }) };
     mocks.command = Vue.reactive({
       canRun: true,
       isRunning: false,
@@ -49,7 +50,8 @@ vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
 vi.mock("@/composables/useProjectSelectionGate.js", () => ({
   useProjectSelectionGate: () => ({
     busy: Vue.ref(false), creating: Vue.ref(false), errorMessage: Vue.ref(""),
-    hasSelection: Vue.ref(true), practiceDeleted: Vue.ref(false), teamAiBlocked: Vue.ref(false), projectSelection: Vue.ref({ hasSelection: true }),
+    hasSelection: Vue.ref(true), practiceDeleted: Vue.ref(false), learningModeBlocked: Vue.ref(false), teamAiBlocked: Vue.ref(false),
+    projectSelection: Vue.ref({ hasSelection: true }),
     projects: Vue.ref([]), projectsRoot: Vue.ref("/projects"), newProjectName: Vue.ref(""),
     selectingSlug: Vue.ref(""), selectionInitialLoading: Vue.ref(false), selectionReady: Vue.ref(true),
     loadProjectSelection: mocks.selectionReload
@@ -91,9 +93,10 @@ const success = { ok: true, runtime: { open: true } };
 async function flush() { for (let i = 0; i < 8; i += 1) await Vue.nextTick(); }
 
 // unsent: whether the mounted chat holds words not yet delivered.
-async function mountPage(path = "/app/project/dogandgroom", { unsent = Vue.ref(false) } = {}) {
+async function mountPage(path = "/app/project/shop", { unsent = Vue.ref(false) } = {}) {
   mocks.requests = [];
   mocks.realtime = [];
+  mocks.otherCommandRuns = [];
   mocks.projectsRead = vi.fn(async () => ({ data: projectsAnswer({ open: true }) }));
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: "/app/project/:slug", component: { render: () => null } },
@@ -162,7 +165,7 @@ async function mountPage(path = "/app/project/dogandgroom", { unsent = Vue.ref(f
 }
 // A projects read naming the routed project with this runtime state.
 function projectsAnswer(runtime) {
-  const project = { slug: "dogandgroom", runtime };
+  const project = { slug: "shop", runtime };
   return { ok: true, currentProject: project, projects: [project] };
 }
 // A browser document whose visibility the test changes; `show(false)` hides the tab, `show(true)` shows it again.
@@ -210,7 +213,7 @@ describe("opening a routed project", () => {
     const filters = { issue: "40", issueState: "closed", issueSearch: "draft", issueLabel: ["bug", "help wanted"] };
     await view.router.replace({ query: filters });
     view.issues.draft.value = "An unsent comment";
-    const base = "/api/app/dogandgroom/vibe64";
+    const base = "/api/app/shop/vibe64";
     const keys = [
       ["vibe64.issues", `${base}/issues`, { state: "closed", labels: ["bug", "help wanted"] }],
       ["vibe64.issue", `${base}/issues/40`, ""],
@@ -223,11 +226,11 @@ describe("opening a routed project", () => {
     const unrelated = ["vibe64.issue", "/api/app/other/vibe64/issues/40", ""];
     view.queryClient.setQueryData(undefined, { ok: true });
     for (const key of [...keys, unrelated]) view.queryClient.setQueryData(key, { ok: true });
-    const event = { payload: { projectSlug: "dogandgroom", githubRefresh: true } };
+    const event = { payload: { projectSlug: "shop", githubRefresh: true } };
     const listener = mocks.realtime.find((entry) => entry.matches(event));
     expect(listener).toBeDefined();
     expect(listener.matches({ payload: { projectSlug: "other", githubRefresh: true } })).toBe(false);
-    expect(listener.matches({ payload: { projectSlug: "dogandgroom" } })).toBe(false);
+    expect(listener.matches({ payload: { projectSlug: "shop" } })).toBe(false);
     await listener.onEvent(event);
     for (const key of keys) expect(view.queryClient.getQueryState(key).isInvalidated).toBe(true);
     expect(view.queryClient.getQueryState(unrelated).isInvalidated).toBe(false);
@@ -240,7 +243,7 @@ describe("opening a routed project", () => {
 
   it("returns to /app when the open project closes and the host has no project list", async () => {
     const view = await mountPage();
-    const event = { payload: { projectSlug: "dogandgroom", action: "runtime-closed", runtime: { open: false } } };
+    const event = { payload: { projectSlug: "shop", action: "runtime-closed", runtime: { open: false } } };
     const listener = mocks.realtime.find((entry) => entry.matches(event));
     expect(listener).toBeDefined();
     const push = vi.spyOn(view.router, "push");
@@ -253,12 +256,36 @@ describe("opening a routed project", () => {
   it("returns to the host's project list, naming the closed project, where the host has one", async () => {
     mocks.listPath = "/projects";
     const view = await mountPage();
-    const event = { payload: { projectSlug: "dogandgroom", action: "runtime-closed", runtime: { open: false } } };
+    const event = { payload: { projectSlug: "shop", action: "runtime-closed", runtime: { open: false } } };
     const push = vi.spyOn(view.router, "push");
     mocks.realtime.find((entry) => entry.matches(event)).onEvent(event);
     await push.mock.results[0].value;
     expect(view.router.currentRoute.value.path).toBe("/projects");
-    expect(view.router.currentRoute.value.query).toEqual({ projectClosed: "dogandgroom" });
+    expect(view.router.currentRoute.value.query).toEqual({ projectClosed: "shop" });
+  });
+
+  // The project stays open when its page goes: the person's other tabs and idle cleanup decide when it closes, so
+  // leaving the page, or the page unloading, sends nothing and leaves nothing behind to send it.
+  it("opens the project and sends nothing to close it when the person leaves its page or the page goes away", async () => {
+    const listened = [];
+    vi.stubGlobal("window", { addEventListener: (type) => listened.push(type), removeEventListener() {},
+      location: { origin: "http://vibe64.local", href: "http://vibe64.local/app/project/shop" } });
+    vi.stubGlobal("fetch", vi.fn());
+    vi.stubGlobal("navigator", { sendBeacon: vi.fn() });
+    const doc = fakeDocument();
+    const listen = doc.addEventListener;
+    doc.addEventListener = (type, listener) => { listened.push(type); listen(type, listener); };
+    const view = await mountOpenedPage();
+    expect(mocks.requests.map(({ options }) => options.path)).toEqual([expect.stringContaining("/project-runtime/open")]);
+    await view.router.push("/app");
+    await flush();
+    dispose.pop()();
+    await flush();
+    expect(mocks.requests).toHaveLength(1);
+    expect(mocks.otherCommandRuns).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(navigator.sendBeacon).not.toHaveBeenCalled();
+    expect(listened.filter((type) => ["pagehide", "beforeunload", "unload"].includes(type))).toEqual([]);
   });
 
   // 2026-11-05: idle cleanup closed a project as its owner sent a message, and
@@ -268,13 +295,13 @@ describe("opening a routed project", () => {
     const view = await mountPage(undefined, { unsent });
     mocks.requests[0].resolve(success);
     await flush();
-    const closed = (fields) => ({ payload: { projectSlug: "dogandgroom", action: "runtime-closed", runtime: { open: false }, ...fields } });
+    const closed = (fields) => ({ payload: { projectSlug: "shop", action: "runtime-closed", runtime: { open: false }, ...fields } });
     const push = vi.spyOn(view.router, "push");
     const idle = closed({ runtimeDormantClose: true, runtimeCloseReason: "idle-timeout" });
     mocks.realtime.find((entry) => entry.matches(idle)).onEvent(idle);
     await flush();
     expect(push).not.toHaveBeenCalled();
-    expect(view.router.currentRoute.value.path).toBe("/app/project/dogandgroom");
+    expect(view.router.currentRoute.value.path).toBe("/app/project/shop");
     expect(view.page.projectClosedNotice.value).toMatch(/^Idle cleanup closed this project\. Your chat is kept/u);
     expect(view.page.projectRuntimeReady.value).toBe(true);
     expect(view.sessionMounted).toHaveBeenCalledTimes(1);
@@ -287,7 +314,7 @@ describe("opening a routed project", () => {
     const reopening = view.page.reopenProject();
     await flush();
     expect(mocks.requests).toHaveLength(2);
-    expect(mocks.requests[1].options.path).toBe("/api/app/dogandgroom/vibe64/project-runtime/open");
+    expect(mocks.requests[1].options.path).toBe("/api/app/shop/vibe64/project-runtime/open");
     mocks.requests[1].resolve(success);
     await reopening;
     expect(view.page.projectClosedNotice.value).toBe("");
@@ -298,10 +325,10 @@ describe("opening a routed project", () => {
     const view = await mountPage(undefined, { unsent: Vue.ref(true) });
     mocks.requests[0].resolve(success);
     await flush();
-    const idle = { payload: { projectSlug: "dogandgroom", action: "runtime-closed", runtime: { open: false }, runtimeDormantClose: true } };
+    const idle = { payload: { projectSlug: "shop", action: "runtime-closed", runtime: { open: false }, runtimeDormantClose: true } };
     mocks.realtime.find((entry) => entry.matches(idle)).onEvent(idle);
     expect(view.page.projectClosedNotice.value).not.toBe("");
-    const opened = { payload: { projectSlug: "dogandgroom", action: "runtime-opened", runtime: { open: true } } };
+    const opened = { payload: { projectSlug: "shop", action: "runtime-opened", runtime: { open: true } } };
     const listener = mocks.realtime.find((entry) => entry.matches(opened));
     expect(listener.matches({ payload: { ...opened.payload, projectSlug: "other" } })).toBe(false);
     listener.onEvent(opened);
@@ -313,7 +340,7 @@ describe("opening a routed project", () => {
     const view = await mountPage();
     mocks.requests[0].resolve(success);
     await flush();
-    const idle = { payload: { projectSlug: "dogandgroom", action: "runtime-closed", runtime: { open: false }, runtimeDormantClose: true } };
+    const idle = { payload: { projectSlug: "shop", action: "runtime-closed", runtime: { open: false }, runtimeDormantClose: true } };
     const push = vi.spyOn(view.router, "push");
     mocks.realtime.find((entry) => entry.matches(idle)).onEvent(idle);
     await push.mock.results[0].value;
@@ -324,9 +351,9 @@ describe("opening a routed project", () => {
   it("keeps project pane navigation scoped to the selected project", async () => {
     const view = await mountPage();
     expect(view.page.projectPaneNavigationVisible.value).toBe(false);
-    view.page.handleProjectSelectionReady({ currentProject: { slug: "compas-next" } });
+    view.page.handleProjectSelectionReady({ currentProject: { slug: "books" } });
     expect(view.page.projectPaneNavigationVisible.value).toBe(false);
-    view.page.handleProjectSelectionReady({ currentProject: { slug: "dogandgroom" } });
+    view.page.handleProjectSelectionReady({ currentProject: { slug: "shop" } });
     expect(view.page.projectPaneNavigationVisible.value).toBe(true);
     await view.router.push("/app/project/other");
     await flush();
@@ -342,7 +369,7 @@ describe("opening a routed project", () => {
   it("holds cached session content until the direct-link open request succeeds", async () => {
     const view = await mountPage();
     expect(mocks.requests).toHaveLength(1);
-    expect(mocks.requests[0].options.path).toBe("/api/app/dogandgroom/vibe64/project-runtime/open");
+    expect(mocks.requests[0].options.path).toBe("/api/app/shop/vibe64/project-runtime/open");
     expect(view.sessionMounted).not.toHaveBeenCalled();
     mocks.requests[0].resolve(success);
     await flush();
@@ -425,14 +452,14 @@ describe("opening a routed project", () => {
     const view = await mountPage();
     mocks.requests[0].resolve(success);
     await flush();
-    await view.router.push("/app/project/dogandgroom");
+    await view.router.push("/app/project/shop");
     await flush();
     expect(mocks.requests).toHaveLength(1);
     expect(view.page.projectRuntimeReady.value).toBe(true);
-    await view.router.push("/app/project/dogandgroom/dashboard/files");
+    await view.router.push("/app/project/shop/dashboard/files");
     await flush();
     expect(mocks.requests).toHaveLength(1);
-    view.page.openProject({ slug: "dogandgroom" });
+    view.page.openProject({ slug: "shop" });
     await flush();
     expect(mocks.requests).toHaveLength(2);
     mocks.requests[1].resolve(success);
@@ -446,13 +473,13 @@ describe("opening a routed project", () => {
     await flush();
     await view.router.push("/app/project/other");
     await flush();
-    await view.router.push("/app/project/dogandgroom");
+    await view.router.push("/app/project/shop");
     await flush();
     expect(view.page.projectRuntimeReady.value).toBe(false);
     mocks.requests[1].resolve(success);
     await flush();
     expect(mocks.requests).toHaveLength(3);
-    expect(mocks.requests[2].context.projectSlug).toBe("dogandgroom");
+    expect(mocks.requests[2].context.projectSlug).toBe("shop");
     expect(view.page.projectRuntimeReady.value).toBe(false);
     mocks.requests[2].resolve(success);
     await flush();
@@ -470,20 +497,20 @@ describe("opening a routed project", () => {
       return [page.chatCollapsed.value, page.chatToggleTitle.value];
     };
     // Reload, Back or a link to Files: the tool's own side, not chat until its session loads.
-    expect(await opened("/app/project/dogandgroom/dashboard/files")).toEqual([true, "Show chat"]);
-    expect(await opened("/app/project/dogandgroom/dashboard/settings")).toEqual([false, "Show project"]);
-    expect(await opened("/app/project/dogandgroom")).toEqual([false, "Show project"]);
-    expect(await opened("/app/project/dogandgroom/dashboard/files", { phone: false })).toEqual([false, "Collapse chat"]);
+    expect(await opened("/app/project/shop/dashboard/files")).toEqual([true, "Show chat"]);
+    expect(await opened("/app/project/shop/dashboard/settings")).toEqual([false, "Show project"]);
+    expect(await opened("/app/project/shop")).toEqual([false, "Show project"]);
+    expect(await opened("/app/project/shop/dashboard/files", { phone: false })).toEqual([false, "Collapse chat"]);
   });
 
   it("reopens the current project when selected from its dashboard", async () => {
     const view = await mountPage();
     mocks.requests[0].resolve(success);
     await flush();
-    await view.router.push("/app/project/dogandgroom/dashboard/files");
+    await view.router.push("/app/project/shop/dashboard/files");
     await flush();
     expect(mocks.requests).toHaveLength(1);
-    view.page.openProject({ slug: "dogandgroom" });
+    view.page.openProject({ slug: "shop" });
     await flush();
     expect(mocks.requests).toHaveLength(2);
     expect(view.page.projectRuntimeReady.value).toBe(false);
@@ -498,7 +525,7 @@ describe("coming back to a routed project", () => {
   it("reopens a project idle cleanup closed when the connection returns while the tab is visible", async () => {
     fakeDocument();
     const view = await mountOpenedPage({ unsent: Vue.ref(true) });
-    const idle = { payload: { projectSlug: "dogandgroom", action: "runtime-closed", runtime: { open: false }, runtimeDormantClose: true } };
+    const idle = { payload: { projectSlug: "shop", action: "runtime-closed", runtime: { open: false }, runtimeDormantClose: true } };
     mocks.realtime.find((entry) => entry.matches(idle)).onEvent(idle);
     expect(view.page.projectClosedNotice.value).not.toBe("");
     connection("disconnect");
@@ -509,7 +536,7 @@ describe("coming back to a routed project", () => {
     expect(mocks.projectsRead).toHaveBeenCalledTimes(1);
     expect(mocks.projectsRead).toHaveBeenCalledWith({ cancelRefetch: false });
     expect(mocks.requests).toHaveLength(2);
-    expect(mocks.requests[1].options.path).toBe("/api/app/dogandgroom/vibe64/project-runtime/open");
+    expect(mocks.requests[1].options.path).toBe("/api/app/shop/vibe64/project-runtime/open");
     mocks.requests[1].resolve(success);
     await settle();
     expect(view.page.projectClosedNotice.value).toBe("");
@@ -531,7 +558,7 @@ describe("coming back to a routed project", () => {
     await settle();
     expect(mocks.projectsRead).toHaveBeenCalledTimes(1);
     expect(mocks.requests).toHaveLength(2);
-    expect(mocks.requests[1].options.path).toBe("/api/app/dogandgroom/vibe64/project-runtime/open");
+    expect(mocks.requests[1].options.path).toBe("/api/app/shop/vibe64/project-runtime/open");
     mocks.requests[1].resolve(success);
     await settle();
   });
@@ -593,7 +620,7 @@ describe("coming back to a routed project", () => {
     const doc = fakeDocument();
     const view = await mountOpenedPage();
     doc.show(false);
-    const idle = { payload: { projectSlug: "dogandgroom", action: "runtime-closed", runtime: { open: false }, runtimeDormantClose: true } };
+    const idle = { payload: { projectSlug: "shop", action: "runtime-closed", runtime: { open: false }, runtimeDormantClose: true } };
     const push = vi.spyOn(view.router, "push");
     mocks.realtime.find((entry) => entry.matches(idle)).onEvent(idle);
     await settle();
@@ -604,7 +631,7 @@ describe("coming back to a routed project", () => {
     doc.show(true);
     await settle();
     expect(mocks.requests).toHaveLength(2);
-    expect(mocks.requests[1].options.path).toBe("/api/app/dogandgroom/vibe64/project-runtime/open");
+    expect(mocks.requests[1].options.path).toBe("/api/app/shop/vibe64/project-runtime/open");
     mocks.requests[1].resolve(success);
     await settle();
     expect(push).not.toHaveBeenCalled();
@@ -662,7 +689,7 @@ describe("the Reopen the page supplies", () => {
     const reopened = reopen();
     await settle();
     expect(mocks.requests).toHaveLength(2);
-    expect(mocks.requests[1].options.path).toBe("/api/app/dogandgroom/vibe64/project-runtime/open");
+    expect(mocks.requests[1].options.path).toBe("/api/app/shop/vibe64/project-runtime/open");
     expect(Vue.unref(reopening)).toBe(true);
     mocks.requests[1].resolve(success);
     expect(await reopened).toBe(true);
@@ -672,7 +699,7 @@ describe("the Reopen the page supplies", () => {
 
 // Item 10: a failed automatic reopen leaves the visible notice and its Reopen.
 describe("an automatic reopen that fails", () => {
-  it("keeps the idle notice and the refusal's words, and reopens only from Reopen", async () => {
+  it("keeps the idle notice and the refusal's words, and reopens only from Reopen, which clears them", async () => {
     fakeDocument();
     const view = await mountOpenedPage();
     const push = vi.spyOn(view.router, "push");
@@ -692,9 +719,11 @@ describe("an automatic reopen that fails", () => {
     const reopening = view.page.reopenProject();
     await settle();
     expect(mocks.requests).toHaveLength(3);
-    expect(mocks.requests[2].options.path).toBe("/api/app/dogandgroom/vibe64/project-runtime/open");
+    expect(mocks.requests[2].options.path).toBe("/api/app/shop/vibe64/project-runtime/open");
     mocks.requests[2].resolve(success);
     expect(await reopening).toBe(true);
     expect(view.page.projectClosedNotice.value).toBe("");
+    // The reopened project no longer shows the refusal that came before it.
+    expect(view.page.projectRuntimeError.value).toBe("");
   });
 });

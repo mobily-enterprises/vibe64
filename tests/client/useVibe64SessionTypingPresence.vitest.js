@@ -48,7 +48,7 @@ import {
 function createPresence(overrides = {}, dependencies = {}) {
   const state = {
     active: ref(true),
-    projectSlug: ref("beepollen"),
+    projectSlug: ref("shop"),
     sessionId: ref("session-1"),
     sessionsApiPath: ref("/api/vibe64/sessions"),
     ...overrides
@@ -68,7 +68,7 @@ function remotePayload(overrides = {}) {
     displayName: "John",
     expiresAt: new Date(Date.now() + VIBE64_SESSION_PRESENCE_IDLE_MS).toISOString(),
     originId: "remote-tab-1",
-    projectSlug: "beepollen",
+    projectSlug: "shop",
     sequence: 1,
     sessionId: "session-1",
     typing: true,
@@ -174,22 +174,29 @@ describe("useVibe64SessionTypingPresence", () => {
     }));
     expect(presence.typingLabel.value).toBe("2 people are typing…");
 
+    // Mary types in one tab only, so a stale stop from it would remove her: an older sequence, and the same sequence
+    // with an older update, are both ignored.
+    const mary = { actorId: "member-2", displayName: "Mary", originId: "remote-tab-3" };
+    emitPresence(remotePayload({ ...mary, sequence: 2 }));
+    emitPresence(remotePayload({ ...mary, sequence: 1, typing: false }));
+    expect(presence.typingPeople.value.map(person => person.actorId)).toEqual(["member-1", "member-2"]);
+    emitPresence(remotePayload({ ...mary, sequence: 2, typing: false, updatedAt: new Date(Date.now() - 1).toISOString() }));
+    expect(presence.typingPeople.value.map(person => person.actorId)).toEqual(["member-1", "member-2"]);
+
+    // John stopping in one of his two tabs still shows him typing in the other.
     emitPresence(remotePayload({
       originId: "remote-tab-2",
-      sequence: 1,
-      typing: false
-    }));
-    expect(presence.typingPeople.value).toHaveLength(2);
-    emitPresence(remotePayload({
-      originId: "remote-tab-2",
-      sequence: 2,
+      sequence: 3,
       typing: false,
       updatedAt: new Date(Date.now() + 1).toISOString()
     }));
-    expect(presence.typingPeople.value).toHaveLength(2);
+    expect(presence.typingPeople.value.map(person => person.actorId)).toEqual(["member-1", "member-2"]);
 
-    emitPresence(remotePayload({ projectSlug: "other-project" }));
-    emitPresence(remotePayload({ sessionId: "other-session" }));
+    // Someone typing in another project or session is not shown here.
+    const zed = { actorId: "member-3", displayName: "Zed", originId: "remote-tab-4" };
+    emitPresence(remotePayload({ ...zed, projectSlug: "other-project" }));
+    emitPresence(remotePayload({ ...zed, sessionId: "other-session" }));
+    expect(presence.typingPeople.value).toHaveLength(2);
     presence.noteInputActivity();
     await vi.advanceTimersByTimeAsync(VIBE64_SESSION_PRESENCE_DEBOUNCE_MS);
     emitPresence(remotePayload({

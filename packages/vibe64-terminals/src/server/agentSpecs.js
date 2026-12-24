@@ -21,10 +21,9 @@ import {
   PREVIEW_IDENTITY_COMMAND_MAX_COOKIE_BYTES,
   PREVIEW_IDENTITY_COMMAND_MAX_COOKIES,
   PREVIEW_IDENTITY_COMMAND_MAX_OUTPUT_BYTES,
-  PREVIEW_TOKEN_COOKIE_PREFIX,
   previewIdentityCommandRequest
 } from "./previewIdentityCommand.js";
-import { VIBE64_LAUNCH_ALIAS_PATTERN } from "./launchPreviewHeaders.js";
+import { PREVIEW_OWN_COOKIES, VIBE64_LAUNCH_ALIAS_PATTERN } from "./launchPreviewHeaders.js";
 
 const json = (value) => JSON.stringify(value, null, 2);
 const bullets = (rules) => rules.map((rule) => `- ${rule}`).join("\n");
@@ -84,7 +83,7 @@ ${json(EXAMPLE_REQUEST)}
 
 ## Response
 
-- Always: \`protocol\`, the same \`requestId\`, boolean \`ok\`, and \`setCookie\`: an array of complete Set-Cookie header values (at most ${PREVIEW_IDENTITY_COMMAND_MAX_COOKIES}, each at most ${PREVIEW_IDENTITY_COMMAND_MAX_COOKIE_BYTES} bytes, no line breaks, no \`Domain\` attribute, never named \`${PREVIEW_TOKEN_COOKIE_PREFIX}\` or \`${PREVIEW_TOKEN_COOKIE_PREFIX}_*\`).
+- Always: \`protocol\`, the same \`requestId\`, boolean \`ok\`, and \`setCookie\`: an array of complete Set-Cookie header values (at most ${PREVIEW_IDENTITY_COMMAND_MAX_COOKIES}, each at most ${PREVIEW_IDENTITY_COMMAND_MAX_COOKIE_BYTES} bytes, no line breaks, no \`Domain\` attribute, never one of the Preview's own cookies: ${PREVIEW_OWN_COOKIES.map((name) => `\`${name}\``).join(" or ")}, alone, with a suffix (\`_*\`) or after a \`__Host-\` or \`__Secure-\` prefix).
 - \`ok: true\`: at least one cookie. For ${PREVIEW_IDENTITY_LOGIN_OPERATION}, \`identity\` with at least one of \`displayName\`, \`email\`, \`login\`, \`userId\`, \`username\`. For ${PREVIEW_IDENTITY_LOGOUT_OPERATION} (or \`"signedOut": true\`), the cookies that clear the session.
 - \`ok: false\`: \`code\` (at most 128 characters), \`error\` (a person-readable reason, at most 2000), \`statusCode\` 400 through 599 (default 400), optional \`signedOut\`, and \`setCookie\` (may be empty).
 

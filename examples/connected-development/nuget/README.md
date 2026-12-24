@@ -127,13 +127,18 @@ a fresh temporary directory and then:
    and checks that it is picked up without another apply.
 8. Asserts that the app's `git status` is clean, the connected checkout shows
    only its edit (no build output), and the cached package is unchanged.
-9. Save: the checkout declares 1.1.0, which the feed lacks; bump reports it is
-   not published and changes nothing. After packing a published 1.1.0, bump
-   moves `App.csproj` and `packages.lock.json` to it (and nothing else), the
-   proof still passes, and the app still prints the connected live edit. A
-   second bump changes nothing.
-10. Disconnects through Vibe64's restore, which removes the import; a
-    `--locked-mode` restore then gives Staging's view, the published 1.1.0.
+9. Save: the checkout declares 1.1.0, which the feed lacks;
+   `vibe64-adapter.mjs bump`, Save's own step (`bumpConnectedDependencies`),
+   reports it is not published, changes nothing and says Staging and
+   Production use 1.0.0 until 1.1.0 is published. After packing a published
+   1.1.0, bump moves `App.csproj` and `packages.lock.json` to it (and nothing
+   else) and says Staging and Production use 1.1.0, the proof still passes,
+   and the app still prints the connected live edit. A second bump changes
+   nothing.
+10. Disconnects: the sources map loses the connection, and
+    `vibe64-adapter.mjs restore` (the next preparation's
+    `restoreDisconnected`) removes the import; a `--locked-mode` restore then
+    gives Staging's view, the published 1.1.0.
 11. Cleans up.
 
 The proof runs offline. `nuget.config` clears all sources and lists only the
@@ -163,15 +168,21 @@ shut down.
 
 ## Evidence
 
-Run `cad-godotnet-r2` on usone (Linux x86_64), offline apart from fetching the
+Run `cad-godotnet-r2` on a test machine (Linux x86_64), offline apart from fetching the
 toolchain from nixpkgs: .NET SDK 10.0.404 (nixpkgs `dotnet-sdk_10`), git
-2.53.0, Node v26.5.0. The proof took 76 s. Excerpt:
+2.53.0, Node v26.5.0. The proof took 76 s. The run is from before
+`vibe64-adapter.mjs` ran Save's own step and the disconnection's restore: its
+lines after each proof and Save, which say what Staging and Production use,
+are shown as the current adapter prints them. No test machine has a .NET SDK
+10 yet to record the run again (the toolchain proof run skips the proof
+there). Excerpt:
 
 ```
 == apply (1st)
 [Connected] Example Library: src/App/App.csproj uses Example.Library from /tmp/…/library/Example.Library.csproj.
 == proof
 [Connected] Example Library is in effect.
+[Connected] Example Library: this session runs the connected Example.Library; Staging and Production use the published 1.0.0.
 == the proof must reject a checkout that is not wired to the connected source
 connected proof: Connected Example Library is not in effect: src/App/Directory.Build.targets no longer swaps this session's connected packages; prepare the workspace again.
 == connected run prints the modified marker
@@ -181,15 +192,15 @@ connected prints: example-library-marker:connected-1002259-24842-live
 == tracked files are untouched, build output stays out of Git, and the package cache did not change
 git status --porcelain: clean; connected checkout: only Marker.cs; cache: only the published 1.0.0, unchanged
 == Save: the checkout declares 1.1.0, which the feed does not have yet, so nothing moves
-locked: [{"package":"Example.Library","connected":"1.1.0","locked":"1.0.0"}]
 [Connected] Example Library: Example.Library 1.1.0 is not published, so src/App/App.csproj keeps 1.0.0.
-bumped: []
+[Connected] Example Library: this session runs the connected Example.Library; Staging and Production use the published 1.0.0 until 1.1.0 is published, which Save then moves this project to.
 == Save once 1.1.0 is published: the project and its lock move to it, and the connection stays in effect
 [Connected] Example Library: Staging and Production now use the published Example.Library 1.1.0.
-bumped: [{"package":"Example.Library","from":"1.0.0","to":"1.1.0"}]
+[Connected] Example Library: this session runs the connected Example.Library; Staging and Production use the published 1.1.0.
 [Connected] Example Library is in effect.
+[Connected] Example Library: this session runs the connected Example.Library; Staging and Production use the published 1.1.0.
 connected prints: example-library-marker:connected-1002259-24842-live
-== disconnect: Vibe64's restore removes its import; a locked restore gives Staging's view
+== disconnect: the next preparation's restore removes its import; a locked restore gives Staging's view
 [Connected] No NuGet package is connected any more: removed src/App/Directory.Build.targets.
 disconnected prints: example-library-marker:published-1.1.0
 PASS nuget connected development

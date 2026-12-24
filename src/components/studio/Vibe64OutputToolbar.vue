@@ -545,12 +545,13 @@ const previewNavVisible = computed(() => Boolean(props.embeddedPreview && previe
   box-shadow: 0 0 0 0.16rem rgba(var(--v-theme-on-surface), 0.08);
 }
 
-/* Only a starting dot pulses, so only it gets a layer of its own. */
+/* Only a starting dot pulses, so only it gets a layer of its own. Its colour is its own too: under reduced motion it
+   stays still, and must still differ from a failed dot. */
 .vibe64-launch-controls__status-dot--starting {
   animation: vibe64-launch-status-pulse 0.9s ease-in-out infinite;
   will-change: opacity, transform;
-  background: rgb(var(--v-theme-error));
-  box-shadow: 0 0 0 0.16rem rgba(var(--v-theme-error), 0.14);
+  background: rgb(var(--v-theme-warning));
+  box-shadow: 0 0 0 0.16rem rgba(var(--v-theme-warning), 0.16);
 }
 
 .vibe64-launch-controls__status-dot--running {
@@ -676,7 +677,6 @@ const previewNavVisible = computed(() => Boolean(props.embeddedPreview && previe
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vibe64-launch-controls__status-dot--checking,
   .vibe64-launch-controls__status-dot--starting {
     animation: none;
   }

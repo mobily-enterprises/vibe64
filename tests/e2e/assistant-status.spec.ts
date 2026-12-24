@@ -15,20 +15,25 @@ test.beforeEach(async ({ page }) => {
   page.on("pageerror", (error) => pageErrors.push(error.message));
 });
 test.afterEach(async ({ page }, info) => {
-  if (!page.isClosed()) {
-    await page.screenshot({ path: info.outputPath("final.png"), fullPage: true });
+  try {
+    // Where a failed test ended, beside its trace; a passing test's last screen is read by no one.
+    if (info.status !== info.expectedStatus && !page.isClosed()) {
+      await page.screenshot({ path: info.outputPath("final.png"), fullPage: true }).catch(() => {});
+    }
+    await info.attach("requests", { body: JSON.stringify({
+      checks: server.state.checkCount, details: server.state.detailCount,
+      checkTimes: server.state.checkTimes, requests: server.state.requests,
+      connectionAttempts: server.state.connectionAttempts, subscriptions: server.state.subscriptions,
+      conversationReads: server.state.conversationReads,
+      unexpectedRequests: server.state.unexpectedRequests,
+      messages: server.state.messages, interrupts: server.state.interrupts,
+      goalCommands: server.state.goalCommands,
+      pageErrors
+    }, null, 2), contentType: "application/json" });
+  } finally {
+    // The server closes, and the checks below run, even when the last screen could not be taken.
+    await server.close();
   }
-  await info.attach("requests", { body: JSON.stringify({
-    checks: server.state.checkCount, details: server.state.detailCount,
-    checkTimes: server.state.checkTimes, requests: server.state.requests,
-    connectionAttempts: server.state.connectionAttempts, subscriptions: server.state.subscriptions,
-    conversationReads: server.state.conversationReads,
-    unexpectedRequests: server.state.unexpectedRequests,
-    messages: server.state.messages, interrupts: server.state.interrupts,
-    goalCommands: server.state.goalCommands,
-    pageErrors
-  }, null, 2), contentType: "application/json" });
-  await server.close();
   expect(pageErrors).toEqual([]);
   expect(server.state.unexpectedRequests).toEqual([]);
 });
@@ -65,6 +70,21 @@ async function openChatOnPageClock(page: Page, { paused = false } = {}) {
   await opened;
 }
 
+// A coded startup failure is retried only through Retry. Opened on the page clock, every timer the failure leaves is
+// on it, so ninety seconds moved on it would run any automatic retry; one that went out is seen arriving.
+async function expectNoAutomaticRetryFor90Seconds(page: Page) {
+  await page.clock.fastForward(90_000);
+  await expectSteady(() => server.state.checkCount, 1, 1_000);
+}
+
+// The forced disconnect's automatic retry goes on the page clock, paused first, so only a click can reconnect.
+// Needs a page opened with openChatOnPageClock.
+async function forceDisconnectOnPausedClock(page: Page) {
+  await page.clock.pauseAt(Date.now() + 1_000);
+  server.state.rejectConnections = true;
+  server.forceDisconnect();
+}
+
 async function expectCanonicalConversation({ sends = 0, goals = 0, connections = 1, httpRead = true } = {}) {
   const route = `/api/assistant/app/conversations/${encodeURIComponent(server.conversationId)}`;
   if (httpRead) await expect.poll(() => server.state.requests.some(request => request === `GET ${route}` || request.startsWith(`GET ${route}?`))).toBe(true);
@@ -86,7 +106,7 @@ test("startup failure explains the cause and preserves the draft through manual 
   const error = "The assistant cannot start because the server's temporary directory path is too long. Ask the workspace administrator to shorten TMPDIR, then retry.";
   server.state.session.agentSession.turn.active = false;
   server.state.checks.push((response) => json(response, { ok: false, code: "vibe64_agent_control_path_too_long", error }, 400));
-  await openChat(page);
+  await openChatOnPageClock(page);
   const banner = page.locator("[data-vibe64-connection-recovery]");
   const retry = page.getByRole("button", { name: "Retry connection", exact: true });
   await expect(banner).toContainText(error);
@@ -100,8 +120,7 @@ test("startup failure explains the cause and preserves the draft through manual 
     await expect(composer(page)).toHaveValue(draft);
     await page.screenshot({ path: info.outputPath(`startup-failed-${viewport.width}.png`) });
   }
-  await page.clock.fastForward(90_000);
-  expect(server.state.checkCount).toBe(1);
+  await expectNoAutomaticRetryFor90Seconds(page);
   await expect(warning(page)).toHaveCount(0);
   await retry.click();
   await expect(banner).toHaveCount(0);
@@ -132,7 +151,7 @@ test("failed control recovery keeps Retry and Renew accessible above a checkpoin
   }] });
   server.state.checks.push((response) => json(response, { ok: false,
     code: "vibe64_agent_control_recovery_failed", error: "The assistant connection could not be verified." }, 409));
-  await openChat(page);
+  await openChatOnPageClock(page);
   const banner = page.locator("[data-vibe64-connection-recovery]");
   const renew = banner.getByRole("button", { name: "Renew session", exact: true });
   await expect(banner.getByRole("button", { name: "Retry connection", exact: true })).toBeInViewport({ ratio: 1 });
@@ -143,8 +162,7 @@ test("failed control recovery keeps Retry and Renew accessible above a checkpoin
   await expect(page.getByRole("dialog", { name: "Renew this session", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Close session renewal", exact: true }).click();
   await expect(composer(page)).toHaveValue("Keep my draft while I choose recovery.");
-  await page.clock.fastForward(90_000);
-  expect(server.state.checkCount).toBe(1);
+  await expectNoAutomaticRetryFor90Seconds(page);
   expect(server.state.messages).toEqual([]);
 });
 
@@ -570,19 +588,18 @@ for (const viewport of viewports) {
 
 for (const control of ["indicator", "banner"]) {
   test(`manual reconnect through the ${control} preserves the draft`, async ({ page }) => {
-    await openChat(page);
+    await openChatOnPageClock(page);
     await composer(page).fill("Reconnect without sending me.");
     await expect(steer(page)).toBeEnabled();
-    server.state.rejectConnections = true;
-    server.forceDisconnect();
+    await forceDisconnectOnPausedClock(page);
     await expect(page.locator("[data-vibe64-connection-recovery]")).toBeVisible();
     const button = control === "indicator"
       ? page.getByRole("button", { name: "Reconnect live updates", exact: true })
       : page.locator("[data-vibe64-connection-recovery]").getByRole("button", { name: "Reconnect", exact: true });
-    // Keep automatic timers pending so the click has to cause recovery.
-    await page.clock.pauseAt(new Date());
     const attempts = server.state.connectionAttempts;
     server.state.rejectConnections = false;
+    // The automatic retry waits on the paused clock: without the click nothing reconnects.
+    await expectSteady(() => server.state.connectionAttempts, attempts, 1_500);
     await button.click();
     await expect.poll(() => server.state.connectionAttempts).toBe(attempts + 1);
     await page.clock.resume();
@@ -594,16 +611,16 @@ for (const control of ["indicator", "banner"]) {
 }
 
 test("a manual reconnect that fails says so while recovery continues", async ({ page }) => {
-  await openChat(page);
+  await openChatOnPageClock(page);
   await composer(page).fill("Keep me through a failed reconnect.");
   await expect(steer(page)).toBeEnabled();
-  server.state.rejectConnections = true;
-  server.forceDisconnect();
+  await forceDisconnectOnPausedClock(page);
   const banner = page.locator("[data-vibe64-connection-recovery]");
   await expect(banner).toContainText("Connection lost. Reconnecting automatically.");
   const reconnect = banner.getByRole("button", { name: "Reconnect", exact: true });
-  await page.clock.pauseAt(new Date());
   const attempts = server.state.connectionAttempts;
+  // The automatic retry waits on the paused clock: the attempt and its failure below are the click's.
+  await expectSteady(() => server.state.connectionAttempts, attempts, 1_500);
   await reconnect.click();
   await expect.poll(() => server.state.connectionAttempts).toBeGreaterThan(attempts);
   // The refused handshake is reported, not silently replaced by the old notice.

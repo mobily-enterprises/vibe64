@@ -22,7 +22,7 @@ import { applyStep, deploy, nextStep, releaseDigest } from "../../packages/vibe6
 import { deployStopOf } from "../../packages/vibe64-deploy/src/stop.js";
 import { MEMOBOT_DEPLOYMENT_LINES, MEMOBOT_RESOURCES } from "../fixtures/deploymentServices.js";
 import { heldKeyFetch } from "./vibe64DeployHeldKeyHelpers.js";
-import { HOST, runningShop, settle, world } from "./vibe64DeployStandInHelpers.js";
+import { AT, HOST, runningShop, settle, world } from "./vibe64DeployStandInHelpers.js";
 
 // A two-service app deployed through the engine alone, against mobilynet's stand-in, with no database: the record is
 // the steps' own, the stand-in's request log what mobilynet was asked.
@@ -68,9 +68,12 @@ function releaseOf(commit, { deployment, needs }, { env = ENV, records = ENV_REC
   };
 }
 
-/** The stand-in with a verified-later domain, the adapter over it (leases on), and a Deploy helper that plans first. */
-function setup() {
-  const parts = world();
+/**
+ * The stand-in with a verified-later domain, the adapter over it (leases on), and a Deploy helper that plans first;
+ * `now` the stand-in's clock, which its leases expire by.
+ */
+function setup({ now } = {}) {
+  const parts = world(now ? { now } : {});
   // Room for two a-8 computers (three when raised by hand), two a-2 webs and their rolling replacements.
   parts.standIn.setQuota(parts.projectId, { vcpus: 96, memoryGib: 192 });
   const adapter = createMobilynetAdapter({ client: parts.client, project: parts.projectId, leases: true });
@@ -442,6 +445,53 @@ test("a Deploy is refused when its plan is stale, and while another Vibe64 holds
   assert.deepEqual(standIn.leases(), []);
   standIn.setQuota(standIn.projectId, { vcpus: 96 });
   assert.equal((await run({ record: refused.record, commit: "c1" })).outcome, "live", "a Deploy run again goes on from its record");
+});
+
+test("a Deploy holds its lease through a wait longer than the lease, renewing it as it waits, and gives it up at the end", async () => {
+  let clock = AT.getTime();
+  const { standIn, run, record } = setup({ now: () => new Date(clock) });
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  // computers' new build waits at mobilynet for 24 minutes, the lease's 10 more than twice over, two minutes a pause.
+  standIn.faults.buildsWait = true;
+  let pauses = 0;
+  const held = [];
+  const second = await run({
+    record: first.record, commit: "c2",
+    pause: () => {
+      clock += 120_000;
+      pauses += 1;
+      if (pauses === 12) standIn.faults.buildsWait = false;
+      held.push(standIn.leases().length);
+      standIn.advance();
+    }
+  });
+  assert.equal(second.outcome, "live", second.message);
+  assert.ok(pauses >= 12, `${pauses} pauses`);
+  assert.deepEqual(held.filter((count) => count !== 1), [], "held at every pause");
+  assert.deepEqual(standIn.leases(), []);
+});
+
+test("a Deploy whose first reads or first save fail gives up its lease, and one whose lease can't be given up still answers how it went", async () => {
+  const { standIn, adapter, run, record } = setup();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  // The run before stopped while computers' update was open: this Deploy reads how it ended before anything else.
+  const open = { ...first.record, run: { ...first.record.run, state: "deploying", services: { computers: { refreshId: "rfr_open" } } } };
+  const unanswered = Object.assign(new Error("mobilynet answered 503"), { status: 503 });
+  const unread = { ...adapter, readRefresh: async () => { throw unanswered; } };
+  await assert.rejects(run({ record: open, commit: "c2", using: unread }), (error) => error === unanswered);
+  assert.deepEqual(standIn.leases(), [], "given up when the last run's read fails");
+  const full = new Error("The record store is full.");
+  await assert.rejects(run({ record: first.record, commit: "c2", save: () => { throw full; } }), (error) => error === full);
+  assert.deepEqual(standIn.leases(), [], "given up when the first save fails");
+  // The provider refusing to give it up never replaces the Deploy's outcome: the lease ends by itself.
+  const kept = { ...adapter, lease: { ...adapter.lease, release: async () => { throw Object.assign(new Error("mobilynet answered 500"), { status: 500 }); } } };
+  const told = [];
+  const live = await run({ record: first.record, commit: "c2", using: kept, report: (event) => told.push(event) });
+  assert.equal(live.outcome, "live", live.message);
+  assert.deepEqual(told.filter((event) => event.kind === "lease").map(({ words, message }) => [words, message]),
+    [["Giving up the Deploy's lease failed: it ends by itself within 10 minutes", "mobilynet answered 500"]]);
 });
 
 test("setInstances sets a running service's count at mobilynet at once, within the Stack's range: one PATCH, no release, no refresh, no instance replaced, the record unchanged; a lowered count drains for mobilynet's 30 seconds", async () => {

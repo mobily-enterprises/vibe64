@@ -233,7 +233,9 @@ control keeps that error, and no later restart
 tries it again until you choose **Continue** or send your next message. When
 the last attempt fails because the AI account can't be used (signed out, say),
 the goal waits instead: **Not resumed yet:**, and it continues once an account
-you can use is set.
+you can use is set. When the server that ran the goal is still stopping at the
+last attempt, the goal is left to it and its error ends in **Choose Continue if
+the goal does not carry on.**
 If the AI account was changed or reconnected in **AI Accounts** while the goal
 ran, the goal continues on the account connected now, as its **Continue** would.
 Main chat's history says each time on your own clock. An update or an orderly
@@ -266,7 +268,8 @@ reset continues as the server starts). The reset time is the one Claude names,
 or for Codex the latest reset among the account's used-up plan allowances; open
 **Goal** to see when it continues. If that continuation meets the limit again or
 fails, Vibe64 tries again about 30 seconds, 2 minutes and 10 minutes later, then
-leaves the goal waiting for you. **Continue** above the message box tries sooner (for Claude, your
+leaves the goal waiting for you, its error ending in **Choose Continue to try
+again.** **Continue** above the message box tries sooner (for Claude, your
 next message also continues it), and **Pause goal**, **Cancel goal** and **Stop**
 keep it from continuing. When no reset time is known, a goal out of credit, or a
 Codex goal that reached its token budget, is not continued by a restart, a deploy

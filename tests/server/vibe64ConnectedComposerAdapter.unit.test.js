@@ -228,6 +228,28 @@ test("composer: a derived file or installed package that Git tracks is refused",
 
 });
 
+// 23 Dec 2026: an update stopped by its time limit was refused with only what composer had printed by then, which
+// read as composer's own reason.
+test("composer: an update stopped by its time limit says so before what it printed", async t => {
+  const fixture = await composerFixture(t);
+  const toolchain = fakeToolchain(fixture.app, []);
+  const runCommand = request => (request.command === "composer" && request.args[0] === "update"
+    ? {
+      ok: false,
+      exitCode: 1,
+      signal: "SIGTERM",
+      timedOut: true,
+      stdout: "",
+      stderr: "Loading composer repositories with package information\n",
+      error: "Command timed out after 900000 milliseconds: composer update"
+    }
+    : toolchain(request));
+  const refused = await step(fixture, "apply", runCommand);
+  assert.equal(refused.code, "vibe64_connected_composer_update_failed");
+  assert.equal(refused.error,
+    "Connected Library: composer update could not take the connected packages (timed out): Loading composer repositories with package information");
+});
+
 test("composer: a package the app does not use leaves preparation going and says to remove or install it", async t => {
   const unused = await composerFixture(t, { libraryName: "acme/other" });
   const calls = [];
@@ -256,6 +278,35 @@ test("composer: a package the app does not use leaves preparation going and says
   assert.deepEqual(await step(noManifest, "apply", fakeToolchain(noManifest.app, [])), { ok: true, output:
     "[Connected] Library is connected, but nothing here installs it: remove it or install it. " +
     "The session source has no composer.json, so no Composer install uses it." });
+});
+
+// The session can write its source, links included, and composer.json's whole content goes into the derived manifest
+// in that same source: a composer.json that links out of it must never copy the file it names there.
+test("composer: a composer.json that links out of the session's source is refused, and nothing outside is copied into it", async t => {
+  const fixture = await composerFixture(t);
+  const outside = path.join(path.dirname(fixture.app), "editor-private.json");
+  await writeFile(outside, `${JSON.stringify({ name: "acme/app", require: { "acme/library": "^1.0" }, secret: "SECRET editor token" })}\n`);
+  await rm(path.join(fixture.app, "composer.json"));
+  await symlink(outside, path.join(fixture.app, "composer.json"));
+  const calls = [];
+  for (const action of ["apply", "proof"]) {
+    const refused = await step(fixture, action, fakeToolchain(fixture.app, calls));
+    assert.equal(refused.ok, false, action);
+    assert.equal(refused.code, "vibe64_path_outside_root", action);
+  }
+  await assert.rejects(composerAdapter.locked(lifecycle(fixture, null)), { code: "vibe64_path_outside_root" });
+  await assert.rejects(composerAdapter.bump(lifecycle(fixture, fakeToolchain(fixture.app, calls))), { code: "vibe64_path_outside_root" });
+  assert.equal(await readFile(path.join(fixture.app, "composer.connected.json"), "utf8").catch(error => error.code), "ENOENT");
+  assert.deepEqual(calls.filter(call => call.command !== "git"), [], "nothing ran for it");
+
+  // The connected copy is the session's to write too: its composer.json is read only inside the copy.
+  const copied = await composerFixture(t);
+  const library = path.join(path.dirname(copied.library), "editor-library.json");
+  await writeFile(library, `${JSON.stringify({ name: "acme/library", version: "9.9.9-SECRET" })}\n`);
+  await rm(path.join(copied.library, "composer.json"));
+  await symlink(library, path.join(copied.library, "composer.json"));
+  assert.equal((await step(copied, "apply", fakeToolchain(copied.app, []))).code, "vibe64_path_outside_root");
+  await assert.rejects(composerAdapter.locked(lifecycle(copied, null)), { code: "vibe64_path_outside_root" });
 });
 
 test("composer: once no Composer connection remains, the derived files and the links go", async t => {

@@ -5,7 +5,7 @@ works on it, the proof that it worked, and an outcome. People find it in one
 window that presents the problem and its solution, or the lack of one, together.
 A task ends **Done** or **Not done**. Done is proved, never assumed; Not done is
 decided by a person. Every task Vibe64 or Colleague starts is an AI task: Fix it
-with AI on Update, Save, workspace preparation, preview sign-in and project setup, the setup screen's create, inspect and adopt requests, the Data
+with AI on Update, Save, workspace preparation, a stopped session archive, preview sign-in and project setup, the setup screen's create, inspect and adopt requests, the Data
 overview, a page's AI refresh, and Colleague's own requests and reviews. A person's own request is a
 temporary chat, never an AI task ([temporary assistance](temporary-assistance.md)).
 The `20261104-temporary-repair-chats-removed` state upgrade deletes the repair chats
@@ -34,6 +34,7 @@ upgrade cleans up the closing records older archives still hold.
 - `packages/vibe64-ai-tasks/src/server/kinds/update.js`
 - `packages/vibe64-ai-tasks/src/server/kinds/save.js`
 - `packages/vibe64-ai-tasks/src/server/kinds/workspaceSetup.js`
+- `packages/vibe64-ai-tasks/src/server/kinds/sessionArchive.js`
 - `packages/vibe64-ai-tasks/src/server/kinds/previewIdentity.js`
 - `packages/vibe64-ai-tasks/src/server/kinds/projectSetup.js`
 - `packages/vibe64-ai-tasks/src/server/kinds/databaseOverview.js`
@@ -89,7 +90,9 @@ never offers the attempted message for recovery; only a send its server left
 uncertain is offered.
 
 Each move adds to the task's `revision`, so a late answer can never replace a newer
-one in a browser. A browser's conversation snapshot carries only `task.kind`; the
+one in a browser, and a read of the session's tasks sent before a start, an action,
+a Close or a realtime notice changed the task there never undoes that change
+(`useAiTasks`). A browser's conversation snapshot carries only `task.kind`; the
 prompts a task carries never reach it, and a task's own route presents the task
 without them.
 
@@ -103,7 +106,17 @@ Save succeeded. A Save refused for a reason only a person can settle (a changed
 destination review, Update first, nothing to save) stops at
 `needs_you(check_stuck)` without asking the AI again. Workspace preparation's check
 runs Vibe64's preparation retry and waits for its result; it refuses to start while
-Update is failed, because Update prepares the workspace again. Preview sign-in's
+Update is failed, because Update prepares the workspace again. Fixing a stopped
+archive (`session-archive`) starts from the archive's saved failure or refusal and the
+session's state (`sessionArchiveProblem`); its check asks Sessions what would still
+refuse the archive (`sessionArchiveObstacle`) and passes once nothing does, and the
+person's Retry archive then finishes it, since archiving from inside the task would
+close the task's own chat; its check can't be interrupted. A session the archive keeps
+closed has no AI of its own: its task runs in another open session of the project,
+naming the closed one as `input.sessionId`, its brief limits the AI to Vibe64's own
+state for that session (its record, its folder's move, Vibe64's throwaway files), and
+its check reads the closed session; an open session named from elsewhere, or a closed
+one fixed from itself, is refused (`vibe64_ai_task_archive_session_closed`). Preview sign-in's
 check runs the application's identity command for the identity the person chose;
 the browser sends that identity and its error as the task's input. Project setup's check re-reads the opening
 inspection; one kind covers repair, adopt, inspect and create, so its problem names
@@ -132,7 +145,10 @@ copy recent Main messages into its conversation; both choices come with the requ
 A host adds kinds of its own through the optional token `vibe64.ai-tasks.host-kinds`
 (`server/hostKinds.js`): an array of kinds, made by a feature set up before
 `vibe64.ai-tasks`, that run in the same window through the same machine, runner and
-check, and whose ids must differ from public's and each other's. A host's check calls
+check, and whose ids must differ from public's and each other's. Every kind, public's
+or a host's, is checked by Vibe64 (`check.by: "vibe64"`) or by a person
+(`check.by: "person"`); any other checker is refused when the kinds are put together, so
+no kind ends Done on the AI's word alone. A host's check calls
 the host's own owners; one that must save the AI's repair before its own step runs
 `createAiTaskSave`, the Save that Save's own check runs, waiting for the main chat's
 AI in the same way. A check that runs several long steps says which one it is on
@@ -154,13 +170,17 @@ session), which a kind may count as their yes to what the task then does. A
 start for the problem a task already works on returns that task; when the
 person's own press starts it, the open task first takes what the kind reads of
 their press (`pressed` in `aiTaskMachine.js`, "You asked for this task too."),
-so a task Colleague or an automation opened counts their press too. Only a
-press does it, so nothing a press gave is taken back. A host page that can show outside a session's AI task host
+so a task Colleague or an automation opened counts their press too. A press
+that gives something new to a Vibe64-checked task its own check stopped at
+`needs_you(check_stuck)` also runs that check again (`checking`, and the runner
+wakes), since the press may be what it waited for; a press that gives nothing
+new changes nothing. Only a press does it, so nothing a press gave is taken back. A host page that can show outside a session's AI task host
 injects `VIBE64_AI_TASKS_KEY` with the named default `NO_AI_TASKS`
 (`client/aiTaskKey.js`) and leaves out its AI task buttons there.
 Input is untrusted text: a check hands it
 back to its owner, which validates it again. Any other failed check goes
-back to the same conversation up to three times, carrying the check's diagnostic.
+back to the same conversation, carrying the check's diagnostic, until the AI has had
+its kind's `retry.limit` attempts in all (three for every kind: the first and two returns).
 A failure that repeats the same retry key (for Update, the same saved version and
 conflicts) stops at `needs_you(check_stuck)` instead, and one that finds the person
 writing a draft in Chat stops at `needs_you(draft_waiting)`. A message from the
@@ -174,14 +194,29 @@ finished offers Check, which runs it.
 
 One task at a time runs in a session, whatever its kind and whoever started it.
 Starting the same problem reopens the open task; starting another is refused. A
-caller may name the task (`taskId`), so Colleague's retry finds the same task. A task
-that ended and waits for Close doesn't block: starting a new one closes it.
+caller may name the task (`taskId`), so Colleague's retry finds the same task; an id
+another chat holds (`vibe64_ai_task_id_taken`), or one the conversation store can't keep,
+is refused before anything changes. A task that ended and waits for Close doesn't block:
+starting a new one closes it first (its chat deleted, `task-closed` recorded, `aiTaskClosed`
+published), before the new task is written. A Close that another change to the session
+holds up writes nothing and is refused as busy (`vibe64_agent_write_mode_busy`, a retryable
+409); a start held up while closing an ended task is refused the same way, before the new
+task is written. A start refused only at the new
+task's own write (busy, or `vibe64_ai_task_id_taken` for an id another chat took meanwhile)
+has already closed the ended task; its retry starts the new task.
 Repository operations refuse to start during a task that changes the repository,
-apart from the task's own check. The session's Update, Save and Prepare actions
+apart from the task's own check. Each kind declares whether it holds the repository
+(`repository: true`): Update, Save, workspace preparation, preview sign-in, project
+setup, the Data overview and Add a service do. A page refresh, a session archive's
+fix and Colleague's request kinds hold none, so the session's Update, Save and
+Prepare carry on beside them, as they do beside the main chat's AI. The session's Update, Save and Prepare actions
 are refused this way, not hidden. A button's view reloads when its task ends Done (`done`).
 
 A completed repair runs its check by itself, on the server, whether or not any
-browser watched the turn end. A failed check returns to the same conversation.
+browser watched the turn end. A server that holds one project picks up every open
+session's task at boot, all at once, so a long check in one session never holds
+back another's; a pickup that fails is logged (`vibe64.ai_tasks.resume_failed`),
+and a person's next read of a session's tasks picks them up. A failed check returns to the same conversation.
 A person's Check, Continue or review carries on from where the task stopped.
 
 A check that answers `waiting` keeps its pending check and runs again when a
@@ -210,8 +245,8 @@ write that saves Cancel aborts it, and the runner re-reads the task before the
 check starts so a Cancel saved meanwhile also stops it. Update stops before it
 changes the session's files and Prepare stops its running step; the stopped run's
 answer then ends the task Not done, and a run that finished first ends it Done.
-Save, a sign-in, a merge build, an inspection and an overview read have no real
-stop (`check.unstoppable`), so a task cancelled during one waits for the run to
+Save, a sign-in, a merge build, an inspection, an overview read and an archive check
+have no real stop (`check.unstoppable`), so a task cancelled during one waits for the run to
 end, and says so.
 
 A turn lost to a restart (`turn_lost`) continues in the same chat: the runner sends the AI Vibe64's note of what
@@ -275,7 +310,9 @@ task: **Opening…**, **Being fixed… →** and **See result →**. Pressing **
 person who may start one, still sends their press (`Vibe64AiTaskButton.vue`); pressing **See result →** (`aiTaskEnded`)
 only shows the ended task and starts nothing, since a start would close it and begin a new one. A refused start always
 tells the person in a toast (`useAiTaskHost.js` `start`) unless the task window is open, which shows the task the
-refusal is about. A task ending while its
+refusal is about. The press of the open task's own button starts quietly (`quiet` in `useAiTasks.js` and
+`useAiTaskHost.js`): a refusal of it, when the kind's problem moved while the task works, shows nowhere, neither as a
+toast nor in the window, since the window shows the very task the refusal names. A task ending while its
 window is hidden raises a toast with **See result**, and a person whose window someone
 else closes hears how the task ended. Each Fix it with AI entry checks the viewer's
 effective Fix it with AI access, independently of Main's mode or personal connection.
@@ -294,7 +331,9 @@ header's Temporary AI opens their temporary chats instead. Colleague reaches tas
 through the task actions (`list`, `read`, `start`, `cancel`, `finish`, `close`),
 which return a bounded summary of each task. Check and Continue are the person's,
 from the window. `start` runs a `colleague` task (the request, its title, an optional
-copy of recent Main messages and a chat mode) or the `project-setup` task, and its
+copy of recent Main messages and a chat mode), the `project-setup` task, or the
+`session-archive` task (for a closed session, from another open session with
+`input.sessionId`), and its
 description tells Colleague to start one only when the person asked for that work or
 accepted the offer. Colleague reaches a task's conversation through the
 `vibe64.terminals.temporary-conversation.*` read, update, turn and stop tools, with

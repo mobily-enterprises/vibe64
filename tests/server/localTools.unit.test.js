@@ -9,8 +9,10 @@ import {
   checkLocalTools,
   configureVibe64Host,
   localToolInstall,
-  operatorCliInstall
+  operatorCliInstall,
+  resolveOperatorCli
 } from "@local/vibe64-execution/server";
+import { warnMissingOperatorClis } from "../../packages/vibe64-accounts/src/server/operatorCliWarning.js";
 import { __testables, localToolGuideUrl } from "../../packages/vibe64-execution/src/server/runtime/localTools.js";
 import { resolveRuntimePath } from "../../packages/vibe64-execution/src/server/runtime/resolveRuntimePath.js";
 
@@ -89,6 +91,9 @@ test("a tool counts as ready only when it runs; the person's own installs come f
   await tool(shims, "ruby", "echo 'ruby: broken interpreter' >&2; exit 1");
   await tool(path.join(home, ".local/bin"), "rustc", "echo 'rustc 1.90.0 (abc 2026-01-01)'");
   await tool(path.join(home, ".local/bin"), "cargo", "echo 'cargo 1.90.0'");
+  // The person's own Kotlin comes before any the machine has, and answers only its own version argument.
+  await tool(path.join(home, ".local/bin"), "kotlin",
+    "[ \"$1\" = -version ] || exit 2; echo 'Kotlin version 2.2.0-release-286 (JRE 21.0.5)'");
 
   const result = await checkLocalTools(["python", "ruby", "rust", "kotlin", "node26"], { cwd: home, env: process.env });
   assert.equal(result.managed, false);
@@ -103,10 +108,9 @@ test("a tool counts as ready only when it runs; the person's own installs come f
   assert.match(byId.ruby.install.command, /mise use -g ruby@3\.4$/u);
   assert.equal(byId.rust.status, "ready");
   assert.equal(byId.rust.version, "1.90.0");
-  // The host may supply its own Kotlin: ready, or broken when its JVM starts too slowly.
-  if (byId.kotlin.status === "missing") {
-    assert.equal(byId.kotlin.path, "");
-  }
+  assert.equal(byId.kotlin.status, "ready", "Kotlin is asked for its version with -version");
+  assert.equal(byId.kotlin.path, "~/.local/bin/kotlin");
+  assert.equal(byId.kotlin.version, "2.2.0");
 });
 
 test("the tool PATH puts ~/.local/bin and mise shims before the inherited PATH", async (t) => {
@@ -129,13 +133,37 @@ test("the tool PATH puts ~/.local/bin and mise shims before the inherited PATH",
 
 test("the terminal stays quiet when an AI tool is there; one plain message when none is", async (t) => {
   const home = await withHome(t);
-  const { warnMissingOperatorClis } = await import("../../packages/vibe64-accounts/src/server/operatorCliWarning.js");
   const lines = [];
+  const write = (text) => lines.push(text);
   configureVibe64Host({ runtimePackRoot: path.join(home, "packs") });
-  warnMissingOperatorClis(process.env, (text) => lines.push(text));
+  warnMissingOperatorClis(process.env, write);
   assert.deepEqual(lines, [], "a host with packs always has its tools");
   configureVibe64Host(null);
-  await tool(path.join(home, ".local/bin"), "claude", "echo 2.1.0");
-  warnMissingOperatorClis(process.env, (text) => lines.push(text));
-  assert.deepEqual(lines, [], "Claude alone is enough: no nagging about Codex or opencode");
+
+  // The lookup also searches the machine's own folders (/usr/local/bin and the like), so the
+  // nothing-installed case stands in for it: this test machine may have any of the tools.
+  const asked = [];
+  const env = { HOME: home, PATH: "" };
+  warnMissingOperatorClis(env, write, (id, options) => {
+    asked.push([id, options.env]);
+    return { command: id, installed: false, searched: [] };
+  });
+  assert.deepEqual(asked.map(([id]) => id), Object.keys(OPERATOR_CLIS), "every AI tool is looked for");
+  assert.ok(asked.every(([, given]) => given === env), "each lookup gets the server's environment");
+  assert.equal(lines.length, 1, "one message, written once");
+  assert.match(lines[0], /^No AI tool is installed on this computer yet\. Vibe64 needs one\./u);
+  assert.ok(lines[0].includes(`To install Claude Code, run: ${operatorCliInstall("claude")}`), lines[0]);
+  assert.match(lines[0], /Codex and opencode work too/u);
+
+  // The real lookup: with an empty PATH the person's own folders come before the machine's,
+  // so the Claude installed here is the one found, and nothing else is looked for.
+  const claude = await tool(path.join(home, ".local/bin"), "claude", "echo 2.1.0");
+  const found = [];
+  warnMissingOperatorClis(env, write, (id, options) => {
+    const result = resolveOperatorCli(id, options);
+    found.push([id, result.command, result.installed]);
+    return result;
+  });
+  assert.deepEqual(found, [["claude", claude, true]], "Claude alone is enough: no nagging about Codex or opencode");
+  assert.equal(lines.length, 1);
 });

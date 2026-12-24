@@ -6,7 +6,6 @@ vi.mock("/src/components/menus/SurfaceAwareMenuLinkItem.vue", () => ({
   default: { name: "SurfaceAwareMenuLinkItem" }
 }));
 vi.mock("/src/components/menus/TabLinkItem.vue", () => ({ default: { name: "TabLinkItem" } }));
-vi.mock("/src/components/menus/TopActionLinkItem.vue", () => ({ default: { name: "TopActionLinkItem" } }));
 vi.mock("/src/components/studio/Vibe64ActiveSessionNavItem.vue", () => ({
   default: { name: "Vibe64ActiveSessionNavItem" }
 }));
@@ -71,21 +70,28 @@ describe("MainClientProvider realtime integration", () => {
     });
 
     await runtime.start();
-    expect(registeredComponents.size).toBe(5);
+    // JSKIT's application link renderers, the ones placementTopology.js names and the active session item: a component
+    // registered for no placement is never shown.
+    expect([...registeredComponents.keys()]).toEqual([
+      "local.main.ui.menu-link-item",
+      "local.main.ui.surface-aware-menu-link-item",
+      "local.main.ui.tab-link-item",
+      "local.main.vibe64.active-session-nav-item"
+    ]);
     await realtime.emit("connect");
 
     // Every Vibe64 query is marked stale, and the ones on screen are read again in the same tick.
     expect(invalidateQueries).toHaveBeenCalledTimes(1);
     const [{ predicate, refetchType }] = invalidateQueries.mock.calls[0];
     expect(refetchType).toBe("none");
-    expect(predicate({ queryKey: ["vibe64", "project", "beepollen", "sessions"] })).toBe(true);
-    expect(predicate({ queryKey: ["other", "project", "beepollen"] })).toBe(false);
+    expect(predicate({ queryKey: ["vibe64", "project", "shop", "sessions"] })).toBe(true);
+    expect(predicate({ queryKey: ["other", "project", "shop"] })).toBe(false);
     expect(refetchQueries).toHaveBeenCalledTimes(1);
     const [{ predicate: refetched, type }, options] = refetchQueries.mock.calls[0];
     expect(type).toBe("active");
     expect(options).toBeUndefined();
-    expect(refetched({ queryKey: ["vibe64", "project", "beepollen", "sessions"] })).toBe(true);
-    expect(refetched({ queryKey: ["other", "project", "beepollen"] })).toBe(false);
+    expect(refetched({ queryKey: ["vibe64", "project", "shop", "sessions"] })).toBe(true);
+    expect(refetched({ queryKey: ["other", "project", "shop"] })).toBe(false);
 
     await runtime.shutdown();
     await realtime.emit("connect");

@@ -21,7 +21,7 @@ const missingSession = {
 for (const viewport of viewports) {
   test.describe(viewport.name, () => {
     test.use({ viewport });
-    test("unavailable sessions remain visible without blocking chat and clear only after rechecking", async ({ page }) => {
+    test("unavailable sessions remain visible without blocking chat and clear only after rechecking", async ({ page }, testInfo) => {
       await mockDirectChatSession(page);
       await page.addInitScript(() => {
         Object.defineProperty(navigator, "clipboard", {
@@ -58,7 +58,7 @@ for (const viewport of viewports) {
       await expect(notice).toBeVisible();
       await expect(notice.getByRole("button", { name: "Check again", exact: true })).toBeEnabled();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: `/tmp/vibe64-session-availability-${viewport.name}.png` });
+      await page.screenshot({ path: testInfo.outputPath(`session-availability-${viewport.name}.png`) });
 
       unavailableSessions = [];
       await notice.getByRole("button", { name: "Check again", exact: true }).click();

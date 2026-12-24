@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { mergePrependEnvironment, usageRecordingEnvironment, usageTracersForRuntimes } from "@local/vibe64-usage-recording/server/tracers";
 import { usageTraceLineProblem } from "@local/vibe64-usage-recording/shared/contract";
 import { RECORDED_PATH_CASES, SECRET_SEGMENTS } from "./usageRecordedPathCases.js";
+import { joinRecorded } from "./usageRecordedJoin.js";
 
 const REPOSITORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const RUNTIME = path.join(REPOSITORY, "packages/vibe64-usage-recording/runtime/python");
@@ -362,15 +363,6 @@ test("a local request's label is written with its opaque segments redacted", { s
   }
 });
 
-// The §3.7.5 join rules, applied against canonical positions (the def or lambda
-// keyword, decorators excluded) read with Python's own parser.
-function joinKind(recorded, canonical) {
-  const candidates = canonical.filter((entry) => entry.path === recorded.path);
-  if (candidates.some((entry) => entry.line === recorded.start.line && entry.column === recorded.start.column)) return "exact";
-  const near = candidates.filter((entry) => recorded.name && entry.name === recorded.name && Math.abs(entry.line - recorded.start.line) <= 3);
-  return near.length === 1 ? "name-line" : "none";
-}
-
 test("decorated functions join their canonical function, and the name-line rule covers decorator lines", { skip }, async (t) => {
   const directory = await recordingDirectory(t);
   const { port } = await startServer(t, pythonEnvironment({ directory, sourceRoot: HTTP_ROOT, targetKind: "web" }));
@@ -378,31 +370,55 @@ test("decorated functions join their canonical function, and the name-line rule 
   await request(port, "/checkout", { method: "POST", body: "{\"lines\": []}" });
   await stopRecording(directory);
 
+  // Canonical positions, as the call web gives them (the def or lambda keyword, decorators excluded), read with
+  // Python's own parser; the usage map's own join rule (tests/server/usageRecordedJoin.js) matches against them.
   const canonical = JSON.parse(runPython(["-c", [
     "import ast, json, pathlib, sys",
     "found = []",
     "for file in sorted(pathlib.Path(sys.argv[1]).rglob('*.py')):",
     "    path = file.relative_to(sys.argv[1]).as_posix()",
-    "    found.append({'path': path, 'name': '', 'line': 1, 'column': 1})",
+    "    found.append({'path': path, 'kind': 'module', 'name': '', 'line': 1, 'column': 1})",
     "    for node in ast.walk(ast.parse(file.read_bytes())):",
     "        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):",
     "            decorators = getattr(node, 'decorator_list', [])",
-    "            found.append({'path': path, 'name': getattr(node, 'name', ''), 'line': node.lineno, 'column': node.col_offset + 1,",
+    "            found.append({'path': path, 'kind': 'arrow' if isinstance(node, ast.Lambda) else 'function',",
+    "                          'name': getattr(node, 'name', ''), 'line': node.lineno, 'column': node.col_offset + 1,",
     "                          'firstLine': decorators[0].lineno if decorators else node.lineno})",
     "print(json.dumps(found))"
   ].join("\n"), HTTP_ROOT], { env: { PATH: process.env.PATH, PYTHONDONTWRITEBYTECODE: "1" } }));
 
   const recorded = [...readRecording(directory).functions.values()];
-  for (const line of recorded) assert.equal(joinKind(line, canonical), "exact", JSON.stringify(line));
+  for (const [position, { join, record }] of joinRecorded(HTTP_ROOT, canonical, recorded).entries()) {
+    const line = recorded[position];
+    // Exact, to the record of its own name: its fingerprint is the file's own hash, as Genesis takes it.
+    assert.deepEqual([join, record?.name], ["exact", line.name], JSON.stringify(line));
+  }
   const decorated = canonical.filter((entry) => entry.firstLine && entry.firstLine !== entry.line);
   assert.deepEqual(decorated.map((entry) => entry.name).sort(), ["cheapest", "item_detail", "label", "list_items", "place_order", "wrapper", "wrapper"].sort());
   for (const entry of decorated.filter((candidate) => candidate.name !== "wrapper")) {
     const line = recorded.find((candidate) => candidate.path === entry.path && candidate.name === entry.name);
     assert.ok(line, `${entry.name} ran`);
-    const atDecorator = { ...line, start: { line: entry.firstLine, column: 1 } };
-    assert.equal(joinKind(atDecorator, canonical), "name-line", entry.name);
+    const [atDecorator] = joinRecorded(HTTP_ROOT, canonical, [{ ...line, start: { line: entry.firstLine, column: 1 } }]);
+    assert.deepEqual([atDecorator.join, atDecorator.record], ["name-line", entry], entry.name);
   }
   assert.ok(recorded.some((line) => line.name === "" && line.start.line > 1), "lambdas join by position");
+});
+
+test("columns count UTF-16 code units, as the call web's do, on lines with non-ASCII text", { skip }, async (t) => {
+  const directory = await recordingDirectory(t);
+  const sourceRoot = path.join(path.dirname(directory), "source");
+  await mkdir(sourceRoot);
+  // "é" is two UTF-8 bytes and one UTF-16 unit; "😀" is four bytes and two units.
+  const lines = ["labels = {\"café\": lambda x: x}", "print(labels[\"café\"](1), \"😀\")"];
+  await writeFile(path.join(sourceRoot, "labels.py"), `${lines.join("\n")}\n`);
+  runPython(["labels.py"], { cwd: sourceRoot, env: pythonEnvironment({ directory, sourceRoot, targetKind: "terminal" }) });
+  const recorded = [...readRecording(directory).functions.values()];
+  const lambda = recorded.find((line) => line.name === "" && line.start.line === 1 && line.start.column > 1);
+  assert.ok(lambda, JSON.stringify(recorded));
+  assert.deepEqual(lambda.start, { line: 1, column: lines[0].indexOf("lambda") + 1 });
+  assert.deepEqual(lambda.end, { line: 1, column: lines[0].indexOf("x}") + 2 });
+  const module = recorded.find((line) => line.name === "" && line.start.line === 1 && line.start.column === 1);
+  assert.deepEqual(module.end, { line: 2, column: lines[1].length + 1 });
 });
 
 // Runs the rest of its arguments pinned to the CPU its first names, set before that interpreter

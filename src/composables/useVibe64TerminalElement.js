@@ -1,4 +1,5 @@
 import { computed, nextTick, onBeforeUnmount, unref, watch } from "vue";
+import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
 import { useVibe64TerminalWindow } from "@/composables/useVibe64TerminalWindow.js";
 import { writeClipboardText } from "@/lib/clipboard.js";
 
@@ -176,41 +177,44 @@ function useVibe64TerminalElement({ props, emit }) {
     await props.terminal.focusTerminal();
   }
 
-  async function copyTerminalText() {
-    const text = String(
+  const copyFeedback = useUiFeedback({ source: "vibe64.terminal.copy" });
+
+  /**
+   * Puts the text on the clipboard and tells the host it did (`copy`); a copy the browser refuses is told to the
+   * person instead, and the host hears nothing.
+   * @returns {Promise<boolean>} whether the text is on the clipboard
+   */
+  async function copyText(text) {
+    if (!text) {
+      return false;
+    }
+    try {
+      await writeClipboardText(text);
+    } catch {
+      copyFeedback.error(null, "This browser would not copy the terminal text. Select it in the terminal and copy it yourself.");
+      return false;
+    }
+    emit("copy", text);
+    return true;
+  }
+
+  function copyTerminalText() {
+    return copyText(String(
       terminalValue("terminalSelectedText", "") ||
       terminalValue("terminalPlainOutput", "") ||
       terminalValue("terminalOutput", "")
-    );
-    if (!text) {
-      return false;
-    }
-    await writeClipboardText(text);
-    emit("copy", text);
-    return true;
+    ));
   }
 
-  async function copySelection() {
-    const text = String(terminalValue("terminalSelectedText", ""));
-    if (!text) {
-      return false;
-    }
-    await writeClipboardText(text);
-    emit("copy", text);
-    return true;
+  function copySelection() {
+    return copyText(String(terminalValue("terminalSelectedText", "")));
   }
 
-  async function copyTranscript() {
-    const text = String(
+  function copyTranscript() {
+    return copyText(String(
       terminalValue("terminalPlainOutput", "") ||
       terminalValue("terminalOutput", "")
-    );
-    if (!text) {
-      return false;
-    }
-    await writeClipboardText(text);
-    emit("copy", text);
-    return true;
+    ));
   }
 
   watch(

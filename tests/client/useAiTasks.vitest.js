@@ -1,0 +1,181 @@
+import { createRenderer, defineComponent, toValue } from "vue";
+import { createMemoryHistory, createRouter, useRoute, useRouter } from "vue-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useAiTaskHost } from "@local/vibe64-ai-tasks/client";
+import { useAiTasks } from "../../packages/vibe64-ai-tasks/src/client/useAiTasks.js";
+
+// Every realtime subscription the page makes, so a test delivers the notices its server would send.
+const realtime = vi.hoisted(() => ({ subscriptions: [] }));
+vi.mock("@jskit-ai/realtime/client/composables/useRealtimeEvent", () => ({
+  useRealtimeEvent: (subscription) => { realtime.subscriptions.push(subscription); }
+}));
+
+const TASK = {
+  id: "task-1", kind: "project-setup", title: "Fix project setup", noun: "fix", tray: "Setting up the project…",
+  steps: ["The AI sets up the project", "Vibe64 inspects the project"],
+  check: { by: "vibe64", label: "Vibe64 is inspecting the project…", retryLimit: 3, output: "", unstoppable: "" },
+  revision: 1, phase: "working", active: true, reason: "", message: "", waiting: false, checkRunning: false,
+  problem: { key: "project-setup", summary: "The project's setup needs a repair.", details: "" },
+  conflictReview: "", conflictPaths: [], startedBy: null, endedBy: null, attempt: 1, report: "", log: [], diagnostic: ""
+};
+const ENDED = { ...TASK, revision: 4, phase: "done", active: false, message: "Vibe64 inspected the project: it is ready." };
+
+const nodeOps = {
+  createElement: () => ({}), createText: () => ({}), createComment: () => ({}), setText() {}, setElementText() {},
+  patchProp() {}, insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null
+};
+const unmounts = [];
+afterEach(() => {
+  for (const unmount of unmounts.splice(0)) unmount();
+  realtime.subscriptions.splice(0);
+});
+
+const settle = async () => {
+  for (let round = 0; round < 10; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+};
+
+/** A server that answers each request only when the test says, so answers can arrive in any order. */
+function heldServer() {
+  const calls = [];
+  return {
+    calls,
+    request(path, options = {}) {
+      const call = { path, method: options.method || "GET", body: options.body, ...Promise.withResolvers() };
+      calls.push(call);
+      return call.promise;
+    },
+    async answer(index, value) {
+      calls[index].resolve(value);
+      await settle();
+    }
+  };
+}
+
+function notify(event, payload = {}) {
+  for (const subscription of realtime.subscriptions) {
+    if (subscription.event !== event || !toValue(subscription.enabled)) continue;
+    if (subscription.matches && !subscription.matches({ payload })) continue;
+    subscription.onEvent({ payload });
+  }
+}
+const taskChanged = fields => notify("vibe64.session.changed", { projectSlug: "demo", sessionId: "s1", reason: "ai-task-changed", ...fields });
+
+async function mount(setup, start = "/app/project/demo?session=s1") {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: "/app/project/:slug/:rest(.*)*", component: { render: () => null } }]
+  });
+  await router.push(start);
+  let made;
+  const Root = defineComponent({
+    setup() {
+      made = setup({ route: useRoute(), router: useRouter() });
+      return () => null;
+    }
+  });
+  const app = createRenderer(nodeOps).createApp(Root);
+  app.use(router);
+  app.mount({});
+  unmounts.push(() => app.unmount());
+  await settle();
+  return { made, route: router.currentRoute };
+}
+
+async function mountTasks(server) {
+  const closed = [];
+  const { made } = await mount(() => useAiTasks({
+    sessionId: "s1", sessionsApiPath: "/api/vibe64/sessions", projectSlug: "demo", enabled: true,
+    request: server.request, onClosed: task => closed.push(task)
+  }));
+  return { tasks: made, closed };
+}
+
+async function mountHost(server, start) {
+  const { made, route } = await mount(({ route: current, router }) => useAiTaskHost({
+    sessionId: "s1", sessionsApiPath: "/api/vibe64/sessions", projectSlug: "demo", enabled: true, active: true,
+    request: server.request, route: current, router, openAiSetup() {}, reviewResolved() {}, fallbackFocus: () => null
+  }), start);
+  return { host: made, route };
+}
+
+describe("a session's AI task in the browser", () => {
+  it("keeps the newest answer: a lower revision never replaces a higher one", async () => {
+    const server = heldServer();
+    const { tasks } = await mountTasks(server);
+    await server.answer(0, { tasks: [{ ...TASK, revision: 2 }], viewerId: "ana" });
+    expect(tasks.task.value.revision).toBe(2);
+    taskChanged({ aiTask: { ...TASK, revision: 1 } });
+    expect(tasks.task.value.revision).toBe(2);
+    taskChanged({ aiTask: { ...TASK, revision: 3, phase: "checking" } });
+    expect([tasks.task.value.revision, tasks.task.value.phase]).toEqual([3, "checking"]);
+  });
+
+  it("a read that left before a start never wipes the task the start answered", async () => {
+    const server = heldServer();
+    const { tasks } = await mountTasks(server);
+    const started = tasks.start("project-setup", { mode: "repair" });
+    expect(server.calls.map(({ method }) => method)).toEqual(["GET", "POST"]);
+    await server.answer(1, { task: TASK });
+    expect(await started).toEqual(TASK);
+    // The read was answered before the start was saved, and arrives last.
+    await server.answer(0, { tasks: [], viewerId: "ana" });
+    expect(tasks.task.value?.id).toBe("task-1");
+    expect([tasks.loaded.value, tasks.viewerId.value]).toEqual([true, "ana"]);
+  });
+
+  it("a read that left before Close never brings the closed task back", async () => {
+    const server = heldServer();
+    const { tasks } = await mountTasks(server);
+    await server.answer(0, { tasks: [ENDED], viewerId: "ana" });
+    notify("connect");
+    const closing = tasks.close();
+    expect(server.calls.map(({ method }) => method)).toEqual(["GET", "GET", "DELETE"]);
+    await server.answer(2, { ok: true, closed: true });
+    await closing;
+    expect(tasks.task.value).toBe(null);
+    await server.answer(1, { tasks: [ENDED], viewerId: "ana" });
+    expect(tasks.task.value).toBe(null);
+  });
+
+  it("a task another page closed leaves this one and says how it ended", async () => {
+    const server = heldServer();
+    const { tasks, closed } = await mountTasks(server);
+    await server.answer(0, { tasks: [ENDED], viewerId: "ana" });
+    taskChanged({ aiTaskClosed: { ...ENDED, id: "another-task" } });
+    expect(tasks.task.value?.id).toBe("task-1");
+    taskChanged({ aiTaskClosed: { ...ENDED, closedBy: { id: "ben", name: "Ben" } } });
+    expect(tasks.task.value).toBe(null);
+    expect(closed.map(({ id, phase }) => [id, phase])).toEqual([["task-1", "done"]]);
+  });
+
+  it("a task closed here says nothing more when its closing notice arrives first", async () => {
+    const server = heldServer();
+    const { tasks, closed } = await mountTasks(server);
+    await server.answer(0, { tasks: [ENDED], viewerId: "ana" });
+    const closing = tasks.close();
+    taskChanged({ aiTaskClosed: ENDED });
+    expect(tasks.task.value).toBe(null);
+    await server.answer(1, { ok: true, closed: true });
+    await closing;
+    expect(tasks.task.value).toBe(null);
+    expect(closed).toEqual([]);
+  });
+
+  it("an address naming a task that has gone loses it once the tasks are read", async () => {
+    const server = heldServer();
+    const { route } = await mountHost(server, "/app/project/demo?session=s1&aiTask=gone");
+    expect(route.value.query).toEqual({ session: "s1", aiTask: "gone" });
+    await server.answer(0, { tasks: [TASK], viewerId: "ana" });
+    expect(route.value.query).toEqual({ session: "s1" });
+  });
+
+  it("a task that ends while its window is hidden raises the See result toast", async () => {
+    const server = heldServer();
+    const { host } = await mountHost(server);
+    await server.answer(0, { tasks: [TASK], viewerId: "ana" });
+    expect(host.toast).toBe(null);
+    taskChanged({ aiTask: ENDED });
+    await settle();
+    expect(host.toast).toEqual({ text: "Fix project setup: Done.", action: true });
+  });
+});

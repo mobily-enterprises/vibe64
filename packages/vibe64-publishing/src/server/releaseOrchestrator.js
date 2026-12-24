@@ -36,11 +36,13 @@ import { createReleaseRuns } from "./releaseRuns.js";
  *   2. the person Saves it like any other change;
  *   3. plan: the exact plan for the saved commit, with preflight;
  *   4. dry run (optional): build once, ask every destination what would happen;
- *   5. the person confirms the exact plan on the Packages page (never in chat);
+ *   5. only the person confirms the exact plan: Publish on the Packages page, or
+ *      their own typed yes to the AI's question in the Main chat (confirmAnswered);
  *   6. release: build every package once, tag the saved commit, fan out to every
  *      target, read each one back, and record it all in the release history.
- * Every target is resumable: confirming the same plan again finishes what is
- * left, and what is already published with the same bytes counts as done.
+ * One release or dry run runs at a time. Every target is resumable: confirming
+ * the same plan again once it stopped finishes what is left, and what is already
+ * published with the same bytes counts as done.
  * @param {object} dependencies
  * @param {string} dependencies.projectRuntimeRoot
  * @param {string} dependencies.resultStore
@@ -90,17 +92,37 @@ function createReleaseOrchestrator({
     logger,
     now
   });
-  const releaseCache = new Map(); // commit -> { packaging, versions }
+  const releaseCache = new Map(); // commit -> { packaging, versions }, the current saved commit's only
+  let starting = false;
 
   async function savedRelease(baseline) {
     if (!baseline?.supported || !baseline.commit) return null;
     if (!releaseCache.has(baseline.commit)) {
+      releaseCache.clear();
       releaseCache.set(baseline.commit, repository.readRelease(baseline.repositoryRoot, baseline.commit).catch((error) => {
         releaseCache.delete(baseline.commit);
         throw error;
       }));
     }
     return releaseCache.get(baseline.commit);
+  }
+
+  /**
+   * One release or dry run at a time, however it was confirmed: two at once would build into the same result store,
+   * and tag and upload every target twice. The slot is taken before the first await, so two requests cannot both
+   * start; `begin` ends by starting its run (runs.startRelease or startDryRun, which mark it active before they
+   * return), or refuses.
+   */
+  async function startAlone(begin) {
+    if (starting || runs.activeReleaseId()) {
+      throw publishingError("A release or dry run is already running. Wait for it to finish, then try again.", "VIBE64_PUBLISH_RELEASE_RUNNING");
+    }
+    starting = true;
+    try {
+      return await begin();
+    } finally {
+      starting = false;
+    }
   }
 
   async function lastOutcomes() {
@@ -212,10 +234,11 @@ function createReleaseOrchestrator({
     }
     const entries = Object.entries(versions);
     if (!entries.length) throw publishingError("Choose at least one package version.", "vibe64_publishing_prepare_invalid");
-    const prepared = [];
-    for (const [packageId, version] of entries) {
+    // Every version is checked before any is written, so a refused one leaves the session as it was: here what the
+    // saved Packaging says, then the session's own text (version files, current versions, CHANGELOG entries).
+    const chosen = entries.map(([packageId, version]) => {
       const entry = release.packaging.packages.find((candidate) => candidate.id === packageId);
-      if (!entry?.versionFrom) {
+      if (!entry?.versionFrom || entry.versionFrom === "external") {
         throw publishingError(`${packageId} has no version Vibe64 manages.`, "vibe64_publishing_package_version_unmanaged", {
           params: { packageId }
         });
@@ -223,8 +246,12 @@ function createReleaseOrchestrator({
       if (!isReleaseVersion(version)) {
         throw publishingError(`${version} is not a version such as 1.5.0.`, "vibe64_publishing_version_invalid", { params: { version } });
       }
-      prepared.push(await sourceWriter.prepareAndWrite({ sessionId, entry, version, notes, user }));
-    }
+      return { entry, version };
+    });
+    await sourceWriter.check({ sessionId, packages: chosen, notes });
+    const prepared = [];
+    // One package at a time: packages that share a CHANGELOG each build on the text the one before wrote.
+    for (const { entry, version } of chosen) prepared.push(await sourceWriter.prepareAndWrite({ sessionId, entry, version, notes, user }));
     return {
       sessionId,
       packages: prepared.map(({
@@ -403,7 +430,11 @@ function createReleaseOrchestrator({
    * Dry run: build once, then ask each destination what would happen. Nothing
    * is tagged, signed for distribution or uploaded.
    */
-  async function dryRun({ planHash, targetIds = [], acknowledged = [] }) {
+  function dryRun(input) {
+    return startAlone(() => startDryRun(input));
+  }
+
+  async function startDryRun({ planHash, targetIds = [], acknowledged = [] }) {
     const current = await requireCurrentPlan({ planHash, targetIds, acknowledged });
     if (current.preflight.blocked) {
       throw publishingError(
@@ -445,7 +476,11 @@ function createReleaseOrchestrator({
   /**
    * The person confirmed: redeem, then release in the background.
    */
-  async function confirmRelease({ planHash, token, targetIds = [], acknowledged = [], actor }) {
+  function confirmRelease(input) {
+    return startAlone(() => releaseConfirmed(input));
+  }
+
+  async function releaseConfirmed({ planHash, token, targetIds = [], acknowledged = [], actor }) {
     const current = await requireCurrentPlan({ planHash, targetIds, acknowledged });
     assertPreflightAllowsRelease(current.preflight, acknowledged);
     return release(current, await confirmations.redeem({ planHash: current.planHash, token, actor }));
@@ -465,6 +500,10 @@ function createReleaseOrchestrator({
         "VIBE64_PUBLISH_CONFIRMATION_NOT_PERSON"
       );
     }
+    return startAlone(() => releaseAnswered({ asked, actor }));
+  }
+
+  async function releaseAnswered({ asked, actor }) {
     const current = await plan();
     assertAnswerAllowsRelease(current, asked, PACKAGES_PAGE);
     const { token } = await confirmations.open({ planHash: current.planHash, actor });

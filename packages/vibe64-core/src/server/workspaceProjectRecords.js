@@ -1,4 +1,4 @@
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -119,10 +119,26 @@ function createWorkspaceProjectRecords({
    * Startup maintenance, never a read: removes the runtime root of every
    * catalogue project whose record survives but whose project directory is
    * gone (a removal that stopped part-way). Practice runtimes of the learning
-   * space are kept. Returns the removed slugs, one at a time, for the caller's log.
+   * space are kept, and so is everything unless the projects root proves it is
+   * the real one by still holding at least one recorded catalogue project: a
+   * root that is missing, or an empty folder (made in its place by the project
+   * list, or an unmounted mount point), says nothing about any one project.
+   * A project whose record says the person began deleting it needs no such
+   * proof once the root is a folder: removing its state is what they asked
+   * for, so its name can be taken again.
+   * Returns the removed slugs, one at a time, for the caller's log.
    */
   async function sweepOrphanProjectRuntimeRoots() {
     if (!projectCatalogEnabled) {
+      return [];
+    }
+    const projectsRootInfo = await stat(projectsRoot).catch((error) => {
+      if (error?.code === "ENOENT" || error?.code === "ENOTDIR") {
+        return null;
+      }
+      throw error;
+    });
+    if (!projectsRootInfo?.isDirectory()) {
       return [];
     }
     const runtimeEntries = await readdir(path.join(systemRoot, EXTERNAL_PROJECT_LOCAL_ROOTS_DIR), {
@@ -133,7 +149,8 @@ function createWorkspaceProjectRecords({
       }
       throw error;
     });
-    const removed = [];
+    const orphans = [];
+    let rootHoldsARecordedProject = false;
     for (const entry of runtimeEntries.sort((left, right) => left.name.localeCompare(right.name))) {
       if (!entry.isDirectory()) {
         continue;
@@ -144,17 +161,42 @@ function createWorkspaceProjectRecords({
         continue;
       }
       const runtimeRoot = paths.projectRuntimeRootForSlug(entry.name);
-      if (
-        await pathExists(paths.projectContextRootForSlug(entry.name)) ||
-        !await pathExists(resolveProjectRecordPath({ projectRuntimeRoot: runtimeRoot })) ||
-        await learningProjects.isLearningSpaceRuntime(entry.name, runtimeRoot)
-      ) {
+      if (!await pathExists(resolveProjectRecordPath({ projectRuntimeRoot: runtimeRoot }))) {
+        continue;
+      }
+      if (await pathExists(paths.projectContextRootForSlug(entry.name))) {
+        rootHoldsARecordedProject = true;
+        continue;
+      }
+      if (await learningProjects.isLearningSpaceRuntime(entry.name, runtimeRoot)) {
+        continue;
+      }
+      orphans.push({ runtimeRoot, slug: entry.name });
+    }
+    const removed = [];
+    for (const { runtimeRoot, slug } of orphans) {
+      if (!rootHoldsARecordedProject && !await deletionBegun(runtimeRoot)) {
+        continue;
+      }
+      // Checked again just before its removal: a project made since the first look keeps its state.
+      if (await pathExists(paths.projectContextRootForSlug(slug))) {
         continue;
       }
       await removeTree(runtimeRoot);
-      removed.push(entry.name);
+      removed.push(slug);
     }
     return removed;
+  }
+
+  /**
+   * Whether a project's record says the person began deleting it. A record that
+   * cannot be read says nothing, so while the projects root is unproven the sweep
+   * keeps that project's state; a proven root never asks.
+   */
+  async function deletionBegun(projectRuntimeRoot) {
+    const metadata = await readProjectMetadata({ projectRecordPath: resolveProjectRecordPath({ projectRuntimeRoot }) })
+      .catch(() => ({}));
+    return Boolean(metadata.deletion);
   }
 
   /**

@@ -4,10 +4,9 @@
 // plan handoff to Senior and the act handoff are gone (the owner, 22 Dec 2026: a level is only a choice of model, and
 // any turn may act on what it was asked).
 import { REQUEST_OPEN } from "@local/vibe64-runtime/shared/assistantRequestState";
-import { read, failure } from "./assistantRoutingRequests.js";
+import { read, failure, typedOutsidePlan } from "./assistantRoutingRequests.js";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { planRunState } from "../shared/planState.js";
-import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
@@ -30,7 +29,7 @@ function createAssistantRoutingHandoffs({ records, agent, exclusiveAfterWrites, 
   /**
    * `vibe64-helper plan start`: the person asked in chat to build the plan (not with Implement plan), so the running
    * turn starts it before its work and the plan is Building, as Implement plan makes it, instead of only once the turn
-   * ends (11 Dec 2026: whs2's bar said "Plan not started yet" for the whole turn that built Plan B). It turns the plan on
+   * ends (11 Dec 2026: a project's bar said "Plan not started yet" for the whole turn that built Plan B). It turns the plan on
    * only when it has no record yet: a plan already running (or waiting for the person) stays as it is, and a plan the
    * person paused is refused, since only their Resume turns it back on (15 Dec 2026).
    */
@@ -43,9 +42,10 @@ function createAssistantRoutingHandoffs({ records, agent, exclusiveAfterWrites, 
           !native?.turn?.active || native.turn.id && native.turn.id !== state.turnId) {
         throw failure("Only the running request's turn starts the plan: nothing changed.", "vibe64_assistant_plan_start_turn_inactive");
       }
-      // A Genesis pass builds its own plan (assistantPlanRole); Deslop and the UI pass stay outside the plan.
-      if (assistantTaskPurpose(state.task) && assistantTaskPurpose(state.task) !== "pass") {
-        throw failure("Deslop or the UI pass started on its own does not start the plan: nothing changed.", "vibe64_assistant_plan_start_task");
+      // A Genesis pass builds its own plan (assistantPlanRole), Deslop and the UI pass run by name among them; only a typed
+      // Deslop or UI pass stays outside the plan (typedOutsidePlan).
+      if (typedOutsidePlan(state)) {
+        throw failure("Deslop or the UI pass typed on its own does not start the plan: nothing changed.", "vibe64_assistant_plan_start_task");
       }
       const plan = await readWorkPlan(context);
       if (plan?.status !== "active") throw failure("There is no active plan to start: nothing changed.", "vibe64_assistant_plan_start_no_plan");

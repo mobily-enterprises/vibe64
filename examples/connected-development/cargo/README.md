@@ -120,7 +120,7 @@ Requirements:
 - `cargo`/`rustc` 1.97 or newer, `git`, `tar`, `sha256sum` and a C linker
   (`cc`) on `PATH`.
 - With rustup, `RUSTUP_HOME` (and `CARGO_HOME`) for the toolchain.
-- Tested on usone with cargo 1.99.0 (5f94df478 2026-08-27), rustc 1.99.1
+- Tested on a test machine with cargo 1.99.0 (5f94df478 2026-08-27), rustc 1.99.1
   (58cf8f9c3 2026-10-13) from nixpkgs (`nix shell nixpkgs#cargo nixpkgs#rustc
   nixpkgs#gcc`), git 2.53.0, Node v26.5.0 and Linux x86_64; the proof took
   3.8 s (run `cad-pyrust-3`, 2026-11-23).
@@ -187,7 +187,13 @@ Cargo has a single native mechanism for local-source override. Both
 connection stays the project's own: Vibe64's adapter treats only
 `dependency` connections.
 
-## Passing transcript (usone, 2026-11-23, temp path shortened to `$WORK`)
+## Passing transcript (a test machine, 2026-11-23, temp path shortened to `$WORK`)
+
+The run is from before `vibe64-adapter.mjs` ran Save's own step: its lines
+after each proof and Save, which say what Staging and Production use, and
+`locked`'s line are shown as the current adapter prints them. No test machine
+has Cargo 1.97 yet to record the run again (the toolchain proof run skips the
+proof there).
 
 ```
 == tools
@@ -230,6 +236,7 @@ lockfile-path = "$WORK/app/.development/cargo/Cargo.lock"
 -checksum = "84bc080e86cbf5b47a950ac08ea3a326135a24e65382f9ceab1a0da07e2f200c"
 == proof
 [Connected] Library is in effect.
+[Connected] Library: this session runs the connected connected-library; Staging and Production use the published 1.0.0.
 == run the consumer
 output: library 1.0.0 + unpublished connected change
 == edit the connected checkout again: the path patch rebuilds it
@@ -239,13 +246,14 @@ git status --porcelain --untracked-files=all: clean (.cargo/config.toml, .develo
 == the checkout moves to 1.1.0: the session keeps building it
 [Connected] Library: crate connected-library 1.1.0 patched to $WORK/library through .cargo/config.toml.
 [Connected] Library is in effect.
-[{"package":"connected-library","connected":"1.1.0","locked":"1.0.0"}]
+[Connected] Library: this session runs the connected connected-library; Staging and Production use the published 1.0.0 until 1.1.0 is published, which Save then moves this project to.
+{"name":"Library","published":[{"package":"connected-library","connected":"1.1.0","locked":"1.0.0"}]}
 == Save before 1.1.0 is published: nothing moves
-bumped: []
+[Connected] Library: this session runs the connected connected-library; Staging and Production use the published 1.0.0 until 1.1.0 is published, which Save then moves this project to.
 == publish connected-library 1.1.0 to the stand-in registry, then Save
 [Connected] Library: Staging and Production now use the published connected-library 1.1.0.
 [Connected] Library: crate connected-library 1.1.0 patched to $WORK/library through .cargo/config.toml.
-bumped: [{"package":"connected-library","from":"1.0.0","to":"1.1.0"}]
+[Connected] Library: this session runs the connected connected-library; Staging and Production use the published 1.1.0.
 diff --git a/Cargo.lock b/Cargo.lock
 index a22b54a..271f923 100644
 --- a/Cargo.lock
@@ -260,6 +268,7 @@ index a22b54a..271f923 100644
 -checksum = "84bc080e86cbf5b47a950ac08ea3a326135a24e65382f9ceab1a0da07e2f200c"
 +checksum = "5e0da1f2589ac14ec78cf22595bff640ef7c05f59a10832cf9dfee418890826a"
 [Connected] Library is in effect.
+[Connected] Library: this session runs the connected connected-library; Staging and Production use the published 1.1.0.
 after Save the session still builds the checkout: library 1.0.0 + unpublished connected change
 == the proof must fail without the connection
 proof refused: connected proof: Connected Library is not in effect: .cargo/config.toml is missing in the session source; prepare the workspace to write it.

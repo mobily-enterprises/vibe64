@@ -20,6 +20,7 @@ const ELEMENT = 1;
 const ATTRIBUTE = 6;
 const DIRECTIVE = 7;
 const FIELD_TAGS = new Set(["input", "v-text-field", "VTextField"]);
+const FORM_TAGS = new Set(["form", "v-form", "VForm"]);
 const TEXT_TYPES = new Set(["email", "number", "tel", "text", "url"]);
 const SECRET_AUTOCOMPLETE = new Set(["new-password", "one-time-code"]);
 // The fields that ask for the person's own passphrase: "file: label".
@@ -46,6 +47,7 @@ function attributeOf(element, name) {
   return prop.type === ATTRIBUTE ? { value: prop.value?.content ?? "" } : { bound: prop.exp?.content ?? "" };
 }
 
+const directiveOf = (element, name) => element.props.find((one) => one.type === DIRECTIVE && one.name === name);
 const shown = (attribute) => JSON.stringify(attribute?.value ?? attribute?.bound ?? null);
 const isField = (element) => element.type === ELEMENT && FIELD_TAGS.has(element.tag);
 const takesPassword = (element) => {
@@ -69,25 +71,39 @@ function secretFieldProblem(file, field) {
   return `${file}:${field.loc.start.line} ${labelOf(field)} takes a secret with autocomplete=${shown(autocomplete)}, not "new-password"`;
 }
 
-/** Counts each password field below this node and keeps what it, or a text field before it among its siblings, says wrongly. */
-function inspect(node, file, found) {
-  const textBefore = [];
+/**
+ * Counts each password field below this node and keeps what it, or a text field before it in its form, says wrongly.
+ * A browser groups fields by their <form>, and every field outside one into one more form, so `textBefore` holds the
+ * text fields met so far in document order, wherever their parent: a new one starts only inside a form.
+ */
+function inspect(node, file, found, textBefore = []) {
   for (const child of (node.children ?? []).filter((one) => one.type === ELEMENT)) {
     if (isField(child) && takesPassword(child)) {
       found.secretFields += 1;
       found.problems.add(secretFieldProblem(file, child));
-      for (const field of textBefore) {
-        const autocomplete = attributeOf(field, "autocomplete");
-        if (autocomplete?.value !== "off" || !attributeOf(field, "name")) {
-          found.problems.add(`${file}:${field.loc.start.line} ${labelOf(field)}, before ${labelOf(child)}, has autocomplete=`
-            + `${shown(autocomplete)} and name=${shown(attributeOf(field, "name"))}, not "off" and a name of its own`);
-        }
-      }
+      for (const field of textBefore) found.problems.add(textFieldProblem(file, field, child));
+      // One v-for field that can also take text renders the text fields before its own password field.
+      if (directiveOf(child, "for") && takesText(child)) found.problems.add(repeatedFieldProblem(file, child));
     } else if (isField(child) && takesText(child)) {
       textBefore.push(child);
     }
-    inspect(child, file, found);
+    inspect(child, file, found, FORM_TAGS.has(child.tag) ? [] : textBefore);
   }
+}
+
+function textFieldProblem(file, field, secretField) {
+  const autocomplete = attributeOf(field, "autocomplete");
+  if (autocomplete?.value === "off" && attributeOf(field, "name")) return "";
+  return `${file}:${field.loc.start.line} ${labelOf(field)}, before ${labelOf(secretField)}, has autocomplete=`
+    + `${shown(autocomplete)} and name=${shown(attributeOf(field, "name"))}, not "off" and a name of its own`;
+}
+
+function repeatedFieldProblem(file, field) {
+  const autocomplete = attributeOf(field, "autocomplete");
+  const name = attributeOf(field, "name");
+  if (/["']off["']/u.test(autocomplete?.bound ?? "") && name?.bound) return "";
+  return `${file}:${field.loc.start.line} ${labelOf(field)} repeats text fields before its password field with autocomplete=`
+    + `${shown(autocomplete)} and name=${shown(name)}, not "off" for text and a bound name of each field's own`;
 }
 
 describe("Secret fields", () => {

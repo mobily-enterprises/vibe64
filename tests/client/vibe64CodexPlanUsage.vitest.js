@@ -1,6 +1,6 @@
 import { computed, createSSRApp, h, ref } from "vue";
 import { renderToString } from "@vue/server-renderer";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { VIBE64_ASSISTANT_VIEWER_KEY } from "@/lib/vibe64AssistantHost.js";
 
 const mocks = vi.hoisted(() => ({
@@ -58,6 +58,12 @@ vi.mock("vuetify/components/VTextField", async () => {
 import PlanUsage from "../../src/components/studio/vibe64-session/Vibe64AgentPlanUsage.vue";
 import { AssistantGoalControl } from "@jskit-ai/assistant-core/client/conversation";
 
+// Each test starts with no goal and no rendered buttons, so a test that fails part way leaves nothing to the next.
+beforeEach(() => {
+  mocks.goal = null;
+  mocks.buttons = [];
+});
+
 async function render(data, props = {}, viewer = { actorKey: "local" }, goalState = {}, { loadError = "", dataUpdatedAt = Date.now() } = {}) {
   mocks.resource = { data: ref(data), loadError: ref(loadError), query: { dataUpdatedAt: ref(dataUpdatedAt) }, reload: vi.fn() };
   mocks.resources = [];
@@ -100,7 +106,6 @@ it("keeps retained goal controls on their own engine after a foreign chat turn",
   expect(html).toContain("Cancel goal");
   expect(mocks.goalController.goalView.value.routing.selection.engineId).toBe("claude");
   expect(mocks.options.enabled.value).toBe(false);
-  mocks.goal = null;
 });
 it("shows Claude's native blocked reason and offers Pause, with Continue above the message box, without calling them", async () => {
   mocks.goal = { status: "available", routing: { selection: { engineId: "claude" } },
@@ -114,7 +119,6 @@ it("shows Claude's native blocked reason and offers Pause, with Continue above t
   expect(html).toContain("Cancel goal");
   expect(html).toContain("Pause goal");
   expect(mocks.goalController.changeGoal).not.toHaveBeenCalled();
-  mocks.goal = null;
 });
 it("shows only the weekly percentage with explanatory details", async () => {
   // The server labels native plan usage with the engine's plan and usage page.
@@ -322,11 +326,9 @@ it("shows a goal and its controls even without plan allowance", async () => {
   expect(complete).not.toContain("Continue it above the message box.");
   expect(complete).not.toContain("Pause goal");
   expect(complete).not.toContain("Cancel goal");
-  mocks.goal = null;
 });
 
 it("delegates explicit status changes for the displayed goal to the supplied controller", async () => {
-  mocks.buttons = [];
   mocks.goal = { status: "available", goal: { threadId: "thread-one", status: "active", objective: "Finish migration", createdAt: 10 } };
   await render(null);
   mocks.goalController.changeGoal.mockResolvedValueOnce(false);
@@ -335,11 +337,9 @@ it("delegates explicit status changes for the displayed goal to the supplied con
   expect(mocks.goalController.changeGoal).toHaveBeenCalledExactlyOnceWith("pause", {});
   expect(mocks.goalView.value.goal).toEqual(mocks.goal.goal);
   expect(mocks.request).not.toHaveBeenCalled();
-  mocks.goal = null;
 });
 
 it("cancels a paused goal while a chat message is sending or unconfirmed, and offers no Resume of its own", async () => {
-  mocks.buttons = [];
   mocks.goal = { status: "available", routing: { mode: "senior", selection: { engineId: "claude" } },
     goal: { threadId: "claude-goal", status: "paused", objective: "Finish the work", createdAt: 10 } };
   // JSKIT reports chat delivery as pending for Set/Resume, but not for Pause/Cancel.
@@ -348,7 +348,6 @@ it("cancels a paused goal while a chat message is sending or unconfirmed, and of
   expect(mocks.buttons.find((button) => button.text.trim() === "Resume goal")).toBe(undefined);
   await mocks.buttons.find((button) => button.text.trim() === "Cancel goal").click();
   expect(mocks.goalController.changeGoal).toHaveBeenCalledExactlyOnceWith("cancel", {});
-  mocks.goal = null;
 });
 
 it("uses the shared running and paused indicators for native goal state", async () => {
@@ -365,11 +364,9 @@ it("uses the shared running and paused indicators for native goal state", async 
       if (status !== "usageLimited") expect(html.includes("assistant-goal__light--paused")).toBe(status === "paused");
     }
   }
-  mocks.goal = null;
 });
 
 it("cancels the exact displayed goal without sending a resume action", async () => {
-  mocks.buttons = [];
   const objective = "Finish the approved implementation. ".repeat(20);
   mocks.goal = { status: "available", goal: { threadId: "thread-blocked", status: "blocked", objective, createdAt: 30 } };
   mocks.request.mockClear();
@@ -380,11 +377,9 @@ it("cancels the exact displayed goal without sending a resume action", async () 
   expect(mocks.goalController.changeGoal).toHaveBeenCalledExactlyOnceWith("cancel", {});
   expect(mocks.goalView.value.goal).toEqual({ threadId: "thread-blocked", status: "blocked", objective, createdAt: 30 });
   expect(mocks.request).not.toHaveBeenCalled();
-  mocks.goal = null;
 });
 
 it("previews long goals without changing the exact objective used by Pause", async () => {
-  mocks.buttons = [];
   const objective = "Complete the approved implementation and verification plan. ".repeat(40);
   mocks.goal = { status: "available", goal: { threadId: "thread-long", status: "active", objective, createdAt: 20 } };
   const html = await render(null);
@@ -394,14 +389,12 @@ it("previews long goals without changing the exact objective used by Pause", asy
   await mocks.buttons.find((button) => button.text === "Pause goal").click();
   expect(mocks.goalController.changeGoal).toHaveBeenCalledExactlyOnceWith("pause", {});
   expect(mocks.goalView.value.goal.objective).toBe(objective);
-  mocks.goal = null;
 });
 
 it("offers goal creation before the first goal and hides it for OpenCode", async () => {
   mocks.goal = { status: "available", threadId: "", goal: null };
   expect(await render(null)).toContain("Goal objective");
   expect(await render(null, { session: { sessionId: "one", assistantSelection: { engineId: "opencode" } } })).not.toContain("Goal objective");
-  mocks.goal = null;
 });
 
 it("explains Auto before goal creation or resume while keeping pause and cancel available", async () => {
@@ -419,7 +412,6 @@ it("explains Auto before goal creation or resume while keeping pause and cancel 
       expect(html.includes("Cancel goal")).toBe(Boolean(status));
     }
   }
-  mocks.goal = null;
 });
 
 
@@ -441,7 +433,6 @@ it("shows Claude allowance and native goal controls without an unsupported token
   const running = await render(null, props);
   expect(running).toContain("Pause goal");
   expect(running).toContain("Pause stops the current turn");
-  mocks.goal = null;
 });
 
 it.each(["accepted", "failed", "uncertain", "changed-scope"])("shared Claude goal menu closes and clears its draft only after same-scope admission: %s", async outcome => {
@@ -612,8 +603,6 @@ it("preserves the displayed native goal identity through the actual shared contr
     expect(writes().every(([url]) => url === "/api/assistant/app/conversations/goal-ui-one/goal")).toBe(true);
   } finally {
     app.unmount();
-    mocks.buttons = [];
-    mocks.goal = null;
   }
 });
 
@@ -629,7 +618,6 @@ for (const engineId of ["codex", "claude"]) {
         expect(html).not.toContain(label);
       }
     }
-    mocks.goal = null;
   });
   it(`${engineId} goal labels describe only the actual command`, async () => {
     const session = { sessionId: "one", assistantSelection: { engineId } };
@@ -644,7 +632,6 @@ for (const engineId of ["codex", "claude"]) {
     html = await render(null, { session }, undefined, { loading: false, pending: false, action: "" });
     expect(html).toContain("Start goal");
     expect(html).not.toContain("Resume goal");
-    mocks.goal = null;
   });
 }
 
@@ -668,7 +655,6 @@ it.each(["codex", "claude"])("%s shares elapsed time, actual activity and reacha
   expect(html.indexOf("Cancel goal")).toBeLessThan(html.indexOf("A long blocker explanation."));
   expect(html).toContain(engineId === "claude" ? "Cancel stops the current turn and clears the goal."
     : "Cancel removes this goal. Use Stop to interrupt a turn already running.");
-  mocks.goal = null;
 });
 
 
@@ -698,5 +684,5 @@ it("shows no Claude clock when its running time is unavailable, instead of count
     expect(active).toContain("assistant-goal__light--running");
     expect(active).not.toContain("assistant-goal__elapsed");
     expect(active).not.toContain("Running time:");
-  } finally { mocks.goal = null; vi.useRealTimers(); }
+  } finally { vi.useRealTimers(); }
 });

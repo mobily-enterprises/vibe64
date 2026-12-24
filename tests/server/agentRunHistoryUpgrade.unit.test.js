@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -11,6 +11,7 @@ import test from "node:test";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { upgradeAgentRunHistory } from "@local/vibe64-runtime/server/agentRunHistoryUpgrade";
 import { readVibe64WorkingTurns } from "@local/vibe64-runtime/server/workingTurns";
+import { IO_COUNTED, bytesRead, rssGrowthDuring } from "./processIo.js";
 
 const upgradeId = "20261125-agent-run-history";
 const at = (minute) => new Date(Date.UTC(2026, 9, 1) + minute * 1000).toISOString();
@@ -255,6 +256,52 @@ test("a preparation holds no run's text: each new history and run is staged as i
     }
     assert.deepEqual((await readdir(temporaryRoot)).sort(), stage ? updates.map((update) => path.basename(update.replacementPath)).sort() : []);
   }
+});
+
+const MiB = 1024 * 1024;
+const GiB = 1024 * MiB;
+// The large check and apply's whole time on a busy test host. It stays well inside the 10 s this test gets, setup and
+// the small run included (JSKIT's testMs: test-time-bounds.json gives this file no bound of its own), so a slow apply
+// fails here with its summary instead of being stopped by name without it (privateStoresBounds.unit.test.js).
+const LARGE_MS = 5_000;
+
+// docs/state-upgrades.md, the size rule: the upgrade reads each open session's runs and the history of each run it
+// splits, never the history of a run it leaves (one already split, by a write or an apply that stopped part way, holds
+// two turns and long histories) and never an archive, so GBs of those cost it what a small workspace does.
+test("the upgrade reads, holds and takes the same beside GBs of split runs' histories and archives as on a small workspace", IO_COUNTED, async (t) => {
+  const runs = {};
+  for (const [name, large] of [["small", false], ["large", true]]) {
+    const f = await fixture(t);
+    const scale = large ? { history: 128 * MiB, archives: 4, archive: GiB } : { history: 4096, archives: 1, archive: MiB };
+    const long = await writeRun(f.store, "long", codexRun(40));
+    // Twelve runs already split: two turns each, beside a history of all their earlier turns (sparse: no data blocks).
+    for (let index = 0; index < 12; index += 1) {
+      const file = await writeRun(f.store, `split-${index}`, { ...codexRun(2), eventHistoryBytes: scale.history });
+      const history = file.replace(/\.json$/u, ".history.jsonl");
+      await writeFile(history, "");
+      await truncate(history, scale.history);
+    }
+    const archived = f.store.paths("long").archivedSessionsRoot;
+    await mkdir(archived, { recursive: true });
+    for (let index = 0; index < scale.archives; index += 1) {
+      await writeFile(path.join(archived, `old-${index}.tar.gz`), "");
+      await truncate(path.join(archived, `old-${index}.tar.gz`), scale.archive);
+    }
+    const readBefore = bytesRead();
+    const started = performance.now();
+    const { rssGrowth } = await rssGrowthDuring(async () => {
+      await f.run(false);
+      await f.run(true);
+    });
+    runs[name] = { read: bytesRead() - readBefore, ms: Math.round(performance.now() - started), rssGrowth };
+    assert.ok(f.reports.some((message) => /example: 1 agent run\(s\) to split/u.test(message)), JSON.stringify(f.reports));
+    assert.ok((await historyOf(long)).length > 0, `${name}: the long run was split`);
+  }
+  const summary = JSON.stringify(runs);
+  assert.ok(runs.large.read - runs.small.read < 2 * MiB, `read grows with what the upgrade leaves: ${summary}`);
+  assert.ok(runs.large.rssGrowth - runs.small.rssGrowth < 96 * MiB, `memory grows: ${summary}`);
+  assert.ok(runs.large.ms < LARGE_MS, `large check and apply time: ${summary}`);
+  t.diagnostic(summary);
 });
 
 test("an unreadable run stops the upgrade before anything changes", async (t) => {

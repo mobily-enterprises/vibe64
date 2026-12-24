@@ -183,8 +183,16 @@ function useVibe64SessionAssistantApply({ choice, emit, menuOpen, props }) {
         recommendedModel.value &&
         current.modelId !== recommendedModel.value.id
       ) {
-        const recovery = await restoreRecommendedModel({ closeMenu: false });
-        if (recovery?.ok === false || !recovery) return recovery;
+        // Locking would strand the saved paid model: return to the recommended one first, on the
+        // saved choice's own orchestrator, whichever one the dialog is showing.
+        const selection = selectionForModel(recommendedModel.value, { engine: current.engineId || engineId.value });
+        const recovery = selection ? await applySelection(selection, { closeMenu: false }) : null;
+        if (!recovery) {
+          saveError.value = `Paid models stay unlocked: this chat could not switch to ${recommendedModel.value.label} first. ` +
+            "Apply another free model, then turn paid models off.";
+          return null;
+        }
+        if (recovery.ok === false) return recovery;
         await nextTick();
       }
       const response = await modelAccessCommand.run({

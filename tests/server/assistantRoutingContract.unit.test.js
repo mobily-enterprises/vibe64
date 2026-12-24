@@ -24,9 +24,10 @@ import { interruptionStop } from "../../packages/vibe64-terminals/src/server/tur
 import { ASSISTANT_TOOL_DESCRIPTIONS } from "../../packages/vibe64-sessions/src/server/assistantContracts.js";
 
 // Item 10 of "A plan is on until you pause it" (15 Dec 2026): everything the AI (and Colleague) is told about plans says
-// the new rules. A plan has no Stopped state, no Retry and no Fix it: where it can't go on by itself it waits for the
-// person, still on, and the person's own next message carries it on. "Fix it with AI" is another feature (a chat mode)
-// and keeps its name.
+// the new rules. A plan has no Stopped state and no Fix it: where it can't go on by itself it waits for the person,
+// still on, and the person's own next message carries it on. The waiting plan's card shows Retry (the owner, 21 Dec
+// 2026: the Resume of the waiting plan, assistantNextStep.js), but no text the AI or Colleague reads names it, which is
+// what this file guards. "Fix it with AI" is another feature (a chat mode) and keeps its name.
 const OLD_PLAN_WORDS = /\bRetry\b|Fix it(?! with AI)|press Retry|reply, then|Plan stopped|stopped plan|plan stops/u;
 // The rule the outcome contract used to state: any message, also another session's, carried a waiting plan on.
 const ANY_MESSAGE = /this chat receives|the person's or another session's|the next message the session receives/u;

@@ -21,7 +21,7 @@ Genesis without creating another interpretation of the application.
 - `packages/vibe64-genesis/src/server/types.js`
 - Main: `packages/vibe64-system-graph/src/server/service.js`
 - `packages/vibe64-system-graph/src/server/genesisCities.js`
-- `packages/vibe64-system-graph/src/server/snapshotCache.js`
+- `packages/vibe64-core/src/server/snapshotCache.js`
 - `packages/vibe64-system-graph/src/server/systemGraphActions.js`
 - `packages/vibe64-system-graph/src/server/registerRoutes.js`
 - `tests/server/vibe64SystemGraphRoutes.unit.test.js`
@@ -56,8 +56,8 @@ validating Genesis results. These engineering views are not direct Colleague
 tools; investigation belongs to a coding conversation.
 
 The existing source-keyed scan owner retains one current/last small status per
-source for its process lifetime: original start, stage, terminal outcome and
-bounded failure diagnostics. It retains no City result or separate job runner.
+source, a finished one for the held outcome's 15 minutes: original start, stage,
+terminal outcome and bounded failure diagnostics. It retains no City result or separate job runner.
 Duplicate admission returns the running scan, while cancellation waits for its
 existing managed cleanup. Session-change notifications use `architecture-refresh`
 through runtime events; the client filters project/session identity and rereads

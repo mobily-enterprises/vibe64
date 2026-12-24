@@ -195,7 +195,6 @@ defineExpose({
   sendKey: (...args) => props.terminal.sendTerminalKey(...args),
   show: (...args) => props.terminal.showTerminal(...args),
   start: (...args) => props.terminal.startTerminal(...args),
-  waitForExit: (...args) => props.terminal.waitForExit(...args),
   write: (...args) => props.terminal.sendTerminalData(...args)
 });
 </script>

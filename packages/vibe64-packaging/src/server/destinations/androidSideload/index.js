@@ -283,7 +283,9 @@ async function verifyCredential({ target, credentials, toolchains, tempRoot }) {
         cwd: home
       });
     } catch (error) {
-      if (error?.code !== "VIBE64_PUBLISH_KEY_FAILED") throw error;
+      // keytool ran and refused the store (a wrong password, a damaged store or no such alias); a keytool that could
+      // not start at all (no exit code) is a missing tool, told as it is.
+      if (error?.code !== "VIBE64_PUBLISH_KEY_KEYTOOL_FAILED" || typeof error.details?.exitCode !== "number") throw error;
       return { ok: false, verified: true, message: "The sideload key or its password does not open." };
     }
     if (expected && expected !== certificateSha256) {

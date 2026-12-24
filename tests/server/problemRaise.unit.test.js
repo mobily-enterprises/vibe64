@@ -52,7 +52,16 @@ function recordingHost(answer = { reference: "PR-RAISE001", link: "https://help.
 
 async function fixture(t, { host = recordingHost(), hosted = true } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-problem-raise-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // The session's command service, which this fixture opens below, closes before the folder is removed (node:test
+  // runs after hooks in the order they were added, this one first).
+  const closers = [];
+  t.after(async () => {
+    try {
+      for (const close of closers) await close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   const projectRuntimeRoot = path.join(root, "state", "projects", SLUG);
   await mkdir(projectRuntimeRoot, { recursive: true });
   await saveEnvUserValues({ projectRuntimeRoot, environment: "dev", values: { DATABASE_PASSWORD: { value: ENV_SECRET, secret: true } } });
@@ -89,7 +98,7 @@ async function fixture(t, { host = recordingHost(), hosted = true } = {}) {
     readProblemReports: () => problemReports,
     readSecretQuestions: () => null
   });
-  t.after(() => commands.closeAllForSession(SESSION));
+  closers.push(() => commands.closeAllForSession(SESSION));
   const prepared = await prepareAgentSessionCommand({ commandService: commands, sessionId: SESSION, wrapperHostDir });
   await prepareAgentHelperCommand({ env: process.env, wrapperHostDir });
   const env = { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL };
@@ -203,7 +212,12 @@ test("a host's refusal reaches the AI as its words; without the problem reports 
     readProblemReports: () => null,
     readSecretQuestions: () => null
   });
-  t.after(() => commands.closeAllForSession(SESSION));
-  await commands.bindSession(SESSION, { wrapperHostDir: path.join(f.root, "other-wrappers") });
-  await assert.rejects(commands.raiseProblem(SESSION, { title: TITLE, details: DETAILS }), { code: "vibe64_problem_raise_unavailable" });
+  // The session's command service closes in the finally, before the after hooks remove the test's folder
+  // (node:test runs after hooks in the order they were added).
+  try {
+    await commands.bindSession(SESSION, { wrapperHostDir: path.join(f.root, "other-wrappers") });
+    await assert.rejects(commands.raiseProblem(SESSION, { title: TITLE, details: DETAILS }), { code: "vibe64_problem_raise_unavailable" });
+  } finally {
+    await commands.closeAllForSession(SESSION);
+  }
 });

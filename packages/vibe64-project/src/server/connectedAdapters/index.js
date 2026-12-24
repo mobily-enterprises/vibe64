@@ -38,7 +38,8 @@
 // The context: the connection ({ name, repository, relationship, type, sourceRoot }), `connections`
 // (every dependency connection of the same type), the session source, its trees (the session source
 // and every connected copy), `runCommand({ command, args, cwd, timeout?, env? })` (a managed command
-// in the session's trees; null for status) and `writeGitExcludes(tree, paths)`. An adapter never
+// in the session's trees; null for status), `writeGitExcludes(tree, paths)` and, for session status only, `reads`
+// (a Map its proofs share, so a read every proof of one type makes runs once per call). An adapter never
 // writes a tracked file, and keeps what it generates out of Git.
 import path from "node:path";
 import { vibe64Error } from "@local/vibe64-core/server/core";
@@ -101,10 +102,12 @@ function typedDependencies(repositories, type = "") {
     (!type || entry.type === type));
 }
 
-function adapterContext({ connection, repositories, sessionSourceRoot, runCommand = null }) {
+function adapterContext({ connection, repositories, sessionSourceRoot, runCommand = null, reads = null }) {
   const sameType = typedDependencies(repositories, connection.type);
   return {
     connection,
+    // Session status's reads, shared by the proofs of one call (a Map), or null.
+    reads,
     connections: sameType,
     npmConnections: typedDependencies(repositories, "npm"),
     repositories,
@@ -174,10 +177,12 @@ async function runConnectedAdapterStep({ action, repository, repositories, sessi
  */
 async function inspectConnectedAdapters({ repositories, sessionSourceRoot, runCommand = null }) {
   const results = [];
+  // Nothing changes the trees while status reads them: what one proof read, the next reuses.
+  const reads = new Map();
   for (const connection of typedDependencies(repositories)) {
     let proof;
     try {
-      proof = await connectedAdapterFor(connection.type).proof(adapterContext({ connection, repositories, sessionSourceRoot }));
+      proof = await connectedAdapterFor(connection.type).proof(adapterContext({ connection, repositories, sessionSourceRoot, reads }));
     } catch (error) {
       proof = { inEffect: false, reason: String(error?.message || error) };
     }

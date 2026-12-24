@@ -4,6 +4,7 @@ import { useCommand } from "@jskit-ai/http-web/client/composables/useCommand";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
 import { useRuntimeConfigDotenvDownload } from "@/composables/useRuntimeConfigDotenvDownload.js";
 import { useRuntimeConfigSecretReveal } from "@/composables/useRuntimeConfigSecretReveal.js";
+import { projectFilesChangeShouldReload } from "@/lib/vibe64ProjectSettingsRealtime.js";
 import {
   VIBE64_SURFACE_ID
 } from "@/lib/vibe64RequestConfig.js";
@@ -55,7 +56,8 @@ function useVibe64ProjectEnv({ projectSlug, selectedSessionId }) {
       ...(selectedSessionId.value ? { sessionId: selectedSessionId.value } : {})
     })),
     realtime: {
-      event: VIBE64_PROJECT_CHANGED_EVENT
+      event: VIBE64_PROJECT_CHANGED_EVENT,
+      matches: (event) => projectFilesChangeShouldReload(event, projectSlug.value)
     },
     refreshOnPull: true,
     requestRecoveryLabel: "Env"
@@ -100,6 +102,11 @@ function useVibe64ProjectEnv({ projectSlug, selectedSessionId }) {
     messages: {
       error: "Env secret could not be revealed."
     },
+    // A read for an Env the panel has left (another project or session, or the values before a reload) fails
+    // quietly: rethrowing here ends the run before the command shows its error under the Env now on screen.
+    onRunError(error, { context }) {
+      if (context.isLeft()) throw error;
+    },
     ownershipFilter: ROUTE_VISIBILITY_PUBLIC,
     placementSource: "vibe64.env.secret.reveal",
     suppressSuccessMessage: true,
@@ -114,8 +121,8 @@ function useVibe64ProjectEnv({ projectSlug, selectedSessionId }) {
     revealSecret,
     secretRevealBusyKey
   } = useRuntimeConfigSecretReveal({
-    async revealValue(key) {
-      const response = await revealCommand.run({ key });
+    async revealValue(key, _record, { isLeft }) {
+      const response = await revealCommand.run({ key, isLeft });
       return response?.ok === false ? null : response?.value;
     }
   });

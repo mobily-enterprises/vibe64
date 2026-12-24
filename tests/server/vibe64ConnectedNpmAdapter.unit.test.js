@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import fsPromises, { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -153,6 +154,21 @@ test("npm: a published file that is a link out of the connected copy is not copi
   assert.doesNotMatch(await readFile(path.join(top, "lib", "message.js"), "utf8").catch(() => ""), /SECRET/u);
   assert.equal(applied.ok, false);
   assert.match(applied.error, /outside/u);
+});
+
+// An installed package's package.json is a file of the session's tree: one that is a link out of it
+// (the editor's own files) is not read, so nothing of it reaches the proof's reason.
+test("npm: an installed package.json that is a link out of the session's tree is never read into the proof", { timeout: 120_000 }, async t => {
+  const f = await fixture(t);
+  assert.equal((await f.step("apply")).ok, true);
+  const secret = path.join(f.root, "editor-private.json");
+  await writeFile(secret, JSON.stringify({ name: "shared", version: "9.9.9-SECRET" }));
+  const manifest = path.join(f.app, "node_modules", "shared", "package.json");
+  await rm(manifest);
+  await symlink(secret, manifest);
+  const proof = await f.proof();
+  assert.equal(proof.inEffect, false);
+  assert.doesNotMatch(JSON.stringify(proof), /SECRET/u);
 });
 
 test("npm: every installed copy, nested ones included, becomes exactly what the connected package publishes, sharing the app's dependencies", { timeout: 120_000 }, async t => {
@@ -429,6 +445,36 @@ test("npm: when Save cannot keep the newly locked published copy aside it says s
   ]);
   // The copy kept aside is still the 1.0.0 the swap replaced, so it is no measure of 1.1.0.
   assert.deepEqual((await f.proof()).published, [{ package: "@proof/lib", connected: "1.1.0", locked: "1.1.0" }]);
+});
+
+test("npm: a download Save cannot read or unpack still reports the move it made, and keeps the published copy it had aside", { timeout: 120_000 }, async t => {
+  const f = await fixture(t);
+  assert.equal((await f.step("apply")).ok, true);
+  await f.registry.publish(f.libDir);
+  const bump = runCommand => bumpConnectedDependencies({ repositories: f.repositories, sessionSourceRoot: f.app, runCommand });
+  const reported = result => {
+    assert.deepEqual(result.bumped, [{ name: "Lib", package: "@proof/lib", from: "1.0.0", to: "1.1.0" }]);
+    assert.equal(result.lines.length, 3, result.lines.join("\n"));
+    assert.equal(result.lines[0], "[Connected] Lib: Staging and Production now use the published @proof/lib 1.1.0.");
+    assert.match(result.lines[1], /^\[Connected\] Lib: could not keep the published @proof\/lib@1\.1\.0 aside: \S/u);
+    assert.equal(result.lines[2], "[Connected] Lib: this session runs the connected @proof/lib; Staging and Production use the published 1.1.0.");
+  };
+  // npm pack answers with no JSON.
+  reported(await bump(async request => {
+    const result = await f.runCommand(request);
+    return request.command === "npm" && request.args.includes("--pack-destination") ? { ...result, stdout: "npm notice garbled" } : result;
+  }));
+  // The tarball holds no package/ folder.
+  await exec("git", ["checkout", "--", "package.json", "package-lock.json"], { cwd: f.app });
+  reported(await bump(async request => {
+    if (request.command !== "tar") return f.runCommand(request);
+    const destination = request.args[request.args.indexOf("-C") + 1];
+    await writePackage(path.join(destination, "dist"), { name: "@proof/lib", version: "1.1.0" });
+    return { ok: true, stdout: "", stderr: "" };
+  }));
+  // The 1.0.0 the first swap kept aside is still there: disconnecting puts it back.
+  await restoreDisconnected({ repositories: [], sessionSourceRoot: f.app });
+  assert.equal(await installedVersion(path.join(f.app, "node_modules", "@proof", "lib")), "1.0.0");
 });
 
 test("npm: unpacking the newly locked published copy is bounded by its size, never by a fixed ten minutes", { timeout: 120_000 }, async t => {
@@ -801,4 +847,40 @@ test("npm: the swap state is read and written only inside the tree, never throug
   await symlink(elsewhere, stateDir);
   await restoreNpm({ keep: [], trees: [tree] }).catch(() => null);
   assert.equal(await readFile(path.join(elsewhere, "npm-swaps.json"), "utf8"), forged);
+});
+
+// Session status proves every typed dependency on each call: a tree's installed packages are walked
+// once per call, however many npm connections read them.
+test("npm: session status walks a tree's node_modules once per call, however many npm connections it has", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-npm-walks-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = path.join(root, "session", "source");
+  await writePackage(app, { name: "app", version: "1.0.0", private: true });
+  for (let index = 0; index < 200; index += 1) {
+    await writePackage(path.join(app, "node_modules", `filler-${index}`), { name: `filler-${index}`, version: "1.0.0" });
+  }
+  const connections = [];
+  for (const name of ["a", "b", "c"]) {
+    await writePackage(path.join(app, "node_modules", `pkg-${name}`), { name: `pkg-${name}`, version: "1.0.0" });
+    const copy = path.join(root, "session", "connected", name);
+    await writePackage(copy, { name: `pkg-${name}`, version: "2.0.0" });
+    connections.push({ name, repository: `https://github.com/example/${name}`, relationship: "dependency", type: "npm", sourceRoot: copy });
+  }
+  const nodeModules = path.join(app, "node_modules");
+  const readdirOf = fsPromises.readdir;
+  let walks = 0;
+  const counted = t.mock.method(fsPromises, "readdir", function (target, ...rest) {
+    if (path.resolve(String(target)) === nodeModules) walks += 1;
+    return readdirOf.call(this, target, ...rest);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { counted.mock.restore(); syncBuiltinESMExports(); });
+  const walksFor = async repositories => {
+    walks = 0;
+    const proofs = await inspectConnectedAdapters({ repositories, sessionSourceRoot: app });
+    assert.equal(proofs.length, repositories.length);
+    return walks;
+  };
+  assert.equal(await walksFor(connections.slice(0, 1)), 1);
+  assert.equal(await walksFor(connections), 1, "three connections walk the tree once, not once each");
 });

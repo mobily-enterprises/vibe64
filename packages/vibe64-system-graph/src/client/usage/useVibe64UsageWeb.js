@@ -74,10 +74,14 @@ function requestPages(load) {
   const read = latestRead(load);
   const data = shallowRef(null);
   let filter = null;
+  // The read under way, and one refresh waiting for it to end.
+  let reading = Promise.resolve();
+  let queued = null;
+  const readPage = (...args) => (reading = read.run(...args));
 
   async function run(next) {
     filter = next;
-    const page = await read.run(next, null);
+    const page = await readPage(next, null);
     if (page) data.value = { ...page, filterKey: JSON.stringify(next) };
     return page;
   }
@@ -85,19 +89,29 @@ function requestPages(load) {
   async function more() {
     const shown = data.value;
     if (!shown?.nextCursor) return null;
-    const page = await read.run(filter, shown.nextCursor);
+    const page = await readPage(filter, shown.nextCursor);
     if (!page || data.value !== shown) return null;
     data.value = { ...shown, ...page, requests: union(shown.requests, page.requests), interactions: union(shown.interactions, page.interactions) };
     return page;
   }
 
   // Rows already shown stay when the new first page reaches them; a page that
-  // does not (many requests since the last read) starts the list again.
+  // does not (many requests since the last read) starts the list again. A
+  // refresh asked while a read is under way reads once more after it, since
+  // that read may have started before what this one must list (a recording's
+  // last requests); refreshes asked meanwhile share that one read, and it is
+  // dropped when the list has moved to another search or filter.
   async function refresh(next) {
     const shown = data.value;
     if (!shown || shown.filterKey !== JSON.stringify(next)) return run(next);
-    if (read.loading.value) return null;
-    const page = await read.run(next, null);
+    if (read.loading.value) {
+      queued ||= reading.then(() => {
+        queued = null;
+        return data.value?.filterKey === JSON.stringify(next) ? refresh(next) : null;
+      });
+      return queued;
+    }
+    const page = await readPage(next, null);
     if (!page || data.value !== shown) return null;
     const reaches = !page.nextCursor || byId(shown.requests).has(page.requests.at(-1)?.id);
     data.value = !reaches ? { ...page, filterKey: shown.filterKey } : {

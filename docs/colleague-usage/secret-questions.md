@@ -3,8 +3,9 @@
 Sometimes a session's AI needs a private value for its own work: a password, a
 token or a key, such as a test account's password or an API token for a tool it
 runs. It never asks you to paste one as a message. It asks on a card in the
-chat instead, and what you give goes to a private file for that session's AI,
-never into the chat, the session's history, its logs or Git.
+chat instead, and what you give goes to a private file of the workspace that
+the session's AI reads, never into the chat, the session's history, its logs or
+Git.
 
 ## Where it shows
 
@@ -46,16 +47,18 @@ NAME` deletes a value it no longer needs; it asks again for a new one.
 
 ## How long a value is kept
 
-A given value stays in the session's own private file until the AI forgets it,
+A given value stays in the session's file until the AI forgets it,
 the session is archived (**Archive session** closes its tab) or renewed, or its
 project is deleted: then the file goes with the session's temporary folder. A
 renewed session asks again if it still needs one.
 
 ## What to know
 
-- Only this session's own commands can read the file. Other sessions of the
-  workspace, their Previews and their agents never see it, and the value stays
-  out of the chat, history, logs and Git.
+- The file is private to your workspace, not to this session: the workspace's
+  sessions are one another's, so the commands, Previews and agents of its other
+  sessions can read it too, while the services it runs (such as its database)
+  never see it. The value stays out of the chat, history, logs and Git. Give a
+  value here only if every session of the workspace may use it.
 - If the AI ever prints the file, the value is in that AI's own transcript.
   Ask it not to, and change the value if it happened.
 

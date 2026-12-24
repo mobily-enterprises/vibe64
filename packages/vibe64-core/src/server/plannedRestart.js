@@ -459,6 +459,8 @@ function createPlannedRestart({
     } catch (error) {
       warn("stop_record_failed", { noticeId: record.id, error: error?.message }, "The planned restart's stop could not be recorded.");
     }
+    // A write already under way renames its older copy over this one when it ends: the stop's is written again after it.
+    if (writes.has(record.id)) void save(record);
   }
 
   /** What the restart stopped in one session, in words. */

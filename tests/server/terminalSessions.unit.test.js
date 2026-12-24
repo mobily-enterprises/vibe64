@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -792,8 +793,16 @@ test("terminal sessions do not close subscribed terminals during detached cleanu
   }
 });
 
-test("terminal sessions schedule detached idle cleanup for opted-in terminals", async () => {
+// A terminal started without detachedIdleTimeoutMs (a Preview's or a service's) never opted in: the idle cleanup that
+// closes an opted-in terminal beside it, going through every detached terminal of the namespace, leaves it running.
+test("terminal sessions schedule detached idle cleanup only for opted-in terminals", async () => {
   const namespace = `terminal-detached-scheduled-test-${crypto.randomUUID()}`;
+  const optedOut = startTerminalSession({
+    args: longRunningNodeArgs(),
+    command: process.execPath,
+    commandPreview: "node without idle cleanup",
+    namespace
+  });
   const session = startTerminalSession({
     args: longRunningNodeArgs(),
     command: process.execPath,
@@ -804,6 +813,9 @@ test("terminal sessions schedule detached idle cleanup for opted-in terminals", 
 
   try {
     await waitFor(() => readTerminalSession(session.id, { namespace }).ok === false);
+    const kept = readTerminalSession(optedOut.id, { namespace });
+    assert.equal(kept.ok, true);
+    assert.equal(kept.status, "running");
   } finally {
     await closeTerminalSessionsForNamespacePrefix(namespace);
   }
@@ -841,6 +853,72 @@ test("terminal sessions prune exited records after detached idle cleanup", async
     await waitFor(() => readTerminalSession(session.id, { namespace }).ok === false);
   } finally {
     unsubscribe();
+    await closeTerminalSessionsForNamespacePrefix(namespace);
+  }
+});
+
+// node-pty as the terminal engine loads it, so a test can hand one terminal a kill that fails, as a real one's can.
+const nodePty = createRequire(new URL("../../packages/vibe64-execution/src/server/engines/terminalSessions.js",
+  import.meta.url))("node-pty");
+
+// Idle cleanup runs from a timer, with nobody to catch what it throws: a close that failed there was an unhandled
+// rejection, which ends the editor, and the namespace's later idle terminals stayed open.
+test("a detached terminal whose idle close fails reports it, and the cleanup still closes the namespace's other idle terminals", async () => {
+  const namespace = `terminal-detached-close-failure-${crypto.randomUUID()}`;
+  const unhandled = [];
+  let sawUnhandled = () => null;
+  const unhandledSeen = new Promise((resolve) => {
+    sawUnhandled = resolve;
+  });
+  const onUnhandled = (reason) => {
+    unhandled.push(String(reason?.message || reason));
+    sawUnhandled();
+  };
+  let secondEnded = () => null;
+  const secondExited = new Promise((resolve) => {
+    secondEnded = resolve;
+  });
+  const spawnTerminal = nodePty.spawn;
+  let refusing = null;
+  process.on("unhandledRejection", onUnhandled);
+  nodePty.spawn = (...spawnArgs) => {
+    refusing = spawnTerminal(...spawnArgs);
+    refusing.kill = () => {
+      throw Object.assign(new Error("this terminal refused its kill"), { code: "EPERM" });
+    };
+    return refusing;
+  };
+  let first;
+  try {
+    first = startTerminalSession({
+      args: longRunningNodeArgs(),
+      command: process.execPath,
+      commandPreview: "node refuses its kill",
+      detachedIdleTimeoutMs: 50,
+      namespace
+    });
+  } finally {
+    nodePty.spawn = spawnTerminal;
+  }
+  const second = startTerminalSession({
+    args: longRunningNodeArgs(),
+    command: process.execPath,
+    commandPreview: "node closes",
+    detachedIdleTimeoutMs: 50,
+    namespace,
+    onClose: () => secondEnded()
+  });
+
+  try {
+    await Promise.race([secondExited, unhandledSeen]);
+    assert.deepEqual(unhandled, [], "a failed idle close rejected with nothing to catch it");
+    await waitFor(() => readTerminalSession(second.id, { namespace }).ok === false);
+    const failed = readTerminalSession(first.id, { namespace });
+    assert.equal(failed.ok, true, "the terminal that did not close cleanly stays listed");
+    assert.match(failed.closeError, /this terminal refused its kill/u);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+    if (refusing) delete refusing.kill;
     await closeTerminalSessionsForNamespacePrefix(namespace);
   }
 });

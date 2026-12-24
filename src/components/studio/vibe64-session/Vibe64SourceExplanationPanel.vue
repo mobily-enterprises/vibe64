@@ -150,7 +150,7 @@
       aria-label="Explanation controls"
     >
       <p>
-        {{ closing ? "Closing…" : busy ? "Waiting for the explanation…" : "No explanation was produced. Check the assistant provider, then retry." }}
+        {{ recoveryText }}
       </p>
       <div class="vibe64-source-explanation__recovery-actions">
         <v-btn
@@ -312,15 +312,30 @@ const chatMessages = computed(() => sourceExplanationMessages(props.explanation)
     preserveParagraphLineBreaks: message.role === "user"
   })
 })));
+// An answer the thread already shows: the saved body, or a completed assistant message.
+const hasAnswer = computed(() => Boolean(
+  String(props.explanation?.body || "").trim() ||
+  chatMessages.value.some((message) => (
+    message.role === "assistant" && message.status === "complete" && message.text
+  ))
+));
 const followupAvailable = computed(() => Boolean(
   props.explanation?.status !== "failed" &&
-  (props.explanation?.agentThreadId || props.explanation?.engine === "agent-cache") && (
-    String(props.explanation?.body || "").trim() ||
-    chatMessages.value.some((message) => (
-      message.role === "assistant" && message.status === "complete" && message.text
-    ))
-  )
+  (props.explanation?.agentThreadId || props.explanation?.engine === "agent-cache") &&
+  hasAnswer.value
 ));
+// What happened, above Retry: the person's own Stop, a failed follow-up under an answer that still stands, or no answer.
+const recoveryText = computed(() => {
+  if (props.closing) return "Closing…";
+  if (props.busy) return "Waiting for the explanation…";
+  const status = props.explanation?.status;
+  if (status === "failed" && hasAnswer.value) {
+    return "The follow-up failed. The answer above still stands; retry the explanation to ask again.";
+  }
+  if (status === "stopped" && !hasAnswer.value) return "Stopped before an answer was produced. Retry to ask again.";
+  if (hasAnswer.value) return "Follow-ups aren't available for this explanation. Retry it to ask again.";
+  return "No explanation was produced. Check the assistant provider, then retry.";
+});
 const sourceRange = computed(() => props.explanation?.sourceRange || {});
 const sourceRangeFullLabel = computed(() => sourceRangeDisplayLabel(sourceRange.value));
 const sourceRangePathLabel = computed(() => sourceRangePathDisplayLabel(sourceRange.value));

@@ -1,6 +1,6 @@
 // Claude Code 2.1.308 frames of two Main turns, in the shapes recorded on 2026-11-06 with
-// `--thinking-display summarized` (Opus, high thinking) in beepollen at 02:25 UTC and in
-// dogandgroom at 02:43 UTC; only the text is replaced. Claude writes one frame per API
+// `--thinking-display summarized` (Opus, high thinking) in one project at 02:25 UTC and in
+// another at 02:43 UTC; only the text is replaced. Claude writes one frame per API
 // content block. Its summarized thinking joins its successive summaries into one block,
 // separated by blank lines. A step's short progress summary arrives either as a second
 // thinking block or as text before the step's tool call, which Vibe64 saves as commentary.
@@ -31,7 +31,7 @@ const thinking = (...summaries) => ({ type: "thinking", signature: "signature", 
 
 const claudeSummarizedThinkingRecordings = Object.freeze({
   // Four summaries, then the step's progress line as a second thinking block.
-  beepollen: recording("3a61b9f5-ea9e-4244-8af5-d46d67666213", "Keep the development database safe.", [
+  shop: recording("3a61b9f5-ea9e-4244-8af5-d46d67666213", "Keep the development database safe.", [
     { messageId: "msg_011Cgkt6hYNmJoWyNoLt6S3f", at: "2026-11-06T02:25:44.000Z", blocks: [
       thinking("The person has stressed the development database, so I'm checking what could touch it.",
         "I'm considering which commands reach the database and which only read it.",
@@ -41,7 +41,7 @@ const claudeSummarizedThinkingRecordings = Object.freeze({
     ] }
   ]),
   // Three summaries and a second thinking block, then a step whose progress line is text.
-  dogandgroom: recording("b782720b-1625-4594-8b99-43c3a9fb5fb1", "Check the production settings.", [
+  books: recording("b782720b-1625-4594-8b99-43c3a9fb5fb1", "Check the production settings.", [
     { messageId: "msg_011CgkuTsTdagCuEnYRXYCiS", at: "2026-11-06T02:43:37.000Z", blocks: [
       thinking("I'm checking whether PUBLIC_APP_URL is set for production.",
         "I'm comparing the production list with the local one.",

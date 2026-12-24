@@ -112,7 +112,8 @@ if (activeContractVersion !== contractVersion) {
 }
 
 const args = process.argv.slice(2);
-const command = args.find((arg) => !String(arg || "").startsWith("-")) || "";
+// The editor reads the command in any case (SET is set), so its value is read from stdin for every spelling.
+const command = String(args.find((arg) => !String(arg || "").startsWith("-")) || "").toLowerCase();
 const scope = args.filter((arg) => !String(arg || "").startsWith("-"))[1] || "";
 const stdin = command === "set" ? await readStdin() : "";
 const response = await requestSocket({

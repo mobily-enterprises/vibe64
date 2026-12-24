@@ -11,7 +11,7 @@ import { removeTree } from "@local/vibe64-execution/server/removeTree";
 // Only this account's own files go; links and special files are never followed, another filesystem mounted below is
 // never entered, and the folders named are kept themselves.
 // npm's cache (`_cacache`) finds content through its index: an index entry whose content went makes npm fail ("Invalid
-// response body while trying to fetch ...: ENOENT", v64tests-1, 19 Dec 2026), so once any content file goes, the
+// response body while trying to fetch ...: ENOENT", a test machine, 19 Dec 2026), so once any content file goes, the
 // cache's whole index goes too, and npm takes each lookup as a miss (it still finds content by its integrity).
 
 const UNUSED_FILE_IDLE_MS = 86_400_000;

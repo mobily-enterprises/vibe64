@@ -84,16 +84,27 @@ const recordedAt = (commit) => GENESIS_PASSES.map((pass) => ["review", "deslop"]
 
 // The owner, 13 Dec 2026: a plan's end-of-plan Review and Deslop stay light and never count as a Review or Deslop pass,
 // even where Genesis's own runs since their last record would have covered exactly the plan's changes: their marks move
-// only when the passes themselves run.
+// only when the passes themselves run. Routing records a pass only through finishPlanPass (serviceSessionWork.js's
+// finishArchivedPlan), from the archived plan's own request, whose `Deep run:` line names the pass it ran: a plan with
+// none ran none, so Genesis records nothing.
 test("a plan whose Verification passed on the host's runner records neither Review nor Deslop: its Review and Deslop never count as those passes", async (t) => {
-  const { f } = await toReview(t, { mode: "auto" });
+  const finished = [];
+  const finishPlanPass = async (_context, archivedPlan) => {
+    finished.push({ archivedPlan });
+    return null;
+  };
+  const { f } = await toReview(t, { mode: "auto" }, PLAN, { finishPlanPass });
   f.genesis.passes = recordedAt(f.source.canonical);
   await writePlan(f, (text) => text.replace("- [~] Required-name", "- [x] Required-name"), "review");
   await completePlan(f);
   await finish(f, "complete");
   assert.equal(await readWorkPlan(f.context), null, "the plan finished");
-  assert.deepEqual(noticeTexts(f).filter((text) => text.startsWith("Review and Deslop")), [], "the chat says nothing about recording them");
-  assert.equal(Object.hasOwn(f.metadata, "plan_review_coverage"), false, "no proof is kept for a pass");
+  assert.equal(finished.length, 1, "the archived plan is handed to the pass recorder once");
+  const [{ archivedPlan }] = finished;
+  assert.equal(archivedPlan.completed, true);
+  assert.equal(archivedPlan.request, "", "the plan's request names no pass: neither its Review nor its Deslop is recorded");
+  assert.deepEqual(noticeTexts(f).filter((text) => text.startsWith("Review and Deslop") || /Pass finished/u.test(text)), [],
+    "the chat says nothing about recording them");
 });
 
 test("an item that asks for the whole run, in a plan made before this rule: Senior rewrites it into what its review proves, never ticking it on focused tests", async (t) => {
@@ -111,6 +122,7 @@ test("an item that asks for the whole run, in a plan made before this rule: Seni
   assert.equal(f.sends.length, 3);
   // The next turn is the same Review and Deslop going on, as its continue asked (e4bb66a23, 23 Dec 2026: a review that
   // reports continue hears only to continue and keeps its snapshot; the whole brief again would re-take it and start over).
+  assert.deepEqual([f.state().stage, f.state().planReview], ["review", true]);
   assert.match(f.sends[2].input.message, /(?:^|\n\n)Continue the plan's Review and Deslop from where it stopped\.$/u);
   assert.equal(f.metadata.plan_review_commit, marker, "the review keeps the snapshot it was sent with");
   await writePlan(f, (text) => text.replaceAll("- [~]", "- [x]"), "review");
@@ -124,8 +136,8 @@ test("an item that asks for the whole run, in a plan made before this rule: Seni
   assert.equal(f.state().wholeChecks, undefined, "and nothing asks about it");
 });
 
-// The simple plan machine (7 Dec 2026): the AI's turn is the same Checking as the host's runner: it stops at the first
-// failing part, fixes nothing, and reports pass or fail.
+// The simple plan machine (7 Dec 2026): the AI's turn is the same Checking as the host's runner: it runs every part, even
+// after one fails (E80, 8 Dec 2026), fixes nothing, and reports pass or fail.
 test("the AI's final check turn runs it in the session, every entry, reports every failure, fixes nothing, and reports pass or fail", () => {
   assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /through its own command, in this session, never detached to outlive it\./u);
   // E80, 8 Dec 2026: stopping at the first failure meant one fix round per failing part.

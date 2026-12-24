@@ -55,7 +55,8 @@ project, through its existing project access composition.
   button. A link that people paste gets the same card.
 - Open shows the page in the panel beside the chat, like Preview, with **Open in new tab** for
   full screen.
-- A Pages button in the chat header lists the project's pages, this session's first.
+- The chat's **Starred** button lists the pages and files the person starred, pages first, with one
+  search over both; the project's full list of pages is its Pages page, under Dashboard.
 
 ## Sandbox
 
@@ -77,4 +78,4 @@ everything from one origin.
 2. A pilot as a new package: the publish command, storage, the Pages list, the chat card and the
    sandboxed viewer.
 3. Scheduled refreshes.
-4. The chat-header Pages button.
+4. The chat's Starred menu, which reaches starred pages from the chat.

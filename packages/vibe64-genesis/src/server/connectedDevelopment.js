@@ -48,6 +48,15 @@ function vibe64ConnectedDevelopmentInspection(section = {}) {
       const source = text.trim();
       if (!source) continue;
       const line = index + 1;
+      // Save entries come last: no entry of any kind follows them.
+      if (saving && !source.startsWith("- Save ")) {
+        invalidStackOperation(
+          ERROR_CODE,
+          OPERATION_PATH,
+          "Save entries come last: put every other entry above the first Save entry.",
+          line
+        );
+      }
       const packageType = source.match(/^- Default package type: `([^`\r\n]*)`$/u);
       if (packageType) {
         if (defaultPackageType) {
@@ -95,14 +104,6 @@ function vibe64ConnectedDevelopmentInspection(section = {}) {
           ERROR_CODE,
           OPERATION_PATH,
           "All Prepare entries must precede Verify entries.",
-          line
-        );
-      }
-      if (!custom && saving && phase !== "save") {
-        invalidStackOperation(
-          ERROR_CODE,
-          OPERATION_PATH,
-          "All Save entries must follow the Prepare and Verify entries.",
           line
         );
       }

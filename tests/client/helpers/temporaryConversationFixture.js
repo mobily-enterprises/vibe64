@@ -142,7 +142,7 @@ export function createTemporaryConversationFixture({ request, created = () => {}
     if (response?.conversations) for (const record of response.conversations) observe(record.conversationId, record);
     if (options.method === "POST" && /\/temporary-conversations$/.test(url) && response?.ok !== false) {
       const id = options.body.conversationId;
-      observe(id, { ...options.body.presentation, agentSettings: options.body.agentSettings, ...response, messages: [] });
+      observe(id, { ...options.body.presentation, agentSettings: {}, ...response, messages: [] });
       created(id);
       return { ...response, conversationId: id };
     }

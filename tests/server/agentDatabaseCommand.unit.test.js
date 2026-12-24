@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,10 @@ import {
 } from "../../packages/vibe64-terminals/src/server/agentDatabaseCommand.js";
 import { agentSessionCommandEnvironmentIsHealthy } from "../../packages/vibe64-terminals/src/server/agentCommandEnvironment.js";
 import { requestUnixJsonCommand } from "../../packages/vibe64-terminals/src/server/unixJsonCommand.js";
+import {
+  currentProjectRequestContext,
+  runWithProjectRequestContext
+} from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { endChildInput } from "./childInputTestHelpers.js";
 
@@ -270,6 +274,61 @@ test("agent database control has random credentials, a generation and a health c
     await command.closeAllForSession(sessionId);
     await rm(root, { force: true, recursive: true });
   }
+});
+
+test("two projects' sessions of one id each refresh only their own project's schema through their own control, and closing one leaves the other's working", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-database-projects-"));
+  const inProject = (slug, operation) => runWithProjectRequestContext({ slug }, operation);
+  const refreshedIn = [];
+  const command = createAgentDatabaseCommandService({
+    logger: silentLogger,
+    // The project service answers for the project its request runs in.
+    project: {
+      async readCurrentProject() {
+        const slug = currentProjectRequestContext()?.slug;
+        return { projectRoot: `/srv/projects/${slug}`, slug };
+      },
+      runInProjectContext: inProject
+    },
+    readDatabaseTools: () => ({
+      async refreshSchema() {
+        refreshedIn.push(currentProjectRequestContext()?.slug);
+        return { ok: true, schema: { tables: [] } };
+      }
+    })
+  });
+  // Two projects' sessions started in the same second share an id.
+  const sessionId = "same-second-session";
+  t.after(async () => {
+    await inProject("shop", () => command.closeAllForSession(sessionId));
+    await inProject("blog", () => command.closeAllForSession(sessionId));
+    await rm(root, { force: true, recursive: true });
+  });
+  const prepare = (slug) => inProject(slug, async () => {
+    const wrapperHostDir = path.join(root, slug);
+    await mkdir(wrapperHostDir);
+    return prepareAgentDatabaseCommand({ commandService: command, sessionId, wrapperHostDir });
+  });
+  const refresh = (prepared) => requestUnixJsonCommand({
+    body: {
+      args: ["refresh"],
+      generationId: prepared.env[VIBE64_AGENT_DATABASE_COMMAND_GENERATION_ENV],
+      sessionId,
+      token: prepared.env[VIBE64_AGENT_DATABASE_COMMAND_TOKEN_ENV]
+    },
+    path: "/agent-database-command/run",
+    socketPath: prepared.hostSocketPath
+  });
+  const shop = await prepare("shop");
+  const blog = await prepare("blog");
+
+  assert.equal((await refresh(shop)).payload.exitCode, 0);
+  assert.equal((await refresh(blog)).payload.exitCode, 0);
+  await inProject("shop", () => command.closeAllForSession(sessionId));
+  assert.equal(await agentSessionCommandEnvironmentIsHealthy(shop.env), false);
+  assert.equal(await agentSessionCommandEnvironmentIsHealthy(blog.env), true);
+  assert.equal((await refresh(blog)).payload.exitCode, 0);
+  assert.deepEqual(refreshedIn, ["shop", "blog", "blog"]);
 });
 
 test("agent database control never removes a socket owned by another live listener", async (t) => {

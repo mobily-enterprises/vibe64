@@ -10,7 +10,9 @@ import { processGroupHasLiveMember, readProcessStart } from "@local/vibe64-execu
 import { drainProcessGroup, processGroupMembers } from "../../packages/vibe64-execution/src/server/engines/detached.js";
 import { awaitManagedExecutionGroupExit } from "../../packages/vibe64-execution/src/host/managedExecution.js";
 import { acquireUpgradeLock } from "../../packages/vibe64-core/src/server/stateUpgradeLock.js";
-import { liveProcessGroupMembers, processGroupMembersLeftRunning } from "../fixtures/processGroupMembers.js";
+import {
+  describeProcessGroupMembers, liveProcessGroupMembers, processGroupMembersLeftRunning, stopProcessGroup
+} from "../fixtures/processGroupMembers.js";
 
 // A process whose main thread calls pthread_exit while another thread runs: Linux then shows its thread group leader as
 // a zombie (Z) in /proc/<pid>/stat, with num_threads 2, for as long as the process runs. Every check of a process or a
@@ -186,4 +188,66 @@ test("a plain zombie, every thread ended and its parent yet to reap it, has ende
   assert.equal(await processGroupHasLiveMember(zombie), false, "a group left with only a plain zombie has no live member");
   assert.deepEqual(await processGroupMembers(zombie), []);
   assert.deepEqual(liveProcessGroupMembers(zombie), []);
+});
+
+// The native tests' teardown: a group that ignores SIGTERM is killed after the grace time, never waited on for ever,
+// and a child that has already exited is passed over without a signal.
+test("the test helper's group stop goes on to SIGKILL a group that ignores SIGTERM, and passes over one that has exited", async (t) => {
+  const stubborn = spawn("/bin/sh", ["-c", "trap '' TERM; echo ready; exec sleep 30"], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  t.after(() => stopProcessGroup(stubborn, { graceMs: 0 }));
+  await new Promise((resolve, reject) => {
+    stubborn.once("error", reject);
+    stubborn.stdout.once("data", resolve);
+  });
+  await stopProcessGroup(stubborn, { graceMs: 200 });
+  assert.equal(stubborn.signalCode, "SIGKILL", "SIGTERM was ignored, so SIGKILL ended it");
+  assert.deepEqual(liveProcessGroupMembers(stubborn.pid), []);
+
+  const exited = spawn(process.execPath, ["-e", ""], { detached: true, stdio: "ignore" });
+  await new Promise((resolve) => exited.once("exit", resolve));
+  await stopProcessGroup(exited);
+  assert.equal(exited.exitCode, 0);
+});
+
+// A Codex app-server's children (the commands it ran, a catalogue leader's child) can outlast its own prompt exit on
+// SIGTERM: the stop is the group's, so what of it ignores SIGTERM is killed after the grace time too.
+test("the test helper's group stop goes on to SIGKILL a member that ignores SIGTERM after its leader exits on it", { skip: LINUX_ONLY }, async (t) => {
+  // The leader exits on SIGTERM; its subshell ignores SIGTERM and execs into a sleep that keeps ignoring it.
+  const group = spawn("/bin/sh", ["-c", "trap 'exit 0' TERM; (trap '' TERM; echo ready; exec sleep 30) & wait"],
+    { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  t.after(() => {
+    try {
+      process.kill(-group.pid, "SIGKILL");
+    } catch {
+      // The group has ended.
+    }
+  });
+  await new Promise((resolve, reject) => {
+    group.once("error", reject);
+    group.stdout.once("data", resolve);
+  });
+  await stopProcessGroup(group, { graceMs: 200 });
+  assert.equal(group.exitCode, 0, "the leader exited on SIGTERM");
+  assert.deepEqual(describeProcessGroupMembers(await processGroupMembersLeftRunning(group.pid)), "",
+    "nothing of the group runs once the stop returns");
+
+  // A leader that has already exited is no reason to pass over what of its group still runs.
+  const orphaning = spawn("/bin/sh", ["-c", "(trap '' TERM; echo ready; exec sleep 30) & exit 0"],
+    { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  t.after(() => {
+    try {
+      process.kill(-orphaning.pid, "SIGKILL");
+    } catch {
+      // The group has ended.
+    }
+  });
+  const orphaningExited = new Promise((resolve) => orphaning.once("exit", resolve));
+  await new Promise((resolve, reject) => {
+    orphaning.once("error", reject);
+    orphaning.stdout.once("data", resolve);
+  });
+  await orphaningExited;
+  await stopProcessGroup(orphaning, { graceMs: 200 });
+  assert.deepEqual(describeProcessGroupMembers(await processGroupMembersLeftRunning(orphaning.pid)), "",
+    "nothing of an exited leader's group runs once the stop returns");
 });

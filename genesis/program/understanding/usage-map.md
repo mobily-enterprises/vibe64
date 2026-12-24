@@ -12,8 +12,9 @@ probably started, actually ran. Architecture shows it as Usage beside Map.
 - `packages/vibe64-system-graph/src/server/usageIndex.js`
 - `packages/vibe64-system-graph/src/server/usageActions.js`
 - `packages/vibe64-system-graph/src/server/usageRoutes.js`
+- `packages/vibe64-system-graph/src/server/usageService.js`
 - `packages/vibe64-system-graph/src/server/genesisCities.js`
-- `packages/vibe64-system-graph/src/server/snapshotCache.js`
+- `packages/vibe64-core/src/server/snapshotCache.js`
 - `packages/vibe64-system-graph/src/client/usage/Vibe64UsageView.vue`
 - `packages/vibe64-system-graph/src/client/usage/Vibe64UsageEntryRail.vue`
 - `packages/vibe64-system-graph/src/client/usage/Vibe64UsageEntryPicker.vue`
@@ -40,12 +41,20 @@ probably started, actually ran. Architecture shows it as Usage beside Map.
 
 ## Public contract
 
-Four read-only `vibe64.system-graph.usage.*` actions answer on the active
+Five read-only `vibe64.system-graph.usage.*` actions answer on the active
 session's routes under `/vibe64/system-graph/sessions/:sessionId/usage`:
-`entries` (search, kind filter, numeric cursor), `web` (`imports` or `calls`,
-optional `certainty: exact`, one zoomed `subsystemId`, `maxNodes` up to 1,000),
-`function` (one function's calls, callers and unresolved calls, 200 per list)
-and `join` (up to 1,500 recorded functions). They keep Architecture's
+`entries` (search, kind filter, numeric cursor, and `file`, exactly one source
+file rather than a search, which Pick in Preview uses to find a picked
+component's entries), `web` (`imports` or `calls`, optional `certainty: exact`,
+one zoomed `subsystemId`, `maxNodes` up to 1,000; each answer names the
+`subsystemId` it was read for, `null` for the whole web, and its `maxNodes`
+under `limits`, so the view shows only the answer to what it asks now),
+`function` (one function's calls, callers and unresolved calls, 200 per list),
+`join` (up to 1,500 recorded functions) and `routes` (`routes.match`: each of up
+to 200 recorded requests' route template from the current scan, the most
+specific route whose method and path match as a router serves it, where at the
+first segment two routes differ a literal beats `:name`, which beats `*`; `""`
+when none does). They keep Architecture's
 authority, are not offered to the assistant, and add `snapshot` (source
 identity, call-web identity, build time and `stale`) to every answer.
 
@@ -90,7 +99,9 @@ requests and runs: start-up work and the launch readiness check are listed but
 not counted. A recording opened while it runs reads newest first and
 merges each refreshed first page in front of the rows already shown, so new
 requests appear on top without losing the pages read; a gap of more than one
-page starts the list again. The chosen request's result read carries its own
+page starts the list again. When the recording stops the list reads once
+more; a refresh asked while a read is under way reads again after it, so the
+last requests are listed. The chosen request's result read carries its own
 row, so the heading names it even when the pages read do not hold it. Each
 click heading (Enter and submit alike) has its own row, "Everything this click
 ran" with the number of requests the recording tagged with it, whatever the

@@ -1,4 +1,5 @@
 import { defineFeature } from "@jskit-ai/kernel/server/features";
+import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { isLocalhostCheckBypassEnabled } from "@local/vibe64-core/server/localhostCheckBypass";
 import { createSessionChangedPublisher } from "@local/vibe64-core/server/sessionRealtimeEvents";
 import { getStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
@@ -118,14 +119,23 @@ const Vibe64AiTasksFeature = defineFeature({
   },
   /**
    * A server that holds one project picks up its tasks at boot; any other
-   * finds them when a person next reads them.
+   * finds them when a person next reads them, as one whose pickup failed does.
    * @param {object} capabilities
+   * @param {RuntimeLogger} capabilities.logger
    * @param {ProjectService} capabilities.project
    * @param {{ outputs: { aiTasks: AiTasksService } }} context
    */
-  boot({ project }, { outputs }) {
+  boot({ logger, project }, { outputs }) {
     if (!project.targetRoot) return;
-    void project.runInProjectContext(project.currentProjectSlug(), () => outputs.aiTasks.resumeInterruptedTasks());
+    void project.runInProjectContext(project.currentProjectSlug(), () => outputs.aiTasks.resumeInterruptedTasks())
+      .catch((error) => {
+        logOperationalEvent(logger, "warn", {
+          component: "vibe64.ai_tasks",
+          event: "vibe64.ai_tasks.resume_failed",
+          code: error?.code,
+          error: error?.message
+        }, "The AI tasks a previous server left could not be picked up; a person's next read of a session's tasks picks them up.");
+      });
   },
   /**
    * @param {{ pages: PagesService }} capabilities

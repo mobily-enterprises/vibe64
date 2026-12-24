@@ -1,6 +1,6 @@
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { computed, createRenderer, h, onScopeDispose, provide, reactive, ref, nextTick, ssrContextKey, watch } from "vue";
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { VIBE64_ASSISTANT_VIEWER_KEY, VIBE64_UNSENT_CHATS_KEY } from "../../src/lib/vibe64AssistantHost.js";
 const mocks = vi.hoisted(() => ({ mounted: vi.fn(), log: vi.fn(), access: vi.fn(), request: vi.fn(), read: vi.fn() }));
 vi.mock("../../src/composables/useVibe64MountedSessionData.js", () => ({ useVibe64MountedSessionData: mocks.mounted }));
@@ -223,6 +223,25 @@ describe("retained project conversation ownership", () => {
     expect(f.disposed).toContain("one/s1");
     expect(original.available.value).toBe(false);
   });
+  // The runtime finds each conversation's delivery by id for the held message it follows. A page that visits many
+  // sessions keeps only the conversations it still holds: a released one's delivery, with its messages, goes with it.
+  it("keeps the delivery of only the conversations it still holds, however many sessions the page visits", async () => {
+    const set = vi.spyOn(Map.prototype, "set");
+    try {
+      const f = fixture();
+      const deliveriesOf = (runtime) => set.mock.contexts[set.mock.calls.findIndex(([key, value]) => (
+        key === mainConversationId(runtime.identity) && value === runtime.delivery))];
+      const deliveries = deliveriesOf(f.runtime.value);
+      expect(deliveries.size).toBe(1);
+      for (const sessionId of ["s2", "s3", "s4", "s5"]) {
+        f.selected.sessionId = sessionId;
+        await nextTick();
+      }
+      expect(f.disposed).toEqual(["one/s1", "one/s2", "one/s3", "one/s4"]);
+      expect(deliveriesOf(f.runtime.value)).toBe(deliveries);
+      expect([...deliveries.keys()]).toEqual([mainConversationId(f.runtime.value.identity)]);
+    } finally { set.mockRestore(); }
+  });
   it("shares admission and canonical message receipts between text and voice without repeat submission", async () => {
     const f = fixture(); const runtime = f.runtime.value;
     const pending = Promise.withResolvers(); mocks.request.mockReturnValue(pending.promise);
@@ -242,6 +261,21 @@ describe("retained project conversation ownership", () => {
     expect(mocks.request.mock.calls[0][1].body.data).toMatchObject({ fullTestSuite: true });
     f.receipt(runtime.identity, { user: { messageId: "suite-run", text: "Run the full test suite" } });
     expect(await sending).toMatchObject({ ok: true });
+  });
+  it("answers an accepted message without waiting for the session's re-read that follows it", async () => {
+    const f = fixture(); const runtime = f.runtime.value;
+    const reread = Promise.withResolvers();
+    f.owners[0].refresh.mockReturnValue(reread.promise);
+    mocks.request.mockImplementation(async (_url, { body }) => {
+      f.receipt(runtime.identity, { user: { messageId: body.messageId, text: body.text } });
+      return { ok: true };
+    });
+    const answered = { value: null };
+    void runtime.sendAgentMessage({ message: "Rename the page", messageId: "accepted-before-reread" })
+      .then(answer => { answered.value = answer; });
+    await vi.waitFor(() => expect(answered.value).toMatchObject({ ok: true }));
+    expect(f.owners[0].refresh).toHaveBeenCalledWith({ reason: "agent-message-accepted" });
+    reread.resolve();
   });
   it("forwards Main's provisional voice transcript through the live host view without changing the retained conversation", async () => {
     const f = fixture();
@@ -693,6 +727,19 @@ describe("actual shared VoiceHost restores loaded saved review policy before rep
 });
 
 
+// The next-step card's "Don't start it", the one control that sent `cancel-routing` here, went on 7 Dec 2026; every
+// Stop the page makes is the supplied conversation's own Stop, whatever reason it gives.
+it("stops Main through the supplied conversation's Stop, whatever reason the page gives", async () => {
+  const f = fixture({ status: "working" });
+  const runtime = f.runtime.value;
+  for (const reason of ["user_interrupt", { reason: "skip-review" }, { reason: "cancel-routing" }]) {
+    mocks.request.mockClear();
+    await runtime.interrupt(reason);
+    expect(mocks.request.mock.calls.map(([url]) => url), JSON.stringify(reason))
+      .toEqual([expect.stringMatching(/\/conversations\/[^/]+\/cancel$/u)]);
+  }
+});
+
 it("invites Main's own voice session to speak after a new typed request, never another conversation's", async () => {
   const inviteSpeech = vi.fn();
   // A failed or hidden reply left this session silent (speechSuppressed).
@@ -716,6 +763,22 @@ it("invites Main's own voice session to speak after a new typed request, never a
 // followed the same way, and what the page cannot confirm it says in plain words, never as a status code.
 describe("a Main chat message the server holds while its delivery waits", () => {
   const SENT = /\/conversations\/[^/]+\/messages$/u;
+  // The page's own clock paces its delivery checks (250 ms, 500 ms, 1 s, then longer), so each test moves a fake one
+  // instead of waiting the pauses out: about 8 s of every run of this file, before.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+  afterEach(() => { vi.useRealTimers(); });
+  // Moves the clock a quarter second at a time, each step's checks answered, until `done` holds.
+  async function settle(done, limitMs = 10_000) {
+    for (let elapsed = 0; !done(); elapsed += 250) {
+      if (elapsed >= limitMs) throw new Error(`Still waiting after ${limitMs} ms of the page's clock.`);
+      await vi.advanceTimersByTimeAsync(250);
+    }
+  }
+  // Whether the message's delivery has ended, one way or another.
+  function ended(runtime, messageId) {
+    const status = runtime.delivery.find(messageId)?.status;
+    return Boolean(status) && status !== "pending";
+  }
   function heldServer(messageId, receipts) {
     const checks = [];
     mocks.request.mockImplementation(async (url, options) => {
@@ -740,55 +803,56 @@ describe("a Main chat message the server holds while its delivery waits", () => 
       { status: "accepted", messageId: "held-1" }
     ]);
     const sending = runtime.send({ message: "Fix the login page" }, { messageId: "held-1" });
-    await vi.waitFor(() => expect(runtime.delivery.find("held-1")?.waiting).toBe("Waiting for the workspace preparation to finish"));
+    await settle(() => runtime.delivery.find("held-1")?.waiting === "Waiting for the workspace preparation to finish");
     expect(runtime.delivery.find("held-1").status).toBe("pending");
-    await vi.waitFor(() => expect(runtime.delivery.find("held-1")?.waiting).toBe("Waiting for the assistant to start"), { timeout: 5_000 });
+    await settle(() => runtime.delivery.find("held-1")?.waiting === "Waiting for the assistant to start");
+    expect(runtime.delivery.find("held-1").status).toBe("pending");
+    await settle(() => ended(runtime, "held-1"));
     expect(await sending).toMatchObject({ ok: true });
     expect(runtime.delivery.find("held-1")?.status).toBe("accepted");
     expect(checks.length).toBe(3);
     expect(sends()).toHaveLength(1);
-  }, 10_000);
+  });
 
   it("ends as not sent, with the server's refusal and code, when its held delivery was refused", async () => {
     const f = fixture(); const runtime = f.runtime.value;
     heldServer("held-2", [{ status: "not-sent", messageId: "held-2", code: "vibe64_assistant_routing_request_unresolved",
       error: "Resolve or cancel the pending request before sending another." }]);
-    await expect(runtime.send({ message: "Add a footer" }, { messageId: "held-2" }))
+    const refused = expect(runtime.send({ message: "Add a footer" }, { messageId: "held-2" }))
       .rejects.toMatchObject({ code: "vibe64_assistant_routing_request_unresolved" });
+    await settle(() => ended(runtime, "held-2"));
+    await refused;
     expect(runtime.delivery.find("held-2")).toMatchObject({ status: "failed",
       error: "Resolve or cancel the pending request before sending another." });
     expect(sends()).toHaveLength(1);
-  }, 10_000);
+  });
 
   it("is accepted by its transcript receipt and then stops checking", async () => {
-    // The page's own clock paces its delivery checks, so the test moves it: past the receipt to the check that ends the
-    // following, and then well past the three-second step a follower still running would check again at.
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const f = fixture(); const runtime = f.runtime.value;
-      const checks = heldServer("held-3", [{ status: "pending", messageId: "held-3", waitingFor: "workspace-preparation" }]);
-      const sending = runtime.send({ message: "Rename the page" }, { messageId: "held-3" });
-      await vi.waitFor(() => expect(checks.length).toBeGreaterThan(0), { timeout: 5_000 });
-      f.receipt(runtime.identity, { user: { messageId: "held-3", text: "Rename the page" } });
-      await vi.advanceTimersByTimeAsync(3_000);
-      expect(await sending).toEqual({ ok: true, status: "accepted", messageId: "held-3" });
-      const seen = checks.length;
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(checks.length).toBeLessThanOrEqual(seen + 1);
-    } finally {
-      vi.useRealTimers();
-    }
-  }, 10_000);
+    // The clock moves past the receipt to the check that ends the following, and then well past the three-second step
+    // a follower still running would check again at.
+    const f = fixture(); const runtime = f.runtime.value;
+    const checks = heldServer("held-3", [{ status: "pending", messageId: "held-3", waitingFor: "workspace-preparation" }]);
+    const sending = runtime.send({ message: "Rename the page" }, { messageId: "held-3" });
+    await settle(() => checks.length > 0);
+    f.receipt(runtime.identity, { user: { messageId: "held-3", text: "Rename the page" } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await sending).toEqual({ ok: true, status: "accepted", messageId: "held-3" });
+    const seen = checks.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(checks.length).toBeLessThanOrEqual(seen + 1);
+  });
 
   it("says in plain words that delivery is unconfirmed when the editor no longer knows the held message", async () => {
     const f = fixture(); const runtime = f.runtime.value;
     heldServer("held-4", [{ status: "unknown", messageId: "held-4" }]);
-    await expect(runtime.send({ message: "Check the footer" }, { messageId: "held-4" })).rejects.toThrow(/Retry checks first/u);
+    const unconfirmed = expect(runtime.send({ message: "Check the footer" }, { messageId: "held-4" })).rejects.toThrow(/Retry checks first/u);
+    await settle(() => ended(runtime, "held-4"));
+    await unconfirmed;
     const message = runtime.delivery.find("held-4");
     expect(message.status).toBe("uncertain");
     expect(message.error).toMatch(/did not confirm it received this message/u);
     expect(message.error).not.toMatch(/status \d{3}/u);
-  }, 10_000);
+  });
 
   it("follows a send whose answer the edge replaced with a 504, and accepts it once its delivery check says it arrived", async () => {
     const f = fixture(); const runtime = f.runtime.value;
@@ -804,10 +868,12 @@ describe("a Main chat message the server holds while its delivery waits", () => 
       }
       return { ok: true };
     });
-    expect(await runtime.send({ message: "Fix the header" }, { messageId: "edge-1" })).toMatchObject({ ok: true });
+    const sending = runtime.send({ message: "Fix the header" }, { messageId: "edge-1" });
+    await settle(() => checks.length === 2);
+    expect(await sending).toMatchObject({ ok: true });
     expect(runtime.delivery.find("edge-1")?.status).toBe("accepted");
     expect(sends()).toHaveLength(1);
-  }, 10_000);
+  });
 
   // A reload while the server holds a message restores it from the page's storage. JSKIT restores an unsent
   // message as unconfirmed ("Message delivery is not confirmed."), which a held message is not: it is still on its
@@ -826,7 +892,7 @@ describe("a Main chat message the server holds while its delivery waits", () => 
     reloadedWith([restored("held-r1", "Fix the login page")]);
     try {
       // The fixture answers every request plainly; the server's delivery check is set right after it, before the
-      // recovery's first check.
+      // recovery's first check, which waits for the clock.
       const f = fixture(); const runtime = f.runtime.value;
       const checks = heldServer("held-r1", [
         { status: "pending", messageId: "held-r1", waitingFor: "workspace-preparation" },
@@ -835,14 +901,15 @@ describe("a Main chat message the server holds while its delivery waits", () => 
       ]);
       const statuses = [runtime.delivery.find("held-r1")?.status];
       watch(() => runtime.delivery.find("held-r1")?.status, status => statuses.push(status), { flush: "sync" });
-      await vi.waitFor(() => expect(runtime.delivery.find("held-r1")?.waiting)
-        .toBe("Waiting for the workspace preparation to finish"), { timeout: 5_000 });
-      await vi.waitFor(() => expect(runtime.delivery.find("held-r1")?.status).toBe("accepted"), { timeout: 8_000 });
+      await settle(() => runtime.delivery.find("held-r1")?.waiting === "Waiting for the workspace preparation to finish");
+      expect(runtime.delivery.find("held-r1").status).toBe("pending");
+      await settle(() => ended(runtime, "held-r1"));
+      expect(runtime.delivery.find("held-r1").status).toBe("accepted");
       expect(statuses.filter(status => status === "uncertain")).toEqual([]);
       expect(checks.length).toBe(3);
       expect(sends()).toHaveLength(0);
     } finally { vi.unstubAllGlobals(); }
-  }, 15_000);
+  });
 
   it("after a reload, a message the server knows nothing of ends unconfirmed in words, and one it refused ends not sent", async () => {
     reloadedWith([restored("lost-r1", "Fix the footer"), restored("refused-r1", "Fix the header")]);
@@ -854,13 +921,15 @@ describe("a Main chat message the server holds while its delivery waits", () => 
           code: "vibe64_agent_message_server_restarting", error: "Vibe64 restarted before this message reached the assistant. Send it again." };
         return { ok: true };
       });
-      await vi.waitFor(() => expect(runtime.delivery.find("refused-r1")).toMatchObject({ status: "failed",
-        error: "Vibe64 restarted before this message reached the assistant. Send it again." }), { timeout: 5_000 });
-      await vi.waitFor(() => expect(runtime.delivery.find("lost-r1")?.status).toBe("uncertain"), { timeout: 8_000 });
+      await settle(() => ended(runtime, "refused-r1"));
+      expect(runtime.delivery.find("refused-r1")).toMatchObject({ status: "failed",
+        error: "Vibe64 restarted before this message reached the assistant. Send it again." });
+      await settle(() => ended(runtime, "lost-r1"));
+      expect(runtime.delivery.find("lost-r1").status).toBe("uncertain");
       expect(runtime.delivery.find("lost-r1").error).toMatch(/did not confirm it received this message/u);
       expect(sends()).toHaveLength(0);
     } finally { vi.unstubAllGlobals(); }
-  }, 15_000);
+  });
 
   it("never shows the edge's status code for a lost answer it cannot confirm", async () => {
     const f = fixture(); const runtime = f.runtime.value;
@@ -871,11 +940,13 @@ describe("a Main chat message the server holds while its delivery waits", () => 
       if (url.endsWith("/deliveries/edge-2/inspect")) throw edge;
       return { ok: true };
     });
-    await runtime.send({ message: "Fix the footer" }, { messageId: "edge-2" }).catch(() => false);
+    const sending = runtime.send({ message: "Fix the footer" }, { messageId: "edge-2" }).catch(() => false);
+    await settle(() => ended(runtime, "edge-2"));
+    await sending;
     const message = runtime.delivery.find("edge-2");
     expect(message.status).toBe("uncertain");
     expect(message.error).not.toMatch(/status \d{3}/u);
     expect(message.error).toMatch(/lost contact with the editor/u);
     expect(sends()).toHaveLength(1);
-  }, 20_000);
+  });
 });

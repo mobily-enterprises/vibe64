@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import {
+  chmod,
   link,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   readdir,
   rm,
   stat,
   symlink,
+  truncate,
   writeFile
 } from "node:fs/promises";
 import os from "node:os";
@@ -27,8 +31,11 @@ import {
 import { assertDurablyReplaced, traceDurableWrites } from "./durableWriteTrace.js";
 
 const {
+  OUTPUT_RESULT_MAX_BYTES,
   OUTPUT_RESULTS_RETAINED_MAX_BYTES,
   OUTPUT_RESULTS_RETAINED_RUNS,
+  OUTPUT_RUN_MAX_BYTES,
+  downloadSizeRefusal,
   outputResultsRoot,
   retainedOutputRuns
 } = __testables;
@@ -54,6 +61,16 @@ async function outputResultFixture(t) {
     },
     sourceRoot
   };
+}
+
+/** The prototype every opened file's handle shares, whose read and write each snapshot's copy goes through. */
+async function fileHandlePrototype(file) {
+  const handle = await open(file, "r");
+  try {
+    return Object.getPrototypeOf(handle);
+  } finally {
+    await handle.close();
+  }
 }
 
 function download(overrides = {}) {
@@ -191,6 +208,89 @@ test("output-result capture rejects traversal, symlinks, and hard links", async 
   assert.deepEqual(await listOutputResults(fixture.session), []);
 });
 
+test("a declared download reached through a folder linked outside the source is refused, and nothing is kept", async (t) => {
+  const fixture = await outputResultFixture(t);
+  const outside = path.join(fixture.root, "outside");
+  await mkdir(outside);
+  await writeFile(path.join(outside, "secret"), "outside the source\n");
+  // Only the last part of a path refuses a link as it is opened; a linked folder before it is followed.
+  await symlink(outside, path.join(fixture.sourceRoot, "linked"));
+  await assert.rejects(
+    snapshotDeclaredOutputResults({
+      downloads: [download({ path: "linked/secret" })],
+      outputTargetId: "build",
+      session: fixture.session,
+      terminalSessionId: "terminal-linked-folder"
+    }),
+    (error) => error?.code === "vibe64_output_result_outside_source"
+  );
+  assert.deepEqual(await listOutputResults(fixture.session), []);
+  assert.deepEqual((await readdir(outputResultsRoot(fixture.session))).filter((name) => name !== "index.json"), []);
+});
+
+test("a result is served only by an id its index holds, from its own unchanged ordinary file", async (t) => {
+  const fixture = await outputResultFixture(t);
+  for (const name of ["shortened", "linked", "hard-linked", "renamed", "intact"]) {
+    await writeFile(path.join(fixture.sourceRoot, "dist", name), `${name} build\n`);
+  }
+  const captured = await snapshotDeclaredOutputResults({
+    downloads: ["shortened", "linked", "hard-linked", "renamed", "intact"]
+      .map((name) => download({ id: name, name, path: `dist/${name}` })),
+    outputTargetId: "build",
+    session: fixture.session,
+    terminalSessionId: "terminal-served"
+  });
+  const notFound = (error) => error?.code === "vibe64_output_result_not_found" && error.statusCode === 404;
+  const storeRoot = outputResultsRoot(fixture.session);
+  const runDirectory = path.join(storeRoot, `run-${captured.run.id}`);
+  const indexPath = path.join(storeRoot, "index.json");
+  const index = JSON.parse(await readFile(indexPath, "utf8"));
+  const stored = Object.fromEntries(index.runs[0].results.map((result) => [result.downloadId, result]));
+  const blob = (name) => path.join(runDirectory, stored[name].storageName);
+
+  for (const unknown of [randomUUID(), "../index.json", `../run-${captured.run.id}`, ""]) {
+    await assert.rejects(readOutputResult(fixture.session, unknown), notFound, `id ${JSON.stringify(unknown)}`);
+  }
+
+  await chmod(blob("shortened"), 0o600);
+  await writeFile(blob("shortened"), "short\n");
+  await rm(blob("linked"));
+  await symlink(path.join(fixture.sourceRoot, "dist", "linked"), blob("linked"));
+  await link(blob("hard-linked"), path.join(fixture.root, "second-name"));
+  index.runs[0].results.find((result) => result.downloadId === "renamed").storageName = "../index.json";
+  await writeFile(indexPath, JSON.stringify(index));
+  for (const name of ["shortened", "linked", "hard-linked", "renamed"]) {
+    await assert.rejects(readOutputResult(fixture.session, stored[name].id), notFound, name);
+  }
+
+  const opened = await readOutputResult(fixture.session, stored.intact.id.toUpperCase());
+  try {
+    assert.equal(await opened.fileHandle.readFile("utf8"), "intact build\n");
+  } finally {
+    await opened.fileHandle.close();
+  }
+});
+
+test("an unreadable output-result index is refused, never replaced by a fresh one", async (t) => {
+  const fixture = await outputResultFixture(t);
+  await writeFile(path.join(fixture.sourceRoot, "dist", "hello"), "build\n");
+  const storeRoot = outputResultsRoot(fixture.session);
+  await mkdir(storeRoot, { recursive: true });
+  const invalid = (error) => error?.code === "vibe64_output_results_index_invalid";
+  for (const content of ["{", "[]", JSON.stringify({ schemaVersion: 2, runs: [] }), JSON.stringify({ schemaVersion: 1 })]) {
+    await writeFile(path.join(storeRoot, "index.json"), content);
+    await assert.rejects(listOutputResults(fixture.session), invalid, content);
+    await assert.rejects(readOutputResult(fixture.session, randomUUID()), invalid, content);
+    await assert.rejects(snapshotDeclaredOutputResults({
+      downloads: [download()],
+      outputTargetId: "build",
+      session: fixture.session,
+      terminalSessionId: "terminal-after-invalid-index"
+    }), invalid, content);
+    assert.equal(await readFile(path.join(storeRoot, "index.json"), "utf8"), content);
+  }
+});
+
 test("output-result removal deletes only the session-owned result store", async (t) => {
   const fixture = await outputResultFixture(t);
   const sourcePath = path.join(fixture.sourceRoot, "dist", "hello");
@@ -240,4 +340,73 @@ test("output run retention stays within its byte budget but always keeps the new
   assert.deepEqual(oversized.kept.map(({ id }) => id), ["huge"]);
   const gap = retainedOutputRuns([run("newest", 1), run("huge", OUTPUT_RESULTS_RETAINED_MAX_BYTES), run("small", 1)]);
   assert.deepEqual(gap.kept.map(({ id }) => id), ["newest"], "an older small run is not kept past a dropped one");
+});
+
+test("a declared download over the result limit is refused before any of it is copied", async (t) => {
+  const fixture = await outputResultFixture(t);
+  const sourcePath = path.join(fixture.sourceRoot, "dist", "hello");
+  await writeFile(sourcePath, "");
+  // A sparse file: its size is past the limit, and nothing is read once that is known.
+  await truncate(sourcePath, OUTPUT_RESULT_MAX_BYTES + 1);
+  // Copying it would be refused too, at 256 MB written, with the same words: only a read seen proves the size was
+  // judged first.
+  const reads = t.mock.method(await fileHandlePrototype(sourcePath), "read", () => {
+    throw new Error("the refused download was read");
+  });
+  await assert.rejects(
+    snapshotDeclaredOutputResults({
+      downloads: [download()],
+      outputTargetId: "build",
+      session: fixture.session,
+      terminalSessionId: "terminal-too-large"
+    }),
+    (error) => error?.code === "vibe64_output_result_too_large" && /256 MB result limit/u.test(error.message)
+  );
+  assert.equal(reads.mock.callCount(), 0, "nothing of it is read");
+  assert.deepEqual(await listOutputResults(fixture.session), []);
+  assert.deepEqual((await readdir(outputResultsRoot(fixture.session))).filter((name) => name.startsWith(".run-")), []);
+});
+
+test("a run's declared downloads together are held to the run's total limit, and nothing of the run is kept", async (t) => {
+  const fixture = await outputResultFixture(t);
+  const sourcePath = (name) => path.join(fixture.sourceRoot, "dist", name);
+  // Two sparse downloads at the per-file limit fill the run's total, so a third of one byte is one too many.
+  for (const name of ["first", "second"]) {
+    await writeFile(sourcePath(name), "");
+    await truncate(sourcePath(name), OUTPUT_RESULT_MAX_BYTES);
+  }
+  await writeFile(sourcePath("third"), "x");
+  assert.equal(2 * OUTPUT_RESULT_MAX_BYTES, OUTPUT_RUN_MAX_BYTES);
+  // Each copy's write is answered as done and stores nothing, so the run's 512 MB are read but never written to disk.
+  t.mock.method(await fileHandlePrototype(sourcePath("third")), "write", (buffer, offset, length) => (
+    Promise.resolve({ buffer, bytesWritten: length })
+  ));
+  await assert.rejects(
+    snapshotDeclaredOutputResults({
+      downloads: ["first", "second", "third"].map((name) => download({ id: name, name, path: `dist/${name}` })),
+      outputTargetId: "build",
+      session: fixture.session,
+      terminalSessionId: "terminal-run-too-large"
+    }),
+    (error) => error?.code === "vibe64_output_result_too_large" &&
+      error.message === "This run's declared downloads exceed their 512 MB total limit."
+  );
+  assert.deepEqual(await listOutputResults(fixture.session), []);
+  assert.deepEqual((await readdir(outputResultsRoot(fixture.session))).filter((name) => name !== "index.json"), []);
+});
+
+// 23 Dec 2026: a download refused because the run's earlier downloads had used up the run's total was said to exceed
+// a "result limit" of whatever the run had left ("exceeds the 12 MB result limit", or "0 MB").
+test("a download that takes its run past the run's total limit says so, not a per-file limit", () => {
+  const megabytes = 1024 * 1024;
+  assert.equal(downloadSizeRefusal(OUTPUT_RESULT_MAX_BYTES, 0), null);
+  assert.equal(downloadSizeRefusal(OUTPUT_RESULT_MAX_BYTES, OUTPUT_RUN_MAX_BYTES - OUTPUT_RESULT_MAX_BYTES), null);
+  const file = downloadSizeRefusal(OUTPUT_RESULT_MAX_BYTES + 1, 0);
+  assert.equal(file.code, "vibe64_output_result_too_large");
+  assert.equal(file.message, "A declared download exceeds the 256 MB result limit.");
+  for (const runBytes of [500 * megabytes, OUTPUT_RUN_MAX_BYTES]) {
+    const run = downloadSizeRefusal(20 * megabytes, runBytes);
+    assert.equal(run.code, "vibe64_output_result_too_large");
+    assert.equal(run.message, "This run's declared downloads exceed their 512 MB total limit.");
+  }
 });

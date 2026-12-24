@@ -69,7 +69,7 @@ describe("useVibe64TerminalCommands", () => {
 
   it("turns stale AI terminal starts into refreshable results instead of generic failures", async () => {
     commandMocks.runError = {
-      code: "vibe64_stale_command_start",
+      code: "vibe64_request_failed",
       details: {
         operationOutcome: "state_rejected",
         refreshRecommended: true
@@ -79,7 +79,7 @@ describe("useVibe64TerminalCommands", () => {
     const commands = useVibe64TerminalCommands();
 
     await expect(commands.startAgentTerminal("session-1")).rejects.toMatchObject({
-      code: "vibe64_stale_command_start",
+      code: "vibe64_request_failed",
       ok: false,
       operationOutcome: "state_rejected",
       refreshRecommended: true,

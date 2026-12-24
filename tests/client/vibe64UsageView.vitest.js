@@ -132,6 +132,19 @@ describe("Imports and Calls states", () => {
     for (const label of ["Exact", "Probable", "Unresolved"]) expect(html).toContain(label);
     expect(html).toMatch(/aria-label="Leaving this subsystem"[\s\S]*1 exact call, 1 probable/u);
     for (const node of webNodes("calls", zoomed)) expect(html).toContain(node.title.replace(/"/gu, "&quot;"));
+    // Until the zoomed answer arrives, the whole web's answer (whose reach
+    // exceeded maxNodes, so it lists no functions) is not shown as an empty zoom.
+    const whole = callsWeb();
+    delete whole.functions;
+    delete whole.edges;
+    const waiting = await view({ entry: PAGE, subsystem: "directory:src" }, { web: read({ ...whole, truncated: true }) });
+    expect(waiting).toContain("aria-label=\"Loading usage\"");
+    expect(waiting).not.toContain("No functions in this subsystem are reached.");
+    expect(waiting).not.toContain("Showing the first");
+    // Nor is an answer read with fewer nodes than now asked for.
+    const fewer = callsWeb({ subsystemId: "directory:src", maxNodes: 1 });
+    expect(fewer.limits.maxNodes).toBe(1);
+    expect(await view({ entry: PAGE, subsystem: "directory:src" }, { web: read(fewer) })).toContain("aria-label=\"Loading usage\"");
   });
 
   it("offers more nodes when truncated and a refresh when the source changed", async () => {

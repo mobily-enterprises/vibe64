@@ -30,7 +30,7 @@ import { createVibe64HttpClient } from "./lib/vibe64HttpClient.js";
 import { refetchOnBrowserReconnect, withRetryJitter } from "./lib/vibe64LiveQueryRecovery.js";
 import { readAppearance } from "./lib/appearance.js";
 import { theme } from "./theme/index.js";
-import { hasWindowFunction } from "./lib/browser.js";
+import { followReducedMotionMenus } from "./lib/reducedMotionMenus.js";
 
 configureHttpWebClient(createVibe64HttpClient());
 
@@ -57,30 +57,18 @@ const { router, fallbackRoute } = createShellRouter({
   }
 });
 
-// With the device's reduced-motion setting, menus, selects and dialogs open and
-// close at once, as the rest of the app's transitions do (src/styles/vibe64-m3.css).
-// Vuetify still fades them from JavaScript then, which no stylesheet can end, and
-// a menu ignores taps until its fade ends: 125 ms as it opens, 85 ms as it closes.
-// JSKIT's own defaults for those components stay; only their transition goes.
-function menuAndDialogMotion(defaults) {
-  if (!hasWindowFunction("matchMedia") || !window.matchMedia("(prefers-reduced-motion: reduce)").matches) return defaults;
-  return {
-    ...defaults,
-    ...Object.fromEntries(["VMenu", "VSelect", "VAutocomplete", "VCombobox", "VDialog"].map((name) => [name, { ...defaults?.[name], transition: false }]))
-  };
-}
-
 // Exact Material 3 from JSKIT: the md3 blueprint, both schemes from the seed, Material Symbols and JSKIT's
 // component defaults. The person's Appearance choice (System unless they picked Light or Dark) selects the scheme.
 const materialOptions = createMaterialVuetifyOptions(theme);
 const vuetify = createVuetify({
   ...materialOptions,
-  defaults: menuAndDialogMotion(materialOptions.defaults),
   theme: {
     ...materialOptions.theme,
     defaultTheme: readAppearance()
   }
 });
+// Menus, selects and dialogs open without their fade while the device asks for reduced motion.
+followReducedMotionMenus(vuetify.defaults);
 const pinia = createPinia();
 const queryClient = new QueryClient({
   defaultOptions: {

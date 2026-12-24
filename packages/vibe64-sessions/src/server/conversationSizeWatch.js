@@ -28,7 +28,7 @@ function createConversationSizeWatch({
   // The watch never keeps the server running by itself.
   timers = { setInterval: (callback, ms) => setInterval(callback, ms).unref(), clearInterval }
 }) {
-  /** Each watched turn's session, by project and session: { timer, checkedAt, checking, stopped }. */
+  /** Each watched turn's session, by project and session: { timer, checkedAt, checking, stopping, stopped }. */
   const watched = new Map();
 
   async function stop(runtime, sessionId, conversation) {
@@ -55,10 +55,18 @@ function createConversationSizeWatch({
       const runtime = await project.createRuntimeWithoutSource();
       const conversation = continuedConversation(await runtime.store.readSession(sessionId));
       if (!conversation || !(await measure(conversation, { fresh: true }) >= CONVERSATION_SIZE_BLOCK_BYTES)) return;
+      // While the stop runs, the minute's check waits for this check (run), and a turn change gets no check: the stop's
+      // own item stops and interrupt publish turn changes and wait for their answer, so this check would wait on itself.
+      // A stop that fails leaves the watch on, so the next check tries again.
+      watch.stopping = true;
+      try {
+        await stop(runtime, sessionId, conversation);
+      } finally {
+        watch.stopping = false;
+      }
       // Stopped once: the stop's own changes to the turn are not measured again; its turn's end ends the watch.
       watch.stopped = true;
       timers.clearInterval(watch.timer);
-      await stop(runtime, sessionId, conversation);
     });
   }
 
@@ -86,11 +94,11 @@ function createConversationSizeWatch({
     const key = JSON.stringify([projectSlug, sessionId]);
     let watch = watched.get(key);
     if (!watch) {
-      watch = { checkedAt: -Infinity, checking: null, timer: null, stopped: false };
+      watch = { checkedAt: -Infinity, checking: null, timer: null, stopping: false, stopped: false };
       watch.timer = timers.setInterval(() => run(watch, projectSlug, sessionId), intervalMs);
       watched.set(key, watch);
     }
-    if (watch.stopped) return null;
+    if (watch.stopped || watch.stopping) return null;
     return now() - watch.checkedAt >= CHANGE_CHECK_MS ? run(watch, projectSlug, sessionId) : watch.checking;
   }
 

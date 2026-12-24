@@ -35,7 +35,7 @@ test("a detached job's unit ends with its runner; every other execution's runs w
   assert.equal(managedExecutionExitType("terminal", "pty"), "cgroup");
 
   const source = await helperSource();
-  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf("const started = startManagedExecutionUnit("));
   assert.match(args, /"--property=KillMode=control-group",\n {4}`--property=ExitType=\$\{managedExecutionExitType\(kind, mode\)\}`,/u);
   assert.equal(args.match(/--property=ExitType/gu).length, 1);
 });

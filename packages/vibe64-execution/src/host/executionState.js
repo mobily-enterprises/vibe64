@@ -221,7 +221,7 @@ function writeManagedExecutionState(unitName = "", executionId = "", owner = {})
 /**
  * Each named execution's inspection, as `inspect` answers one, in one helper call: a reconcile that finds many
  * executions ended asks once, not one helper process each (16 Dec 2026: 150 ended agent commands took an editor's
- * start 74 s, two root helper calls apiece, its 90 s start check failed a platform release).
+ * start 74 s, two root helper calls apiece, its 90 s start check failed a host's release check).
  * @param {{ executionId: string, unitName: string }[]} executions
  * @param {object} owner
  */

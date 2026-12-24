@@ -15,7 +15,7 @@ import {
 import { projectServiceCollaborators, withTemporaryRoot } from "./vibe64TestHelpers.js";
 
 const admin = { name: "admin", type: "email", value: "admin@example.test" };
-const you = { name: "you", type: "login", value: "merc" };
+const you = { name: "you", type: "login", value: "kim" };
 const reservedReason = "The name \"you\" is reserved by Vibe64 (default, guest and you are). Choose another, such as admin or user.";
 
 function project(targetRoot) {

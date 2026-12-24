@@ -22,7 +22,8 @@ test.describe("studio page title", { tag: "@base-shell" }, () => {
         text.selectNodeContents(heading);
         return text.getBoundingClientRect().left - leading;
       });
-      expect(gap, "the title's text starts 16dp after the bar's leading edge").toBeGreaterThanOrEqual(16);
+      // Exactly 16dp, give or take the subpixel a glyph's side bearing moves the text's own box.
+      expect(Math.abs(gap - 16), `the title's text starts 16dp after the bar's leading edge, not ${gap}px`).toBeLessThanOrEqual(1);
     });
   }
 });

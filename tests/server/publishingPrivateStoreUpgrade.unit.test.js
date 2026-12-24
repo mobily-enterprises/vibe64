@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,6 +8,7 @@ import upgrade from "../../packages/vibe64-core/src/server/stateUpgrades/2026120
 import { movePublishingStore } from "../../packages/vibe64-core/src/server/privateStores.js";
 import { configureStudioProjectContext } from "../../packages/vibe64-core/src/server/studioProjectContext.js";
 import { publishingRoots } from "../../packages/vibe64-publishing/src/server/service.js";
+import { onAnotherMount } from "./mountStubs.js";
 
 // Publishing kept the person's publishing store below the state root (<state root>/publishing): keys/keys.age, the npm,
 // PyPI and GitHub tokens and Android signing keys sealed with the person's passphrase, beside its keys-index.json, and
@@ -135,6 +136,27 @@ test("a link, a special file, a second name or a taken place anywhere in the sto
   await rm(path.join(f.systemRoot, "editor-private", "publishing"), { recursive: true });
   await f.run(true);
   await assertMoved(f, before);
+});
+
+// A rename cannot cross mounts (EXDEV) even of one filesystem, which st_dev does not tell apart, and a mount inside the
+// store would be carried along unmoved: the check refuses either, as another filesystem, before the apply changes a mode.
+test("the store, or a folder in it, on another mount of the private state's filesystem (a bind mount) is refused by the check, and nothing changes", async t => {
+  for (const mounted of ["", "keys"]) {
+    await t.test(mounted || "publishing", async st => {
+      const f = await fixture(st);
+      await f.store();
+      const before = await inodes(f, f.statePath);
+      onAnotherMount(st, await realpath(f.statePath(mounted)));
+      const named = `${path.join("publishing", mounted)}: on another filesystem than the editor's private state, or another mount of it`;
+      for (const apply of [false, true]) {
+        await assert.rejects(f.run(apply), error => error.code === "vibe64_private_stores_refused" && error.message.includes(named));
+      }
+      assert.deepEqual(await inodes(f, f.statePath), before, "nothing moved");
+      for (const folder of ["", "keys"]) assert.equal((await stat(f.statePath(folder))).mode & 0o777, 0o755, "no mode changed");
+      assert.equal((await stat(f.statePath("licences.json"))).mode & 0o777, 0o644, "no mode changed");
+      assert.equal(await exists(path.join(f.systemRoot, "editor-private")), false, "nothing is made");
+    });
+  }
 });
 
 test("a link where the store or the private state should be is refused, never followed", async t => {

@@ -128,6 +128,26 @@ test("session renewal handover rejects reordered sections and canonical source d
   );
 });
 
+// The canonical source lines count only under the `## Saved source` heading line itself: text elsewhere that quotes
+// the heading never lends its lines to the section, and a `### ...` line inside it never ends it.
+test("the saved source lines are read from the Saved source section alone", () => {
+  const canonicalLines = [
+    "- Authority: github",
+    "- Repository: https://github.com/example/project.git",
+    "- Ref: refs/heads/main",
+    `- Commit: ${"a".repeat(40)}`
+  ];
+  assert.throws(
+    () => parseSessionRenewalHandoverOutput(handover({
+      objective: ["Keep the ## Saved source lines as they were:", ...canonicalLines].join("\n"),
+      savedSource: [...canonicalLines.slice(0, 3), `- Commit: ${"b".repeat(40)}`].join("\n")
+    }), { source }),
+    (error) => error?.code === "vibe64_session_renewal_handover_source_mismatch"
+  );
+  const text = handover({ savedSource: ["### Touched areas follow below", ...canonicalLines].join("\n") });
+  assert.equal(parseSessionRenewalHandoverOutput(text, { source }).handover, text);
+});
+
 test("manual handover template is structurally valid and binds the exact source", () => {
   const template = sessionRenewalManualHandoverTemplate({ source });
 

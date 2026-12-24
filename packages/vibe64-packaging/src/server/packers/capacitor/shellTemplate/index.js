@@ -1,6 +1,10 @@
 // The pinned Android shell Vibe64 generates for a `capacitor` package. Every
-// version that decides the bytes of the APK lives here, so a template change is
-// one reviewed edit and shows up in the plan's template record.
+// version Vibe64 pins for the APK lives here, so a template change is one
+// reviewed edit and shows up in the plan's template record. The shell pins its
+// direct npm packages exactly but has no lockfile: `npm install` resolves their
+// own dependencies (those of @capacitor/cli and of the plugins) from the
+// registry on the day of the build, so a later build of the same saved commit
+// can differ where one of those changed.
 //
 // Capacitor 9.0.0's own Android template supplies AGP 9.4.1 and Gradle 9.8.2, and
 // its app/build.gradle names no targetSdkVersion, so AGP targets compileSdk: the

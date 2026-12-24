@@ -121,8 +121,11 @@ function createSessionDatabase({
     );
   }
 
+  /**
+   * A statement that may write runs only on the writer, unlocked, confirmed and naming this session's database.
+   */
   function assertWriteQueryConfirmed(context, input) {
-    if (input.writeUnlocked !== true || input.confirmed !== true) {
+    if (input.readOnly !== false || input.writeUnlocked !== true || input.confirmed !== true) {
       throw databaseError(
         "Unlock writes and confirm this statement before running it.",
         "vibe64_database_write_confirmation_required"

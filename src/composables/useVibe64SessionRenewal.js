@@ -15,7 +15,7 @@ import { vibe64ApiError } from "@/lib/vibe64ApiResponses.js";
 import { browserTabSessionStorage, vibe64RealtimeOriginPayload } from "@/lib/vibe64BrowserTabOrigin.js";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
-import { pageRandomUUID } from "@/lib/browser.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 import {
   SESSION_RENEWAL_MAX_HANDOVER_CHARACTERS,
   sessionRenewalAdvisoryPresentation,
@@ -330,6 +330,7 @@ function useVibe64SessionRenewal({
 
   let nextActionId = 0;
   // Runs one of this session's dialog actions at a time; a failure after the selection moved on is dropped.
+  // An action of several requests names its later steps with relabel, staying pending throughout.
   async function withPendingAction(name, label, operation) {
     const actionSessionId = sessionId.value;
     if (!actionSessionId || busy.value) {
@@ -337,8 +338,13 @@ function useVibe64SessionRenewal({
     }
     const actionId = ++nextActionId;
     pendingActionState.value = { actionId, label, name, sessionId: actionSessionId };
+    const relabel = (nextLabel) => {
+      if (pendingActionState.value?.actionId === actionId) {
+        pendingActionState.value = { ...pendingActionState.value, label: nextLabel };
+      }
+    };
     try {
-      return await operation(actionSessionId);
+      return await operation(actionSessionId, { relabel });
     } catch (error) {
       if (sessionId.value !== actionSessionId) {
         return null;
@@ -351,23 +357,50 @@ function useVibe64SessionRenewal({
     }
   }
 
+  // Sends one renewal request and takes its answer, unless the selection moved on meanwhile.
+  async function runActionRequest(actionSessionId, operation) {
+    const response = await operation();
+    if (sessionId.value !== actionSessionId) {
+      return null;
+    }
+    if (!response || response.ok === false) {
+      throw vibe64ApiError(response, "Session renewal could not continue.");
+    }
+    if (!acceptRenewal(response.renewal || null, {
+      responseViewerScope: response.viewerScope
+    })) {
+      return null;
+    }
+    void reload().catch(() => null);
+    return response.renewal || null;
+  }
+
   function runAction(name, label, operation) {
-    return withPendingAction(name, label, async (actionSessionId) => {
-      const response = await operation();
-      if (sessionId.value !== actionSessionId) {
-        return null;
-      }
-      if (!response || response.ok === false) {
-        throw vibe64ApiError(response, "Session renewal could not continue.");
-      }
-      if (!acceptRenewal(response.renewal || null, {
-        responseViewerScope: response.viewerScope
-      })) {
-        return null;
-      }
-      void reload().catch(() => null);
-      return response.renewal || null;
+    return withPendingAction(name, label, (actionSessionId) => runActionRequest(actionSessionId, operation));
+  }
+
+  function saveDraftRequest() {
+    return patchCommand.run({
+      body: {
+        ...draftGuard(),
+        draft: sessionRenewalText(draftText.value)
+      },
+      path: `${renewalPath.value}/draft`
     });
+  }
+
+  // Field-owned handover refusals stay beside the draft; any other failure goes on to shared feedback.
+  async function keepingHandoverValidation(operation) {
+    try {
+      return await operation();
+    } catch (error) {
+      const message = renewalHandoverValidationMessage(error);
+      if (!message) {
+        throw error;
+      }
+      draftValidationError.value = message;
+      return null;
+    }
   }
 
   const { resetZap, zap } = useVibe64SessionRenewalZap({ apiPath, open, phase, sessionId, withPendingAction });
@@ -383,57 +416,42 @@ function useVibe64SessionRenewal({
     }));
   }
 
-  async function saveDraft({ pendingActionName = "save" } = {}) {
+  async function saveDraft() {
     if (!canSaveDraft.value) {
       return renewal.value;
     }
-    try {
-      return await runAction(pendingActionName, "Saving…", () => patchCommand.run({
-        body: {
-          ...draftGuard(),
-          draft: sessionRenewalText(draftText.value)
-        },
-        path: `${renewalPath.value}/draft`
-      }));
-    } catch (error) {
-      const message = renewalHandoverValidationMessage(error);
-      if (!message) {
-        throw error;
-      }
-      draftValidationError.value = message;
-      return null;
-    }
+    return keepingHandoverValidation(() => runAction("save", "Saving…", saveDraftRequest));
   }
 
-  // A successor model other than main chat's own makes the fresh chat Custom.
+  // A successor model other than main chat's own makes the fresh chat Custom. An edited handover is
+  // saved first, within the same pending confirm, so the source stays suspended from save to confirm.
   async function confirm(assistantSelection = null) {
     if (!canConfirm.value) {
       return null;
     }
-    if (draftDirty.value) {
-      const saved = await saveDraft({ pendingActionName: "confirm" });
-      if (!saved) {
-        return null;
+    const saveFirst = draftDirty.value;
+    return keepingHandoverValidation(() => withPendingAction(
+      "confirm",
+      saveFirst ? "Saving…" : "Renewing…",
+      async (actionSessionId, { relabel }) => {
+        if (saveFirst) {
+          const saved = await runActionRequest(actionSessionId, saveDraftRequest);
+          if (!saved) {
+            return null;
+          }
+          relabel("Renewing…");
+        }
+        return runActionRequest(actionSessionId, () => postCommand.run({
+          body: {
+            ...draftGuard(),
+            ...(assistantSelection
+              ? { assistantSelection }
+              : {})
+          },
+          path: `${renewalPath.value}/confirm`
+        }));
       }
-    }
-    try {
-      return await runAction("confirm", "Renewing…", () => postCommand.run({
-        body: {
-          ...draftGuard(),
-          ...(assistantSelection
-            ? { assistantSelection }
-            : {})
-        },
-        path: `${renewalPath.value}/confirm`
-      }));
-    } catch (error) {
-      const message = renewalHandoverValidationMessage(error);
-      if (!message) {
-        throw error;
-      }
-      draftValidationError.value = message;
-      return null;
-    }
+    ));
   }
 
   /** Cancel a handover under review, or a failed renewal: its fresh session is discarded and this one kept. */

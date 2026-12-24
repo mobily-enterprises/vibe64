@@ -139,6 +139,13 @@ function wslTerminalLaunchCandidates({
   ];
 }
 
+function envValue(env = {}, name = "") {
+  return String(env[name] || "").trim();
+}
+
+// The terminals to open Vibe64's window in, first to last; none where the person could not see the window: a
+// terminal emulator with no display to open on starts, then dies at once, and a Mac reached over SSH would open
+// Terminal on a screen the person is not at.
 function terminalLaunchCandidates({
   cwd = process.cwd(),
   env = process.env,
@@ -158,6 +165,9 @@ function terminalLaunchCandidates({
   });
 
   if (platform === "darwin") {
+    if (envValue(env, "SSH_CONNECTION") || envValue(env, "SSH_TTY")) {
+      return [];
+    }
     const appleScript = [
       "tell application \"Terminal\"",
       "activate",
@@ -172,7 +182,8 @@ function terminalLaunchCandidates({
     ];
   }
 
-  const linuxCandidates = [
+  const linuxDisplay = envValue(env, "DISPLAY") || envValue(env, "WAYLAND_DISPLAY");
+  const linuxCandidates = !linuxDisplay ? [] : [
     env.TERMINAL
       ? {
           command: env.TERMINAL,
@@ -249,6 +260,9 @@ async function launchInNewTerminal({
     serverArgs,
     serverPath
   });
+  if (!candidates.length) {
+    throw new Error("There is no desktop here to open a new terminal window on.");
+  }
   const errors = [];
 
   for (const candidate of candidates) {

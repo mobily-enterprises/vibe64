@@ -32,6 +32,15 @@ async function git(cwd, ...args) {
   return (await exec("git", args, { cwd })).stdout;
 }
 
+/** The folders of a Maven reactor, its root first, then each module its pom lists, in order. */
+async function reactor(root) {
+  const pom = await readFile(path.join(root, "pom.xml"), "utf8");
+  const modules = [...pom.matchAll(/<module>\s*([^<]+?)\s*<\/module>/gu)].map(match => path.join(root, match[1]));
+  const folders = [root];
+  for (const module of modules) folders.push(...await reactor(module));
+  return folders;
+}
+
 /**
  * The fake toolchain. `resolve: "published"` makes the classpath goal resolve the developer's jar,
  * as Maven does when the connected repository lacks the version pom.xml asks for. `published` lists
@@ -76,7 +85,15 @@ function fakeMaven({ home, calls, version = "3.9.16", resolve = "connected", pub
       const connected = path.join(cwd, CONNECTED_REPOSITORY, INSTALLED);
       const published = path.join(home, ".m2", "repository", INSTALLED);
       const library = resolve === "connected" && await exists(connected) ? connected : published;
-      await writeFile(option("mdep.outputFile"), [path.join(home, ".m2", "repository", "other.jar"), library].join(path.delimiter));
+      // The goal runs in every module of the reactor, the root first, each writing its own runtime classpath to the
+      // output file, a relative one below its own folder; without -Dmdep.appendOutput each write replaces the last.
+      for (const module of await reactor(cwd)) {
+        const pom = await readFile(path.join(module, "pom.xml"), "utf8");
+        const classpath = [path.join(home, ".m2", "repository", "other.jar"), ...(/<artifactId>library<\/artifactId>/u.test(pom) ? [library] : [])];
+        const output = path.resolve(module, option("mdep.outputFile"));
+        await mkdir(path.dirname(output), { recursive: true });
+        await writeFile(output, classpath.join(path.delimiter));
+      }
       return { ok: true, stdout: "", stderr: "" };
     }
     return { ok: false, stdout: "", stderr: `unexpected ${command} ${args.join(" ")}`, error: "unexpected" };
@@ -379,4 +396,155 @@ test("maven: bump writes no pom.xml that is a link out of the session's source",
   await symlink(outside, path.join(app, "pom.xml"));
   await mavenAdapter.bump(context(fakeMaven({ home, calls, published: ["com.example:library:1.1.0"] }))).catch(() => null);
   assert.equal(await readFile(outside, "utf8"), APP_POM);
+});
+
+// A multi-module session source: the aggregator names its modules, and only module `a` depends on
+// the connected checkout.
+const AGGREGATOR_POM = `<project>
+  <groupId>com.example</groupId>
+  <artifactId>parent</artifactId>
+  <version>1.0.0</version>
+  <packaging>pom</packaging>
+  <modules>
+    <module>a</module>
+    <module>b</module>
+  </modules>
+</project>
+`;
+
+async function multiModule(app) {
+  await writeFile(path.join(app, "pom.xml"), AGGREGATOR_POM);
+  await mkdir(path.join(app, "a"), { recursive: true });
+  await writeFile(path.join(app, "a", "pom.xml"), APP_POM.replace("<artifactId>app</artifactId>", "<artifactId>a</artifactId>"));
+  await mkdir(path.join(app, "b"), { recursive: true });
+  await writeFile(path.join(app, "b", "pom.xml"), "<project>\n  <groupId>com.example</groupId>\n  <artifactId>b</artifactId>\n  <version>1.0.0</version>\n</project>\n");
+  await git(app, "add", "--all");
+  await git(app, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "modules");
+}
+
+test("maven: in a multi-module session source the proof reads every module's classpath, and locked and bump find the module that names the checkout", async t => {
+  const { home, app, copy, calls, step, context } = await fixture(t);
+  await multiModule(app);
+  assert.equal((await step("apply")).ok, true);
+  const proved = await step("proof");
+  assert.equal(proved.ok, true, proved.error);
+  assert.match(proved.output, /^\[Connected\] Library is in effect\.(?:\n|$)/u);
+  for (const module of ["", "a", "b"]) {
+    assert.equal(await exists(path.join(app, module, ".development", "maven-connected-classpath.txt")), false, `the proof leaves no file in ${module || "the root"}`);
+  }
+  assert.equal(await git(app, "status", "--porcelain", "--untracked-files=all"), "", "nothing the proof made can reach a commit");
+
+  await writeFile(path.join(copy, "pom.xml"), libraryPom("1.1.0"));
+  assert.deepEqual(await mavenAdapter.locked(context(null)), [{ package: "com.example:library", connected: "1.1.0", locked: "1.0.0" }]);
+  const before = await readFile(path.join(app, "a", "pom.xml"), "utf8");
+  const moved = await mavenAdapter.bump(context(fakeMaven({ home, calls, published: ["com.example:library:1.1.0"] })));
+  assert.deepEqual(moved.bumped, [{ package: "com.example:library", from: "1.0.0", to: "1.1.0" }], moved.lines.join("\n"));
+  assert.equal(await readFile(path.join(app, "a", "pom.xml"), "utf8"), before.replace(
+    "<artifactId>library</artifactId>\n      <version>1.0.0</version>", "<artifactId>library</artifactId>\n      <version>1.1.0</version>"
+  ));
+  assert.equal(await readFile(path.join(app, "pom.xml"), "utf8"), AGGREGATOR_POM, "the aggregator names no dependency");
+});
+
+// The common multi-module shape: the root pom sets the version as a property (here also in its dependencyManagement),
+// and a module whose parent is the root writes `${library.version}`, which Maven resolves from the root.
+const PROPERTY_ROOT_POM = AGGREGATOR_POM.replace("  <modules>",
+  "  <properties>\n    <library.version>1.0.0</library.version>\n  </properties>\n  <modules>");
+const MANAGED_ROOT_POM = PROPERTY_ROOT_POM.replace("</project>", "  <dependencyManagement>\n    <dependencies>\n      <dependency>\n" +
+  "        <groupId>com.example</groupId>\n        <artifactId>library</artifactId>\n        <version>${library.version}</version>\n" +
+  "      </dependency>\n    </dependencies>\n  </dependencyManagement>\n</project>");
+const CHILD_POM = APP_POM.replace("<artifactId>app</artifactId>", "<artifactId>a</artifactId>")
+  .replace("<groupId>com.example</groupId>\n  <artifactId>a</artifactId>",
+    "<parent>\n    <groupId>com.example</groupId>\n    <artifactId>parent</artifactId>\n    <version>1.0.0</version>\n  </parent>\n" +
+    "  <groupId>com.example</groupId>\n  <artifactId>a</artifactId>")
+  .replace("<version>1.0.0</version>\n    </dependency>", "<version>${library.version}</version>\n    </dependency>");
+
+test("maven: a module's version from its parent root's property is that property's, and bump moves the root's property only", async t => {
+  const { home, app, copy, calls, context } = await fixture(t);
+  await writeFile(path.join(copy, "pom.xml"), libraryPom("1.1.0"));
+  await mkdir(path.join(app, "a"), { recursive: true });
+  await mkdir(path.join(app, "b"), { recursive: true });
+  await writeFile(path.join(app, "b", "pom.xml"), "<project>\n  <groupId>com.example</groupId>\n  <artifactId>b</artifactId>\n  <version>1.0.0</version>\n</project>\n");
+  for (const [shape, root] of [["named in the root's dependencyManagement", MANAGED_ROOT_POM], ["only set in the root", PROPERTY_ROOT_POM]]) {
+    await writeFile(path.join(app, "pom.xml"), root);
+    await writeFile(path.join(app, "a", "pom.xml"), CHILD_POM);
+    assert.deepEqual(await mavenAdapter.locked(context(null)), [{ package: "com.example:library", connected: "1.1.0", locked: "1.0.0" }], shape);
+    const moved = await mavenAdapter.bump(context(fakeMaven({ home, calls, published: ["com.example:library:1.1.0"] })));
+    assert.deepEqual(moved, {
+      bumped: [{ package: "com.example:library", from: "1.0.0", to: "1.1.0" }],
+      lines: ["[Connected] Library: Staging and Production now use the published com.example:library 1.1.0."]
+    }, shape);
+    assert.equal(await readFile(path.join(app, "pom.xml"), "utf8"),
+      root.replace("<library.version>1.0.0</library.version>", "<library.version>1.1.0</library.version>"), `${shape}: the root's property moves`);
+    assert.equal(await readFile(path.join(app, "a", "pom.xml"), "utf8"), CHILD_POM, `${shape}: the module keeps \${library.version}`);
+  }
+
+  // A module that names no parent inherits nothing: Maven could not resolve its property, so neither does Vibe64.
+  await writeFile(path.join(app, "pom.xml"), PROPERTY_ROOT_POM);
+  await writeFile(path.join(app, "a", "pom.xml"), CHILD_POM.replace(/ {2}<parent>[\s\S]*?<\/parent>\n/u, ""));
+  assert.deepEqual(await mavenAdapter.locked(context(null)), [{ package: "com.example:library", connected: "1.1.0", locked: null }]);
+});
+
+// The proof lists the classpath files through Git before and after Maven writes them. A listing that fails names how
+// Git ended, and one that fails after Maven ran still removes every module's file, which a Save would otherwise commit.
+test("maven: a failed classpath listing names how Git ended, and one after Maven ran leaves no module's classpath file", async t => {
+  const { home, app, calls, context, step } = await fixture(t);
+  await multiModule(app);
+  assert.equal((await step("apply")).ok, true);
+  const listingFails = failing => {
+    const runner = fakeMaven({ home, calls });
+    let listings = 0;
+    return async request => {
+      if (request.command === "git" && request.args.includes("--others") && ++listings === failing) {
+        calls.push([request.command, ...request.args]);
+        return { ok: false, timedOut: true, stdout: "", stderr: "" };
+      }
+      return runner(request);
+    };
+  };
+
+  const before = await mavenAdapter.proof(context(listingFails(1)));
+  assert.equal(before.inEffect, false);
+  assert.match(before.reason, /Git could not say what the session source holds.*timed out/u);
+
+  const after = await mavenAdapter.proof(context(listingFails(2)));
+  assert.equal(after.inEffect, false);
+  assert.match(after.reason, /Git could not say what the session source holds.*timed out/u);
+  for (const module of ["", "a", "b"]) {
+    assert.equal(await exists(path.join(app, module, ".development", "maven-connected-classpath.txt")), false, `the proof leaves no file in ${module || "the root"}`);
+  }
+  assert.equal(await git(app, "status", "--porcelain", "--untracked-files=all"), "", "nothing the proof made can reach a commit");
+});
+
+// Maven's reactor also builds modules the session's pom reading never lists (one an active profile names, here); each
+// wrote its classpath file below its own folder, where no exclude covers it, and the proof left it for a Save to commit.
+test("maven: the proof reads and removes the classpath file of every module Maven builds, a profile's included", async t => {
+  const { app, step } = await fixture(t);
+  await writeFile(path.join(app, "pom.xml"), AGGREGATOR_POM.replace("    <module>a</module>\n", "").replace("</modules>\n",
+    "</modules>\n  <profiles>\n    <profile>\n      <id>all</id>\n      <activation><activeByDefault>true</activeByDefault></activation>\n" +
+    "      <modules>\n        <module>c</module>\n      </modules>\n    </profile>\n  </profiles>\n"));
+  for (const [module, pom] of [["b", "<project>\n  <groupId>com.example</groupId>\n  <artifactId>b</artifactId>\n  <version>1.0.0</version>\n</project>\n"],
+    ["c", APP_POM.replace("<artifactId>app</artifactId>", "<artifactId>c</artifactId>")]]) {
+    await mkdir(path.join(app, module), { recursive: true });
+    await writeFile(path.join(app, module, "pom.xml"), pom);
+  }
+  await git(app, "add", "--all");
+  await git(app, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "profile module");
+  assert.equal((await step("apply")).ok, true);
+  const proved = await step("proof");
+  assert.equal(proved.ok, true, proved.error);
+  assert.match(proved.output, /^\[Connected\] Library is in effect\.(?:\n|$)/u);
+  assert.equal(await exists(path.join(app, "c", ".development", "maven-connected-classpath.txt")), false);
+  assert.equal(await git(app, "status", "--porcelain", "--untracked-files=all"), "", "nothing the proof made can reach a commit");
+});
+
+// The connected checkout is the session's to change: a pom.xml there that is a link out of it (the
+// editor's own files) is not read, so nothing of it reaches the gap Vibe64 shows.
+test("maven: a connected pom.xml that is a link out of the checkout is never read into the gap", async t => {
+  const { root, copy, context } = await fixture(t);
+  const secret = path.join(root, "editor-private.xml");
+  await writeFile(secret, libraryPom("6.6.6-SECRET"));
+  await rm(path.join(copy, "pom.xml"));
+  await symlink(secret, path.join(copy, "pom.xml"));
+  const locked = await mavenAdapter.locked(context(null)).catch(error => error);
+  assert.doesNotMatch(`${locked?.message ?? ""} ${JSON.stringify(locked)}`, /SECRET/u);
 });

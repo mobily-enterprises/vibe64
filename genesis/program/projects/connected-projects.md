@@ -134,7 +134,7 @@ version, `locked` also says whether the copy has unreleased changes
 
 | Type | How it tells a change at the published version |
 |---|---|
-| npm | the swapped files against the published copy kept aside, which Save replaces with the registry's tarball after a bump (files only, so status too) |
+| npm | the swapped files against the published copy kept aside, which Save replaces with the registry's tarball after a bump, only once it is unpacked (a download it cannot read or unpack leaves the old copy and a line saying so) (files only, so status too) |
 | gomod | Git: the copy against the version's tag (when it is the copy's newest version tag) or a pseudo-version's commit |
 | composer | Git: the copy against the commit `composer.lock` names (`source` or `dist` reference) |
 | pip, bundler, cargo, maven, gradle, nuget | cannot tell: their registries publish built archives a checkout does not reproduce byte for byte, and record no commit to compare with |
@@ -181,7 +181,8 @@ gives the page its `unused` list. The files-only proof says unused exactly
 when preparation's would. Most adapters decide from the same files in apply and
 in it: npm, no installed copy; composer and bundler, the manifest and tracked
 lock (their plans leave unused connections out, and with none used apply runs
-the type's restore); gomod, no session `go.mod` or no `require` of the module
+the type's restore; bundler without a lock counts only the gems the Gemfile
+declares itself); gomod, no session `go.mod` or no `require` of the module
 (the proof lists `go list -deps -test ./...`, and a required module none of
 whose packages it lists is in effect, with the proof's `note` saying no build
 here shows it); maven and gradle, a session source that is no Maven project or

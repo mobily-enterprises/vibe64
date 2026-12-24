@@ -77,9 +77,16 @@ async function fixture(t) {
   async function scenarios() {
     const s = {};
     s.stale = await session("stale");
+    // Shaped as stale is, so only their skip keeps their copy: a renewal owns one checkout, and the other's record
+    // does not name its session branch.
+    s.renewing = await session("renewing");
+    s.unnamed = await session("unnamed", { metadata: { branch: null } });
     for (const message of ["second", "third", "fourth"]) await commit(origin, message);
-    await git(s.stale, ["fetch", "--quiet", "origin"]);
-    await commit(s.stale, "session work");
+    for (const sourcePath of [s.stale, s.renewing, s.unnamed]) {
+      await git(sourcePath, ["fetch", "--quiet", "origin"]);
+      await commit(sourcePath, "session work");
+    }
+    await writeFile(store.paths("renewing").statusPath, "renewal_quiesced\n");
     s.onMain = await session("on-main");
     await git(s.onMain, ["checkout", "--quiet", "main"]);
     s.detached = await session("detached");
@@ -122,7 +129,8 @@ async function snapshot(f, sources) {
     };
     result[name] = { repository };
   }
-  for (const sessionId of ["stale", "on-main", "detached", "other", "unpublished", "absent", "broken", "recorded", "pull-request", "missing", "sourceless"]) {
+  for (const sessionId of ["stale", "renewing", "unnamed", "on-main", "detached", "other", "unpublished", "absent", "broken", "recorded",
+    "pull-request", "missing", "sourceless"]) {
     result[`metadata:${sessionId}`] = await f.store.readMetadata(sessionId);
   }
   return result;
@@ -148,6 +156,8 @@ test("check reports what each session would do and changes nothing", async (t) =
   assert.match(reported, /example\/recorded: skipped, already recorded \(git_failed\)/u);
   assert.match(reported, /example\/sourceless: skipped, not a session clone/u);
   assert.match(reported, /example\/pull-request: skipped, it has a pull request/u);
+  assert.match(reported, /example\/unnamed: skipped, its record has no branch\./u);
+  assert.match(reported, /example\/renewing: skipped, its status is renewal_quiesced\./u);
   assert.ok(f.messages.some(({ level, message }) => level === "warning" && message.startsWith("example/missing: skipped, its checkout is missing")),
     reported);
 });
@@ -188,6 +198,11 @@ test("apply removes a stale copy only under Git's proof, records why others stay
   assert.equal(await outcome(f, "sourceless"), "");
   assert.equal(await outcome(f, "pull-request"), "");
   assert.equal(await git(s.pullRequest, ["rev-parse", "refs/heads/main"]), advanced);
+  // Nor a checkout a renewal owns, or one whose record does not name its session branch.
+  for (const sessionId of ["renewing", "unnamed"]) {
+    assert.equal(await outcome(f, sessionId), "", sessionId);
+    assert.equal(await git(s[sessionId], ["rev-parse", "refs/heads/main"]), f.base, sessionId);
+  }
 
   // Only the removed ref has a backup, and it is enough to recreate it.
   const backupPath = path.join(f.backupRoot, "example", "stale.json");

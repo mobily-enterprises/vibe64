@@ -55,7 +55,7 @@ function useVibe64OutputControlsSurface(props, {
   });
   const identity = useVibe64PreviewIdentity({ frame, outputs, props });
   const reload = useVibe64PreviewReload({ frame, identity, outputs, projectSlug, props });
-  const address = useVibe64PreviewAddress({ frame, projectSlug, props, targets });
+  const address = useVibe64PreviewAddress({ frame, projectSlug, props });
   const pick = useVibe64PreviewPick({
     frame,
     props,
@@ -231,14 +231,6 @@ function useVibe64OutputControlsSurface(props, {
     previewInFlightText: presentation.previewInFlightText,
     previewLoadingOverlayVisible: frame.previewLoadingOverlayVisible,
     previewMessage: outputs.previewMessage,
-    previewRouteDialogError: address.previewRouteDialogError,
-    previewRouteDialogParams: address.previewRouteDialogParams,
-    previewRouteDialogPath: address.previewRouteDialogPath,
-    previewRouteDialogVisible: address.previewRouteDialogVisible,
-    previewRouteFormValues: address.previewRouteFormValues,
-    previewRouteSelection: address.previewRouteSelection,
-    previewRoutes: address.previewRoutes,
-    previewRoutesAvailable: address.previewRoutesAvailable,
     previewNotice: presentation.previewNotice,
     previewNoticeVisible: presentation.previewNoticeVisible,
     previewRecoveryLabel: presentation.previewRecoveryLabel,
@@ -262,7 +254,8 @@ function useVibe64OutputControlsSurface(props, {
     previewToolbarPosition: toolbar.previewToolbarPosition,
     previewUrl: frame.previewUrl,
     copyPreviewUrl: address.copyPreviewUrl,
-    openPreviewRoute: address.openPreviewRoute,
+    previewCopyNotice: address.previewCopyNotice,
+    previewCopyNoticeVisible: address.previewCopyNoticeVisible,
     recoverEmbeddedPreview: recovery.recoverEmbeddedPreview,
     recheckResourceAdmission: recovery.recheckResourceAdmission,
     reloadPreview: reload.reloadPreview,
@@ -275,7 +268,6 @@ function useVibe64OutputControlsSurface(props, {
     resetPreviewAddressDraft: address.resetPreviewAddressDraft,
     selectPreviewConfiguredIdentity: identity.selectPreviewConfiguredIdentity,
     selectPreviewGuest: identity.selectPreviewGuest,
-    submitPreviewRouteDialog: address.submitPreviewRouteDialog,
     submitPreviewAddress: address.submitPreviewAddress,
     restartTerminal: outputs.restartTerminal,
     retryTerminal: outputs.retryTerminal,

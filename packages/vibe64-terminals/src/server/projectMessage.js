@@ -75,7 +75,8 @@ async function addressedSession(runtime, projectSlug, address, ownSessionId) {
  * @param {object} collaborators
  * @param {ProjectService} collaborators.project
  * @param {(actor: object | null, projectSlug: string) => Promise<object>} collaborators.authorize
- * @param {(projectRecord: object) => void} collaborators.assertOpen
+ * @param {(projectRecord: object, refusal?: () => Error) => void} collaborators.assertOpen refuses, with `refusal()`
+ *   when given, while the project's services are closing
  */
 async function listProjectSessions(input, { project, authorize, assertOpen }) {
   if (!PROJECT_SLUG_PATTERN.test(input.projectSlug)) {
@@ -84,14 +85,13 @@ async function listProjectSessions(input, { project, authorize, assertOpen }) {
   const actor = await authorize(input.actor, input.projectSlug);
   return project.runInProjectContext(input.projectSlug, async () => {
     const projectRecord = await project.readCurrentProject();
-    if (projectRecord?.runtime?.open !== true) {
-      throw new AppError(
-        409,
-        `${input.projectSlug} is closed, so none of its sessions can receive messages. Ask the person to open it.`,
-        { code: "vibe64_project_sessions_project_closed", params: { projectSlug: input.projectSlug } }
-      );
-    }
-    assertOpen(projectRecord);
+    const closed = (state) => new AppError(
+      409,
+      `${input.projectSlug} is ${state}, so none of its sessions can receive messages. Ask the person to open it.`,
+      { code: "vibe64_project_sessions_project_closed", params: { projectSlug: input.projectSlug } }
+    );
+    if (projectRecord?.runtime?.open !== true) throw closed("closed");
+    assertOpen(projectRecord, () => closed("closing"));
     const runtime = await project.createRuntimeWithoutSource();
     const [openSessions, selected] = await Promise.all([
       runtime.listSessionSummaries({ statusGroup: "open" }),
@@ -255,14 +255,13 @@ async function readProjectPreview(input, { project, authorize, assertOpen, launc
   const actor = await authorize(input.actor, input.projectSlug);
   return project.runInProjectContext(input.projectSlug, async () => {
     const projectRecord = await project.readCurrentProject();
-    if (projectRecord?.runtime?.open !== true) {
-      throw new AppError(
-        409,
-        `${input.projectSlug} is closed, so its Preview is unavailable. Ask the person to open it.`,
-        { code: "vibe64_project_preview_project_closed", params: { projectSlug: input.projectSlug } }
-      );
-    }
-    assertOpen(projectRecord);
+    const closed = (state) => new AppError(
+      409,
+      `${input.projectSlug} is ${state}, so its Preview is unavailable. Ask the person to open it.`,
+      { code: "vibe64_project_preview_project_closed", params: { projectSlug: input.projectSlug } }
+    );
+    if (projectRecord?.runtime?.open !== true) throw closed("closed");
+    assertOpen(projectRecord, () => closed("closing"));
     const runtime = await project.createRuntimeWithoutSource();
     const ownSessionId = input.sourceProject === input.projectSlug ? input.sourceSession : "";
     const session = input.destinationSessionId

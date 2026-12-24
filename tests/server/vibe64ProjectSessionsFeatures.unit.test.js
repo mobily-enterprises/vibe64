@@ -453,19 +453,29 @@ test("sessions start standalone renewal recovery without blocking Feature boot",
     "catalogue boot recovery is owned by the catalog-aware host boundary"
   );
 
-  Vibe64SessionsFeature.boot({
+  // A renewal recovery that throws neither blocks boot nor goes unreported: it is logged as a recovery failure.
+  const recoveryWarnings = [];
+  const failingRenewalRecovery = withStartupRecovery({
+    async closeSessionRenewalWork() {},
+    closeSessionPresence() {},
+    async resumeSessionArchives() { return { failures: [] }; },
+    async resumeSessionRenewals() {
+      throw new Error("Expected detached recovery failure");
+    }
+  }, { ...silentLogger, warn(fields) { recoveryWarnings.push(fields); } });
+  assert.equal(Vibe64SessionsFeature.boot({
     project: selectedProject
   }, {
-    outputs: {
-      sessions: withStartupRecovery({
-        async resumeSessionArchives() { return { failures: [] }; },
-        async resumeSessionRenewals() {
-          throw new Error("Expected detached recovery failure");
-        }
-      })
-    }
-  });
+    outputs: { sessions: failingRenewalRecovery }
+  }), undefined);
+  // Boot starts the recovery detached; shutdown then waits for the step in progress.
   await new Promise((resolve) => setImmediate(resolve));
+  await recoveryShutdown(failingRenewalRecovery);
+  assert.deepEqual(recoveryWarnings.map(({ code, error, event }) => ({ code, error, event })), [{
+    code: "vibe64_session_renewal_recovery_failed",
+    error: "Expected detached recovery failure",
+    event: "vibe64.sessions.recovery.session_failed"
+  }]);
 
   await assert.rejects(
     () => Vibe64SessionsFeature.setup({

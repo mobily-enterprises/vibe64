@@ -14,6 +14,8 @@ import { createCourseLock } from "../../packages/vibe64-training/src/server/cata
 import { createInstalledTrainingContent } from "../../packages/vibe64-training/src/server/installedContent.js";
 import { createInstalledTrainingCatalogue } from "../../packages/vibe64-training/src/server/installedCatalogue.js";
 import { createTrainingLearnerState } from "../../packages/vibe64-training/src/server/learnerState.js";
+import { createTrainingService } from "../../packages/vibe64-training/src/server/preparation.js";
+import { conflictFailure } from "../../packages/vibe64-training/src/server/errors.js";
 import { underActionPolicy } from "./vibe64TestHelpers.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
@@ -229,6 +231,24 @@ test("a refused preview start reports its owner-only admission message", async t
   await assert.rejects(() => c.execute("lesson.start", f.input), { code: "VIBE64_TRAINING_COURSE_PREVIEW", statusCode: 403, message: refusal });
 });
 
+test("a lesson refusal that says what to do next reaches the learner in its own words", async t => {
+  const f = await fixture(t);
+  // The real service, over a course disabled after the learner read the list.
+  const service = createTrainingService({ catalogue: { async readCatalogue() {
+    return { courses: [{ enabled: false, course: { courseId: "introduction", release: "0.1.0", status: "released" } }] };
+  } } });
+  await assert.rejects(() => f.register(service).execute("lesson.start", f.input),
+    { code: "VIBE64_TRAINING_COURSE_UNAVAILABLE", statusCode: 409, message: /not enabled on this server\. Read the courses again/u });
+  const saved = await f.reserve();
+  for (const code of ["VIBE64_TRAINING_SETUP_CHANGED", "VIBE64_TRAINING_SESSION_MISSING", "VIBE64_TRAINING_SESSION_CONFLICT",
+    "VIBE64_TRAINING_PROJECT_MISSING", "VIBE64_TRAINING_EXERCISE_OWNERSHIP_CONFLICT", "VIBE64_TRAINING_REQUEST_CONFLICT",
+    "VIBE64_TRAINING_REQUEST_ENDED_ATTEMPT"]) {
+    const message = `${code}: this exact recovery step.`;
+    const c = f.register({ async prepareLesson() { throw conflictFailure(message, code); } });
+    await assert.rejects(() => c.execute("lesson.resume", { attemptId: saved.attempt.attemptId }), { code, statusCode: 409, message });
+  }
+});
+
 test("oversized projections and native failures remain bounded, truthful and source-free", async t => {
   const f = await fixture(t);
   const saved = await f.reserve();
@@ -417,11 +437,6 @@ test("history tool projections preserve original provenance without leaking iden
   assert.equal((await c.tool("learning.read")).result.history.length, 0);
 });
 
-
-
-
-
-
 // These appended cases compose the real original installed/learning/preparation
 // owners. They do not launch a native teacher, provision an exercise or prove UI.
 test("standalone Training Feature uses actual OS-owner authority only for trusted learning transports", async t => {
@@ -597,19 +612,6 @@ test("catalogue Training Feature retains exact supplied owners and registers no 
     ["GET", "/api/vibe64/training/attempts/:attemptId/visuals/:visualId"]
   ]);
 });
-
-
-// Approved role change: actual original contracts refuse supervisor authority
-// before saved-question, grading Helper or navigation effects. These refusals
-// do not substitute for actual Main practical/native acceptance.
-
-// Preserve actual Main facility error rather than falling through to a legacy
-// constructor or dereferencing an undefined grading coordinator.
-
-
-
-
-
 
 test("owner custom course pins installed released topics through the original catalogue owner", async t => {
   const f = await fixture(t, { released: true });

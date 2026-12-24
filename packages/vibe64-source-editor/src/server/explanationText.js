@@ -156,9 +156,10 @@ function sourceEditorExplanationPromptCode({
         ...lines.slice(-tailLineCount)
       ].join("\n")
     : text;
+  const whole = range.scope === "file" ? "file" : "selection";
   return {
-    label: "File excerpt",
-    note: `The whole file has ${lines.length} lines and ${text.length} characters, so this bounded excerpt may omit content. Explain only what the supplied excerpt supports and state any resulting uncertainty.`,
+    label: range.scope === "file" ? "File excerpt" : "Selected code excerpt",
+    note: `The whole ${whole} has ${lines.length} lines and ${text.length} characters, so this bounded excerpt may omit content. Explain only what the supplied excerpt supports and state any resulting uncertainty.`,
     text: boundedSourceEditorPromptText(excerpt, SOURCE_EDITOR_EXPLANATION_CODE_MAX_CHARS)
   };
 }

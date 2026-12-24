@@ -78,10 +78,9 @@ test("a converted request reads back at runtime, and one that missed the upgrade
     (error) => error.code === "vibe64_assistant_workflow_upgrade_required", "version 7 waits for 20261205-plan-review-only");
   const reviewed = planReviewOnly.reviewOnlyRequest(raw);
   // A version 8 request left waiting is refused until 20261211-requests-never-wait ends it.
-  if (JSON.parse(reviewed).status === "waiting") {
-    assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: reviewed }, () => true),
-      (error) => error.code === "vibe64_assistant_workflow_invalid", "a waiting request waits for 20261211-requests-never-wait");
-  }
+  assert.equal(JSON.parse(reviewed).status, "waiting", "20261205-plan-review-only leaves this request waiting");
+  assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: reviewed }, () => true),
+    (error) => error.code === "vibe64_assistant_workflow_invalid", "a waiting request waits for 20261211-requests-never-wait");
   const current = requestsNeverWait.endedRequest(reviewed);
   assert.equal(assistantRoutingRequestForMessage({ assistant_routing_request: current }, (id) => id === "m1").messageId, "m1");
   assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: request({}) }, () => true),

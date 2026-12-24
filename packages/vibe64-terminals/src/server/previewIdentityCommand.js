@@ -10,7 +10,7 @@ import {
   normalizePreviewIdentitySelection
 } from "@local/vibe64-core/server/previewAuth";
 import { VIBE64_PREVIEW_IDENTITY_COMMAND_PROTOCOL } from "@local/vibe64-genesis/server";
-import { PREVIEW_PROXY_TOKEN_QUERY_PARAM } from "../shared/launchPreviewProtocol.js";
+import { isPreviewOwnCookieName } from "./launchPreviewHeaders.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -19,9 +19,6 @@ import { PREVIEW_PROXY_TOKEN_QUERY_PARAM } from "../shared/launchPreviewProtocol
 const PREVIEW_IDENTITY_COMMAND_MAX_OUTPUT_BYTES = 512 * 1024;
 const PREVIEW_IDENTITY_COMMAND_MAX_COOKIES = 64;
 const PREVIEW_IDENTITY_COMMAND_MAX_COOKIE_BYTES = 16 * 1024;
-// The proxy names its token cookie after the query parameter, optionally
-// with a port suffix and __Host- prefix (launchPreviewProxy previewTokenCookieName).
-const PREVIEW_TOKEN_COOKIE_PREFIX = PREVIEW_PROXY_TOKEN_QUERY_PARAM;
 const COOKIE_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u;
 
 function previewIdentityCommandError(message = "", code = "vibe64_preview_identity_command_failed", statusCode = 502, params = {}) {
@@ -87,7 +84,8 @@ function normalizeCommandSetCookie(value = []) {
       /[\r\n]/u.test(header) ||
       separatorIndex < 1 ||
       !COOKIE_NAME_PATTERN.test(name) ||
-      (name === PREVIEW_TOKEN_COOKIE_PREFIX || name.startsWith(`${PREVIEW_TOKEN_COOKIE_PREFIX}_`)) ||
+      // The Preview's own access and held session cookies, whatever their origin's prefix and port, are never the app's.
+      isPreviewOwnCookieName(name) ||
       /(?:^|;)\s*domain\s*=/iu.test(header)
     ) {
       throw previewIdentityCommandError(
@@ -269,7 +267,6 @@ export {
   PREVIEW_IDENTITY_COMMAND_MAX_COOKIE_BYTES,
   PREVIEW_IDENTITY_COMMAND_MAX_COOKIES,
   PREVIEW_IDENTITY_COMMAND_MAX_OUTPUT_BYTES,
-  PREVIEW_TOKEN_COOKIE_PREFIX,
   createPreviewIdentityCommandRunner,
   previewIdentityCommandRequest,
   __testables

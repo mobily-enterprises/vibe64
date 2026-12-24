@@ -155,7 +155,7 @@ function useNativeAgentTerminalSession({ props, emit }) {
   async function closeDriverSession(terminalId) {
     const result = await terminalCommands.closeAgentTerminal(sessionId.value, terminalId);
     if (result?.ok === false) {
-      throw new Error(vibe64TerminalErrorMessage(result, "OpenCode terminal process could not be stopped."));
+      throw new Error(vibe64TerminalErrorMessage(result, `${assistantLabel.value} terminal process could not be stopped.`));
     }
     return result;
   }

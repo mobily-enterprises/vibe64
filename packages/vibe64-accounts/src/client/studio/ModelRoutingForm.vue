@@ -141,17 +141,10 @@ watch(() => resource.data.value, (data) => {
 onMounted(async () => {
   if (!refreshingConnection.value) return;
   await reload();
-  if (props.preferEngineId && baseRevision.value !== null && !loadError.value) {
-    try {
-      preferred.value = (await routingPreview({ revision: baseRevision.value,
-        preferProvider: { setup: "owner", modelProviderId: props.connectionId, engineId: props.preferEngineId } })).setups.owner.roles;
-      proposals.value = defaultProposals();
-      hydratedDraft = draftSnapshot();
-    } catch (error) { refreshError.value = error.message; }
-  }
   refreshingConnection.value = false;
 });
-watch(saving, (value) => emit("busy", value));
+// At once: a host that closes the form on saved unmounts it before a queued watcher would say the save is over.
+watch(saving, (value) => emit("busy", value), { flush: "sync" });
 const previewPayload = computed(() => JSON.stringify(payload()));
 watch([previewPayload, retryPreview, canEdit, stale], ([serialized], _previous, cleanup) => {
   previewPending.value = false;
@@ -216,10 +209,18 @@ async function applySuggested() {
   await save();
 }
 defineExpose({ applySuggested });
+// The current choices and, for Use as main AI, the preview preferring that provider: Retry asks for both again.
 async function reload() {
   refreshError.value = "";
   try { await resource.reload(); if (!resourceError.value) hydrate(resource.data.value); }
   catch (error) { refreshError.value = error.message || "Models could not be loaded."; }
+  if (!props.preferEngineId || baseRevision.value === null || loadError.value) return;
+  try {
+    preferred.value = (await routingPreview({ revision: baseRevision.value,
+      preferProvider: { setup: "owner", modelProviderId: props.connectionId, engineId: props.preferEngineId } })).setups.owner.roles;
+    proposals.value = defaultProposals();
+    hydratedDraft = draftSnapshot();
+  } catch (error) { refreshError.value = error.message; }
 }
 </script>
 

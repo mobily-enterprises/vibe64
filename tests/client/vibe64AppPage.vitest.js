@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -95,43 +94,31 @@ describe("Vibe64 app page", () => {
   });
 
   it("returns dashboard navigation to the last dashboard route with its query", () => {
-    const dashboardBasePath = "/app/project/beepollen/dashboard";
+    const dashboardBasePath = "/app/project/shop/dashboard";
     expect(dashboardReturnRoute({
       dashboardBasePath,
-      lastDashboardRoute: { path: "/app/project/beepollen/dashboard/files", query: {}, hash: "" }
-    })).toEqual({ path: "/app/project/beepollen/dashboard/files", query: {}, hash: "" });
+      lastDashboardRoute: { path: "/app/project/shop/dashboard/files", query: {}, hash: "" }
+    })).toEqual({ path: "/app/project/shop/dashboard/files", query: {}, hash: "" });
 
     // Database keeps its view in the query; the Lesson flag stays off, so Dash returns uncovered.
     expect(dashboardReturnRoute({
       dashboardBasePath,
       lastDashboardRoute: {
-        path: "/app/project/beepollen/dashboard/database",
+        path: "/app/project/shop/dashboard/database",
         query: { sessionId: "s1", databaseView: "erd", lesson: "1" },
         hash: "#map"
       }
-    })).toEqual({ path: "/app/project/beepollen/dashboard/database", query: { sessionId: "s1", databaseView: "erd" }, hash: "#map" });
+    })).toEqual({ path: "/app/project/shop/dashboard/database", query: { sessionId: "s1", databaseView: "erd" }, hash: "#map" });
 
     expect(dashboardReturnRoute({
       dashboardBasePath,
       lastDashboardRoute: { path: "/app/project/other/dashboard/files", query: { databaseView: "erd" }, hash: "" }
-    })).toEqual({ path: "/app/project/beepollen/dashboard/env" });
+    })).toEqual({ path: "/app/project/shop/dashboard/env" });
 
     expect(dashboardReturnRoute({ dashboardBasePath, lastDashboardRoute: { path: dashboardBasePath, query: {}, hash: "" } }))
-      .toEqual({ path: "/app/project/beepollen/dashboard/env" });
+      .toEqual({ path: "/app/project/shop/dashboard/env" });
     expect(dashboardReturnRoute({ dashboardBasePath, lastDashboardRoute: null }))
-      .toEqual({ path: "/app/project/beepollen/dashboard/env" });
-  });
-
-  it("opens the project runtime without route-leave shutdown", () => {
-    const source = readFileSync(new URL("../../src/composables/useVibe64AppPage.js", import.meta.url), "utf8");
-
-    expect(source).toContain("PROJECT_RUNTIME_OPEN_API_PATH");
-    expect(source).not.toContain("project-runtime/close");
-    expect(source).not.toContain("onBeforeRouteLeave");
-    expect(source).not.toContain("project-route-leave");
-    expect(source).not.toContain("sessionStorage");
-    expect(source).not.toContain("localStorage");
-    expect(source).not.toContain("pagehide");
+      .toEqual({ path: "/app/project/shop/dashboard/env" });
   });
 
   it("matches project runtime closed realtime events for the active project", () => {

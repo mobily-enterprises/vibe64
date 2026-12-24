@@ -85,7 +85,7 @@ async function fixture(t, { version = "1.0.0" } = {}) {
  * and with --locked reports where connected-library comes from (`from`: "checkout" or "registry").
  * `uses: false` is an app that does not depend on connected-library.
  */
-function toolchain({ calls = [], version = "1.99.0", from = "checkout", published = ["1.0.0"], reachable = true, uses = true } = {}) {
+function toolchain({ calls = [], version = "1.99.0", from = "checkout", published = ["1.0.0"], reachable = true, uses = true, alsoDepends = [] } = {}) {
   return async ({ command, args, cwd }) => {
     calls.push([command, ...args]);
     if (command === "cargo" && args[0] === "update") return update({ args, cwd, published, reachable });
@@ -105,7 +105,7 @@ function toolchain({ calls = [], version = "1.99.0", from = "checkout", publishe
       id: "path+file:///app#connected-app@0.1.0",
       source: null,
       manifest_path: path.join(cwd, "Cargo.toml"),
-      dependencies: uses ? [{ name: "connected-library", source: CRATES_IO, req: "^1.0.0" }] : []
+      dependencies: [...(uses ? [{ name: "connected-library", source: CRATES_IO, req: "^1.0.0" }] : []), ...alsoDepends]
     };
     if (args.join(" ") === "metadata --format-version 1 --no-deps") {
       return { ok: true, stdout: JSON.stringify({ packages: [app], workspace_members: [app.id], resolve: null }), stderr: "" };
@@ -281,6 +281,26 @@ test("cargo: a foreign or tracked .cargo/config.toml and a Cargo older than 1.97
   assert.deepEqual(await tracked(f), before);
 });
 
+// 23 Dec 2026: a cargo command stopped by its time limit was refused with only what Cargo had printed by then.
+test("cargo: a cargo metadata stopped by its time limit says so before what it printed", async t => {
+  const f = await fixture(t);
+  const cargo = toolchain();
+  const runCommand = request => (request.command === "cargo" && request.args.join(" ") === "metadata --format-version 1"
+    ? {
+      ok: false,
+      exitCode: 1,
+      signal: "SIGTERM",
+      timedOut: true,
+      stdout: "",
+      stderr: "    Updating crates.io index\n",
+      error: "Command timed out after 900000 milliseconds: cargo metadata --format-version 1"
+    }
+    : cargo(request));
+  const refused = await step(f, "apply", runCommand);
+  assert.equal(refused.code, "vibe64_connected_cargo_metadata_failed");
+  assert.equal(refused.error, "Connected Library: cargo metadata --format-version 1 failed (timed out): Updating crates.io index");
+});
+
 test("cargo: the proof says exactly why the checkout is not in effect", async t => {
   const f = await fixture(t);
   const config = path.join(f.source, ".cargo", "config.toml");
@@ -353,6 +373,21 @@ test("cargo: a crate no package of the session depends on leaves preparation goi
   const needed = await status(f);
   assert.deepEqual([needed.unused, needed.reason], [false,
     `.cargo/config.toml does not patch connected-library to this session's copy ${f.copy}; prepare the workspace again.`]);
+});
+
+test("cargo: a crate taken from a path names its own connection when preparing another one is refused", async t => {
+  const f = await fixture(t);
+  const otherCopy = path.join(path.dirname(f.copy), "other");
+  await mkdir(otherCopy, { recursive: true });
+  await writeFile(path.join(otherCopy, "Cargo.toml"), "[package]\nname = \"connected-other\"\nversion = \"0.2.0\"\n");
+  f.repositories.push({ name: "Other", repository: "https://github.com/example/other", relationship: "dependency", type: "cargo", sourceRoot: otherCopy });
+  // The app takes connected-other from a path beside it, which no [patch] table can replace.
+  const refused = await step(f, "apply", toolchain({ alsoDepends: [{ name: "connected-other", source: null, req: "^0.2.0" }] }));
+  assert.deepEqual(refused, {
+    ok: false,
+    code: "vibe64_connected_cargo_source_unsupported",
+    error: "Connected Other: connected-other comes from a path, which Vibe64 cannot patch to the connected checkout."
+  });
 });
 
 test("cargo: a crate only a path dependency outside the workspace depends on is unused in preparation and status alike", async t => {

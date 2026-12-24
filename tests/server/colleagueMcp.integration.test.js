@@ -465,6 +465,32 @@ test("a question is answered as the question panel answers it, and a turn is sto
   assert.deepEqual(interrupts, ["s1"]);
 });
 
+// 23 Dec 2026: a chat offering one set of choices took the chosen option and dropped answer_question's context, which its
+// schema says comes "after the answers", while the tool still answered ok. The context follows the answer, as it does
+// numbered answers; given alone, it is the answer, as the panel's own words are.
+test("answer_question answers one set of choices with the option and its context after it, or the context alone", { timeout: 30000 }, async t => {
+  projectAccess.choices = new Set(["ada"]);
+  // The chats stay: each answer starts a stand-in turn whose reply publishes its session's change after the test.
+  t.after(() => { delete projectAccess.choices; });
+  const asking = sessionId => chat(sessionId, "choices").turns.push({ turnId: "turn-1", messages: [
+    { id: "turn-1-user", role: "user", text: "Set up the shop" },
+    { id: "turn-1-reply", role: "assistant", text: "Which database should the shop use?\n\nPossible answers:\n- Postgres (recommended)\n- SQLite" }
+  ] });
+  asking("choices-option");
+  asking("choices-context");
+  const { client } = await signIn("Chooser", "ada");
+  t.after(() => client.close());
+  assert.equal((await call(client, "read_chat", { projectSlug: "choices", sessionId: "choices-option" })).value.pendingQuestions.kind, "choices");
+
+  const answered = await call(client, "answer_question", { projectSlug: "choices", sessionId: "choices-option",
+    answers: [{ number: 1, option: "sqlite" }], context: "Keep it small." });
+  assert.equal(answered.value.ok, true);
+  assert.equal(sent.at(-1).message, "SQLite\n\nKeep it small.");
+
+  await call(client, "answer_question", { projectSlug: "choices", sessionId: "choices-context", answers: [{ number: 1 }], context: "Whatever is cheapest." });
+  assert.equal(sent.at(-1).message, "Whatever is cheapest.");
+});
+
 /**
  * The person's part of a secure request: they open its page (the elicitation's link) and answer as the request's
  * route answers, through the service, signed in as themselves.
@@ -844,6 +870,7 @@ test("refusals: no token, excluded actions, a secret argument, another project, 
   assert.match(forged.headers.get("www-authenticate"), /error="invalid_token"/u);
 
   const { client, oauth } = await signIn("Refused", "ada");
+  t.after(() => client.close());
   for (const name of ["publish", "deploy_production", "grant_access", "read_env", "billing", "change_permissions", "release"]) {
     const result = await call(client, name, { projectSlug: "shop" });
     assert.equal(result.isError, true, name);
@@ -870,7 +897,6 @@ test("refusals: no token, excluded actions, a secret argument, another project, 
     "content-type": "application/json", accept: "application/json, text/event-stream" },
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "x", version: "1" } } }) });
   assert.equal(after.status, 401);
-  t.after(() => client.close());
 });
 
 test("a person removed from the workspace is refused on their next call", { timeout: 30000 }, async t => {

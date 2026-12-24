@@ -31,19 +31,9 @@ describe("vibe64 stale operation classification", () => {
     });
   });
 
-  it("recognizes code-only stale command starts", () => {
-    expect(isVibe64StaleOperation({
-      code: "vibe64_stale_command_start",
-      status: 409
-    })).toBe(true);
-
-    expect(vibe64StaleOperationResult({
-      code: "vibe64_stale_command_start",
-      status: 409
-    })).toMatchObject({
-      operationOutcome: "stale_operation",
-      refreshRecommended: true
-    });
+  it("takes a stale outcome as stale, and a conflict without the server's refresh advice as not", () => {
+    expect(isVibe64StaleOperation({ operationOutcome: "stale_operation" })).toBe(true);
+    expect(isVibe64StaleOperation({ code: "vibe64_request_failed", status: 409 })).toBe(false);
   });
 
   it("does not classify ordinary request failures as stale", () => {

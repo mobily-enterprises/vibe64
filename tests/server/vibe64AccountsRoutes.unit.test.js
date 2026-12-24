@@ -130,11 +130,13 @@ test("accounts read route omits signed-in user in local editor mode", async () =
 
     let executedAction = null;
     const reply = testReply();
+    // The request carries a signed-in user, which the route must not pass on: only the action context sets it.
     await route.handler({
       input: {
         query: {}
       },
       params: routeProjectParams(),
+      vibe64User: { role: "owner", username: "owner" },
       async executeAction(action) {
         executedAction = action;
         return {

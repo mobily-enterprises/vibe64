@@ -82,12 +82,27 @@ export function json(response: ServerResponse, value: unknown, status = 200) {
   response.end(JSON.stringify(value));
 }
 
+type StatusServerOptions = {
+  temporaryEngineId?: "codex" | "opencode" | null; colleague?: boolean; session?: Record<string, any> | null
+};
+
 // Production client and real HTTP/Socket.IO transports. Provider responses are
 // controlled here so failures never touch a real assistant or user project.
 // A supplied session (another spec's mocked session) keeps its own turn and history.
-export async function assistantStatusServer({ temporaryEngineId = null, colleague = false, session: suppliedSession = null }: {
-  temporaryEngineId?: "codex" | "opencode" | null; colleague?: boolean; session?: Record<string, any> | null
-} = {}) {
+// A start that fails at any step after it has made something (its temporary conversations first) releases all of it,
+// as close() would: the start hands over its release as soon as there is something to release.
+export async function assistantStatusServer(options: StatusServerOptions = {}) {
+  const made: { release?: () => Promise<void> } = {};
+  try {
+    return await startAssistantStatusServer(options, made);
+  } catch (error) {
+    await made.release?.();
+    throw error;
+  }
+}
+
+async function startAssistantStatusServer({ temporaryEngineId = null, colleague = false, session: suppliedSession = null }: StatusServerOptions,
+  made: { release?: () => Promise<void> }) {
   const session = structuredClone(suppliedSession || directChatSessionPayload);
   const conversation = {
     turnId: "turn-status",
@@ -154,6 +169,8 @@ export async function assistantStatusServer({ temporaryEngineId = null, colleagu
     if (sessionId !== session.sessionId) throw Object.assign(new Error("Unknown status-test session."), { statusCode: 404 });
   }
   let aiTaskService = null;
+  // Made just before the server starts (below); release() removes it.
+  let colleagueRoot: string | null = null;
   const temporary = temporaryEngineId ? await temporaryConversationsFixture({
     engineId: temporaryEngineId, session, actions,
     publishSessionChanged: (sessionId, event) => publishSessionChanged(sessionId, event),
@@ -168,6 +185,8 @@ export async function assistantStatusServer({ temporaryEngineId = null, colleagu
       projectSlug: WORKSPACE_SLUG, sessionId: session.sessionId, conversationId
     }))
   }) : null;
+  // From here every step can fail after something was made: a failed start releases it (assistantStatusServer).
+  made.release = release;
   // The real AI task service over the real conversations; only Update's answer is the scenario's.
   const aiTaskWorld = {
     updates: [] as Record<string, unknown>[],
@@ -342,7 +361,6 @@ export async function assistantStatusServer({ temporaryEngineId = null, colleagu
   });
   let events;
   let publishSessionChanged;
-  const colleagueRoot = colleague ? await mkdtemp(path.join(tmpdir(), "vibe64-browser-colleague-")) : null;
   const colleagueState = colleague ? {
     sent: [] as Record<string, unknown>[], interrupts: 0,
     beforeSend: null as (() => void | Promise<void>) | null
@@ -607,6 +625,18 @@ export async function assistantStatusServer({ temporaryEngineId = null, colleagu
     });
     applicationEvents.emit("conversation", { type: "phase", phase: session.agentSession.turn.active ? "working" : "" });
   }
+  // Everything the server made: its runtime (Colleague's folder with it), its AI task runner and its temporary
+  // conversations' folder. close() releases it, and so does a start that fails after making any of it.
+  async function release() {
+    try { await app.close(); }
+    finally {
+      aiTaskService?.closeRunner();
+      await temporary?.close();
+      if (colleagueRoot) await rm(colleagueRoot, { recursive: true, force: true });
+      applicationEvents.removeAllListeners();
+    }
+  }
+  if (colleague) colleagueRoot = await mkdtemp(path.join(tmpdir(), "vibe64-browser-colleague-"));
   await hosting.start();
   http.start();
   // Observe initial Engine.IO handshakes after Socket.IO installs its request
@@ -663,12 +693,7 @@ export async function assistantStatusServer({ temporaryEngineId = null, colleagu
     },
     async close() {
       app.server.closeAllConnections();
-      try { await app.close(); }
-      finally {
-        aiTaskService?.closeRunner();
-        await temporary?.close();
-        applicationEvents.removeAllListeners();
-      }
+      await release();
     }
   };
 }
@@ -785,6 +810,8 @@ async function temporaryConversationsFixtureAt(root, { engineId, session, action
   const attachments = createSessionAttachments({ project,
     env: { VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(root, "uploads") } });
   const native = new Map();
+  // Turns each native conversation has taken, kept apart from what its reads answer.
+  const nativeTurnsStarted = new Map<string, number>();
   let nextNativeId = 0;
   const captured = { temporaryCreates: [] as Record<string, unknown>[], temporaryTurns: [] as Record<string, unknown>[],
     temporaryDeletes: 0, startedTurns: 0, outcome: (() => "continue") as (turn: number) => string,
@@ -831,6 +858,7 @@ async function temporaryConversationsFixtureAt(root, { engineId, session, action
         record.messages.push({ id: `${runId}-assistant`, role: "assistant", text, at: new Date().toISOString(), complete: true });
       }
       captured.startedTurns += 1;
+      nativeTurnsStarted.set(input.conversationId, (nativeTurnsStarted.get(input.conversationId) ?? 0) + 1);
       return { ok: true, runId, status: "inProgress" };
     },
     async stopConversation(_id, input) {
@@ -898,6 +926,11 @@ async function temporaryConversationsFixtureAt(root, { engineId, session, action
     endNativeTurn,
     project,
     store,
+    /** How many turns the AI has taken in this conversation (an AI task's id), 0 before it has one. */
+    async startedTurnsOf(conversationId: string) {
+      const record = await store.readSessionConversation(session.sessionId, conversationId);
+      return record ? nativeTurnsStarted.get(record.providerConversationId) ?? 0 : 0;
+    },
     /** What the AI says about its work while its turn runs. */
     async say(conversationId: string, text: string) {
       const record = await store.readSessionConversation(session.sessionId, conversationId);

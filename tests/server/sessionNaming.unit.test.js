@@ -92,11 +92,17 @@ test("manual rename wins while a nonblocking Helper is working and close waits f
   assert.equal(f.naming.start(f.context, "first"), undefined);
   await ready;
   await f.store.writeSessionLabel("original-id", "My chosen name");
+  // Close's cleanup begins by reading the task's Helper record; while the Helper is held nothing else reads it.
+  const cleanupReads = [];
+  const store = { ...f.store, readBackgroundTask: (...args) => { cleanupReads.push(args[1]); return f.store.readBackgroundTask(...args); } };
   let closed = false;
-  const close = f.naming.closeSession(f.context).then(() => { closed = true; });
+  const close = f.naming.closeSession({ ...f.context, runtime: { ...f.context.runtime, store } }).then(() => { closed = true; });
+  await new Promise(setImmediate);
   assert.equal(closed, false);
+  assert.deepEqual(cleanupReads, [], "close begins the Helper's cleanup only once the Helper has answered");
   release();
   await close;
+  assert.deepEqual(cleanupReads, ["session-name"]);
   assert.equal(await f.store.readMetadataValue("original-id", "label"), "My chosen name");
   assert.equal(f.calls.at(-1), "delete");
 });
@@ -160,7 +166,6 @@ test("unavailable Helper does not use another account or retry from later reques
   restarted.start(f.context, "first");
   await restarted.close();
   assert.equal(f.warnings.length, 1);
-  await f.store.writeSessionLabel("original-id", "Manual");
 });
 
 test("failed helper cleanup stays owned for retry on close", async (t) => {

@@ -21,7 +21,7 @@ import { STUDIO_MANAGED_CODEX_NO_UPDATE_CONFIG } from "@local/studio-terminal-co
 
 import { ensureToolHomeSource, readOptionalJson, readOptionalText } from "./accountFiles.js";
 import { hostCommandOptionsForCredentialContext, hostCommandResultOutput } from "./accountHostCommands.js";
-import { accountConnected, accountDisconnected, operatorCliAccount } from "./accountRecords.js";
+import { accountConnected, accountDisconnected, accountReadFailed, operatorCliAccount } from "./accountRecords.js";
 import { accountDebugSummary } from "./accountsDebug.js";
 
 /** @typedef {import("./accountsDebug.js").AuthDebug} AuthDebug */
@@ -31,6 +31,10 @@ import { accountDebugSummary } from "./accountsDebug.js";
 
 // Codex's account status: the local marker, the live CLI read, and the marker
 // turnover that retires runtimes from an earlier sign-in.
+
+// The rows of a read that got no answer from Codex: it is missing, did not
+// start, or gave no answer in time. None of them says Codex is signed out.
+const CODEX_UNANSWERED_STATUSES = new Set(["error", "not_installed", "unavailable"]);
 
 async function readCodexUsername(codexContext) {
   if (!codexContext?.toolHomeSource) return "";
@@ -115,6 +119,9 @@ async function readCodexStatus({
 
   if (operatorCliStartFailed(result)) {
     return operatorCliAccount("codex", { installed: true, observed: hostCommandResultOutput(result) });
+  }
+  if (result.timedOut === true) {
+    return accountReadFailed("codex", { message: "Codex didn't answer its sign-in check in time. Choose Refresh to check again." });
   }
   if (!result.ok) {
     const reconnectRequired = codexAuthOutputRequiresReconnect(result.output);
@@ -214,6 +221,17 @@ function createCodexAccountStatus({
       rotateMarker = false
     } = options;
     const markerPath = codexAuthMarkerPath(access.systemRoot);
+    // Only Codex's own answer changes the sign-in: a read that got none keeps the
+    // marker, its loginId, every runtime and any pending transition. A sign-in that
+    // just finished still retires the old runtimes, whatever the read says.
+    if (CODEX_UNANSWERED_STATUSES.has(account.status) && !rotateMarker) {
+      authDebug("server.auth.codex_marker.kept", {
+        account: accountDebugSummary(account),
+        markerPath,
+        reason: reason || "codex-status-refresh"
+      });
+      return;
+    }
     const existingMarkerText = await readOptionalText(markerPath);
     let existingMarker = null;
     try {

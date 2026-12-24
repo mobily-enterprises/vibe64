@@ -49,3 +49,15 @@ test("settings without a name are removed, a name-only file and a missing file a
   await damaged.save("not json");
   await assert.rejects(damaged.run(false), /Workspace assistant settings are invalid: assistant-settings\.json/u);
 });
+
+test("a settings file that is not a JSON object stops check and apply without changes or backups", async t => {
+  for (const text of ["not json", "[]", "\"x\"", "null"]) {
+    const f = await fixture(t);
+    await f.save(text);
+    for (const apply of [false, true]) {
+      await assert.rejects(f.run(apply), /Workspace assistant settings are invalid: assistant-settings\.json/u, `${text}, apply ${apply}`);
+      assert.equal(await f.read(), text, `${text} stays as it was (apply ${apply})`);
+    }
+    await assert.rejects(stat(path.join(f.systemRoot, "upgrades")), { code: "ENOENT" }, `${text} writes no backup`);
+  }
+});

@@ -28,10 +28,15 @@ function registerTrainingVisualResourceRoutes(http, { localhostCheckBypassed }) 
           input: { attemptId: request.params.attemptId, visualId: request.params.visualId }
         });
       } catch (error) {
-        return reply.code(Number.isInteger(error?.statusCode) ? error.statusCode : 400).send(vibe64ErrorResponse(error, {
+        // A refusal keeps its own status and words. Any other failure is the server's: the route wrapper hands it to
+        // the framework's 500, which never sends its message (it may name a file of the installed content).
+        if (!(Number.isInteger(error?.statusCode) && error.statusCode < 500)) throw error;
+        // Answered here, so the wrapper sends nothing more.
+        reply.code(error.statusCode).send(vibe64ErrorResponse(error, {
           fallbackCode: "VIBE64_TRAINING_VISUAL_RESOURCE_FAILED",
           fallbackMessage: "The pinned lesson diagram could not be read."
         }));
+        return undefined;
       }
     }
   );

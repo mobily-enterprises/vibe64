@@ -1,5 +1,5 @@
 import { computed, ref, watch } from "vue";
-import { readLocalStorageJson, writeLocalStorageJson } from "@/lib/browserLocalStorage.js";
+import { readLocalStorageJson, writeLocalStorageJson, writeRecentLocalStorageJson } from "@/lib/browserLocalStorage.js";
 
 /**
  * Keeps the Integrations panel where the person left it in this browser: the environment shown for each project, and
@@ -28,7 +28,8 @@ function useIntegrationsPanelNavigation({ dashboardContext, environment, project
     search.value = typeof saved?.search === "string" ? saved.search : "";
   }, { immediate: true, flush: "sync" });
   watch([selectedId, search], () => {
-    if (staging.value || dashboardContext().sessionId) writeLocalStorageJson(navigationKey.value, {
+    // One record per session: only the sessions used most recently keep theirs.
+    if (staging.value || dashboardContext().sessionId) writeRecentLocalStorageJson("vibe64:integrations", navigationKey.value, {
       selectedId: selectedId.value, search: search.value
     });
   });

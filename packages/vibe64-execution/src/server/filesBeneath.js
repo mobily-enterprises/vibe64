@@ -151,8 +151,8 @@ async function closeAll(handles) {
  * Walks `relativePath` from the root through folders held open, following a
  * link only as the rule allows, and stops at the last name, which is no link.
  * Returns the folders it passed, still open (the caller closes them), the last
- * one holding `name`, and what `name` is; `name` is "" when the path names the
- * root itself.
+ * one holding `name`, and what `name` is; `name` is "" when the path names a
+ * folder held (the root itself, or one it ends on through "..").
  */
 async function locateBeneath(root, relativePath, options) {
   const links = options.links === "none" ? "none" : "inside";
@@ -210,7 +210,9 @@ async function locateBeneath(root, relativePath, options) {
         pending = [name, ...pending];
       }
     }
-    return { chain, realRoot, folder: rootHandle, name: "", entry: await rootHandle.stat() };
+    // The path ended on a folder already held (the root, or one reached by "..", or by a link to "." or ".."), which
+    // it names itself.
+    return { chain, realRoot, folder: chain.at(-1), name: "", entry: await chain.at(-1).stat() };
   } catch (error) {
     await closeAll(chain);
     throw error;
@@ -325,7 +327,7 @@ async function withFolderBeneath(root, relativePath, perform, options = {}) {
           throw swappedForLink(error) ? systemError("ELOOP", "changed while it was opened", relativePath) : error;
         });
       }
-      // The root itself: keep its handle open past the walk.
+      // A folder the walk holds (the root, or one it ended on): keep its handle open past the walk.
       located.chain.splice(located.chain.indexOf(located.folder), 1);
       return located.folder;
     });
@@ -442,7 +444,7 @@ async function realPathBeneath(root, relativePath, options = {}) {
     return realPath;
   }
   return openLocated(root, relativePath, options, async (at, located) => {
-    if (!at) return located.realRoot;
+    if (!at) return located.folder === located.chain[0] ? located.realRoot : realpath(fdPath(located.folder));
     const resolved = await realpath(at);
     // A link swapped in after the check is looked at again.
     if (relativePathInside(located.realRoot, resolved) === null) throw systemError("ELOOP", "changed", relativePath);

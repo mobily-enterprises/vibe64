@@ -100,7 +100,7 @@ Composer's normal download or cache to be installed in the first place.
 
 ## Evidence
 
-Run `cad-phpruby-3` on usone (2026-11-23), through Nix: PHP 8.5.13 (zip
+Run `cad-phpruby-3` on a test machine (2026-11-23), through Nix: PHP 8.5.13 (zip
 extension), Composer 2.11.2, Git 2.53.0, Node v26.5.0. 3 s.
 
 ```

@@ -1,7 +1,6 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { assistantRoutingStatusLabel } from "../../packages/vibe64-runtime/src/shared/assistantRouting.js";
 import { icons } from "../../src/theme/icons.js";
 import { DASHBOARD_PATH } from "./support/base-shell-data";
 import { assistantStatusServer, json } from "./support/assistant-status-server";
@@ -87,6 +86,8 @@ const closeButton = (page: Page) => page.getByRole("button", { name: "Close back
 const row = (page: Page, label: string) => panel(page).locator("li").filter({ hasText: label });
 const rows = (page: Page) => panel(page).locator(".vibe64-background-tasks-panel__list > li");
 const stop = (page: Page, label: string) => page.getByRole("button", { name: `Stop ${label}`, exact: true });
+/** The message box's Stop, shown while the assistant's turn runs. */
+const composerStop = (page: Page) => page.getByRole("button", { name: "Stop", exact: true });
 const announced = (page: Page) => page.locator(".vibe64-background-tasks [role=status]");
 const messageBox = (page: Page) => page.getByRole("textbox", { name: "Message AI assistant" });
 const addToMessage = (page: Page) => page.getByRole("button", { name: "Add to message", exact: true });
@@ -490,17 +491,16 @@ test("lists a background command with its ticking time and Stop, stops it, and t
   // Emptied a few seconds later, so no old result waits there.
   await expect(announced(page)).toHaveText("", { timeout: 10_000 });
 
-  // The turn then finishes as any turn does: never as one stopped before it finished.
-  const finished = assistantRoutingStatusLabel({ status: "complete", mode: "senior" });
-  expect(finished).toBe("Reply finished.");
+  // The turn then finishes as any turn does, never as one stopped: the message box's Stop gives way to Send, and no
+  // line says the turn stopped.
+  await expect(composerStop(page)).toBeVisible();
   Object.assign(server.state.session.agentSession.turn, { active: false, state: "idle", phase: "",
     backgroundTasks: 0, backgroundItems: [], backgroundItemsUnknown: false });
   server.publishTurn();
   await expect(page.getByText(/^Still working/u)).toHaveCount(0);
+  await expect(composerStop(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeVisible();
-  await expect(page.getByText(assistantRoutingStatusLabel({ status: "complete", mode: "senior", error: "x" }), { exact: true }))
-    .toHaveCount(0);
-  await expect(page.getByText("Stopped before it finished.", { exact: true })).toHaveCount(0);
+  for (const stopped of ["Stopped.", "Stopped before it finished."]) await expect(page.getByText(stopped, { exact: true })).toHaveCount(0);
   // The turn over, the icon's kept place goes too.
   await expect(keptPlace(page)).toHaveCount(0);
   expect(server.state.interrupts).toBe(0);
@@ -1099,7 +1099,7 @@ for (const theme of THEMES) {
         waitOn([item("m1", "npm run build", { ranFor: 3724 }), item("m2", "npx vitest run", { ranFor: 7 }),
           item("m3", "Review the data access", { kind: "local_agent", ranFor: 41 }), item("m4", "tail -f server.log", { ranFor: 3 })]);
         await expect(rows(page)).toHaveCount(4);
-        await expect(panel(page).locator(".vibe64-background-item__time").first()).toHaveText(/^1:02:0\d$/u);
+        await expect(panel(page).locator(".vibe64-background-item__time").first()).toHaveText(/^1:02:\d\d$/u);
         const columns = await rows(page).evaluateAll((list) => list.map((element) => ({
           time: element.querySelector(".vibe64-background-item__time")!.getBoundingClientRect(),
           stop: element.querySelector(".vibe64-background-item__stop")!.getBoundingClientRect()

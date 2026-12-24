@@ -24,8 +24,9 @@ const PULL_REQUEST_NOT_FOLLOWED = Object.freeze({
  * @param {ProjectService} dependencies.project
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  * @param {TerminalsService} dependencies.terminals
+ * @param {number} [dependencies.answerMs] the dialog's held answer window (`createHeldRequests`), by default two seconds
  */
-function createSessionPullRequests({ logger, project, publishSessionChanged, terminals }) {
+function createSessionPullRequests({ answerMs, logger, project, publishSessionChanged, terminals }) {
   async function createSessionPullRequest(sessionId, input) {
     return sessionResult(async () => {
       const vibe64User = trustedAssistantUser(input);
@@ -55,6 +56,7 @@ function createSessionPullRequests({ logger, project, publishSessionChanged, ter
   }
 
   const held = createHeldRequests({
+    answerMs,
     component: "vibe64.session_pull_request",
     heldAs: "creating",
     logger,

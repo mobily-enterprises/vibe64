@@ -15,7 +15,8 @@ function normalizeHostName(value = "") {
   if (ipv6Host) {
     return ipv6Host[1];
   }
-  return host.includes(":") && !host.includes("::") ? host.split(":")[0] : host;
+  // A bare IPv6 address is whole; only a name or IPv4 address may carry a port after its colon.
+  return host.includes(":") && isIP(host) !== 6 ? host.split(":")[0] : host;
 }
 
 function isLoopbackAddress(value = "") {

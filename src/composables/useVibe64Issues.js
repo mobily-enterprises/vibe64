@@ -14,6 +14,7 @@ import {
 } from "@/lib/vibe64GithubProject.js";
 import { vibe64RealtimeOriginPayload } from "@/lib/vibe64BrowserTabOrigin.js";
 import { useRouteQueryNavigation } from "@/composables/useRouteQueryNavigation.js";
+import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
 
 // Unsent comments belong to this browser tab, not project source or GitHub.
 // readable-check: allow module-state - shared resource: the tab's unsent comment drafts outlive the Issues view that wrote them, so the next one shows them
@@ -115,7 +116,7 @@ export function useVibe64Issues(context) {
       const submitted = draft.value;
       if (!submitted.trim() || submitted.length > GITHUB_BODY_MAX_LENGTH) return;
       const comment = reactive({
-        id: crypto.randomUUID(),
+        id: pageRandomUUID(),
         body: submitted,
         createdAt: new Date().toISOString(),
         author: { login: "You" },

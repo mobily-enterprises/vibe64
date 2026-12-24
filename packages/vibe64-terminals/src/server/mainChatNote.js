@@ -28,6 +28,26 @@ function messageWithMainChatNote(input, note) {
   return { ...input, displayMessage: input.displayMessage || message, message: `${note}\n\n${message}` };
 }
 
+const MAIN_CHAT_NOTE_SEPARATOR = "\n\n";
+
+/**
+ * Clears the notes a message carried once the main chat's AI has them. A note written meanwhile came after them, and
+ * waits for the next message. Under the session's lock, as every change to the waiting notes.
+ * @param {{ mutateSession: Function, readMetadataValue: Function, writeMetadataValue: Function, deleteMetadataValue: Function }} store
+ * @param {string} sessionId
+ * @param {string} note the notes the delivered message led with
+ */
+async function clearDeliveredMainChatNote(store, sessionId, note) {
+  await store.mutateSession(sessionId, async () => {
+    const waiting = String(await store.readMetadataValue(sessionId, MAIN_CHAT_NOTE_METADATA_KEY) || "");
+    if (waiting === note) {
+      await store.deleteMetadataValue(sessionId, MAIN_CHAT_NOTE_METADATA_KEY);
+    } else if (note && waiting.startsWith(`${note}${MAIN_CHAT_NOTE_SEPARATOR}`)) {
+      await store.writeMetadataValue(sessionId, MAIN_CHAT_NOTE_METADATA_KEY, waiting.slice(note.length + MAIN_CHAT_NOTE_SEPARATOR.length));
+    }
+  }, { changed: () => false });
+}
+
 /**
  * The terminals' `noteMainChat`: it tells the main chat's AI about a change Vibe64 made to the session's files. A
  * running turn is steered with the note, unless `steer` is false (a change the AI asked for and was told about);
@@ -56,11 +76,14 @@ function createMainChatNote({ assistantContext, logger, sendAgentMessage, sessio
         if (steered === "uncertain") return { delivered: false, waiting: false };
       }
       if (nextTurn) {
-        // A note still waiting from an earlier change stays, with this one after it.
+        // A note still waiting from an earlier change stays, with this one after it. Several writers note at once
+        // (Save, Update, a secret question, a service command), so each adds its own under the session's lock.
         const { store } = context.runtime;
-        const waiting = String(await store.readMetadataValue(sessionId, MAIN_CHAT_NOTE_METADATA_KEY) || "");
-        const notes = waiting && waiting !== message ? `${waiting}\n\n${message}` : message;
-        await store.writeMetadataValue(sessionId, MAIN_CHAT_NOTE_METADATA_KEY, notes);
+        await store.mutateSession(sessionId, async () => {
+          const waiting = String(await store.readMetadataValue(sessionId, MAIN_CHAT_NOTE_METADATA_KEY) || "");
+          const notes = waiting && waiting !== message ? `${waiting}${MAIN_CHAT_NOTE_SEPARATOR}${message}` : message;
+          await store.writeMetadataValue(sessionId, MAIN_CHAT_NOTE_METADATA_KEY, notes);
+        }, { changed: () => false });
       }
       return { delivered: false, waiting: nextTurn };
     } catch (error) {
@@ -77,6 +100,7 @@ function createMainChatNote({ assistantContext, logger, sendAgentMessage, sessio
 }
 
 export {
+  clearDeliveredMainChatNote,
   createMainChatNote,
   MAIN_CHAT_NOTE_METADATA_KEY,
   MAIN_CHAT_NOTE_TURN_METADATA_KEY,

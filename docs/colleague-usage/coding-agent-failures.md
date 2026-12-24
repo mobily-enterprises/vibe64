@@ -57,7 +57,8 @@ is opened). A snapshot stops after two minutes at
 most, and a later snapshot removes the temporary files of one that was stopped.
 
 Select **Dismiss** to hide this particular failure. This takes effect immediately
-and is remembered for this project/session in the same browser across reloads.
+and is remembered for this project/session in the same browser across reloads,
+for the 50 sessions you used most recently.
 It does not delete diagnostic records or create a snapshot. A later failure shows
 a new warning, even if its error text is the same. The same controls work on desktop
 and mobile; no SSH or administrator access is required. Colleague can explain the

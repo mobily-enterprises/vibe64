@@ -1,14 +1,49 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import { effectScope } from "vue";
 import { compileStyle, parse } from "@vue/compiler-sfc";
 import {
   VIBE64_CHAT_COLUMN_DEFAULT_WIDTH_PX,
   VIBE64_CHAT_COLUMN_STORAGE_KEY,
   constrainVibe64ChatColumnWidth,
+  useVibe64ChatColumnResize,
   vibe64ChatColumnBounds,
   vibe64ChatColumnWidthForKey
 } from "../../src/composables/useVibe64ChatColumnResize.js";
 import { AUTOPILOT_VIEW_FILES, readAutopilotViewSource } from "./helpers/autopilotViewSource.js";
+
+// The composable runs here without a component: its mount and unmount work is not part of these tests.
+vi.mock("vue", async (importOriginal) => ({ ...await importOriginal(), onBeforeUnmount() {}, onMounted() {} }));
+
+// A component's first style block, compiled as Vue serves it.
+function compiledStyle(filename) {
+  const style = parse(readFileSync(filename, "utf8"), { filename }).descriptor.styles[0];
+  const result = compileStyle({ filename, id: "data-v-chat-column-test", scoped: style.scoped, source: style.content });
+  expect(result.errors).toEqual([]);
+  return result.code;
+}
+
+// The declarations of the rule whose whole selector is `selector`, inside the `@media` block `media` when one is
+// named, so a declaration of another rule never counts for it.
+function ruleDeclarations(css, selector, media = "") {
+  let block = css;
+  if (media) {
+    const open = css.indexOf("{", css.indexOf(`@media ${media} {`));
+    let depth = 0;
+    let close = open;
+    for (; close < css.length; close += 1) {
+      if (css[close] === "{") depth += 1;
+      if (css[close] === "}" && (depth -= 1) === 0) break;
+    }
+    block = css.slice(open + 1, close);
+  }
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return block.match(new RegExp(`(?:^|[{};/])\\s*${escaped}\\s*\\{([^}]*)\\}`, "u"))?.[1] ?? "";
+}
+
+function layoutElement() {
+  return { getBoundingClientRect: () => ({ left: 0 }), style: { removeProperty: vi.fn(), setProperty: vi.fn() } };
+}
 
 describe("useVibe64ChatColumnResize", () => {
   it("keeps both sides useful across practical desktop widths", () => {
@@ -80,44 +115,71 @@ describe("useVibe64ChatColumnResize", () => {
     );
   });
 
-  it("coalesces drag layout updates and never writes inherited width state on body", () => {
-    const source = readFileSync(
-      "src/composables/useVibe64ChatColumnResize.js",
-      "utf8"
-    );
+  it("draws a drag once per frame, keeps its width only when it ends, and never styles the page body", () => {
+    const frames = [];
+    const listeners = {};
+    const stored = new Map();
+    vi.stubGlobal("window", {
+      addEventListener: (type, listener) => { listeners[type] = listener; },
+      cancelAnimationFrame: vi.fn(),
+      localStorage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) },
+      removeEventListener: (type) => { delete listeners[type]; },
+      requestAnimationFrame: (callback) => frames.push(callback)
+    });
+    const heading = layoutElement();
+    const body = layoutElement();
+    vi.stubGlobal("document", {
+      body,
+      querySelector: (selector) => (selector === ".studio-home-shell-heading" ? heading : null)
+    });
+    const scope = effectScope();
+    try {
+      const resize = scope.run(() => useVibe64ChatColumnResize());
+      const pane = { ...layoutElement(), clientWidth: 1_600 };
+      const handle = { hasPointerCapture: () => true, releasePointerCapture: vi.fn(), setPointerCapture: vi.fn() };
+      resize.separator.value = { parentElement: pane, setAttribute: vi.fn() };
+      const widthsDrawn = (element) => element.style.setProperty.mock.calls
+        .filter(([name]) => name === "--studio-home-chat-column-width")
+        .map(([, value]) => value);
 
-    expect(source).toContain("window.requestAnimationFrame(flushLayoutWidth)");
-    expect(source).toContain("document.querySelector(\".studio-home-shell-heading\")");
-    expect(source).not.toContain("document.body.style.setProperty");
-    const moveResizeStart = source.indexOf("function moveResize");
-    const moveResizeEnd = source.indexOf("function startResize", moveResizeStart);
-    const moveResizeSource = source.slice(moveResizeStart, moveResizeEnd);
-    expect(moveResizeStart).toBeGreaterThanOrEqual(0);
-    expect(moveResizeEnd).toBeGreaterThan(moveResizeStart);
-    expect(moveResizeSource).toBeTruthy();
-    expect(moveResizeSource).not.toContain("preferredWidth.value =");
+      resize.startResize({ button: 0, clientX: 500, currentTarget: handle, pointerId: 7, preventDefault: vi.fn() });
+      for (const clientX of [520, 560, 600]) listeners.pointermove({ clientX, pointerId: 7 });
+      expect(frames).toHaveLength(1);
+      expect(widthsDrawn(pane)).toEqual([]);
+
+      frames.shift()();
+      expect(widthsDrawn(pane)).toEqual(["612px"]);
+      expect(widthsDrawn(heading)).toContain("612px");
+      expect(resize.width.value).toBe(VIBE64_CHAT_COLUMN_DEFAULT_WIDTH_PX);
+      expect(stored.size).toBe(0);
+
+      listeners.pointerup({ pointerId: 7 });
+      expect(resize.width.value).toBe(612);
+      expect(JSON.parse(stored.get(VIBE64_CHAT_COLUMN_STORAGE_KEY))).toBe(612);
+      expect(listeners).toEqual({});
+      expect(body.style.setProperty).not.toHaveBeenCalled();
+    } finally {
+      scope.stop();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("keeps the active chat pane on the same resizable column as its separator", () => {
-    const source = readFileSync(
-      "src/components/studio/vibe64-session/Vibe64AutopilotView.vue",
-      "utf8"
-    );
+    const css = compiledStyle("src/components/studio/vibe64-session/Vibe64AutopilotView.vue");
 
-    expect(source).toMatch(
-      /@media \(min-width: 981px\)[\s\S]*\.studio-autopilot\s*\{[\s\S]*var\(--studio-home-chat-column-width/u
+    expect(ruleDeclarations(css, ".studio-autopilot[data-v-chat-column-test]", "(min-width: 981px)")).toMatch(
+      /grid-template-columns:\s*var\(--studio-home-chat-column-width/u
     );
   });
 
   it("does not wrap the active Studio panes in a shell-level horizontal gutter", () => {
-    const source = readFileSync(
-      "src/components/StudioAppShellLayout.vue",
-      "utf8"
+    const declarations = ruleDeclarations(
+      compiledStyle("src/components/StudioAppShellLayout.vue"),
+      "body.studio-home-shell-active .shell-layout__content"
     );
 
-    expect(source).toMatch(
-      /body\.studio-home-shell-active \.shell-layout__content[\s\S]*padding-left:\s*0;[\s\S]*padding-right:\s*0;/u
-    );
+    expect(declarations).toMatch(/padding-left:\s*0;/u);
+    expect(declarations).toMatch(/padding-right:\s*0;/u);
   });
 
   it("contains chat chrome and its icon-only Save action", () => {
@@ -147,25 +209,14 @@ describe("useVibe64ChatColumnResize", () => {
   });
 
   // The transcript's own containment, parsing bounds and scroll work belong to
-  // JSKIT's conversation package and its tests; the view only must not deep-watch.
+  // JSKIT's conversation package and its tests; the view, and this app's
+  // composables it builds on, only must not deep-watch.
   it("bounds the view's live scroll work without deep watchers", () => {
-    const view = readFileSync(
-      "src/composables/useVibe64AutopilotView.js",
-      "utf8"
-    );
+    const viewFile = "src/composables/useVibe64AutopilotView.js";
+    const files = [viewFile, ...[...readFileSync(viewFile, "utf8").matchAll(/from "@\/composables\/([^"]+\.js)"/gu)]
+      .map(([, name]) => `src/composables/${name}`)];
 
-    expect(view).not.toContain("}, { deep: true });");
-  });
-
-  it("mounts only the visible project tool instead of retaining every heavy pane", () => {
-    const source = readFileSync(
-      "src/composables/useVibe64SessionToolPane.js",
-      "utf8"
-    );
-
-    expect(source).not.toContain("mountedRightPaneTabs");
-    expect(source).toMatch(
-      /function rightPaneTabMounted[\s\S]*return rightPaneTab\.value === String\(tabId \|\| ""\);/u
-    );
+    expect(files.length).toBeGreaterThan(1);
+    expect(files.filter((file) => /[{,]\s*deep\s*[:,}]/u.test(readFileSync(file, "utf8")))).toEqual([]);
   });
 });

@@ -4,6 +4,7 @@ import { createServer as createHttpServer } from "node:http";
 import test from "node:test";
 import { createServer as createViteServer } from "vite";
 import { WebSocket, WebSocketServer } from "ws";
+import { MCP_PUBLIC_PATHS } from "@local/vibe64-colleague/server/mcp";
 import viteConfig from "../../vite.config.mjs";
 
 // xterm survives Vite's minifier (tests/server/xtermMinification.unit.test.js), so the build minifies everything.
@@ -55,4 +56,19 @@ test("Vite sends only the local app entry route through the backend", () => {
   assert.equal(matchesAppEntry.test("/app/"), true);
   assert.equal(matchesAppEntry.test("/app?from=test"), true);
   assert.equal(matchesAppEntry.test("/app/project/local-target"), false);
+});
+
+// Vite's own matching: a key starting with ^ is a regular expression over the address, any other a prefix of it.
+function proxyRoute(url) {
+  return Object.keys(viteConfig.server?.proxy || {}).find((key) => key.startsWith("^") ? new RegExp(key, "u").test(url) : url.startsWith(key));
+}
+
+// An agent added with `claude mcp add --transport http vibe64 http://localhost:5173/mcp` talks to the development
+// server, which must hand Colleague's MCP door and its sign-in to the editor rather than answer them itself.
+test("Vite sends Colleague's MCP door and its OAuth paths to the editor, and only those exact paths", () => {
+  for (const path of MCP_PUBLIC_PATHS) {
+    assert.ok(proxyRoute(path), path);
+    assert.ok(proxyRoute(`${path}?client_id=agent`), `${path} with a query`);
+  }
+  for (const path of ["/mcpx", "/oauth", "/oauth/registered", "/.well-known/other"]) assert.equal(proxyRoute(path), undefined, path);
 });

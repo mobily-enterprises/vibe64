@@ -12,7 +12,8 @@ function validator(fields) {
   });
 }
 
-const taskId = { type: "string", noTrim: false, required: true, minLength: 1, maxLength: 200 };
+// A task's id names its conversation, so it is one the conversation store keeps (sessionRecordFiles.js).
+const taskId = { type: "string", noTrim: false, required: true, minLength: 1, maxLength: 128, pattern: "^[a-zA-Z0-9_-]+$" };
 
 const aiTaskSessionInput = validator({});
 const aiTaskStartInput = validator({

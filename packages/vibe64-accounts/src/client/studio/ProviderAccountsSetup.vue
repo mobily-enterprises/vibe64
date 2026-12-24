@@ -73,13 +73,13 @@
       </header>
 
       <v-alert
-        v-if="errorMessage"
+        v-if="errorMessage || hostError"
         class="accounts-setup__notice"
         type="error"
         variant="tonal"
         border="start"
       >
-        {{ errorMessage }}
+        {{ errorMessage || hostError }}
       </v-alert>
 
       <v-alert
@@ -151,20 +151,22 @@
             >
               <v-text-field
                 v-model="gitIdentityInput(account).name"
-                autocomplete="name"
+                autocomplete="off"
                 density="compact"
                 hide-details="auto"
                 label="Git user.name"
+                name="git-user-name"
                 required
                 :disabled="!accountsReadyForActions"
                 variant="outlined"
               />
               <v-text-field
                 v-model="gitIdentityInput(account).email"
-                autocomplete="email"
+                autocomplete="off"
                 density="compact"
                 hide-details="auto"
                 label="Git user.email"
+                name="git-user-email"
                 required
                 type="email"
                 :disabled="!accountsReadyForActions"
@@ -480,6 +482,11 @@ const props = defineProps({
   },
   // Inside another flow: no title, navigation, refresh or disconnect controls.
   embedded: Boolean,
+  // Why the host could not act on a connected account, shown like the screen's own errors.
+  hostError: {
+    default: "",
+    type: String
+  },
   lede: {
     default: "",
     type: String

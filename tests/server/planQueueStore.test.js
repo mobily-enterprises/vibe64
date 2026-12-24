@@ -9,6 +9,7 @@ import {
   manageWorkPlan, queueAdd, queueHead, queueList, queueMove, queuePause, queueRemove, queueResume, readWorkPlan, readWorkPlanPage,
   writePlanState
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { readQueue } from "../../packages/vibe64-terminals/src/server/workPlanQueue.js";
 
 // Each session keeps a queue of plans beside its current plan, in its plans folder's queue/: the plan's text, title,
 // who queued it, when, and the session it came from. It survives restarts and plan clean-ups, and a read of the plan
@@ -359,6 +360,30 @@ test("the queue's head and size are read without reading the other plans' text",
   assert.deepEqual([cheap.head.title, cheap.size, cheap.problems], ["C", 3, []]);
   const { pausedAt } = await queuePause(f.context, "Ada stopped Registers");
   assert.deepEqual(await queueHead(f.context), { ...cheap, paused: true, reason: "Ada stopped Registers", pausedAt });
+});
+
+test("a list of the queue without its plans' text, and queueing a plan, read no queued plan's text", async (t) => {
+  const f = await fixture(t);
+  const ids = [];
+  for (const title of ["A", "B", "C"]) ids.push((await queueAdd(f.context, { text: planText(title), queuedBy: ADA, from: FROM })).entry.id);
+  // Every record cut short in its plan's text: only a read of that text finds it broken.
+  for (const id of ids) {
+    const file = path.join(f.queueFolder, `${id}.json`);
+    const stored = await readFile(file, "utf8");
+    await writeFile(file, stored.slice(0, stored.indexOf("First part")));
+  }
+  const plans = path.dirname(f.queueFolder);
+  assert.equal((await readQueue(plans)).problems.length, 3, "a full read reads each plan's text");
+  const listed = await readQueue(plans, { text: false });
+  assert.deepEqual([listed.entries.map((entry) => entry.title), listed.problems], [["A", "B", "C"], []]);
+  assert.deepEqual(listed.entries[0], { id: ids[0], title: "A", queuedAt: listed.entries[0].queuedAt, queuedBy: ADA, from: FROM, position: 0 });
+  const added = await queueAdd(f.context, { text: planText("D"), queuedBy: ADA });
+  assert.deepEqual([added.ordinal, added.ahead, added.entry.position], [4, "C", 3]);
+  // A record stored in another key order is read in full, as the queue's head reads it.
+  const reordered = storedRecord(9, "Reordered");
+  const { text, ...fields } = reordered;
+  await storeRecords(f, [{ text, ...fields }]);
+  assert.deepEqual((await readQueue(plans, { text: false })).entries.map((entry) => entry.title), ["A", "B", "C", "D", "Reordered"]);
 });
 
 test("the queue's head skips a broken record at its head, naming it, and reads a record stored in any key order", async (t) => {

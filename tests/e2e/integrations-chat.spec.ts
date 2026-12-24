@@ -218,7 +218,7 @@ for (const viewport of viewports) {
       expect(deliveryRequests).toBe(0);
       expect(providerDeliveries).toBe(0);
     });
-    test("connects inline and recovers consent after reload before cancellation and completion", async ({ page }) => {
+    test("connects inline and recovers consent after reload before cancellation and completion", async ({ page }, testInfo) => {
       consentFlow = true;
       await page.goto(`${DASHBOARD_PATH}/integrations`);
       const chat = page.locator(".assistant-transcript");
@@ -227,7 +227,7 @@ for (const viewport of viewports) {
       await page.reload();
       await expect(chat.getByRole("link", { name: "Continue with provider" })).toBeVisible();
       expect(operations.filter((operation) => operation === "connect")).toHaveLength(1);
-      await page.screenshot({ path: `/tmp/integration-inline-pending-${viewport.name}.png` });
+      await page.screenshot({ path: testInfo.outputPath(`integration-inline-pending-${viewport.name}.png`) });
       await chat.getByRole("button", { name: "Cancel connection", exact: true }).click();
       await expect(chat.getByRole("link", { name: "Continue with provider" })).toHaveCount(0);
       expect(deliveryRequests).toBe(0);
@@ -239,7 +239,7 @@ for (const viewport of viewports) {
       expect(providerDeliveries).toBe(1);
       expect(operations.filter((operation) => operation === "connect")).toHaveLength(2);
     });
-    test("restores server-confirmed setup completion after Configure and reload", async ({ page }) => {
+    test("restores server-confirmed setup completion after Configure and reload", async ({ page }, testInfo) => {
       confirmSetup = true;
       await page.goto(`${DASHBOARD_PATH}/integrations`);
       const chat = page.locator(".assistant-transcript");
@@ -251,15 +251,18 @@ for (const viewport of viewports) {
       expect(deliveryRequests).toBe(1);
       await expect(chat.getByRole("button", { name: "Skip", exact: true })).toHaveCount(0);
       await page.reload();
+      const completedStatus = chat.getByRole("status").filter({ hasText: "Setup completed" });
       if (viewport.name !== "expanded") {
+        // The shell draws either the chat or its Show chat button once its reads finish; wait for one before choosing.
         const showChat = page.getByRole("button", { name: "Show chat", exact: true });
+        await expect(completedStatus.or(showChat).first()).toBeVisible();
         if (await showChat.isVisible()) await showChat.click();
       }
-      await expect(chat.getByRole("status").filter({ hasText: "Setup completed" })).toBeVisible();
+      await expect(completedStatus).toBeVisible();
       await expect(chat.getByText("Assistant continuation accepted.", { exact: true })).toBeVisible();
       expect(deliveryRequests).toBe(1);
       expect(providerDeliveries).toBe(1);
-      await page.screenshot({ path: `/tmp/integration-completed-${viewport.name}.png` });
+      await page.screenshot({ path: testInfo.outputPath(`integration-completed-${viewport.name}.png`) });
     });
     test("checks uncertain continuation directly from chat without another app command", async ({ page }) => {
       confirmSetup = true;
@@ -276,7 +279,7 @@ for (const viewport of viewports) {
       expect(deliveryRequests).toBe(previousDeliveryRequests + 1);
       expect(providerDeliveries).toBe(1);
     });
-    test("saves Skip and restores it after reload", async ({ page }) => {
+    test("saves Skip and restores it after reload", async ({ page }, testInfo) => {
       await page.goto(`${DASHBOARD_PATH}/integrations`);
       const chat = page.locator(".assistant-transcript");
       const skip = chat.getByRole("button", { name: "Skip", exact: true });
@@ -288,9 +291,9 @@ for (const viewport of viewports) {
       await expect(chat.getByRole("status").filter({ hasText: "Skipped" })).toBeVisible();
       await expect(skip).toHaveCount(0);
       await expect(chat.getByRole("button", { name: "Configure", exact: true })).toBeVisible();
-      await page.screenshot({ path: `/tmp/integration-skip-${viewport.name}.png` });
+      await page.screenshot({ path: testInfo.outputPath(`integration-skip-${viewport.name}.png`) });
     });
-    test("opens its saved slot and survives reload", async ({ page }) => {
+    test("opens its saved slot and survives reload", async ({ page }, testInfo) => {
       await page.goto(`${DASHBOARD_PATH}/integrations`);
       const chat = page.locator(".assistant-transcript");
       const configure = chat.getByRole("button", {
@@ -308,7 +311,7 @@ for (const viewport of viewports) {
       // The requested integration is configured, so no missing-integration warning shows.
       await expect(panel.getByText(/The requested integration/)).toHaveCount(0);
       await page.screenshot({
-        path: `/tmp/integration-chat-${viewport.name}.png`,
+        path: testInfo.outputPath(`integration-chat-${viewport.name}.png`),
       });
       await page.reload();
       if (viewport.name !== "expanded")
@@ -324,7 +327,7 @@ for (const viewport of viewports) {
           .click();
       await expect(configure).toBeVisible();
       await page.screenshot({
-        path: `/tmp/integration-chat-card-${viewport.name}.png`,
+        path: testInfo.outputPath(`integration-chat-card-${viewport.name}.png`),
       });
       await page.goBack();
       await expect(configure).toBeVisible();

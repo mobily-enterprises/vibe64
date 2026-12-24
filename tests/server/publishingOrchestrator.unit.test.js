@@ -35,6 +35,31 @@ const PACKAGING = vibe64PackagingInspection({
   ] }
 });
 
+const EXTERNAL_PACKAGING = vibe64PackagingInspection({
+  environment: { stackHash: "sha256:s", environmentDefaults: [] },
+  section: { status: "ready", stackHash: "sha256:s", lines: [
+    "### Package `sdk`: Notes SDK",
+    "- Packer: `npm`",
+    "- Version from: `package.json`",
+    "### Package `ext`: Notes plugin",
+    "- Packer: `npm`",
+    "- Version from: `external`"
+  ] }
+});
+
+// The session's current versions, and the refusals the real writer's prepareReleaseChange makes for a package.
+const SESSION_VERSIONS = { sdk: "1.2.0", py: "1.2.0", ext: "2.0.0" };
+function refusedChange({ entry, version }) {
+  if (entry.versionFrom === "external") {
+    return Object.assign(new Error(`Package ${entry.id} takes its version from its own release tool.`), { code: "VIBE64_PUBLISH_VERSION_EXTERNAL" });
+  }
+  const [next, current] = [version, SESSION_VERSIONS[entry.id]].map((value) => value.split(".").map(Number));
+  const order = next.map((part, index) => part - current[index]).find((difference) => difference !== 0) ?? 0;
+  return order > 0 ? null : Object.assign(new Error(`Version ${version} must be newer than the current ${SESSION_VERSIONS[entry.id]}.`), {
+    code: "VIBE64_PUBLISH_PREPARE_VERSION_NOT_NEWER"
+  });
+}
+
 const APP_PACKAGING = vibe64PackagingInspection({
   environment: { stackHash: "sha256:s", environmentDefaults: [] },
   section: { status: "ready", stackHash: "sha256:s", lines: [
@@ -53,11 +78,11 @@ const APP_PACKAGING = vibe64PackagingInspection({
   ] }
 });
 
-async function fixture(t, { failing = new Set(), failingBuilds = new Set(), verification = "passed", app = false, keyStatus = { exists: true, unlocked: true, entries: [], recoveryKit: null } } = {}) {
+async function fixture(t, { failing = new Set(), failingBuilds = new Set(), verification = "passed", app = false, external = false, publishGate = null, keyStatus = { exists: true, unlocked: true, entries: [], recoveryKit: null } } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-publishing-orchestrator-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const runtimeRoot = path.join(root, "publishing");
-  const calls = { builds: [], publishes: [], tags: [], pushes: [], dryRuns: [], versionCodes: [] };
+  const calls = { builds: [], publishes: [], tags: [], pushes: [], dryRuns: [], versionCodes: [], prepared: [], savedReads: [] };
   const baseline = {
     supported: true, mode: "local_source", repositoryRoot: path.join(root, "project"), branch: "main",
     baselineRef: "refs/heads/main", upstreamRef: "refs/remotes/origin/main", commit: COMMIT, saved: true, pushed: true,
@@ -65,7 +90,11 @@ async function fixture(t, { failing = new Set(), failingBuilds = new Set(), veri
   };
   const repository = {
     baseline: async () => baseline,
-    readRelease: async () => (app ? { packaging: APP_PACKAGING, versions: { app: "1.2.0" } } : { packaging: PACKAGING, versions: { sdk: "1.2.0", py: "1.2.0" } }),
+    readRelease: async (_root, commit) => {
+      calls.savedReads.push(commit);
+      if (external) return { packaging: EXTERNAL_PACKAGING, versions: { sdk: "1.2.0", ext: "2.0.0" } };
+      return app ? { packaging: APP_PACKAGING, versions: { app: "1.2.0" } } : { packaging: PACKAGING, versions: { sdk: "1.2.0", py: "1.2.0" } };
+    },
     existingTags: async () => [],
     subjectsSince: async () => ["Add offline drafts", "Release 1.1.0"],
     withCheckout: async (_root, _commit, operation) => operation(root),
@@ -78,6 +107,7 @@ async function fixture(t, { failing = new Set(), failingBuilds = new Set(), veri
     dryRun: async ({ target }) => { calls.dryRuns.push(target.id); return { alreadyPublished: false, files: [{ path: "index.js", size: 10 }], destination: target.destination }; },
     publish: async ({ target, version, artifacts, previous }) => {
       calls.publishes.push({ id: target.id, account: target.account, version, digest: artifacts.digest, previous: previous?.status || null, tag: target.tag, notes: target.notes });
+      if (publishGate) await publishGate;
       if (failing.has(target.id)) throw Object.assign(new Error(`${target.id} registry said no`), { code: "VIBE64_PUBLISH_UPLOAD_FAILED", details: { output: `HTTPError: 403 Forbidden from ${os.homedir()}/upload` } });
       return { target: target.id, version, checksum: `sha256:${target.id}`, status: "proven", alreadyPublished: false, proof: { integrity: `sha512-${target.id}`, token: "never-shown" } };
     },
@@ -109,7 +139,17 @@ async function fixture(t, { failing = new Set(), failingBuilds = new Set(), veri
     verification: { status: async (commit) => ({ commit, status: verification }) },
     credentials,
     logger: silentLogger,
-    sourceWriter: { prepareAndWrite: async ({ entry, version }) => ({ package: entry.id, previousVersion: "1.1.0", version, files: [{ path: "package.json" }, { path: "CHANGELOG.md" }] }) },
+    sourceWriter: { check: async ({ packages }) => {
+      for (const change of packages) {
+        const refusal = refusedChange(change);
+        if (refusal) throw refusal;
+      }
+    }, prepareAndWrite: async ({ entry, version }) => {
+      const refusal = refusedChange({ entry, version });
+      if (refusal) throw refusal;
+      calls.prepared.push(`${entry.id}@${version}`);
+      return { package: entry.id, previousVersion: "1.1.0", version, files: [{ path: "package.json" }, { path: "CHANGELOG.md" }] };
+    } },
     packaging,
     baseEnvironment: {}
   });
@@ -352,6 +392,75 @@ test("prepare writes the version change into the session; release notes come fro
     "a version no release tag can hold is never written");
   assert.equal(changelogSection("## 2.0.0 - d\n\n- B\n\n## 1.0.0 - d\n\n- A\n", "1.0.0"), "- A");
   assert.equal(changelogSection("# Changelog\n", "1.0.0"), null);
+});
+
+test("a prepare with one version it refuses writes no package, not even those before it", async (t) => {
+  const { orchestrator, calls } = await fixture(t);
+  await assert.rejects(orchestrator.prepareRelease({ sessionId: "s1", versions: { sdk: "1.3.0", py: "next" }, notes: "x" }),
+    { code: "vibe64_publishing_version_invalid" });
+  await assert.rejects(orchestrator.prepareRelease({ sessionId: "s1", versions: { sdk: "1.3.0", web: "1.0.0" }, notes: "x" }),
+    { code: "vibe64_publishing_package_version_unmanaged" });
+  assert.deepEqual(calls.prepared, [], "the session is never left half-changed");
+});
+
+// A later package's own refusal (a version not newer than the session's, or one Vibe64 only reads) came only once the
+// packages before it were written, leaving the session half-changed.
+test("a later package the writer refuses, or one with an external version, leaves every package unwritten", async (t) => {
+  const { orchestrator, calls } = await fixture(t);
+  await assert.rejects(orchestrator.prepareRelease({ sessionId: "s1", versions: { sdk: "1.3.0", py: "1.1.0" }, notes: "x" }),
+    { code: "VIBE64_PUBLISH_PREPARE_VERSION_NOT_NEWER" });
+  assert.deepEqual(calls.prepared, [], "sdk is not written when py is refused");
+
+  const withExternal = await fixture(t, { external: true });
+  await assert.rejects(withExternal.orchestrator.prepareRelease({ sessionId: "s1", versions: { sdk: "1.3.0", ext: "2.1.0" }, notes: "x" }),
+    { code: "vibe64_publishing_package_version_unmanaged" });
+  assert.deepEqual(withExternal.calls.prepared, [], "sdk is not written when ext only reads its version");
+});
+
+// Two releases at once built into the same result store, tagged and uploaded every target twice: one release or dry
+// run runs at a time, whichever way it was confirmed.
+test("while a release runs, no other release or dry run starts, however it is confirmed", async (t) => {
+  let open;
+  const publishGate = new Promise((resolve) => { open = resolve; });
+  const { orchestrator, calls } = await fixture(t, { publishGate });
+  const started = [];
+  t.after(async () => {
+    open();
+    await Promise.all(started.map((id) => orchestrator.settle(id)));
+  });
+  const plan = await orchestrator.plan();
+  const tokens = [];
+  for (let index = 0; index < 2; index += 1) tokens.push((await orchestrator.openConfirmation({ planHash: plan.planHash, actor: PERSON })).token);
+  // Two confirmations of the same plan at once (two tabs, a double press).
+  const both = await Promise.allSettled(tokens.map((token) => orchestrator.confirmRelease({ planHash: plan.planHash, token, actor: PERSON })));
+  started.push(...both.filter(({ status }) => status === "fulfilled").map(({ value }) => value.releaseId));
+  assert.equal(started.length, 1, JSON.stringify(both.map(({ status, reason }) => reason?.code || status)));
+  assert.equal(both.find(({ status }) => status === "rejected").reason.code, "VIBE64_PUBLISH_RELEASE_RUNNING");
+
+  const again = await orchestrator.openConfirmation({ planHash: plan.planHash, actor: PERSON });
+  await assert.rejects(orchestrator.confirmRelease({ planHash: plan.planHash, token: again.token, actor: PERSON }), { code: "VIBE64_PUBLISH_RELEASE_RUNNING" });
+  await assert.rejects(orchestrator.confirmAnswered({ asked: "sdk 1.2.0 and py 1.2.0.", actor: PERSON }), { code: "VIBE64_PUBLISH_RELEASE_RUNNING" });
+  await assert.rejects(orchestrator.dryRun({ planHash: plan.planHash }), { code: "VIBE64_PUBLISH_RELEASE_RUNNING" });
+
+  open();
+  await orchestrator.settle(started[0]);
+  assert.deepEqual(calls.builds.sort(), ["py", "sdk"]);
+  assert.deepEqual(calls.publishes.map(({ id }) => id).sort(), ["py-pypi", "sdk-github-releases", "sdk-npm"], "each target is published once");
+  assert.equal((await orchestrator.listHistory()).length, 1);
+  assert.equal((await orchestrator.readRelease(started[0])).status, "succeeded");
+});
+
+test("the saved project's Packaging is kept for the current saved commit only", async (t) => {
+  const { orchestrator, calls, baseline } = await fixture(t);
+  for (const commit of ["c", "d", "e"]) {
+    baseline.commit = commit.repeat(40);
+    await orchestrator.readState();
+    await orchestrator.readState();
+  }
+  assert.deepEqual(calls.savedReads, ["c", "d", "e"].map((commit) => commit.repeat(40)), "each saved commit is read once while it is current");
+  baseline.commit = "c".repeat(40);
+  await orchestrator.readState();
+  assert.equal(calls.savedReads.length, 4, "an earlier saved commit's reading is not kept for the editor's whole life");
 });
 
 test("a build that fails stops before tagging, so the next try is not blocked by its tags", async (t) => {

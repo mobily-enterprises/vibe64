@@ -24,6 +24,7 @@ import {
 import { archiveLimitMs } from "@local/vibe64-execution/server/archiveProgress";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { notUsed } from "./adapterResults.js";
+import { commandFailure, commandFailureReason, commandLines, commandSaid } from "./commandOutput.js";
 import { connectedNpmPackages, installedCopies, missingDependencies, swapPlan } from "./npmPackages.js";
 
 const STATE_DIRECTORY = ".vibe64-connected";
@@ -140,7 +141,7 @@ async function npmPacklists(connection, packages, runCommand) {
   }
   if (result?.ok !== true || !Array.isArray(packed)) {
     throw vibe64Error(
-      `Connected ${connection.name}: npm could not list the files its packages publish. ${String(result?.stderr || result?.error || "").trim()}`.trim(),
+      commandFailure(`Connected ${connection.name}: npm could not list the files its packages publish.`, result),
       "vibe64_connected_npm_packlist_failed"
     );
   }
@@ -155,11 +156,28 @@ async function npmPacklists(connection, packages, runCommand) {
   return lists;
 }
 
-/** The installed copies of this connection's packages in every tree, by package. */
-async function copiesByPackage(packages, trees) {
+/**
+ * One answer per session status call: `reads`, a Map the caller keeps for the call (null elsewhere), holds each read by
+ * key, so every npm connection's proof shares one walk of each tree and one read of each connection's packages.
+ */
+function readOnce(reads, key, read) {
+  if (!reads) return read();
+  if (!reads.has(key)) reads.set(key, read());
+  return reads.get(key);
+}
+
+function packagesOf(connection, reads) {
+  return readOnce(reads, `npm-packages\0${connection.repository}\0${connection.sourceRoot}`, () => connectedNpmPackages(connection));
+}
+
+/** The installed copies of this connection's packages in every tree, by package; with `reads`, each tree is walked once for all. */
+async function copiesByPackage(packages, trees, reads = null) {
   const names = new Set(packages.map(entry => entry.name));
   const copies = [];
-  for (const tree of trees) copies.push(...await installedCopies(tree, names));
+  for (const tree of trees) {
+    const installed = reads ? await readOnce(reads, `npm-installed\0${tree}`, () => installedCopies(tree, null)) : await installedCopies(tree, names);
+    copies.push(...installed.filter(copy => names.has(copy.name)));
+  }
   return copies;
 }
 
@@ -183,7 +201,10 @@ async function installDependencies({ connection, needs, runCommand }) {
     });
     if (result?.ok !== true) {
       throw vibe64Error(
-        `Connected ${connection.name}: ${dependencyText(needs.filter(need => need.tree === tree))}, and npm could not install ${Object.keys(wanted).join(", ")} without saving. ${String(result?.stderr || result?.error || "").trim().slice(-800)}`.trim(),
+        commandFailure(
+          `Connected ${connection.name}: ${dependencyText(needs.filter(need => need.tree === tree))}, and npm could not install ${Object.keys(wanted).join(", ")} without saving.`,
+          result
+        ),
         "vibe64_connected_npm_dependency_failed"
       );
     }
@@ -245,19 +266,19 @@ async function swapCopy({ copy, files, sourceDir, record, tree, aside = [] }) {
   if (!ours) {
     backup = `originals/${createHash("sha256").update(dir).digest("hex").slice(0, 24)}`;
     const backupDir = path.join(STATE_FOLDER, backup);
-    const staging = `${dir}.${randomUUID()}.vibe64-swap`;
+    const incoming = `${dir}.${randomUUID()}.vibe64-swap`;
     await removeAt(tree, backupDir);
     await mkdirBeneath(tree, path.dirname(backupDir), folders);
-    await mkdirBeneath(tree, staging, folders);
+    await mkdirBeneath(tree, incoming, folders);
     try {
-      for (const file of files) await copyFrom(file, path.join(staging, file));
+      for (const file of files) await copyFrom(file, path.join(incoming, file));
       if (!copy.link && (await entryAt(tree, path.join(dir, "node_modules")))) {
-        await renameBeneath(tree, path.join(dir, "node_modules"), path.join(staging, "node_modules"), TREE_FILES);
+        await renameBeneath(tree, path.join(dir, "node_modules"), path.join(incoming, "node_modules"), TREE_FILES);
       }
       await renameBeneath(tree, dir, backupDir, TREE_FILES);
-      await renameBeneath(tree, staging, dir, TREE_FILES);
+      await renameBeneath(tree, incoming, dir, TREE_FILES);
     } catch (error) {
-      await removeAt(tree, staging);
+      await removeAt(tree, incoming);
       throw error;
     }
   } else {
@@ -369,7 +390,10 @@ async function keepCopiesOutOfGit({ connection, copies, runCommand, writeGitExcl
     const relative = copies.filter(copy => copy.tree === tree).map(copy => path.relative(tree, copy.dir));
     const tracked = await runCommand({ command: "git", args: ["ls-files", "-z", "--", ...relative], cwd: tree, timeout: 60_000 });
     if (tracked?.ok !== true) {
-      throw vibe64Error(`Connected ${connection.name}: Git could not say whether ${tree} tracks its installed packages.`, "vibe64_connected_npm_git_unavailable");
+      throw vibe64Error(
+        commandFailure(`Connected ${connection.name}: Git could not say whether ${tree} tracks its installed packages.`, tracked),
+        "vibe64_connected_npm_git_unavailable"
+      );
     }
     if (String(tracked.stdout || "").trim()) {
       throw vibe64Error(
@@ -397,10 +421,10 @@ async function keepCopiesOutOfGit({ connection, copies, runCommand, writeGitExcl
  */
 
 /** Every typed npm connection's packages by name: what a swap puts in place of each published copy. */
-async function connectedPackagesOf(npmConnections) {
+async function connectedPackagesOf(npmConnections, reads = null) {
   const connected = new Map();
   for (const other of npmConnections) {
-    for (const entry of await connectedNpmPackages(other).catch(() => [])) connected.set(entry.name, entry);
+    for (const entry of await packagesOf(other, reads).catch(() => [])) connected.set(entry.name, entry);
   }
   return connected;
 }
@@ -479,12 +503,13 @@ async function applyNpm({ connection, npmConnections, trees, runCommand, writeGi
 /**
  * Whether the connection's packages are in effect: every installed copy is the connected package's
  * packlist as last swapped, the connected source has not changed since, and each dependency it
- * needs resolves from where it is installed. Reads files only; cheap enough for status.
- * @param {Omit<NpmAdapterContext, "runCommand" | "writeGitExcludes">} context
+ * needs resolves from where it is installed. Reads files only; cheap enough for status, whose
+ * `reads` lets the proofs of all its npm connections share one walk of each tree.
+ * @param {Omit<NpmAdapterContext, "runCommand" | "writeGitExcludes"> & { reads?: Map<string, Promise<unknown>> | null }} context
  */
-async function proveNpm({ connection, npmConnections, trees }) {
-  const packages = await connectedNpmPackages(connection);
-  const copies = await copiesByPackage(packages, trees);
+async function proveNpm({ connection, npmConnections, trees, reads = null }) {
+  const packages = await packagesOf(connection, reads);
+  const copies = await copiesByPackage(packages, trees, reads);
   if (!copies.length) return notUsed(unusedReason(packages));
   const states = new Map();
   for (const tree of trees) states.set(tree, await readState(tree));
@@ -520,7 +545,7 @@ async function proveNpm({ connection, npmConnections, trees }) {
       return { inEffect: false, reason: `Files were added to or removed from ${entry.name} in the connected copy and are not synced yet.` };
     }
   }
-  const needs = await missingDependencies({ connected: await connectedPackagesOf(npmConnections), copies, packages });
+  const needs = await missingDependencies({ connected: await connectedPackagesOf(npmConnections, reads), copies, packages });
   if (needs.length) return { inEffect: false, reason: `${dependencyText(needs)}.` };
   const used = [...new Set(copies.map(copy => copy.name))];
   return { inEffect: true, reason: "", packages: used, copies: copies.length };
@@ -617,11 +642,6 @@ function declaredSpec(manifest, name) {
 }
 
 /**
- * The versions behind the gap Vibe64 shows: each package of the connection the project declares,
- * with the version the connected copy carries and the one the project's tracked lockfile installs
- * (what Staging and Production install). Files only.
- */
-/**
  * Whether the session runs other files than the registry published at the locked version: the swap
  * keeps the published copy it replaced (what `npm ci` installed from the lockfile), so the session
  * tree's own copy is compared file by file with it. Null when the tree holds no swapped copy of it.
@@ -643,6 +663,11 @@ async function npmUnreleased(sessionSourceRoot, name, locked) {
   return false;
 }
 
+/**
+ * The versions behind the gap Vibe64 shows: each package of the connection the project declares,
+ * with the version the connected copy carries and the one the project's tracked lockfile installs
+ * (what Staging and Production install). Files only.
+ */
 async function lockedNpm({ connection, sessionSourceRoot }) {
   const manifest = await optionalJson(sessionSourceRoot, "package.json");
   if (!manifest) return [];
@@ -683,9 +708,9 @@ async function bumpNpm(context) {
       cwd: sessionSourceRoot,
       timeout: NPM_TIMEOUT_MS
     });
-    const said = `${String(view?.stderr || "")} ${String(view?.error || "")}`;
-    if (view?.ok !== true && !/\bE404\b/u.test(said)) {
-      lines.push(`[Connected] ${connection.name}: could not check whether ${wanted} is published: ${said.trim().slice(-300)}`);
+    const said = result => commandLines(result, ["stderr"]).join(" ");
+    if (view?.ok !== true && !/\bE404\b/u.test(said(view ?? {}))) {
+      lines.push(`[Connected] ${connection.name}: could not check whether ${wanted} is published: ${commandFailureReason(view, result => said(result).slice(-300))}`);
       continue;
     }
     let published = null;
@@ -712,7 +737,7 @@ async function bumpNpm(context) {
       timeout: NPM_TIMEOUT_MS
     });
     if (installed?.ok !== true) {
-      lines.push(`[Connected] ${connection.name}: could not move this project to the published ${wanted}: ${String(installed?.stderr || installed?.error || "").trim().slice(-300)}`);
+      lines.push(`[Connected] ${connection.name}: could not move this project to the published ${wanted}: ${commandFailureReason(installed, result => commandSaid(result).trim().slice(-300))}`);
       continue;
     }
     bumped.push({ package: entry.package, from: entry.locked, to: entry.connected });
@@ -726,7 +751,9 @@ async function bumpNpm(context) {
 /**
  * After Save moved the lockfile, the published copy the swap keeps aside is the one the lockfile
  * now names, downloaded from the registry: what a disconnection puts back, and what the session's
- * copy is compared with for unreleased changes at the same version. Resolves to a line on failure.
+ * copy is compared with for unreleased changes at the same version. Resolves to a line on failure, and
+ * never throws: the lockfile has moved by then, which Save reports whatever happens here. The copy
+ * kept aside is replaced only once its replacement is unpacked, and comes back if the move fails.
  */
 async function keepPublishedCopy({ sessionSourceRoot, name, spec, runCommand }) {
   const state = await readState(sessionSourceRoot);
@@ -735,7 +762,8 @@ async function keepPublishedCopy({ sessionSourceRoot, name, spec, runCommand }) 
   const backupDir = backupPath(record);
   const download = `${backupDir}.${randomUUID()}.download`;
   const downloadPath = path.join(sessionSourceRoot, download);
-  const failed = result => `could not keep the published ${spec} aside: ${String(result?.stderr || result?.error || "").trim().slice(-300)}`;
+  const failed = reason => `could not keep the published ${spec} aside: ${String(reason || "").trim().slice(-300)}`;
+  const said = result => commandFailureReason(result);
   try {
     await mkdirBeneath(sessionSourceRoot, download, { ...TREE_FILES, recursive: true, mode: vibe64SharedModes().inheritingDirectory });
     // npm and tar run as the session, which reaches nothing more than it can itself.
@@ -745,19 +773,36 @@ async function keepPublishedCopy({ sessionSourceRoot, name, spec, runCommand }) 
       cwd: sessionSourceRoot,
       timeout: NPM_TIMEOUT_MS
     });
-    const filename = packed?.ok === true ? JSON.parse(String(packed.stdout || "[]"))[0]?.filename : "";
-    if (!filename) return failed(packed);
+    if (packed?.ok !== true) return failed(said(packed));
+    let filename = "";
+    try {
+      filename = String(JSON.parse(String(packed.stdout || "[]"))[0]?.filename || "");
+    } catch {
+      filename = "";
+    }
+    if (!filename) return failed("npm pack did not name the tarball it wrote.");
     const tarball = path.join(downloadPath, filename);
     // Bounded by the tarball's size, like every archive read: only a hang stops it.
     const { size } = await statBeneath(sessionSourceRoot, path.join(download, filename), TREE_FILES);
     const extracted = await runCommand({
       command: "tar", args: ["-xzf", tarball, "-C", downloadPath], cwd: downloadPath, timeout: archiveLimitMs(size)
     });
-    if (extracted?.ok !== true) return failed(extracted);
-    await removeAt(sessionSourceRoot, backupDir);
+    if (extracted?.ok !== true) return failed(said(extracted));
     // npm's tarballs hold the package below `package/`.
-    await renameBeneath(sessionSourceRoot, path.join(download, "package"), backupDir, TREE_FILES);
+    const unpacked = path.join(download, "package");
+    if (!(await entryAt(sessionSourceRoot, unpacked))?.isDirectory()) return failed(`${filename} holds no package/ folder.`);
+    const previous = path.join(download, `previous-${randomUUID()}`);
+    const kept = Boolean(await entryAt(sessionSourceRoot, backupDir));
+    if (kept) await renameBeneath(sessionSourceRoot, backupDir, previous, TREE_FILES);
+    try {
+      await renameBeneath(sessionSourceRoot, unpacked, backupDir, TREE_FILES);
+    } catch (error) {
+      if (kept) await renameBeneath(sessionSourceRoot, previous, backupDir, TREE_FILES);
+      throw error;
+    }
     return "";
+  } catch (error) {
+    return failed(error?.message || error);
   } finally {
     await removeAt(sessionSourceRoot, download);
   }

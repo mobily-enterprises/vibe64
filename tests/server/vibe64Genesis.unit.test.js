@@ -459,13 +459,16 @@ test("Genesis accepts fully enabled main and temporary instructions with maximum
   await withTemporaryRoot(async (projectRoot) => {
     await initializeGit(projectRoot);
     await initializeGenesisProject({ projectRoot });
-    const hostGuidance = "é".repeat(512);
+    const hostGuidance = "é".repeat(3072); // 6144 UTF-8 bytes: the most a host may give (promptContext.js)
     for (const conversationKind of ["main", "temporary"]) {
+      // Genesis's own answer, whole: its fallback also carries the host guidance, so neither may happen unseen.
+      const cuts = [];
       const output = await vibe64ConversationInstructions({
         workdir: projectRoot,
         promptContext: { scope: "session", conversationKind, hostGuidance,
           session: { managedDatabaseRefresh: true, managedEnvironment: true, managedGit: true, managedPreview: true } }
-      });
+      }, { onGenesisUnavailable: (error) => { throw error; }, onHostGuidanceCut: (warning) => cuts.push(warning) });
+      assert.deepEqual(cuts, []);
       assert.ok(output.includes(hostGuidance));
       assert.match(output, /vibe64-helper session message-project/u);
       assert.match(output, /\[--session <id-or-name>\]/u);
@@ -758,7 +761,7 @@ test("Outputs in development need the Stack's missing database but not its missi
     assert.deepEqual(blocked.diagnostics.map(({ details }) => details.resource), ["database"]);
     assert.equal(blocked.targets[0].available, false);
     assert.equal(blocked.targets[0].disabledReason,
-      "This app needs its database before Preview can start: set DATABASE_URL in Env (in Dash, under Development), then press Check again.");
+      "This app needs its database before Preview can start: set DATABASE_URL in Dash → Dev Env, then press Check again.");
 
     const ready = await inspectVibe64Outputs({ environment: { DATABASE_URL: "postgres://127.0.0.1/app" }, projectRoot });
     assert.equal(ready.status, "ready");

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -24,20 +23,23 @@ import { createTrainingService } from "../../packages/vibe64-training/src/server
 import { createLearningFacts } from "../../packages/vibe64-training/src/server/learningFacts.js";
 import { registerLearningVocabulary } from "../../packages/vibe64-training/src/shared/learningVocabulary.js";
 import { createTrainingLessonVisuals } from "../../packages/vibe64-training/src/server/lessonVisuals.js";
+import { registerTrainingVisualResourceRoutes } from "../../packages/vibe64-training/src/server/visualResourceRoutes.js";
+import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { __testables as learningSpaceTestables } from "../../packages/vibe64-training/src/server/learningSpace.js";
 import { VIBE64_QUERY } from "@local/vibe64-core/shared/actionFields";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
 const { NO_LEARNING_SPACE } = learningSpaceTestables;
 
-// Learning v2 actions (contract C3) over the real installed v2 fixture
+// Learning v2 actions (contract C3) over the real installed steps fixture
 // (contract C1), the real learner store and step owner (contract C2). Only the
 // App check runner, inner session actions and the practice facility are stubs.
 const fixtureTopic = new URL("../fixtures/training/steps-v3/", import.meta.url);
 const BROWSER_ONLY = ["step.observe", "step.answer", "step.done", "step.review.run", "reader.save"];
 const ASSISTANT = ["lesson.read", "step.check.run", "step.evidence.read", "practice.list", "lesson.delete", "practice.archived.delete"];
 
-async function fixture(t, { contentWrapper = value => value, practice = true, editTopic = null, facts = createLearningFacts([]) } = {}) {
+// `answerMs` shortens the learner's Check's held answer window (two seconds by default).
+async function fixture(t, { contentWrapper = value => value, practice = true, editTopic = null, facts = createLearningFacts([]), answerMs } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-step-actions-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = path.join(root, "topic");
@@ -91,9 +93,15 @@ async function fixture(t, { contentWrapper = value => value, practice = true, ed
     async exists() { return true; },
     async deleteArchive(value) { practiceCalls.push(["deleteArchive", value]); return { ok: true, ...value, removed: true }; },
     ...(typeof practice === "object" ? practice : {}) } : NO_LEARNING_SPACE;
-  const publishLearnerChanged = createTrainingLearnerChangedPublisher({ async publish(event) { published.push(event); } });
+  // Each waiter for the next learner notification, which a recorded result sends once it is saved.
+  const publicationWaiters = [];
+  const publishLearnerChanged = createTrainingLearnerChangedPublisher({ async publish(event) {
+    published.push(event);
+    for (const resolve of publicationWaiters.splice(0)) resolve(event);
+  } });
+  const nextPublication = () => new Promise(resolve => { publicationWaiters.push(resolve); });
   const actions = createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: false }) });
-  const definitions = createTrainingStepActions({ stepOperations: createTrainingStepOperations({ logger: silentLogger, learners, attemptLearners: learners, content, steps, exercises, learningSpace, publishLearnerChanged }) });
+  const definitions = createTrainingStepActions({ stepOperations: createTrainingStepOperations({ logger: silentLogger, learners, attemptLearners: learners, content, steps, exercises, learningSpace, publishLearnerChanged, answerMs }) });
   actions.register({ contributorId: "training", domain: "training", actions: definitions.map(definition => ({
     channels: ["api", "automation", "internal"], surfaces: ["app"], ...definition })) });
   registerVibe64ActionContext(actions, { resolveUser: async () => auth.user,
@@ -109,7 +117,7 @@ async function fixture(t, { contentWrapper = value => value, practice = true, ed
     assert.doesNotThrow(() => tools.toOpenAiToolSchema(definition));
     return tools.executeToolCall({ toolName: definition.name, toolSet, context: toolContext, argumentsText: JSON.stringify(input) });
   };
-  return { root, pin, auth, learners, content, definitions, toolSet, execute, tool, start, checkCalls, innerCalls, published, removed, practiceCalls,
+  return { root, pin, auth, learners, content, definitions, toolSet, execute, tool, start, checkCalls, innerCalls, published, nextPublication, removed, practiceCalls,
     set outcome(value) { outcome = value; }, set checkWait(value) { checkWait = value; } };
 }
 
@@ -263,8 +271,10 @@ test("Colleague's step check is a diagnostic only; the learner's App press and o
 });
 
 // A declared check can run for longer than the hosted edge lets a request wait (about a minute).
-test("the learner's own Check answers within two seconds while its check runs, and its repeat joins it", async t => {
-  const f = await fixture(t);
+// The check here runs until the test lets it end, so its answer is held whatever the machine's load; a 1 ms answer
+// window stands in for the two seconds.
+test("the learner's own Check answers that it is checking while its check runs, its repeat joins it, and its result is saved", async t => {
+  const f = await fixture(t, { answerMs: 1 });
   const attempt = await f.start();
   const base = { attemptId: attempt.attemptId, stepId: "open-preview" };
   f.outcome = "not-yet-passed";
@@ -272,20 +282,21 @@ test("the learner's own Check answers within two seconds while its check runs, a
   f.outcome = "passed";
   const running = Promise.withResolvers();
   f.checkWait = running.promise;
+  const held = { ok: true, checking: true, stepId: "open-preview", requestId: "held-check", waitingFor: "checking" };
   try {
-    const first = await Promise.race([f.execute("step.check.run", { ...base, requestId: "held-check" }),
-      delay(3_000, "still waiting", { ref: false })]);
-    assert.notEqual(first, "still waiting", "Check waited for its check");
-    assert.deepEqual(first, { ok: true, checking: true, stepId: "open-preview", requestId: "held-check", waitingFor: "checking" });
+    assert.deepEqual(await f.execute("step.check.run", { ...base, requestId: "held-check" }), held);
     const calls = f.checkCalls.length;
-    const repeated = f.execute("step.check.run", { ...base, requestId: "held-check" });
-    running.resolve();
-    const result = await repeated;
-    assert.deepEqual({ outcome: result.outcome, recorded: result.recorded }, { outcome: "passed", recorded: true });
+    assert.deepEqual(await f.execute("step.check.run", { ...base, requestId: "held-check" }), held, "the repeat is held with it");
     assert.equal(f.checkCalls.length, calls, "the repeat joined the running check");
+    const saved = f.nextPublication();
+    running.resolve();
+    await saved;
   } finally {
     running.resolve();
   }
+  const read = await f.execute("lesson.read", { attemptId: attempt.attemptId });
+  assert.deepEqual(read.passedStepIds, ["open-preview"]);
+  assert.ok(read.results.every(value => value.origin === "check"));
 });
 
 test("deletions are the learner's one click and need the person's confirmation from Colleague; each notifies the learner", async t => {
@@ -399,24 +410,26 @@ test("long step text is paged at 64 KiB", async t => {
   assert.ok(pages.every(page => Buffer.byteLength(JSON.stringify(page)) < 128 * 1024));
 });
 
-// A v2 lesson whose v1 assessment fields fail the test when any reader touches
-// them. The getters are not enumerable, so ordinary projections never see them.
-function withoutV1Readers(content, touched) {
+// A stepped lesson (format 2 or 3) whose v1 assessment fields fail the test
+// when any reader touches them. The getters are not enumerable, so ordinary
+// projections never see them.
+function withoutV1Readers(content, touched, poisoned) {
   const poison = (value, fields) => {
     for (const field of fields) Object.defineProperty(value, field, { enumerable: false, configurable: true,
-      get() { touched.push(field); throw new Error(`A v1 reader touched ${field} of a version 2 lesson.`); } });
+      get() { touched.push(field); throw new Error(`A v1 reader touched ${field} of a stepped lesson.`); } });
     return value;
   };
   return { ...content, async readLesson(input) {
     const lesson = await content.readLesson(input);
-    if (lesson.lesson.schemaVersion !== 2) return lesson;
+    if (lesson.lesson.schemaVersion === 1) return lesson;
+    poisoned.push(lesson.lesson.code);
     return poison({ ...lesson, lesson: poison({ ...lesson.lesson }, ["document", "assessments"]) }, ["document", "rubrics"]);
   } };
 }
 
-test("a v2 lesson passes start, resume, learning.read, completion, finish and delete without reaching a v1 assessment reader", async t => {
-  const touched = [];
-  const f = await fixture(t, { contentWrapper: content => withoutV1Readers(content, touched) });
+test("a stepped lesson passes start, resume, learning.read, completion, finish and delete without reaching a v1 assessment reader", async t => {
+  const touched = [], poisoned = [];
+  const f = await fixture(t, { contentWrapper: content => withoutV1Readers(content, touched, poisoned) });
   const projectRoot = path.join(f.root, "practice-project");
   let metadata = {}, session = null;
   const exercises = createTrainingService({
@@ -499,6 +512,7 @@ test("a v2 lesson passes start, resume, learning.read, completion, finish and de
   assert.equal(after.completion, null);
   assert.ok(after.lessonProgress.every(value => !value.completed && !value.open), "a deleted attempt completed nothing");
   assert.deepEqual(after.history.map(value => [value.attemptId, value.ended.reason]), [[attemptId, "deleted"]]);
+  assert.ok(poisoned.length > 0, "the readers read the fixture's stepped lesson with its v1 fields poisoned");
   assert.deepEqual(touched, [], "no reader touched a v1 document, assessment or rubric field");
 });
 
@@ -565,6 +579,56 @@ test("the plain visual route reads a diagram of any retained attempt, including 
   f.auth.user = { uid: 43, username: "bob", role: "member" };
   await assert.rejects(actions.execute({ actionId: TRAINING_VISUAL_RESOURCE_ACTION, input: { attemptId: attempt.attemptId, visualId: "flow" },
     context: { channel: "api", surface: "app" } }), { code: "VIBE64_TRAINING_ATTEMPT_MISSING" });
+});
+
+test("the visual route answers a refusal with its own status, and leaves any other failure to the server's 500", async () => {
+  const registered = [];
+  registerTrainingVisualResourceRoutes({ router: { register(method, url, options, handler) { registered.push({ method, url, handler }); } } },
+    { localhostCheckBypassed: false });
+  assert.deepEqual(registered.map(route => [route.method, route.url]), [["GET", "/api/vibe64/training/attempts/:attemptId/visuals/:visualId"]]);
+  const [{ handler }] = registered;
+  // A Fastify reply: its status, and every body sent to it.
+  const reply = () => ({ statusCode: 200, headers: {}, sent: [],
+    code(status) { this.statusCode = status; return this; }, header(name, value) { this.headers[name] = value; return this; },
+    send(body) { this.sent.push(body); return this; } });
+  const request = failure => ({ ip: "127.0.0.1", headers: { host: "localhost" },
+    params: { attemptId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", visualId: "flow" }, executeAction() { throw failure; } });
+
+  const refused = reply();
+  await handler(request(new AppError(404, "Read one of this learner's exact saved attempts before requesting its diagram.",
+    { code: "VIBE64_TRAINING_ATTEMPT_MISSING" })), refused);
+  assert.equal(refused.statusCode, 404);
+  assert.equal(refused.headers["Cache-Control"], "private, no-store");
+  assert.deepEqual(refused.sent.map(body => body.code), ["VIBE64_TRAINING_ATTEMPT_MISSING"], "the refusal is answered once");
+
+  // A filesystem failure while reading the pinned bundle is the server's: it is not the learner's bad request, and its
+  // path never reaches the browser.
+  const fault = Object.assign(new Error("EIO: i/o error, open '/srv/editor/training/content/steps/diagram.svg'"), { code: "EIO" });
+  const failed = reply();
+  await assert.rejects(handler(request(fault), failed), error => error === fault);
+  assert.deepEqual(failed.sent, [], "nothing of the failure was answered here");
+  assert.equal(failed.statusCode, 200, "no status was set for it");
+});
+
+test("an ended attempt's diagram reads while the lesson in progress cannot be verified, without reading any lesson", async t => {
+  const lessonReads = [];
+  let unreadable = false;
+  const f = await fixture(t, { contentWrapper: content => ({ ...content, async readLesson(input) {
+    lessonReads.push(input);
+    if (unreadable) throw new Error("The installed lesson in progress cannot be read.");
+    return content.readLesson(input);
+  } }) });
+  const ended = await f.start();
+  let { revision } = await f.learners.readState({ actor: f.auth.user });
+  ({ revision } = await f.learners.endAttempt({ actor: f.auth.user, attemptId: ended.attemptId, requestId: "leave-one", expectedRevision: revision, reason: "archived" }));
+  await f.learners.reserveAttempt({ actor: f.auth.user, requestId: "start-again", expectedRevision: revision, pin: f.pin });
+  unreadable = true;
+  lessonReads.length = 0;
+  const visuals = createTrainingLessonVisuals({ learners: f.learners, content: f.content });
+  const read = await visuals.readLessonVisual({ attemptId: ended.attemptId, visualId: "flow" },
+    { vibe64Action: { user: f.auth.user } });
+  assert.equal(read.id, "flow");
+  assert.deepEqual(lessonReads, [], "a diagram read verifies no lesson");
 });
 
 test("a fact step passes by its reader; steps this learner cannot take here are absent and do not count", async t => {

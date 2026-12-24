@@ -26,6 +26,10 @@ Training actions.
 - `src/components/ShellLayout.vue`
 - `src/components/StudioAppShellLayout.vue`
 - `packages/vibe64-training/src/client/TrainingVisualPlayer.vue`
+- `packages/vibe64-training/src/client/visualPlayer.js`
+- `tests/client/trainingVisualPlayer.vitest.js`
+- `tests/server/vibe64TrainingVisualPlayer.unit.test.js`
+- `tests/server/vibe64TrainingVisualPlayer.browser.test.js`
 - `packages/vibe64-training/src/client/trainingGuide.js`
 - `packages/vibe64-training/src/shared/learnerEvents.js`
 - `packages/vibe64-training/src/shared/learnerContract.js`
@@ -69,7 +73,7 @@ normalized reads and step words are pure helpers in `vibe64LearningModel.js`.
 A change of viewer resets every part.
 
 - Mode: `mode` (`{on, currentAttemptId, lessonCode, lessonTitle,
-  practiceSlug}`), `learnMode`, `lessonTitle`, `readLearningMode()`,
+  lessonStage, practiceSlug}`), `learnMode`, `lessonTitle`, `readLearningMode()`,
   `setMode(on)` and `toggleMode()`. **L** toggles the mode; it opens no
   overlay. In Learn mode the overlay sets `body.vibe64-learn-mode`, which
   `vibe64-m3.css` uses to give every `.shell-layout__app-bar` (Studio and
@@ -124,8 +128,10 @@ A change of viewer resets every part.
 - Do beats: the player completes the current do beat when the page focus
   (`VIBE64_PAGE_FOCUS_KEY`, written by each host from its existing Colleague
   focus) shows its place (`trainingPlaceShown`), or when the page activity it
-  names (`src/lib/vibe64PageActivity.js`, `VIBE64_PAGE_ACTIVITY_KEY`, names in
-  `TRAINING_BEAT_EVENTS`) arrives for the practice project during its step
+  names (`src/lib/vibe64PageActivity.js`, `VIBE64_PAGE_ACTIVITY_KEY`, names among the
+  learning vocabulary's events, `learningVocabulary.events()` in
+  `learningVocabulary.js`, which a host extends with
+  `registerLearningVocabulary`; `report` refuses any other) arrives for the practice project during its step
   after the step's previous do beat was done: the player keeps the step's
   activity in order (in memory, reset with the step), so activity heard while
   an earlier beat played completes the do beat when it begins (not when Previous
@@ -202,7 +208,7 @@ A change of viewer resets every part.
   lesson; absent means Develop. The current lesson is the one in progress (the
   learner's active attempt), so it is derived, not stored.
   `learning-mode.read` and `learningMode` in `learning.read` expose
-  `{on, currentAttemptId, lessonCode, lessonTitle, practiceSlug}`;
+  `{on, currentAttemptId, lessonCode, lessonTitle, lessonStage, practiceSlug}`;
   `learning-mode.set {on}` (`POST /api/vibe64/training/learning-mode`, the L
   toggle) switches it and emits `learner.changed` with reason `learning-mode`
   only when it changed. Switching never ends, archives or changes an attempt.
@@ -225,7 +231,10 @@ A change of viewer resets every part.
   with `VIBE64_TRAINING_LESSON_UNCONFIRMED` unless `confirmed: true`) archives
   the attempt and reserves a new attempt with the
   same pin and request (a retry finishes a stopped restart through the
-  replayed reservation); preparation then creates a fresh project and session
+  replayed reservation). An archived attempt is accepted only as that retry:
+  the request's new attempt exists, or the archived attempt is still the latest
+  with none in progress; a new attempt passes the same format and availability
+  checks as a start. Preparation then creates a fresh project and session
   `training-<attemptId>` with exercise-source proof. `lesson.finish {attemptId,
   expectedRevision}` is refused
   (`VIBE64_TRAINING_LESSON_INCOMPLETE`) until every required step passed, then

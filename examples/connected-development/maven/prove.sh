@@ -142,11 +142,13 @@ echo "$out"
 grep -qx "APP USES $MARK2" <<<"$out" || fail "after the bump the app no longer used the connected checkout"
 sed -i 's#<version>1.1.0</version>#<version>1.2.0</version>#' "$LIB/pom.xml"
 connected apply
+# The build file as the published 1.1.0 left it: still uncommitted, so a diff against HEAD cannot tell 1.1.0 from 1.2.0.
+cp pom.xml "$WORK/pom.xml.at-1.1.0"
 connected bump | tee "$WORK/bump-unpublished.log"
 grep -qx "\[Connected\] Library: com.example:library 1.2.0 is not published; Staging and Production keep 1.1.0." "$WORK/bump-unpublished.log" &&
   grep -qx "\[Connected\] Library: this session runs the connected com.example:library; Staging and Production use the published 1.1.0 until 1.2.0 is published, which Save then moves this project to." "$WORK/bump-unpublished.log" ||
   fail "bump took a version only the connected install holds"
-[[ "$(git diff --unified=0 -- pom.xml | grep -c '^+ ')" == 1 ]] || fail "an unpublished version moved pom.xml"
+cmp -s pom.xml "$WORK/pom.xml.at-1.1.0" || { diff "$WORK/pom.xml.at-1.1.0" pom.xml || true; fail "an unpublished version moved pom.xml"; }
 git checkout -q -- pom.xml
 # Read first: inside [[ ]] a git status that failed read as a clean tree.
 changes="$(git status --porcelain --untracked-files=all)"

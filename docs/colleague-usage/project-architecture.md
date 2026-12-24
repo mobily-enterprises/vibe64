@@ -224,8 +224,9 @@ runs, **Cancel analysis** replaces **Re-scan project**; a racing second request
 joins the existing scan instead of starting another one. Progress and completion
 arrive through live updates. Returning or reconnecting rereads the server state,
 including a failure that happened while the view was closed. Use **Reload
-architecture** if a connection warning persists. Scan status lasts for the current
-server process; it does not claim that an interrupted scan survived a server restart.
+architecture** if a connection warning persists. A finished scan's status stays for
+15 minutes in the current server process; it does not claim that an interrupted scan
+survived a server restart.
 **Cancel analysis** waits for cleanup and preserves the previous valid index.
 Large refreshes have a ten-minute request budget; inspectors retain their own
 finite limits. Invalid output, changed source or missing prerequisites leaves

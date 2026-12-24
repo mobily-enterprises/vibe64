@@ -221,6 +221,16 @@ test("a different file under a published name is a conflict, an unpushed tag is 
   await assert.rejects(publish(target(), artifacts), { code: "VIBE64_PUBLISH_VERSION_CONFLICT" });
   assert.deepEqual(standIn.ghCalls, [], "gh never runs for a conflicting release");
   assert.deepEqual(earlier.assets.map(({ name }) => name), [SDIST]);
+  // The dry run tells the same conflict before anything is published, never "already published".
+  await assert.rejects(
+    signedIn((credentials) => githubReleasesDestination.dryRun({ target: target(), version: "0.1.0", artifacts, credentials })),
+    { code: "VIBE64_PUBLISH_VERSION_CONFLICT", message: "GitHub Releases already has 0.1.0 with different contents. Publish a new version instead." }
+  );
+  // Every asset attached with these bytes is already published.
+  standIn.repository("ada/attached", { tags: ["v0.1.0"] });
+  standIn.addRelease("ada/attached", { tag: "v0.1.0", latest: true, files: NAMES.map((name) => ({ name, content: FILES[name] })) });
+  const attached = await signedIn((credentials) => githubReleasesDestination.dryRun({ target: target({ repository: "ada/attached" }), version: "0.1.0", artifacts, credentials }));
+  assert.deepEqual([attached.releaseExists, attached.alreadyPublished], [true, true]);
 
   standIn.repository("ada/untagged");
   await assert.rejects(publish(target({ repository: "ada/untagged" }), artifacts), (error) => {

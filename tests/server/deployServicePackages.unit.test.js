@@ -276,6 +276,40 @@ test("a service given more settings than mobilynet takes, or one by a name mobil
   });
 });
 
+// 23 Dec 2026: the check counted each service's packages on its own, but services built together are one declaration
+// holding all of theirs, so two services that each fit could together pass mobilynet's 200 and be refused at Deploy.
+test("services built together are counted together against mobilynet's 200 packages, naming every service of the build; built apart, each counts its own", () => {
+  const own = (service, count) => Array.from({ length: count }, (_, at) => `${service}extra${at}`);
+  // The base's, the runtime's and the shared are 87; web's 60 (147) and computers' 10 and 60 (157) each fit, together 217.
+  const crowded = { ...DEPLOYMENT, services: DEPLOYMENT.services.map((service) => ({ ...service, packages: [...service.packages, ...own(service.id, 60)] })) };
+  assert.equal(problemOf(crowded, settingsPerService(APART), { needs: APART }), null, "built apart, each service fits");
+  assert.deepEqual(problemOf(crowded, settingsPerService(NEEDS)), {
+    code: "vibe64_app_package_packages_invalid",
+    message: "genesis/stack.md's Deployment - Packages: for services web and computers, built together, can't be declared: With those every app and its "
+      + "runtimes need, that is 217 packages, and mobilynet takes at most 200. Fix it in genesis/stack.md (the coding agent can do this), Save, then "
+      + "deploy to production."
+  });
+  assert.throws(() => servicePackages({ app: "memobot", deployment: crowded, needs: NEEDS, settings: settingsPerService(NEEDS) }),
+    { code: "vibe64_app_package_packages_invalid", status: 422 });
+});
+
+// 23 Dec 2026: the check read a runtime the Stack names by a pack's name (node26, which the Stack's grammar takes) as that
+// pack and passed it, and the build read it by the Stack's ids alone, as nothing: the release had no Node, no NODE_ENV
+// and no npm cache. The Stack names its runtimes by their own ids (nodejs), and both read them through one table.
+test("a runtime named by a pack's name rather than the Stack's id is refused by the check and the build alike, never built without it", () => {
+  const pack = { ...DEPLOYMENT, runtimeRequirements: ["node26"] };
+  assert.deepEqual(problemOf(pack, settingsPerService(NEEDS)), {
+    code: "vibe64_app_package_runtime_unsupported",
+    message: "The Deployment needs node26, which a mobilynet package can't declare yet. Remove it from the Stack's - Runtimes: line, Save, then try again."
+  });
+  assert.throws(() => servicePackages({ app: "memobot", deployment: pack, needs: NEEDS, settings: settingsPerService(NEEDS) }),
+    { code: "vibe64_app_package_runtime_unsupported", status: 422 });
+  // The Stack's own id is the pack's packages, NODE_ENV's default and npm's cache.
+  const web = servicePackages({ app: "memobot", deployment: DEPLOYMENT, needs: NEEDS, settings: settingsPerService(NEEDS) }).declarations.web;
+  assert.ok(web.requiredPackages.includes("nodejs_26"));
+  assert.deepEqual([web.settings.NODE_ENV, web.build.cache], [NODE_DEFAULT.NODE_ENV, ["~/.npm"]]);
+});
+
 test("mobilynet's count is the names a service's instances get for its release, each once: what it is sent and brought, its release's defaults and values, and the fields its needs name; a release declares at most 100 with its needs' names; and a name the release gives mobilynet refuses is refused", () => {
   // A production app's web on 19 Nov, by name only: the Production Env holds 32 entries for it, the Stack's generated
   // secrets and setup code among them (Vibe64 makes those into the Env).

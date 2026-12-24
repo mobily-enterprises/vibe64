@@ -105,6 +105,18 @@ test("the inspection reads the suites against the Stack's Outputs, and an absent
     outputsSection
   }), /Target app is not a declared web output target/u);
 
+  // An Outputs section Genesis could not read (blocked, here ambiguous) is its own problem: the suites are read for
+  // their grammar alone, never refused for a Target the unread section may well declare. Only a Stack with no Outputs
+  // at all declares no target.
+  const suite = { status: "ready", lines: ["### Suite `e2e`: E2E", "- Run: `pytest`", "- Target: `test-app`"] };
+  const blockedOutputs = { status: "blocked", lines: [],
+    diagnostics: [{ code: "STACK_SECTION_AMBIGUOUS", message: "Stack section Outputs has unresolved proposals." }] };
+  const blocked = vibe64BrowserSuitesInspection({ section: suite, outputsSection: blockedOutputs });
+  assert.equal(blocked.status, "ready");
+  assert.equal(blocked.suites[0].target, "test-app");
+  assert.throws(() => vibe64BrowserSuitesInspection({ section: suite, outputsSection: { status: "unconfigured", lines: [] } }),
+    /Target test-app is not a declared web output target/u);
+
   await withTemporaryRoot(async (projectRoot) => {
     await execFileAsync("git", ["init", "--initial-branch=main"], { cwd: projectRoot });
     await initializeGenesisProject({ projectRoot });

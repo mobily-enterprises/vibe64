@@ -14,6 +14,7 @@ import {
   createMainConversationBinding
 } from "../../packages/vibe64-terminals/src/server/mainConversationBinding.js";
 import { seedConversationRecord } from "./vibe64TestHelpers.js";
+import { IO_COUNTED, bytesRead } from "./processIo.js";
 
 // An engine's next send to a chat, and a check of whether a message reached it, read what that engine missed and the
 // message checked, never the chat: each reads the same bounded bytes at 500 turns as at 12,000 (about 22 MB of
@@ -62,10 +63,6 @@ function selection(engineId) {
     modelProviderId: engineId === "codex" ? "openai" : "anthropic",
     modelId: engineId === "codex" ? "gpt-6-astra" : "claude-sonnet",
     variantId: "", catalogRevision: `sha256:${"a".repeat(64)}` };
-}
-
-async function bytesRead() {
-  return Number(/^rchar: (\d+)$/mu.exec(await readFile("/proc/self/io", "utf8"))[1]);
 }
 
 // JSKIT's bound send, delivery check and replacement read through the transcript when it offers these three
@@ -159,7 +156,7 @@ async function mainChat(root, sessionId) {
   return chat;
 }
 
-test("an engine's send and a delivery check read what that engine missed, the same bounded bytes at 500 turns as at 12,000", async (t) => {
+test("an engine's send and a delivery check read what that engine missed, the same bounded bytes at 500 turns as at 12,000", IO_COUNTED, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-changeover-bounds-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const results = {};
@@ -216,7 +213,7 @@ test("an engine's send and a delivery check read what that engine missed, the sa
   }
 });
 
-test("a release 12 chat (no revision yet) is read whole once, saved as version 4 at that send, and read by its revision from then on", async (t) => {
+test("a release 12 chat (no revision yet) is read whole once, saved as version 4 at that send, and read by its revision from then on", IO_COUNTED, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-changeover-release-12-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const chat = await mainChat(root, "release-12");

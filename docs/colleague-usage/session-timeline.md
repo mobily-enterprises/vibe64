@@ -89,7 +89,9 @@ it. Nothing sends it anywhere: to share it, copy the lines you want to share.
 
 A session keeps at most two files of 1 MB each: when the newest is full it
 replaces the older one, so a busy day keeps its most recent events. A
-timeline untouched for 14 days is removed.
+timeline untouched for 14 days is removed the next time any session of the
+same project records an event; a project whose sessions record nothing keeps
+its timelines until one does.
 
 ## Colleague
 

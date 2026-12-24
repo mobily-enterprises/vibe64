@@ -134,11 +134,6 @@ function createWorkspaceSetupExecution({
   }
 
   /**
-   * Keeps the session's swapped connected packages in step with its connected copies while it runs
-   * (once per session; a later call while it runs does nothing). What a sync needs to run (npm
-   * listing a package's files, or installing a new dependency) runs with the recipe's runtimes.
-   */
-  /**
    * A managed command in the session's source and connected copies with the recipe's runtimes, as
    * Vibe64's own connected work outside a preparation runs it (a sync, a Save's bumps and steps).
    */
@@ -163,6 +158,11 @@ function createWorkspaceSetupExecution({
     });
   }
 
+  /**
+   * Keeps the session's swapped connected packages in step with its connected copies while it runs
+   * (once per session; a later call while it runs does nothing). What a sync needs to run (npm
+   * listing a package's files, or installing a new dependency) runs with the recipe's runtimes.
+   */
   async function ensureConnectedSync({ runtime, session, setup, runtimes, sourcePath, restart = false }) {
     // With no typed dependency left, the sync a removed one started has nothing to keep in step.
     if (!setup?.connectedDevelopment?.adapters) return stopConnectedSync(session.sessionId);

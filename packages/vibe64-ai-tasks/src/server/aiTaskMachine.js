@@ -181,7 +181,6 @@ function turnResult(task, event) {
   if (kind === "cannot") return needsYou(task, REASONS.AI_STUCK, event, message, "The AI said it could not finish this.");
   const reported = { ...task, report: report || task.report };
   if (task.check.by === AI_TASK_CHECKERS.VIBE64) return checking(reported, event, "", true);
-  if (task.check.by === AI_TASK_CHECKERS.AGENT) return done(reported, event, task.doneMessage, "The AI finished this task.");
   return needsYou(reported, REASONS.YOUR_TURN, event, "", "The AI finished its turn.");
 }
 

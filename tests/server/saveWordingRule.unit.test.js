@@ -7,11 +7,12 @@ import { fileURLToPath } from "node:url";
 // Save saves the session's work to the project's main: it commits and pushes to GitHub. "Publish" and "deploy" are for
 // placing code on a server (the owner, 23 Oct 2026: "the saving scripts (disk icon) say 'publishing' which is wrong").
 // Save's stage ids `publishing`/`published` and its event kind `publish` stay internal (the client shows "pushing" and
-// "pushed"); no text a person or the AI reads says Save publishes. This reads every source file and refuses such text.
+// "pushed"); no text a person or the AI reads says Save publishes. This reads every source file, and the Program and
+// docs that agents and Colleague read, and refuses such text.
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const SOURCE_FOLDERS = Object.freeze(["packages", "src"]);
+const SOURCE_FOLDERS = Object.freeze(["packages", "src", "genesis", "docs"]);
 const SKIPPED_FOLDERS = new Set([".git", "dist", "node_modules"]);
-const SOURCE_FILE = /\.(?:c?js|mjs|ts|vue)$/u;
+const SOURCE_FILE = /\.(?:c?js|mjs|ts|vue|md)$/u;
 const PUBLISHING_SAVE = /\bSave(?:'s)? (?:publish(?:es|ed|ing)?|publication)\b/giu;
 
 async function sourceFiles(folder) {

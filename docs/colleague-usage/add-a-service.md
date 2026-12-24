@@ -76,7 +76,10 @@ Choosing **Another App Service** shows two fields:
   refused.
 - **Reached by**: the service that talks to the new one, at first the public
   one (`web`). Choose **Nothing: it works on its own** for a worker that no other
-  service calls.
+  service calls. It lists the services of the session chosen in **Adds it in
+  session**: choosing another session starts again from that session's public
+  service, and your own choice comes back when you return to the session you
+  made it in.
 
 The new service is internal: it has no public address of its own.
 
@@ -121,7 +124,7 @@ When it reports it has finished, Vibe64 checks the work:
 3. Preview, if it is running, restarts on what was prepared and becomes ready.
 
 A failure goes back to the same conversation with its reason, such as the
-migration's error, up to three times. The task ends **Done** when every check
+migration's error, until the AI has had three attempts in all. The task ends **Done** when every check
 passes. If Preview isn't running, the task still ends **Done**, and the app uses
 the service the next time Preview starts.
 

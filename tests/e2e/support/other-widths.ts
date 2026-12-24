@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { viewports } from "./base-shell-data";
+import { viewports } from "./base-shell-data.ts";
 
 type Viewport = (typeof viewports)[number];
 
@@ -119,20 +119,22 @@ async function atOtherWidths(page: Page, widths: Viewport[], check: (width: View
 
 /**
  * Checks, at each of `widths` in place, that everything shown in `root` is usable (expectUsable), unless the page shows
- * exactly what it showed at its last check: the same document and styles at the same widths give the same layout.
- * `returnHome` is atOtherWidths' own: false leaves the page at the last width it checked, when it checked any.
+ * exactly what it showed at its last check, of the same root at the same widths: the same document and styles at the
+ * same widths give the same layout. `returnHome` is atOtherWidths' own: false leaves the page at the last width it
+ * checked, when it checked any.
  */
 async function expectUsableAtOtherWidths(page: Page, root: string, widths: Viewport[],
   { returnHome = true }: { returnHome?: boolean } = {}) {
   if (widths.length === 0) return;
-  const unchanged = await page.evaluate(([rootSelector, openOverlays]) => {
-    const shown = [document.querySelector(rootSelector), ...document.querySelectorAll(openOverlays)]
+  const checked = JSON.stringify([root, widths.map(({ width, height }) => [width, height])]);
+  const unchanged = await page.evaluate(([rootSelector, openOverlays, check]) => {
+    const shown = check + [document.querySelector(rootSelector), ...document.querySelectorAll(openOverlays)]
       .map((element) => element?.outerHTML ?? "").join("");
     const browser = window as typeof window & { lastWidthCheck?: string };
     const same = browser.lastWidthCheck === shown;
     browser.lastWidthCheck = shown;
     return same;
-  }, [root, OPEN_OVERLAYS]);
+  }, [root, OPEN_OVERLAYS, checked]);
   if (!unchanged) await atOtherWidths(page, widths, (width) => expectUsable(page, root, width.name), { returnHome });
 }
 

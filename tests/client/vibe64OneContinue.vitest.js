@@ -117,7 +117,7 @@ it("shows the owner's plan item that stopped when its AI account signed out as t
   expect(mocks.hints.held?.value).toBe(true);
 });
 
-// whs2, 10 Dec 2026: a request outside a plan waited for a Continue that only brought the same answer. It ends now, saying
+// A project, 10 Dec 2026: a request outside a plan waited for a Continue that only brought the same answer. It ends now, saying
 // why, and the person's next message goes on.
 it("offers no Continue for a request outside a plan that ended early, and none while nothing waits", async () => {
   const { buttons, chat } = await renderChat({ request: { ...OWNER, planInvolved: false } });

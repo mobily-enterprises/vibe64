@@ -308,6 +308,20 @@ function createAuthSessionViews({
       if (result.ok === false) return result;
       state.authSessions.delete(id);
       state.finalizedCodexAuthSessions.delete(id);
+      // The sign-in's other open views (another tab or device) forget it at once instead of at their next check.
+      await notifications.publishAuthSessionChanged({
+        account: { id: metadata.accountId },
+        id,
+        status: "cancelled",
+        terminalStatus: "exited"
+      }, { actorId: metadata.actorId || "", reason: "cancelled" }).catch((error) => {
+        authDebug("server.auth.session_changed.publish.error", {
+          accountId: metadata.accountId,
+          message: String(error?.message || error || "Account auth session event could not be published."),
+          reason: "cancelled",
+          sessionId: id
+        });
+      });
       return {
         ...result,
         ok: true

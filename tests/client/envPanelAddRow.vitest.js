@@ -6,13 +6,14 @@ import { afterEach, expect, it, vi } from "vitest";
 
 // What Development Env's add row does for the person, driven through the rendered row rather than read from source:
 // the same fields, defaults, labels, validation, saved-value picker, errors and prefill links it had before the row
-// moved into the shared RuntimeConfigAddForm (8 Dec 2026). The panel renders without Vuetify, so each Vuetify element
-// stays a plain node carrying its props, which a test reads and calls as the person's input would.
+// moved into the shared RuntimeConfigAddForm (8 Dec 2026), and the header's Download .env beside Refresh. The panel
+// renders without Vuetify, so each Vuetify element stays a plain node carrying its props, which a test reads and calls
+// as the person's input would.
 const mocks = vi.hoisted(() => ({ env: null, route: null, slug: null, session: null }));
-// A child the add row doesn't need: its slots, in a plain node.
+// A child the add row doesn't need: its slots (its content and its header actions), in a plain node.
 const stub = vi.hoisted(() => async (name) => {
   const { defineComponent, h } = await import("vue");
-  return { default: defineComponent({ name, setup: (_props, { slots }) => () => h("div", null, slots.default?.()) }) };
+  return { default: defineComponent({ name, setup: (_props, { slots }) => () => h("div", null, [slots.default?.(), slots.actions?.()]) }) };
 });
 vi.mock("vue-router", () => ({ useRoute: () => mocks.route }));
 vi.mock("@jskit-ai/shell-web/client/directives/vPending", () => ({ vPending: {} }));
@@ -217,6 +218,25 @@ it("fills the row from an expected value, with its own Secret", async () => {
   expected("STRIPE_KEY").props.onClick();
   await Vue.nextTick();
   expect(byLabel(root, "v-checkbox", "Secret").props.modelValue).toBe(true);
+});
+
+it("offers one tonal Download .env just before Refresh, says Downloading .env… while it runs, and shows its error inline", async () => {
+  const { root } = await mountPanel();
+  const button = (text) => all(root).find((one) => one.tag === "v-btn" && textOf(one) === text);
+  const download = button("Download .env");
+  expect(download.props).toMatchObject({ disabled: false, prependIcon: "$download", variant: "tonal" });
+  const headerButtons = download.parent.children.filter((one) => one.tag === "v-btn");
+  expect(headerButtons.map(textOf)).toEqual(["Download .env", "Refresh"]);
+  expect(all(root).some((one) => one.tag === "v-alert" && one.props.type === "error")).toBe(false);
+
+  download.props.onClick();
+  expect(mocks.env.downloadDotenv).toHaveBeenCalledTimes(1);
+  mocks.env.downloadBusy.value = true;
+  mocks.env.downloadError.value = "Only the workspace owner can perform this operation.";
+  await Vue.nextTick();
+  expect(button("Downloading .env…")).toBeTruthy();
+  const alert = all(root).find((one) => one.tag === "v-alert" && one.props.type === "error");
+  expect(textOf(alert)).toBe("Only the workspace owner can perform this operation.");
 });
 
 it("prefills from a link: a plain value as given, a secret by name alone, and nothing for a bad name", async () => {

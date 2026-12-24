@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { chmod, writeFile } from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
 
+import { androidSideloadDestination } from "../../packages/vibe64-packaging/src/server/destinations/androidSideload/index.js";
 import { runPreflight, preflightAllowsRelease } from "../../packages/vibe64-packaging/src/server/preflight/index.js";
 import { VIBE64_REGISTRY_PREFLIGHT_CHECKS, gatherCredentialFacts } from "../../packages/vibe64-packaging/src/server/preflight/registries.js";
+import { fakeToolchains } from "./packagingAndroidTestTools.js";
+import { temporaryFolder } from "./packagingRegistryTestTools.js";
 
 const COMMIT = "a".repeat(40);
 const OTHER = "b".repeat(40);
@@ -82,4 +87,27 @@ test("credential facts come from each destination's read-only check and never th
   assert.match(gathered.phone.message, /Android SDK|Java home/u);
   const missing = await gatherCredentialFacts({ targets: [{ id: "client-pypi", destination: "pypi" }] });
   assert.equal(missing["client-pypi"].ok, false);
+});
+
+// keytool refuses a key store whose password is wrong (exit 1); the person is told the key does not open, both by the
+// destination's own check and by preflight, never only "keytool failed.".
+test("a sideload key that keytool cannot open is reported as not opening, not as a failed tool", async (t) => {
+  const root = await temporaryFolder(t, "vibe64-sideload-key-check-");
+  const toolchains = await fakeToolchains(root);
+  const keytool = path.join(toolchains.javaHome, "bin", "keytool");
+  await writeFile(keytool, "#!/bin/sh\necho 'keytool error: java.io.IOException: keystore password was incorrect' >&2\nexit 1\n");
+  await chmod(keytool, 0o755);
+  const files = { "android-sideload-keystore": path.join(root, "sideload.p12"), "android-sideload-key-password": path.join(root, "password") };
+  await writeFile(files["android-sideload-keystore"], "not a key store");
+  await writeFile(files["android-sideload-key-password"], "the wrong password\n");
+  const target = { id: "phone", destination: "android-sideload", settings: {} };
+  const outcome = await androidSideloadDestination.verifyCredential({ target, credentials: { files }, toolchains, tempRoot: root });
+  assert.deepEqual(outcome, { ok: false, verified: true, message: "The sideload key or its password does not open." });
+  const gathered = await gatherCredentialFacts({
+    targets: [target],
+    obtainCredential: async (spec) => (spec.id === "android-sideload-keystore" ? "not a key store" : "the wrong password\n"),
+    toolchains,
+    tempRoot: root
+  });
+  assert.equal(gathered.phone.message, "The sideload key or its password does not open.");
 });

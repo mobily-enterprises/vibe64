@@ -394,9 +394,11 @@ test("a Deploy press reads the rarely changing reads once and goes on from the c
 
 /**
  * The two-service Stack's Deploy at a mobilynet where nothing changes (nothing advances and its builds wait), whose
- * seconds take `secondMs` (a held read's), its pauses `pauseMs`: reads of the overview as sent (`reads`, each when and
- * whether it waits), the first wait (`waiting`), `stop()` (the owner's Stop: its signal aborted, then asked at the
- * next step) and the Deploy's `result`. `dropWait` asks every read as before, never to wait.
+ * seconds take `secondMs` (a held read's), its pauses `pauseMs`: reads of the overview as sent (`reads`, each at which
+ * of the stand-in's seconds and whether it waits), the stand-in's seconds gone by (`seconds()`: its pauses' and its
+ * held reads', counted, never timed, so a loaded machine changes no count), the first wait (`waiting`), `stop()` (the
+ * owner's Stop: its signal aborted, then asked at the next step) and the Deploy's `result`. `dropWait` asks every read
+ * as before, never to wait.
  * @param {{ secondMs: number, pauseMs: number, dropWait?: boolean }} options
  */
 function waitingDeploy({ secondMs, pauseMs, dropWait = false }) {
@@ -404,10 +406,15 @@ function waitingDeploy({ secondMs, pauseMs, dropWait = false }) {
   standIn.faults.buildsWait = true;
   standIn.setQuota(standIn.projectId, { vcpus: 96, memoryGib: 192 });
   const reads = [];
-  const fetch = (input, init) => {
+  let seconds = 0;
+  const fetch = async (input, init) => {
     const url = new URL(String(input));
-    if (url.pathname.endsWith("/overview")) reads.push({ at: Date.now(), waits: url.searchParams.has("wait") });
-    return standIn.fetch(input, init);
+    const overview = url.pathname.endsWith("/overview");
+    if (overview) reads.push({ second: seconds, waits: url.searchParams.has("wait") });
+    const answer = await standIn.fetch(input, init);
+    // The Deploy's one read at a time: the stand-in's seconds this read was held.
+    if (overview && url.searchParams.has("wait")) seconds += standIn.heldSeconds();
+    return answer;
   };
   const client = createMobilynetClient({ baseUrl: standIn.baseUrl, credential: standIn.key, fetch, keep: KEPT });
   const plain = createMobilynetAdapter({ client, project: standIn.projectId });
@@ -427,7 +434,9 @@ function waitingDeploy({ secondMs, pauseMs, dropWait = false }) {
     },
     // A pause after the Stop takes no time: the Deploy's end is timed from the Stop.
     pause: async () => {
-      if (!stopping) await sleep(pauseMs);
+      if (stopping) return;
+      await sleep(pauseMs);
+      seconds += pauseMs / secondMs;
     }
   });
   const stop = () => {
@@ -435,7 +444,7 @@ function waitingDeploy({ secondMs, pauseMs, dropWait = false }) {
     asked = true;
     controller.abort();
   };
-  return { standIn, reads, waiting, stop, result };
+  return { standIn, reads, seconds: () => seconds, waiting, stop, result };
 }
 
 test("mobilynet's stand-in holds an overview read asked since its version until it changes, answers it at its deadline whatever it is, ends it when its asker does, and refuses a wait past 25 seconds", async () => {
@@ -492,18 +501,22 @@ test("a Stop while the Deploy's read waits at mobilynet for a change ends the De
 });
 
 test("while nothing changes, a Deploy that waits reads mobilynet's overview a few times a minute where it read it after every 5-second pause", async (t) => {
-  // A stand-in second takes 40 ms: the host's 5-second pause 200 ms, mobilynet's 20-second wait 800 ms, a minute 2.4 s.
-  const secondMs = 40;
+  // A stand-in second takes 20 ms: the host's 5-second pause 100 ms, mobilynet's 20-second wait 400 ms. The minute is
+  // the stand-in's, counted in its pauses and held seconds (waitingDeploy's seconds()), never in real time, so a slow
+  // machine changes no count.
+  const secondMs = 20;
   const minute = async (dropWait) => {
     const run = waitingDeploy({ secondMs, pauseMs: 5 * secondMs, dropWait });
     await run.waiting;
     const from = run.reads.length;
-    // jskit-test: fixed-wait - the window, one stand-in minute, in which the reads of mobilynet's overview are counted
-    await sleep(60 * secondMs);
-    const sent = run.reads.slice(from);
-    run.stop();
+    const start = run.seconds();
+    try {
+      await until(() => run.seconds() >= start + 60, 4000);
+    } finally {
+      run.stop();
+    }
     assert.equal((await run.result).outcome, "stopped");
-    return sent;
+    return run.reads.slice(from).filter((read) => read.second < start + 60);
   };
   const before = await minute(true);
   const after = await minute(false);

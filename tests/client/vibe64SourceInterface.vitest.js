@@ -60,6 +60,8 @@ it('dirty files disable indexed symbol use and explanations while keeping the ed
 it('stale indexes stop indexed Code but retain authored Program context and editing paths', async () => {
   const html = await renderInterface({ current: false, assistantAvailable: true, source: '' });
   expect(html).toContain('Index out of date.');
+  // The Architecture menu's control is Re-scan project: the alert names it as the menu shows it.
+  expect(html).toContain('Architecture → ⋯ → Re-scan project');
   expect(html).toMatch(/<button[^>]*disabled[^>]*>Code<\/button>/u);
   expect(html).toContain('Program unavailable.');
   expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>Code · whole file<\/button>/u);
@@ -127,7 +129,9 @@ it('components and values offer Code without an inapplicable function-explanatio
 it('file explanations do not require a project index and never offer a whole-project scan', async () => {
   const html = await renderInterface({ current: false, indexed: false, assistantAvailable: true });
   expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>Generate explanation<\/button>/u);
-  expect(html).not.toContain('Re-scan project');
+  // No scan control here: the alert only names Architecture's own Re-scan project.
+  expect(html).not.toMatch(/<button[^>]*>\s*Re-scan project/u);
+  expect(html).toContain('Architecture → ⋯ → Re-scan project');
   expect(html).not.toContain('Scanning project');
   expect(html).toMatch(/<button[^>]*disabled[^>]*>Generate pseudocode<\/button>/u);
   const dirty = await renderInterface({ dirty: true, assistantAvailable: true });

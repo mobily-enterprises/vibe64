@@ -14,7 +14,9 @@ served without going through Preview; shorter ids are kept. For
 each click, form submit or Enter in Preview it saves the element's role, up to
 40 characters of the text the page shows for it (its visible text or label)
 and the component file it belongs to; a password field is saved only as
-"password field". It never saves what you type, request contents, headers,
+"password field". A recording saves up to 500 of these; it still records the
+requests of later ones, without the click, submit or Enter that made them. It
+never saves what you type, request contents, headers,
 cookies, query strings or function arguments, and the recorder opens no
 network port. Anyone who can view the session can read its recordings.
 
@@ -57,7 +59,8 @@ affected, and a recording in another session keeps running when you switch.
 Recording follows the project's server-side code in Node.js, Python and PHP.
 Code that runs in the browser is not recorded. A target whose runtime has no
 recorder, such as Go or Rust, shows **Recording not available for `<runtime>`**
-in the Record dialog.
+in the Record dialog, and a target that declares no runtime at all shows
+**Recording not available: this Output target declares no runtime**.
 
 Arrows between recorded functions come from the architecture scan's calls,
 which it reads only in the languages of the project's Stack components. A

@@ -86,6 +86,16 @@ test("GET, untrusted or stale gestures, successes and foreign origins are never 
   await ok.fetch("/api/notes", { method: "POST" });
   await settle();
   assert.equal(ok.appRequests().length, 0, "slice 1 reports failures only");
+  // An untrusted click, with no other gesture and no time passing, opens no window; a trusted one at the same moment does.
+  const scripted = bridgeFrame();
+  scripted.gesture("click", false);
+  await scripted.fetch("/api/notes", { method: "POST" });
+  await settle();
+  assert.equal(scripted.appRequests().length, 0, "an untrusted click is no learner gesture");
+  scripted.gesture("submit", true);
+  await scripted.fetch("/api/notes", { method: "POST" });
+  await settle();
+  assert.equal(scripted.appRequests().length, 1, "a trusted submit at the same moment is");
 });
 
 test("a server error and a network failure after a trusted click map to their failure codes", async () => {

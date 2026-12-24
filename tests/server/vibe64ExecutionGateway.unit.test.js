@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -128,14 +129,14 @@ async function existingDifferentUsername() {
   return "";
 }
 
-async function waitForFile(filePath, message = "Timed out waiting for file.", timeoutMs = 1000) {
-  const startedAt = Date.now();
-  while (Date.now() - startedAt < timeoutMs) {
-    try {
-      return await readFile(filePath, "utf8");
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+// Waits until the file holds what its writer wrote: writeFileSync creates it empty before its one write, so an empty
+// read waits on. Only a writer that never writes, or a fresh process that never starts, reaches the hang bound.
+async function waitForFile(filePath, message = "Timed out waiting for file.") {
+  const hangAt = Date.now() + 30_000;
+  while (Date.now() < hangAt) {
+    const text = await readFile(filePath, "utf8").catch(() => "");
+    if (text) return text;
+    await new Promise((resolve) => setTimeout(resolve, 10));
   }
   throw new Error(message);
 }
@@ -146,6 +147,25 @@ async function writeExecutable(filePath, content = "") {
   });
   await writeFile(filePath, content, "utf8");
   await chmod(filePath, 0o755);
+}
+
+// A stand-in for sudo that prints and then runs until its terminal closes, as the helper it would start does.
+const FIXTURE_SUDO_UNTIL_CLOSED = `#!${process.execPath}\nprocess.stdout.write("fixture-sudo-only\\n");\n` +
+  "setInterval(() => {}, 1000);\n";
+
+// node-pty as the terminal engine loads it, so a test can make a terminal's start fail.
+const nodePty = createRequire(new URL("../../packages/vibe64-execution/src/server/engines/terminalSessions.js",
+  import.meta.url))("node-pty");
+
+// Waits until the terminal reads `status`, or is gone.
+async function waitForTerminalStatus(id, namespace, status) {
+  const hangAt = Date.now() + 30_000;
+  while (Date.now() < hangAt) {
+    const snapshot = readTerminalSession(id, { namespace });
+    if (!snapshot.ok || snapshot.status === status) return snapshot;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return readTerminalSession(id, { namespace });
 }
 
 // Waits until the terminal's output shows the text, or its command has ended (its output is then complete). A fixed
@@ -210,7 +230,9 @@ test("capture cancellation drains the command and its child before returning", a
     runtimes: [], signal: cancellation.signal, timeout: 10000
   });
   t.after(() => cancellation.abort());
-  const pid = Number(await waitForFile(marker, "Cancellation fixture did not start.", 5000));
+  const pid = Number(await waitForFile(marker, "Cancellation fixture did not start."));
+  // A pid that is not one would read no /proc entry and pass the check below without checking anything.
+  assert.ok(Number.isSafeInteger(pid) && pid > 0, `The fixture wrote no child pid: ${pid}`);
   cancellation.abort();
   cancellation.abort();
   const result = await running;
@@ -244,9 +266,9 @@ test("execution gateway injects shared tool and fallback git identity env", asyn
       "console.log(JSON.stringify({ shared: process.env.VIBE64_SHARED_CACHE_ROOT, browsers: process.env.PLAYWRIGHT_BROWSERS_PATH, npmPrefix: process.env.NPM_CONFIG_PREFIX, path: process.env.PATH, author: process.env.GIT_AUTHOR_NAME, email: process.env.GIT_AUTHOR_EMAIL, committer: process.env.GIT_COMMITTER_NAME, committerEmail: process.env.GIT_COMMITTER_EMAIL }))"
     ],
     project: {
-      workspace: "sas"
+      workspace: "northwind"
     },
-    userKey: "merc"
+    userKey: "kim"
   });
 
   assert.equal(result.ok, true, result.output);
@@ -258,10 +280,10 @@ test("execution gateway injects shared tool and fallback git identity env", asyn
   assert.equal(pathParts[0], `${RUNTIME_PACKS}/policy-bin`);
   assert.equal(pathParts[1], `${RUNTIME_PACKS}/managed-bin`);
   assert.ok(pathParts.includes(path.join(currentUser.homedir, ".local", "bin")));
-  assert.equal(env.author, "merc via Vibe64");
-  assert.equal(env.email, "merc@sas.users.vibe64.invalid");
+  assert.equal(env.author, "kim via Vibe64");
+  assert.equal(env.email, "kim@northwind.users.vibe64.invalid");
   assert.equal(env.committer, "Vibe64");
-  assert.equal(env.committerEmail, "vibe64@sas.users.vibe64.invalid");
+  assert.equal(env.committerEmail, "vibe64@northwind.users.vibe64.invalid");
 });
 
 test("a host whose homes cannot start programs gives each login's commands its tool homes, over the server's own and never ~/.local, and a staging account keeps its home's", async (t) => {
@@ -290,7 +312,7 @@ test("a host whose homes cannot start programs gives each login's commands its t
     env: { ...NO_PERSON_GIT_CONFIG_ENV, GEM_HOME: "/srv/own-gems" },
     command: process.execPath,
     args: ["-e", "const e = process.env; console.log(JSON.stringify({ npmPrefix: e.NPM_CONFIG_PREFIX, npmCache: e.NPM_CONFIG_CACHE, go: e.GOPATH, gems: e.GEM_HOME, path: e.PATH }))"],
-    project: { workspace: "sas" },
+    project: { workspace: "northwind" },
     userKey: "person"
   });
   assert.equal(result.ok, true, result.output);
@@ -393,26 +415,26 @@ test("execution gateway gives Codex commands only their declared database env, f
       databaseEnv: {
         DB_CLIENT: "mysql2",
         DB_HOST: "127.0.0.1",
-        DB_NAME: "sas_compas_next",
+        DB_NAME: "northwind_books",
         DB_PASSWORD: "secret",
         DB_PORT: "24712",
         DB_USER: "vibe64_dev_app"
       },
-      workspace: "sas"
+      workspace: "northwind"
     },
     purpose: "codex",
-    userKey: "merc"
+    userKey: "kim"
   });
 
   assert.equal(result.ok, true, result.output);
   assert.deepEqual(JSON.parse(result.stdout), {
-    author: "merc via Vibe64",
-    authorEmail: "merc@sas.users.vibe64.invalid",
+    author: "kim via Vibe64",
+    authorEmail: "kim@northwind.users.vibe64.invalid",
     browsers: `${RUNTIME_PACKS}/playwright/browsers`,
     committer: "Vibe64",
-    committerEmail: "vibe64@sas.users.vibe64.invalid",
+    committerEmail: "vibe64@northwind.users.vibe64.invalid",
     dbHost: "127.0.0.1",
-    dbName: "sas_compas_next",
+    dbName: "northwind_books",
     home: currentUser.homedir,
   });
 });
@@ -444,16 +466,16 @@ test("execution gateway gives Codex PTY terminals the same declared DB, Git iden
       databaseEnv: {
         DB_CLIENT: "mysql2",
         DB_HOST: "127.0.0.1",
-        DB_NAME: "sas_compas_next"
+        DB_NAME: "northwind_books"
       },
-      workspace: "sas"
+      workspace: "northwind"
     },
     purpose: "codex",
     terminal: {
       commandPreview: "codex-env",
       namespace
     },
-    userKey: "merc"
+    userKey: "kim"
   });
 
   assert.equal(result.ok, true, result.error || "");
@@ -462,11 +484,11 @@ test("execution gateway gives Codex PTY terminals the same declared DB, Git iden
     const match = String(snapshot.output || "").match(/VIBE64_ENV:(\{[^\r\n]+\})/u);
     assert.ok(match, snapshot.output);
     assert.deepEqual(JSON.parse(match[1]), {
-      author: "merc via Vibe64",
-      authorEmail: "merc@sas.users.vibe64.invalid",
+      author: "kim via Vibe64",
+      authorEmail: "kim@northwind.users.vibe64.invalid",
       browsers: `${RUNTIME_PACKS}/playwright/browsers`,
       dbHost: "127.0.0.1",
-      dbName: "sas_compas_next",
+      dbName: "northwind_books",
       home: currentUser.homedir,
     });
   } finally {
@@ -503,27 +525,27 @@ test("execution gateway gives detached Codex app-server commands the shared brow
       envPolicy: "auth",
       mode: "detached",
       project: {
-        workspace: "sas"
+        workspace: "northwind"
       },
       purpose: "codex",
       runtimes: ["node26", "git", "playwright"],
       session: {
         metadata: {
-          session_git_command_actor_user_key: "merc"
+          session_git_command_actor_user_key: "kim"
         },
         sessionId: "session-1",
         targetRoot: tempDir
       },
-      userKey: "merc"
+      userKey: "kim"
     });
 
     assert.equal(result.ok, true, result.error || result.output);
     assert.deepEqual(JSON.parse(await waitForFile(outputPath)), {
-      author: "merc via Vibe64",
-      authorEmail: "merc@sas.users.vibe64.invalid",
+      author: "kim via Vibe64",
+      authorEmail: "kim@northwind.users.vibe64.invalid",
       browsers: `${RUNTIME_PACKS}/playwright/browsers`,
       committer: "Vibe64",
-      committerEmail: "vibe64@sas.users.vibe64.invalid"
+      committerEmail: "vibe64@northwind.users.vibe64.invalid"
     });
   } finally {
     await rm(tempDir, {
@@ -658,7 +680,7 @@ test("execution gateway permits same-user direct execution only on a host withou
   assert.equal(realUserActorRequiresInstalledHelper(actor), false);
   // Workspace env names say nothing about the host; only its profile does.
   const previousWorkspace = process.env.VIBE64_WORKSPACE;
-  process.env.VIBE64_WORKSPACE = "sas";
+  process.env.VIBE64_WORKSPACE = "northwind";
   t.after(() => {
     if (previousWorkspace === undefined) delete process.env.VIBE64_WORKSPACE;
     else process.env.VIBE64_WORKSPACE = previousWorkspace;
@@ -1098,7 +1120,7 @@ test("a provider's runLocal sets a PTY's env exactly", async () => {
       mode: "pty",
       project: {
         databaseEnv: { DB_CLIENT: "mysql2", DB_PASSWORD: "policy-secret" },
-        workspace: "sas"
+        workspace: "northwind"
       },
       purpose: "codex",
       runtimes: [],
@@ -1374,12 +1396,12 @@ test("execution gateway gives staging commands staging DB env, Git identity, sha
       stagingEnv: {
         DB_CLIENT: "mysql2",
         DB_HOST: "127.0.0.1",
-        DB_NAME: "prod_sas_app",
+        DB_NAME: "prod_northwind_app",
         DB_PASSWORD: "prod-secret",
         DB_PORT: "3306",
         DB_USER: "vibe64_prod_app"
       },
-      workspace: "sas"
+      workspace: "northwind"
     },
     purpose: "staging",
     runtimes: ["git", "gh", "playwright"],
@@ -1389,9 +1411,9 @@ test("execution gateway gives staging commands staging DB env, Git identity, sha
   assert.equal(result.ok, true, result.output);
   const env = JSON.parse(result.stdout);
   assert.equal(env.author, `${currentUser.username} via Vibe64`);
-  assert.equal(env.authorEmail, `${currentUser.username}@sas.users.vibe64.invalid`);
+  assert.equal(env.authorEmail, `${currentUser.username}@northwind.users.vibe64.invalid`);
   assert.equal(env.browsers, `${RUNTIME_PACKS}/playwright/browsers`);
-  assert.equal(env.db, "prod_sas_app");
+  assert.equal(env.db, "prod_northwind_app");
   assert.equal(env.gitPrompt, "0");
   assert.equal(env.home, currentUser.homedir);
   assert.equal(env.mysql, undefined);
@@ -1544,7 +1566,7 @@ test("execution gateway resolves project Env records without inventing database 
         APP_PUBLIC_URL: "http://localhost:3000",
         DB_CLIENT: "mysql2",
         DB_HOST: "127.0.0.1",
-        DB_NAME: "sas_compas_next",
+        DB_NAME: "northwind_books",
         DB_PASSWORD: "runtime-secret"
       }
     },
@@ -1554,7 +1576,7 @@ test("execution gateway resolves project Env records without inventing database 
   assert.equal(result.ok, true, result.output);
   assert.deepEqual(JSON.parse(result.stdout), {
     browsers: `${RUNTIME_PACKS}/playwright/browsers`,
-    db: "sas_compas_next",
+    db: "northwind_books",
     publicUrl: "http://localhost:3000"
   });
 });
@@ -1572,15 +1594,15 @@ test("execution gateway ignores caller-provided Git identity policy env", async 
       GIT_AUTHOR_NAME: "Wrong User"
     },
     project: {
-      workspace: "sas"
+      workspace: "northwind"
     },
-    userKey: "merc"
+    userKey: "kim"
   });
 
   assert.equal(result.ok, true, result.output);
   assert.deepEqual(JSON.parse(result.stdout), {
-    email: "merc@sas.users.vibe64.invalid",
-    name: "merc via Vibe64"
+    email: "kim@northwind.users.vibe64.invalid",
+    name: "kim via Vibe64"
   });
 });
 
@@ -1680,9 +1702,9 @@ test("execution gateway prefers explicitly configured nested Git identity", asyn
           }
         }
       },
-      workspace: "sas"
+      workspace: "northwind"
     },
-    userKey: "merc"
+    userKey: "kim"
   });
 
   assert.equal(result.ok, true, result.output);
@@ -1706,9 +1728,9 @@ test("execution gateway prefers GitHub identity before fallback identity", async
         email: "octo@example.invalid",
         login: "octocat"
       },
-      workspace: "sas"
+      workspace: "northwind"
     },
-    userKey: "merc"
+    userKey: "kim"
   });
 
   assert.equal(result.ok, true, result.output);
@@ -1731,11 +1753,11 @@ test("execution gateway lets GitHub projects make local commits with fallback id
     cwd: root,
     gitTransport: "github-https",
     project: {
-      workspace: "sas"
+      workspace: "northwind"
     },
     purpose: "github",
     runtimes: ["git"],
-    userKey: "merc"
+    userKey: "kim"
   });
   assert.equal(add.ok, true, add.output);
 
@@ -1746,18 +1768,18 @@ test("execution gateway lets GitHub projects make local commits with fallback id
     cwd: root,
     gitTransport: "github-https",
     project: {
-      workspace: "sas"
+      workspace: "northwind"
     },
     purpose: "github",
     runtimes: ["git"],
-    userKey: "merc"
+    userKey: "kim"
   });
   assert.equal(commit.ok, true, commit.output);
 
   const log = await git(root, ["log", "-1", "--format=%an <%ae>|%cn <%ce>"]);
   assert.equal(
     log.stdout.trim(),
-    "merc via Vibe64 <merc@sas.users.vibe64.invalid>|Vibe64 <vibe64@sas.users.vibe64.invalid>"
+    "kim via Vibe64 <kim@northwind.users.vibe64.invalid>|Vibe64 <vibe64@northwind.users.vibe64.invalid>"
   );
 });
 
@@ -2008,8 +2030,8 @@ test("execution gateway owns GitHub transport and safe-directory env", async () 
       "console.log(JSON.stringify(process.env))"
     ],
     gitSafeDirectories: [
-      "/srv/host-data/sas/projects/compas-next",
-      "/srv/host-data/sas/projects/compas-next/sessions/active/one/source"
+      "/srv/host-data/northwind/projects/books",
+      "/srv/host-data/northwind/projects/books/sessions/active/one/source"
     ],
     gitTransport: "github-https",
     purpose: "github",
@@ -2029,8 +2051,8 @@ test("execution gateway owns GitHub transport and safe-directory env", async () 
   assert.equal(env.GIT_TERMINAL_PROMPT, "0");
   assert.ok(entries.some((entry) => entry.key === "url.https://github.com/.insteadOf" && entry.value === "git@github.com:"));
   assert.ok(entries.some((entry) => entry.key === "credential.https://github.com.helper" && entry.value === "!/usr/bin/env gh auth git-credential"));
-  assert.ok(entries.some((entry) => entry.key === "safe.directory" && entry.value === "/srv/host-data/sas/projects/compas-next"));
-  assert.ok(entries.some((entry) => entry.key === "safe.directory" && entry.value === "/srv/host-data/sas/projects/compas-next/sessions/active/one/source"));
+  assert.ok(entries.some((entry) => entry.key === "safe.directory" && entry.value === "/srv/host-data/northwind/projects/books"));
+  assert.ok(entries.some((entry) => entry.key === "safe.directory" && entry.value === "/srv/host-data/northwind/projects/books/sessions/active/one/source"));
 });
 
 test("execution gateway owns token-backed GitHub git transport without gh helper", async () => {
@@ -2042,7 +2064,7 @@ test("execution gateway owns token-backed GitHub git transport without gh helper
     ],
     gitAuthToken: "github-token",
     gitSafeDirectories: [
-      "/srv/host-data/sas/projects/compas-next"
+      "/srv/host-data/northwind/projects/books"
     ],
     gitTransport: "github-token",
     purpose: "staging",
@@ -2063,7 +2085,7 @@ test("execution gateway owns token-backed GitHub git transport without gh helper
   assert.ok(entries.some((entry) => entry.key === "url.https://github.com/.insteadOf" && entry.value === "git@github.com:"));
   assert.ok(entries.some((entry) => entry.key === "credential.https://github.com.helper" && entry.value.includes("VIBE64_GIT_AUTH_TOKEN")));
   assert.equal(entries.some((entry) => String(entry.value || "").includes("gh auth git-credential")), false);
-  assert.ok(entries.some((entry) => entry.key === "safe.directory" && entry.value === "/srv/host-data/sas/projects/compas-next"));
+  assert.ok(entries.some((entry) => entry.key === "safe.directory" && entry.value === "/srv/host-data/northwind/projects/books"));
 });
 
 test("GitHub auth shell preserves an injected token without requiring askpass", async () => {
@@ -2246,9 +2268,8 @@ test("execution gateway detached mode starts a long-running process and returns 
 
 test("execution gateway rejects detached real-user commands when the process is not that user", async () => {
   const username = await existingDifferentUsername();
-  if (!username) {
-    return;
-  }
+  // A machine without one can not prove this refusal, so it fails, naming what it lacks, instead of passing unchecked.
+  assert.ok(username, "This test needs an account other than the one running it: root, nobody or daemon.");
 
   const result = await runVibe64Command({
     actor: "named-user",
@@ -2296,8 +2317,12 @@ test("execution gateway applies capture maxBuffer centrally", async () => {
     maxBuffer: 1024
   });
 
-  assert.equal(result.ok, true, result.output);
-  assert.equal(result.stdout.length, 1024);
+  // The command exits 0, but its output was cut at the limit, so the capture failed and says why.
+  assert.equal(result.ok, false, result.output);
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.code, "vibe64_command_capture_output_too_large");
+  assert.match(result.error, /^Command's stdout was larger than 1024 characters: .+\nmaxBuffer exceeded$/u);
+  assert.equal(result.stdout, "x".repeat(1024));
 });
 
 test("execution gateway captures binary output without text decoding", async () => {
@@ -2334,10 +2359,10 @@ test("capture preserves stdout and stderr whitespace on success and failure", as
 test("execution gateway rejects an actor HOME mismatch", () => {
   assert.throws(() => assertActorHomeEnv({
     user: {
-      home: "/home/sas-daemon"
+      home: "/home/northwind-daemon"
     }
   }, {
-    HOME: "/home/merc"
+    HOME: "/home/kim"
   }), {
     code: "vibe64_command_home_actor_mismatch"
   });
@@ -2448,16 +2473,16 @@ test("execution helper client sends normalized payloads through sudo helper", as
     actor: {
       user: {
         gid: 1001,
-        home: "/home/merc",
+        home: "/home/kim",
         uid: 1001,
-        username: "merc"
+        username: "kim"
       }
     },
     args: ["status", "--short"],
     command: "git",
-    cwd: "/srv/host-data/sas/projects/app",
+    cwd: "/srv/host-data/northwind/projects/app",
     env: {
-      GIT_AUTHOR_NAME: "merc via Vibe64"
+      GIT_AUTHOR_NAME: "kim via Vibe64"
     },
     input: "stdin text",
     operation: "github-workflow-command"
@@ -2509,14 +2534,14 @@ test("execution helper client preserves captured stdout and stderr", async () =>
     actor: {
       user: {
         gid: 1001,
-        home: "/home/merc",
+        home: "/home/kim",
         uid: 1001,
-        username: "merc"
+        username: "kim"
       }
     },
     args: ["status"],
     command: "git",
-    cwd: "/srv/host-data/sas/projects/app",
+    cwd: "/srv/host-data/northwind/projects/app",
     operation: "github-workflow-command"
   });
   const result = await runHelperCommand(payload, {
@@ -2768,7 +2793,8 @@ test("execution gateway pty mode spools real-user helper payloads centrally", as
       await rm(root, { recursive: true, force: true });
     }
   });
-  await writeExecutable(path.join(root, "sudo"), `#!${process.execPath}\nprocess.stdout.write("fixture-sudo-only\\n");\n`);
+  // It runs until its terminal closes, as the helper does: the payload it was given is read while it runs.
+  await writeExecutable(path.join(root, "sudo"), FIXTURE_SUDO_UNTIL_CLOSED);
   const previousPath = process.env.PATH;
   process.env.PATH = root;
   try {
@@ -2838,7 +2864,7 @@ test("execution gateway helper-backed pty evaluates terminal args and env factor
       await rm(root, { recursive: true, force: true });
     }
   });
-  await writeExecutable(path.join(root, "sudo"), `#!${process.execPath}\nprocess.stdout.write("fixture-sudo-only\\n");\n`);
+  await writeExecutable(path.join(root, "sudo"), FIXTURE_SUDO_UNTIL_CLOSED);
   const previousPath = process.env.PATH;
   process.env.PATH = root;
   try {
@@ -2892,6 +2918,72 @@ test("execution gateway helper-backed pty evaluates terminal args and env factor
   assert.equal(payload.env.HOME, "/home/ada");
   assert.equal(payload.uid, actorUid);
   assert.equal(payload.gid, actorGid);
+});
+
+// A payload holds the command's whole env, a sign-in's secrets among them. The helper removes one it takes; one it
+// never takes (sudo -n ended before it ran, with no rule for it, or the terminal never started) stayed on disk for
+// good, one more for each failed start.
+test("a real-user terminal's helper payload is removed once its terminal ends, or when the terminal never starts", async (t) => {
+  useHost(t, MANAGED_HOST);
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-exec-pty-helper-leftover-"));
+  const namespace = `v64-exec-pty-helper-leftover-${Date.now()}`;
+  const actorUid = process.getuid() === 1001 ? 1002 : 1001;
+  const actorGid = process.getgid() === 1001 ? 1002 : 1001;
+  let ended;
+  t.after(async () => {
+    try {
+      if (ended?.id) await closeTerminalSession(ended.id, { namespace });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  // sudo -n with no rule for the helper ends at once, before any helper reads the payload.
+  await writeExecutable(path.join(root, "sudo"), `#!${process.execPath}\nprocess.exit(1);\n`);
+  const request = {
+    args: ["auth", "status"],
+    command: "gh",
+    cwd: "/home/ada",
+    envPolicy: "auth",
+    mode: "pty",
+    purpose: "github",
+    terminal: { helperPayloadRoot: root, namespace }
+  };
+  const options = {
+    actor: { requiresRealUser: true, user: { gid: actorGid, home: "/home/ada", uid: actorUid, username: "ada" } },
+    cwd: "/home/ada",
+    env: { GH_TOKEN: "fixture-secret", HOME: "/home/ada", LOGNAME: "ada", USER: "ada" }
+  };
+  const payloadRoot = path.join(root, "exec-helper-payloads");
+  const previousPath = process.env.PATH;
+  const startPty = async () => {
+    process.env.PATH = root;
+    try {
+      return await runPtyCommand(request, options);
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+    }
+  };
+
+  ended = await startPty();
+  assert.equal(ended.ok, true, ended.error);
+  // A terminal reads exited once its close step has run.
+  assert.equal((await waitForTerminalStatus(ended.id, namespace, "exited")).status, "exited");
+  assert.deepEqual(await readdir(payloadRoot), [], "the payload of a terminal whose sudo ended at once stayed");
+
+  const spawnTerminal = nodePty.spawn;
+  nodePty.spawn = () => {
+    throw Object.assign(new Error("no pseudo-terminal is free"), { code: "EAGAIN" });
+  };
+  let refused;
+  try {
+    refused = await startPty();
+  } finally {
+    nodePty.spawn = spawnTerminal;
+  }
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /no pseudo-terminal is free/u);
+  assert.deepEqual(await readdir(payloadRoot), [], "the payload of a terminal that never started stayed");
 });
 
 

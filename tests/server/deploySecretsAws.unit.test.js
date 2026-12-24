@@ -287,25 +287,44 @@ test("AWS: each service's own role reads, by a pattern of each one's name, the s
   assert.deepEqual(await readsOf(`v64-${short}-execution-web`), webRuns());
 });
 
-test("AWS: the two roles every service shared before each had its own stay, reading what they read, while a service's running or starting revision or a group's template uses them, and go with the machines' instance profile once none does", async () => {
-  const { standIn, client, adapter, run, record } = awsWorld();
+/**
+ * The two roles a release before each service had its own made, which every service shared, each reading all of the
+ * deployment's secrets; the machines' with its instance profile. `parts` names which.
+ */
+async function makeSharedRoles({ standIn, client, record }, parts = ["execution", "machine"]) {
   const short = record.deploymentId.slice(-8);
-  // A release before this one made two roles every service shared, each reading all of the deployment's secrets.
   const wildcard = `arn:aws:secretsmanager:${standIn.region}:*:secret:vibe64/${record.deploymentId}/*`;
-  const makeShared = async () => {
-    for (const [part, service] of [["execution", "ecs-tasks.amazonaws.com"], ["machine", "ec2.amazonaws.com"]]) {
-      await client.query("iam", "CreateRole", {
-        RoleName: `v64-${short}-${part}`, Path: "/vibe64/", "Tags.member": [{ Key: LABEL.deployment, Value: record.deploymentId }],
-        AssumeRolePolicyDocument: JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Principal: { Service: service }, Action: "sts:AssumeRole" }] })
-      });
-      await client.query("iam", "PutRolePolicy", {
-        RoleName: `v64-${short}-${part}`, PolicyName: "vibe64-secrets",
-        PolicyDocument: JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: "secretsmanager:GetSecretValue", Resource: [wildcard] }] })
-      });
-    }
-    await client.query("iam", "CreateInstanceProfile", { InstanceProfileName: `v64-${short}-machine`, Path: "/vibe64/" });
-    await client.query("iam", "AddRoleToInstanceProfile", { InstanceProfileName: `v64-${short}-machine`, RoleName: `v64-${short}-machine` });
-  };
+  for (const [part, service] of [["execution", "ecs-tasks.amazonaws.com"], ["machine", "ec2.amazonaws.com"]].filter(([part]) => parts.includes(part))) {
+    await client.query("iam", "CreateRole", {
+      RoleName: `v64-${short}-${part}`, Path: "/vibe64/", "Tags.member": [{ Key: LABEL.deployment, Value: record.deploymentId }],
+      AssumeRolePolicyDocument: JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Principal: { Service: service }, Action: "sts:AssumeRole" }] })
+    });
+    await client.query("iam", "PutRolePolicy", {
+      RoleName: `v64-${short}-${part}`, PolicyName: "vibe64-secrets",
+      PolicyDocument: JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: "secretsmanager:GetSecretValue", Resource: [wildcard] }] })
+    });
+  }
+  if (!parts.includes("machine")) return;
+  await client.query("iam", "CreateInstanceProfile", { InstanceProfileName: `v64-${short}-machine`, Path: "/vibe64/" });
+  await client.query("iam", "AddRoleToInstanceProfile", { InstanceProfileName: `v64-${short}-machine`, RoleName: `v64-${short}-machine` });
+}
+
+/** web's tasks moved onto the shared execution role, as a service a Deploy didn't move from before still runs; rolled out. */
+async function webOnSharedRole({ standIn, client, record }, web) {
+  const short = record.deploymentId.slice(-8);
+  const cluster = `v64-${short}-cluster`;
+  const { services: [service] } = await client.json("ecs", "DescribeServices", { cluster, services: [web] });
+  const { taskDefinition: own } = await client.json("ecs", "DescribeTaskDefinition", { taskDefinition: service.taskDefinition });
+  const { taskDefinition: onShared } = await client.json("ecs", "RegisterTaskDefinition", { ...own, executionRoleArn: standIn.view().roles.find((one) => one.name === `v64-${short}-execution`).arn });
+  await client.json("ecs", "UpdateService", { cluster, service: web, taskDefinition: onShared.taskDefinitionArn });
+  return { cluster, own };
+}
+
+test("AWS: the two roles every service shared before each had its own stay, reading what they read, while a service's running or starting revision or a group's template uses them, and go with the machines' instance profile once none does", async () => {
+  const world = awsWorld();
+  const { standIn, client, adapter, run, record } = world;
+  const short = record.deploymentId.slice(-8);
+  const makeShared = () => makeSharedRoles(world);
   const shared = () => ({
     roles: standIn.view().roles.map((one) => one.name).filter((name) => [`v64-${short}-execution`, `v64-${short}-machine`].includes(name)).sort(),
     profiles: standIn.view().profiles.map((one) => one.name).filter((name) => name === `v64-${short}-machine`)
@@ -320,12 +339,8 @@ test("AWS: the two roles every service shared before each had its own stay, read
   // web's tasks start with the shared role again (a service a Deploy didn't move): it stays, reading what it read.
   await makeShared();
   for (let step = 0; step < 2; step += 1) standIn.advance();
-  const cluster = `v64-${short}-cluster`;
   const web = first.record.items["service.web"].id;
-  const { services: [service] } = await client.json("ecs", "DescribeServices", { cluster, services: [web] });
-  const { taskDefinition: own } = await client.json("ecs", "DescribeTaskDefinition", { taskDefinition: service.taskDefinition });
-  const { taskDefinition: onShared } = await client.json("ecs", "RegisterTaskDefinition", { ...own, executionRoleArn: standIn.view().roles.find((one) => one.name === `v64-${short}-execution`).arn });
-  await client.json("ecs", "UpdateService", { cluster, service: web, taskDefinition: onShared.taskDefinitionArn });
+  const { cluster, own } = await webOnSharedRole(world, web);
   await secrets.deployed(await secrets.list());
   assert.deepEqual(shared(), { roles: [`v64-${short}-execution`], profiles: [] }, "the execution role stays while web's revision uses it; the machine role goes");
   assert.equal(standIn.mayRead("shop-web", `vibe64/${record.deploymentId}/services/web`), true);
@@ -334,6 +349,49 @@ test("AWS: the two roles every service shared before each had its own stay, read
   for (let step = 0; step < 3; step += 1) standIn.advance();
   await secrets.deployed(await secrets.list());
   assert.deepEqual(shared(), { roles: [], profiles: [] });
+
+  // workers' group on a template version whose machines start with the shared instance profile (a group a Deploy didn't
+  // move): the machine role and its profile stay; the execution role, which no service uses, goes. Before, the template's
+  // profile was compared as its whole ARN with the role's name, and the profile went from under the group.
+  await makeShared();
+  for (let step = 0; step < 2; step += 1) standIn.advance();
+  const group = standIn.view().scalingGroups.find((one) => one.name === `v64-${short}-service-workers`);
+  const template = standIn.view().templates.find((one) => one.id === group.template.id);
+  const profileArn = standIn.view().profiles.find((one) => one.name === `v64-${short}-machine`).arn;
+  const version = standIn.handlers.ec2.CreateLaunchTemplateVersion({
+    LaunchTemplateId: template.id, LaunchTemplateData: { ...template.versions[Number(group.template.version) - 1], IamInstanceProfile: { Arn: profileArn } }
+  }).launchTemplateVersion.versionNumber;
+  standIn.handlers.autoscaling.UpdateAutoScalingGroup({ AutoScalingGroupName: group.name, LaunchTemplate: { LaunchTemplateId: template.id, Version: String(version) } });
+  await secrets.deployed(await secrets.list());
+  assert.deepEqual(shared(), { roles: [`v64-${short}-machine`], profiles: [`v64-${short}-machine`] }, "the machine role and its profile stay while workers' template uses them");
+});
+
+test("AWS: a live Deploy narrows every role though a service still runs on the shared role and never had its own: removed secrets go, the shared role stays", async () => {
+  const world = awsWorld();
+  const { standIn, adapter, run, record } = world;
+  const short = record.deploymentId.slice(-8);
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const secrets = adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app });
+  await secrets.set("OLD_KEY", "old-1", { idempotencyKey: "own-less-old" });
+  await secrets.remove("OLD_KEY", { idempotencyKey: "own-less-remove" });
+
+  // web's tasks start on the shared execution role, and its own role was never made (a service made before each had its
+  // own, which this Deploy kept as it was).
+  await makeSharedRoles(world, ["execution"]);
+  for (let step = 0; step < 2; step += 1) standIn.advance();
+  await webOnSharedRole(world, first.record.items["service.web"].id);
+  const iam = standIn.handlers.iam;
+  const ownRole = `v64-${short}-execution-web`;
+  for (const policy of iam.ListRolePolicies({ RoleName: ownRole }).PolicyNames.member) iam.DeleteRolePolicy({ RoleName: ownRole, PolicyName: policy });
+  iam.DeleteRole({ RoleName: ownRole });
+
+  // Before, the read of web's own role (not there) was put and IAM's NoSuchEntity stopped the rest at every live Deploy.
+  await secrets.deployed(await secrets.list());
+  assert.notEqual(secretNamed(standIn, pathOf(record, "OLD_KEY")).deleted, null, "the removed secret, which nothing runs, is deleted");
+  assert.ok(standIn.view().roles.some((one) => one.name === `v64-${short}-execution`), "the shared role web runs on stays");
+  assert.equal(standIn.view().roles.some((one) => one.name === ownRole), false);
+  assert.equal(standIn.mayRead("shop-web", `vibe64/${record.deploymentId}/services/web`), true);
 });
 
 test("AWS: a service deleted where another made in its place runs with the same role keeps that role's reads", async () => {

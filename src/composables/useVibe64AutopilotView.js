@@ -542,14 +542,14 @@ function useVibe64AutopilotView(props, emit, {
     assistantDirectAllowed.value
   ));
 
-  function prefillComposer(text = "", { append = false } = {}) {
+  // Adds a prompt below what the person already typed and brings the chat forward (on a phone it is otherwise hidden).
+  function prefillComposer(text = "") {
     const prompt = normalizeText(text);
     if (!prompt || !assistantDraftAvailable.value) {
       return false;
     }
-    composerDraft.value = append && composerDraft.value.trim()
-      ? `${composerDraft.value}\n\n${prompt}` : prompt;
-    emit(append ? "chat-attention" : "project-attention");
+    composerDraft.value = composerDraft.value.trim() ? `${composerDraft.value}\n\n${prompt}` : prompt;
+    emit("chat-attention");
     return true;
   }
 

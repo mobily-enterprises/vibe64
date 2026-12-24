@@ -15,6 +15,11 @@ const SCANNED_TRANSCRIPTS = 4096;
 const RUNS_BEHIND = new Set(["env", "time", "nice", "nohup", "command", "exec"]);
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
 const REDIRECTION = /^\d*(?:>>?|<|>&|&>)/u;
+// timeout's options whose value, written apart, is the next word: `timeout -s KILL 600`, `timeout -k 5 600`.
+const TIMEOUT_VALUE_OPTIONS = new Set(["-s", "--signal", "-k", "--kill-after"]);
+// A shell that runs the script after its -c option: `bash -lc "npm test"`, `sh -c '…'`.
+const SHELL = /^(?:ba|z|da)?sh$/u;
+const SCRIPT_OPTION = /^-[A-Za-z]*c[A-Za-z]*$/u;
 
 /** A shell command line's simple commands, each its words: split where the shell would (&&, ||, ;, |, &, newlines). */
 function shellCommands(line) {
@@ -58,9 +63,9 @@ function ownWords(words) {
     } else if (RUNS_BEHIND.has(rest[0])) {
       rest = rest.slice(1);
     } else if (rest[0] === "timeout") {
-      // Its options, then the duration.
+      // Its options, each with its value when written apart, then the duration.
       let index = 1;
-      while (rest[index]?.startsWith("-")) index += 1;
+      while (rest[index]?.startsWith("-")) index += TIMEOUT_VALUE_OPTIONS.has(rest[index]) ? 2 : 1;
       rest = rest.slice(index + 1);
     } else {
       return rest;
@@ -68,15 +73,30 @@ function ownWords(words) {
   }
 }
 
+/** The script a shell's words run with -c (`bash -o pipefail -lc "npm test"`), or null when they run none. */
+function shellScript(words) {
+  if (!SHELL.test(String(words[0] || "").split("/").at(-1))) return null;
+  for (let index = 1; words[index]?.startsWith("-") || words[index]?.startsWith("+"); index += 1) {
+    if (SCRIPT_OPTION.test(words[index])) return words[index + 1] ?? null;
+    // -o and +o name a shell option as the next word.
+    if (/^[-+]o$/u.test(words[index])) index += 1;
+  }
+  return null;
+}
+
 /**
- * The first whole-suite run a shell command line holds, as its words read, or "".
+ * The first whole-suite run a shell command line holds, as its words read, or "": a shell's -c script is read as the
+ * shell runs it.
  * @param {string} line
  * @param {{ verification?: string[][], scripts?: Record<string, string> }} declared
  */
 function wholeSuiteShellRun(line, declared) {
   for (const words of shellCommands(String(line || ""))) {
     const own = ownWords(words);
-    if (own[0] !== "cd" && runsWholeSuite(own, declared)) return own.join(" ");
+    const script = shellScript(own);
+    const run = script !== null ? wholeSuiteShellRun(script, declared)
+      : own[0] !== "cd" && runsWholeSuite(own, declared) ? own.join(" ") : "";
+    if (run) return run;
   }
   return "";
 }

@@ -7,7 +7,7 @@ import test from "node:test";
 import { withSessionKnex } from "../../packages/vibe64-database-tools/src/server/connection.js";
 import { inspectDatabaseSchema } from "../../packages/vibe64-database-tools/src/server/databaseDialect.js";
 import { searchDatabaseLookup } from "../../packages/vibe64-database-tools/src/server/lookup.js";
-import { cancelDatabaseQuery, executeDatabaseQuery, insertDatabaseRow, updateDatabaseCell, deleteDatabaseRow } from "../../packages/vibe64-database-tools/src/server/queryExecutor.js";
+import { __testables as queryExecutorTestables, cancelDatabaseQuery, executeDatabaseQuery, insertDatabaseRow, updateDatabaseCell, deleteDatabaseRow } from "../../packages/vibe64-database-tools/src/server/queryExecutor.js";
 
 test("SQLite schema, results, edits, read isolation and cancellation use real databases", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-sqlite-"));
@@ -91,6 +91,15 @@ test("SQLite schema, results, edits, read isolation and cancellation use real da
       assert.equal(writingWith.command, "INSERT");
       await deleteDatabaseRow({ knex, schema, table: { schema: "main", name: "people" }, key: { columns: [{ column: "id", value: "2" }] }, confirmed: true });
       await assert.rejects(executeDatabaseQuery({ connection, knex, readOnly: false, sql: "ATTACH DATABASE ':memory:' AS outside" }));
+      // Past the editor's own count, the driver runs one statement: SQLite prepares the first and leaves the rest.
+      const raw = await knex.client.acquireConnection();
+      try {
+        await queryExecutorTestables.sendStatement(knex, raw, "sqlite", "SELECT 1; DELETE FROM people");
+      } finally {
+        await knex.client.releaseConnection(raw);
+      }
+      const left = await executeDatabaseQuery({ connection, knex, schema, readOnly: false, sql: "SELECT count(*) FROM people" });
+      assert.deepEqual(left.rows, [["1"]], "the DELETE after the first statement never ran");
     });
     await withSessionKnex({ kind: "sqlite", database: filename, readOnly: true }, async ({ connection, knex }) => {
       const activeQueries = new Map();
@@ -113,6 +122,54 @@ test("SQLite schema, results, edits, read isolation and cancellation use real da
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+// Only SQLite's own sqlite_ names are its internal tables; in LIKE an unescaped _ matches any character.
+test("SQLite inspection lists a project's tables whose names merely start with sqlite", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-sqlite-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const filename = path.join(root, "development.sqlite");
+  const setup = new DatabaseSync(filename);
+  setup.exec(`CREATE TABLE sqlitelog (id INTEGER PRIMARY KEY, line TEXT UNIQUE);
+    CREATE TABLE sqlite3_stats (id INTEGER PRIMARY KEY, log_id INTEGER REFERENCES sqlitelog(id));
+    CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT);`);
+  setup.close();
+  await withSessionKnex({ kind: "sqlite", database: filename, readOnly: true }, async ({ connection, knex }) => {
+    const schema = await inspectDatabaseSchema({ connection, knex });
+    // AUTOINCREMENT makes SQLite's own sqlite_sequence, which stays out.
+    assert.deepEqual(schema.tables.map((table) => table.name), ["notes", "sqlite3_stats", "sqlitelog"]);
+    const log = schema.tables.find((table) => table.name === "sqlitelog");
+    assert.deepEqual(log.columns.map((column) => column.name), ["id", "line"]);
+    assert.deepEqual(log.indexes.map((index) => index.columns), [["line"]]);
+    assert.deepEqual(schema.relationships.map((relation) => [relation.sourceTable, relation.referencedTable]),
+      [["main.sqlite3_stats", "main.sqlitelog"]]);
+  });
+});
+
+// A key the schema snapshot names may no longer be unique (an index dropped since the refresh): the change it matched
+// on several rows is undone, so "refused" is true.
+test("a cell edit or row delete whose key matches several rows changes none of them", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-sqlite-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const filename = path.join(root, "development.sqlite");
+  const setup = new DatabaseSync(filename);
+  setup.exec(`CREATE TABLE people (id INTEGER PRIMARY KEY, team TEXT, visits INTEGER);
+    INSERT INTO people(team, visits) VALUES ('red', 5), ('red', 5), ('blue', 5);`);
+  setup.close();
+  await withSessionKnex({ kind: "sqlite", database: filename, readOnly: false }, async ({ connection, knex }) => {
+    const inspected = await inspectDatabaseSchema({ connection, knex });
+    const schema = { ...inspected, tables: inspected.tables.map((table) => ({ ...table,
+      keys: [...table.keys, { columns: ["team"], name: "people_team_dropped", primary: false }] })) };
+    const key = { columns: [{ column: "team", value: "red" }] };
+    const table = { schema: "main", name: "people" };
+    await assert.rejects(updateDatabaseCell({ knex, schema, edit: { table, column: "visits", key, originalValue: "5" }, value: "9" }),
+      { code: "vibe64_database_edit_ambiguous" });
+    await assert.rejects(deleteDatabaseRow({ knex, schema, table, key, confirmed: true }), { code: "vibe64_database_delete_ambiguous" });
+  });
+  const check = new DatabaseSync(filename, { readOnly: true });
+  assert.deepEqual(check.prepare("SELECT team, visits FROM people ORDER BY id").all().map((row) => [row.team, row.visits]),
+    [["red", 5], ["red", 5], ["blue", 5]]);
+  check.close();
 });
 
 test("SQLite schema reading asks the same few queries however many tables and indexes there are", async () => {

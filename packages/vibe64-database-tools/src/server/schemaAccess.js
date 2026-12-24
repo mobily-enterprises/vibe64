@@ -212,9 +212,9 @@ function searchDatabaseSchema(schema = {}, value = "") {
     query: search,
     returnedCount: selected.length,
     totalObjects: tables.length,
-    truncated: catalogueRequested
-      ? tables.length > MAX_DATABASE_SCHEMA_CATALOG_ENTRIES
-      : ranked.length > selected.length
+    // A search that matches nothing shows the catalogue instead, cut like the one asked for.
+    truncated: ranked.length > selected.length ||
+      (showCatalog && tables.length > MAX_DATABASE_SCHEMA_CATALOG_ENTRIES)
   });
 }
 

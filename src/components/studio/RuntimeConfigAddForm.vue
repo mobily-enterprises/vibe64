@@ -35,7 +35,7 @@
         <!-- Pending while its own add saves (keeps focus, ignores a second press); disabled when it cannot run. -->
         <v-btn
           v-pending="busy"
-          :disabled="!entry.key || disabled"
+          :disabled="!trimmedKey || disabled"
           color="primary"
           rounded="pill"
           type="button"
@@ -88,16 +88,18 @@ const buttonLabel = computed(() => {
   return props.replacing ? "Replace value" : "Add";
 });
 
+// The key Add sends: a key of only spaces is none, so Add is not offered for it.
+const trimmedKey = computed(() => String(entry.value.key || "").trim());
+
 function update(field, value) {
   entry.value = { ...entry.value, [field]: value };
 }
 
 function submit() {
-  const key = String(entry.value.key || "").trim();
-  if (!key || props.busy) {
+  if (!trimmedKey.value || props.busy) {
     return;
   }
-  emit("add", { key, secret: entry.value.secret === true, value: entry.value.value });
+  emit("add", { key: trimmedKey.value, secret: entry.value.secret === true, value: entry.value.value });
 }
 </script>
 

@@ -164,10 +164,22 @@ async function markLaunchTerminalReady({
   const updatedTerminal = readTerminalSession(terminalSessionId, {
     namespace
   }) || updatedSession || readyTerminal;
-  await publishSessionChanged(sessionId, {
-    projectSlug,
-    reason: "output-target-ready"
-  });
+  // The launch is ready once stored: a failed announcement is logged and never undoes it, so an interactive Run still
+  // moves to running (outputTargetLaunchCoordination's markLaunchReady) and the status read's repair still answers it.
+  try {
+    await publishSessionChanged(sessionId, {
+      projectSlug,
+      reason: "output-target-ready"
+    });
+  } catch (error) {
+    vibe64SessionDebugLog("server.outputTargetTerminal.readyMarker.publicationError", {
+      error: vibe64SessionDebugError(error),
+      sessionId,
+      terminalSessionId
+    }, {
+      level: "warn"
+    });
+  }
   vibe64SessionDebugLog("server.outputTargetTerminal.readyMarker.ready", {
     source: readyMetadata.launchReadySource,
     sessionId,

@@ -44,7 +44,7 @@
         "surfaces": [
           {
             "subpath": "./server/registerRoutes",
-            "summary": "Registers active-session Genesis City status, read, and synchronous refresh routes."
+            "summary": "Registers active-session Genesis City status, read, refresh (answered as still refreshing after two seconds), refresh status and cancel routes."
           },
           {
             "subpath": "./server/service",

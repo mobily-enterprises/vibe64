@@ -28,6 +28,7 @@ import {
   serviceUserNamespace,
   START_SCRIPT_RUNS_ARGUMENTS
 } from "../../packages/vibe64-execution/src/host/stagingLogin.js";
+import { printStagingUnit } from "../../packages/vibe64-execution/src/host/serviceOperations.js";
 import { stagingUnitFile } from "../../packages/vibe64-execution/src/host/systemdUnits.js";
 import { assertDurablyReplaced, traceDurableWrites } from "./durableWriteTrace.js";
 
@@ -266,17 +267,19 @@ test("on a host keeping accounts in the extra users database, the login shell ch
   assert.deepEqual(await readdir(prefixParent), []);
 });
 
+// A staging unit as root writes it: the public service's (`environment`, `start.sh`), or another service's of the same
+// release (`environment-<service>`, `start-<service>.sh`).
 function stagingUnitLines({ user = ACCOUNT, release = "20261111_080000z-ab12cd34", name = "vibe64-staging-test-shop-0123456789ab.service",
-  runtimePackRoot = "" } = {}) {
+  runtimePackRoot = "", service = "" } = {}) {
   const handover = `/var/lib/vibe64-staging/test/shop/handover/${release}`;
   return {
     lines: stagingUnitFile({
-      environmentFile: `${handover}/environment`,
+      environmentFile: `${handover}/${service ? `environment-${service}` : "environment"}`,
       helperPath: HELPER,
       loopbackPort: 41000,
       owner: { username: "v64d_test" },
       runtimePackRoot,
-      startScript: `${handover}/start.sh`,
+      startScript: `${handover}/${service ? `start-${service}.sh` : "start.sh"}`,
       servicePath: "/opt/vibe64/runtime-packs/node26/bin:/usr/bin:/bin",
       unitName: name,
       user: { stagingAccount: { appRoot: "/var/lib/vibe64-staging/test/shop/app", databaseRoot: "/var/lib/vibe64-staging/test/shop/database" }, username: user },
@@ -308,6 +311,30 @@ test("a staging login finds the account's own staging unit as root installed it,
   const odd = { lines: [`User=${ACCOUNT}`, "ExecStart=/bin/sh -c true"], name: "vibe64-staging-test-shop-dddddddddddd.service" };
   assert.throws(() => runningStagingUnit(ACCOUNT, { isActive: () => true, units: () => [odd] }),
     /does not start a Vibe64 staging service/u);
+});
+
+// A Deployment with services runs each as its own unit of the one account. A login took the first running unit in
+// the unit folder's order, which could be a worker's: it loaded the worker's Env and start script, and staging-logs,
+// staging-status and staging-restart acted on the worker. With none running, the last of its own in that same order.
+test("a staging login finds the release's public service among its services, whatever order the unit folder lists them in", () => {
+  const app = stagingUnitLines({ name: "vibe64-staging-test-shop-bbbbbbbbbbbb.service" });
+  const worker = stagingUnitLines({ name: "vibe64-staging-test-shop-aaaaaaaaaaaa.service", service: "worker" });
+  for (const units of [[worker, app], [app, worker]]) {
+    for (const isActive of [() => true, () => false]) {
+      const unit = runningStagingUnit(ACCOUNT, { isActive, units: () => units });
+      assert.equal(unit.name, app.name, `listed ${units.map(({ name }) => name).join(", ")}`);
+      assert.equal(path.basename(unit.environmentFile), "environment");
+      assert.equal(path.basename(unit.startScript), "start.sh");
+    }
+  }
+  // Among units alike, the running one, else the same one whatever the listing order.
+  const older = stagingUnitLines({ name: "vibe64-staging-test-shop-cccccccccccc.service", release: "r1" });
+  for (const units of [[app, older], [older, app]]) {
+    assert.equal(runningStagingUnit(ACCOUNT, { isActive: (name) => name === older.name, units: () => units }).name, older.name);
+    assert.equal(runningStagingUnit(ACCOUNT, { isActive: () => false, units: () => units }).name, older.name);
+  }
+  // An account with only other services still logs in to one of them.
+  assert.equal(runningStagingUnit(ACCOUNT, { isActive: () => false, units: () => [worker] }).name, worker.name);
 });
 
 // The service's PATH starts with the runtime packs' tool wrappers (policy-bin's npm), which find their pack by the folder
@@ -509,6 +536,30 @@ test("staging-logs reads 200 lines unless told, from a time journalctl takes as 
   }
 });
 
+// journalctl's own error (its stderr, on a failed read) was printed under "Recent service output:", as if the app had
+// written it.
+test("staging-logs and staging-status say when the journal cannot be read, never showing its error as the service's output", (t) => {
+  const unit = "vibe64-staging-test-shop-0123456789ab.service";
+  const printed = (journal) => {
+    const written = [];
+    t.mock.method(process.stdout, "write", (text) => {
+      written.push(String(text));
+      return true;
+    });
+    try {
+      printStagingUnit(unit, { runRoot: () => "ActiveState=active", runRootAllowFailure: () => journal });
+    } finally {
+      t.mock.restoreAll();
+    }
+    return written.join("");
+  };
+  assert.equal(printed({ status: 1, stderr: "Failed to open journal: Permission denied\n", stdout: "" }),
+    "Service state:\nActiveState=active\n\nThe service's output could not be read: Failed to open journal: Permission denied\n");
+  assert.equal(printed({ status: 0, stderr: "", stdout: "listening on 41000\n" }),
+    "Service state:\nActiveState=active\n\nRecent service output:\nlistening on 41000\n");
+  assert.equal(printed({ status: 0, stderr: "", stdout: "" }), "Service state:\nActiveState=active\n");
+});
+
 test("staging activity is logind's own record of each login and, apart, what each login reported, oldest first", () => {
   const asked = [];
   const journal = {
@@ -527,7 +578,7 @@ test("staging activity is logind's own record of each login and, apart, what eac
   const runRootAllowFailure = (command, args) => {
     asked.push([command, ...args]);
     const entries = journal[args.at(-1)];
-    return { stdout: ["not json", ...entries.map((entry) => JSON.stringify(entry)), ""].join("\n") };
+    return { status: 0, stderr: "", stdout: ["not json", ...entries.map((entry) => JSON.stringify(entry)), ""].join("\n") };
   };
   const activity = stagingActivity({ uid: 991, username: ACCOUNT }, { runRootAllowFailure });
   // Root's logind writes the first; anything the account logs carries its own uid, never root's.
@@ -551,6 +602,15 @@ test("staging activity is logind's own record of each login and, apart, what eac
   assert.equal(flooded.entries.find(({ source }) => source === "login").message, "line 1");
   assert.equal(flooded.entries.filter(({ source }) => source === "host").length, 2);
   assert.deepEqual(stagingActivity(null), { entries: [], olderOmitted: { host: false, login: false } });
+});
+
+test("staging activity refuses a journal read that failed instead of reporting no logins", () => {
+  const failed = (status, stderr, error) => () => stagingActivity({ uid: 991, username: ACCOUNT }, {
+    runRootAllowFailure: () => ({ status, stderr, stdout: "", error })
+  });
+  assert.throws(failed(1, "Failed to open journal: Permission denied\n"),
+    /could not read the journal: Failed to open journal: Permission denied/u);
+  assert.throws(failed(null, "", new Error("spawnSync journalctl ENOENT")), /could not read the journal: spawnSync journalctl ENOENT/u);
 });
 
 test("only a staging account's own staging login reaches staging-shell, staging-service and staging-enter", async () => {

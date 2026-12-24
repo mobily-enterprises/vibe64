@@ -137,7 +137,8 @@ the program is missing, Step 2 shows a warning instead of the sign-in or key for
 - **[Claude Code, Codex or opencode] isn't installed on this computer**, with its
   official one-line install command, a **Copy** button and **Other ways to install**.
   Open a terminal on this computer, paste the command and press Enter, then choose
-  **Check again**. You run the command yourself.
+  **Check again**. You run the command yourself. If the browser will not copy, the
+  warning says so under the command: select it and copy it yourself.
 - **[Program] didn't start**: it is installed but could not be run at all. Choose
   **Check again**; if it keeps failing, reinstall it. Its own error output is under
   **Details**, collapsed. A program that runs but reports a sign-in problem keeps

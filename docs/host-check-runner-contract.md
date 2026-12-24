@@ -174,7 +174,9 @@ means something systemic, so no further part starts (`notRun`,
 check of named files never gets it. Vibe64 calls it once the plan's
 Review and Deslop has completed the plan, and again only after the plan's one
 automatic fix, when the person's next message carries on a plan waiting at its
-final check, when their Resume goes on with a paused plan whose next step is
+final check, when they press **Retry** on a plan that is on and waits at its
+final check (the Resume of that waiting plan, which goes on with its next step
+at once), when their Resume goes on with a paused plan whose next step is
 its final check, or after an orderly restart (a planned stop or an update) while
 it ran; never after a crash, and never for a part or an item's files after a
 failure: a failed part reruns only what failed within this call (`narrowed`
@@ -340,9 +342,9 @@ and runs no item check.
   first failure gets the plan's one automatic fix (the AI fixes what failed,
   then the plan's Review and Deslop and the final check run again); a failure
   after it, or a check that couldn't run, gets one report turn that fixes
-  nothing. Nothing else runs again by itself: the person's next message carries
-  the plan on (one more fix and check after a failure, the final check again
-  otherwise).
+  nothing. Nothing else runs again by itself: the person's next message, or
+  their **Retry** on the waiting plan's card, carries the plan on (one more fix
+  and check after a failure, the final check again otherwise).
 
 ## The project's check records
 
@@ -534,7 +536,12 @@ files.
   reads what failed from it; `narrowed`: the `narrow` it ran, when it ran only
   what failed; `durationMs` (number): how long its tests ran; `where`
   (string): where they ran (a machine's name and CPUs, or the host's own
-  place), so only runs in the same place are compared.
+  place), so only runs in the same place are compared; `failureCap`
+  (number, optional): the failure limit the host ran it with, for a whole
+  Verification part. Without it the record keeps no `report`, so a run it
+  answers prints no times, and a run that stopped at the limit is taken for
+  one that ran every test, so the next check runs only what it saw fail
+  rather than the whole part.
 - Answers the record it kept, with the tree Vibe64 worked out (`tree`, a
   64-hex-digit id), and `warning` (string) when the run took noticeably longer
   than its command's last pass: print it. Only a record with `exit` `0`, not

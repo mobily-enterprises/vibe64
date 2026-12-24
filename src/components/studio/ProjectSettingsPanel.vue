@@ -475,7 +475,11 @@ watch(() => repositoryWorkflow.value.requirePullRequest, (value) => {
   requirePullRequest.value = value === true;
 }, { immediate: true });
 async function saveRepositoryWorkflow() {
-  await repositoryWorkflowCommand.run({ requirePullRequest: requirePullRequest.value });
+  try {
+    await repositoryWorkflowCommand.run({ requirePullRequest: requirePullRequest.value });
+  } catch {
+    // The command already presents the failure through shared action feedback; the choice stays for another try.
+  }
   await resource.reload();
 }
 
@@ -553,9 +557,13 @@ async function savePromptHints() {
   if (!promptHintsChanged.value || !promptHintsCanEdit.value || promptHintsSaving.value) {
     return;
   }
-  await promptHintsSaveCommand.run({
-    promptHints: promptHintsDraft.value
-  });
+  try {
+    await promptHintsSaveCommand.run({
+      promptHints: promptHintsDraft.value
+    });
+  } catch {
+    // The command already presents the failure through shared action feedback; the choice stays for another try.
+  }
   await resource.reload();
 }
 

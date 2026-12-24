@@ -9,6 +9,7 @@ import {
   inspectGenesisProject,
   inspectGenesisSkills,
   inspectGenesisStackComponents,
+  inspectGenesisSubsystems,
   inspectVibe64ArchitectureInspection,
   inspectVibe64ArchitectureLayout,
   inspectVibe64ConnectedDevelopment,
@@ -50,4 +51,16 @@ test("Vibe64's own genesis/stack.md parses for Genesis and for every operation s
     assert.notEqual(inspection.status, "blocked", `${section}: ${JSON.stringify(inspection.diagnostics)}`);
     assert.deepEqual(inspection.diagnostics ?? [], [], section);
   }
+});
+
+// Architecture warns about every layout root that no indexed subsystem owns, and a root left out of every group sits
+// outside the authored layers: each declared subsystem is placed in exactly one group, and nothing else is.
+test("Vibe64's own Architecture layout places exactly the subsystems genesis/subsystems.md declares", async () => {
+  const options = { projectRoot };
+  const map = await inspectGenesisSubsystems(options);
+  assert.equal(map.status, "valid");
+  const declared = map.subsystems.map(entry => entry.sourceRoot).filter(Boolean).sort();
+  const placed = (await inspectVibe64ArchitectureLayout(options)).groups.flatMap(group => group.subsystems.map(member => member.root));
+  assert.deepEqual(placed.filter(root => !declared.includes(root)), [], "layout roots no subsystem declares");
+  assert.deepEqual(declared.filter(root => !placed.includes(root)), [], "declared subsystems no group places");
 });

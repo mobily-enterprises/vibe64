@@ -158,8 +158,8 @@ for (const stage of ["implementation", "review"]) test(`continue retains ${stage
   assert.equal(f.state().status, "working"); assert.equal(f.helperCalls(), 1);
 });
 
-// The plan machine (15 Dec 2026): a plan step that waits leaves the plan waiting for what it names (11 Dec 2026, sas
-// geoff: it stopped as "ended"), still on; nothing goes on by itself, and the person's next message carries it on (14 Dec
+// The plan machine (15 Dec 2026): a plan step that waits leaves the plan waiting for what it names (11 Dec 2026, a
+// workspace: it stopped as "ended"), still on; nothing goes on by itself, and the person's next message carries it on (14 Dec
 // 2026, the owner: "It's insane that it asks me to retry").
 for (const stage of ["implementation", "review"]) test(`wait at ${stage} leaves the plan waiting for what it names, and the person's next message carries it on`, async t => {
   const f = await fixture(t); if (stage === "review") await review(f); else await execute(f);
@@ -203,10 +203,15 @@ test("accepted steering keeps the AI's earlier report and remains with Senior", 
   assert.equal(f.helperCalls(), 1);
 });
 
-for (const changes of [{ messageId: "foreign" }, { turnId: "old" }, { stage: "planning" }, { decision: "invented" }, { explanation: "" }]) {
+// Each is refused for its own reason: another request, turn or stage as a mismatch, a bad decision or explanation as
+// invalid, so a refusal for any other reason (a crash, an inactive turn) fails it.
+const MISMATCH = "vibe64_assistant_workflow_outcome_mismatch";
+const INVALID = "vibe64_assistant_workflow_outcome_invalid";
+for (const [changes, code] of [[{ messageId: "foreign" }, MISMATCH], [{ turnId: "old" }, MISMATCH], [{ stage: "planning" }, MISMATCH],
+  [{ decision: "invented" }, INVALID], [{ explanation: "" }, INVALID]]) {
   test(`invalid or stale outcome is refused: ${JSON.stringify(changes)}`, async t => {
     const f = await fixture(t); await f.service.send("session-1", request, f.context);
-    await assert.rejects(report(f, "handoff", changes)); assert.equal(f.sends.length, 1); assert.equal(f.state().outcome, undefined);
+    await assert.rejects(report(f, "handoff", changes), { code }); assert.equal(f.sends.length, 1); assert.equal(f.state().outcome, undefined);
   });
 }
 
@@ -245,14 +250,48 @@ test("uncertain Senior delivery is checked against its original receipt without 
   assert.equal(f.sends.length, 2); assert.equal(f.state().delivery, "accepted"); assert.equal(f.state().followup.messageId, pending.followup.messageId);
 });
 
-for (const blocked of ["goal", "question", "access"]) test(`${blocked} prevents the plan's next step: the plan waits for the person`, async t => {
+// A step Vibe64 prepared goes out only over the conversation and plan it was decided on: a message the person sent
+// since, or a changed plan, refuses it unsent (vibe64_assistant_routing_continuation_changed), and the request ends saying
+// why. Here the step's first send was lost and the AI proves it never received it, so Check delivery would send it now.
+for (const changed of ["nothing", "message", "plan"]) test(`a prepared step whose conversation or plan changed is never sent over it: ${changed} changed`, async t => {
+  const f = await fixture(t); await execute(f); f.failAdmission(); await finish(f, "handoff");
+  assert.equal(f.state().delivery, "uncertain"); assert.equal(f.sends.length, 2);
+  const tail = await f.context.runtime.store.readConversationTail();
+  if (changed === "message") {
+    f.context.runtime.store.readConversationTail = async () => [...tail, { user: { messageId: "other-1", text: "Something else came up." }, messages: [] }];
+  }
+  if (changed === "plan") {
+    const plan = await readWorkPlan(f.context);
+    await manageWorkPlan(f.context, { operation: "write", text: plan.text + "\n- [ ] Another agreed condition\n",
+      expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "senior");
+  }
+  f.failAdmission(false);
+  f.agent.inspectMessageAdmission = async () => ({ admission: "not-admitted" });
+  const retry = f.restart().send("session-1", { messageId: request.messageId, reviewAction: "retry" }, f.context);
+  if (changed === "nothing") {
+    await retry;
+    assert.equal(f.sends.length, 3, "the unchanged step is sent"); assert.equal(f.state().delivery, "accepted");
+    return;
+  }
+  await assert.rejects(retry, { code: "vibe64_assistant_routing_continuation_changed" });
+  assert.equal(f.sends.length, 2, "nothing is sent over the newer conversation or plan");
+  assert.deepEqual([f.state().status, f.state().delivery, f.state().error], ["complete", "pending",
+    "The conversation or plan changed before continuation. Stop this handoff and send a new request."]);
+});
+
+for (const blocked of ["goal", "question", "approval", "access"]) test(`${blocked} prevents the plan's next step: the plan waits for the person`, async t => {
   const f = await fixture(t); await execute(f); await report(f, "handoff");
   if (blocked === "goal") f.agent.readGoal = async () => ({ goal: { status: "active" } });
   if (blocked === "question") f.agent.sessionState = async () => ({ turn: { active: false, waitingForInput: true } });
+  if (blocked === "approval") f.agent.sessionState = async () => ({ turn: { active: false }, pendingRequests: [{ id: "approval-1" }] });
   if (blocked === "access") f.connections.set("codex:openai", { available: false, errorCode: "disabled", message: "Account disabled" });
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   // The plan's Review and Deslop couldn't start: the plan waits with why, and the person's next message goes on.
   assert.equal(await runState(f), "waiting"); assert.equal(f.sends.length, 1);
+  if (["question", "approval"].includes(blocked)) {
+    assert.equal((await readPlanState(f.context)).waiting.message,
+      "The plan's next turn couldn't start: Answer the pending question or approval before continuing.");
+  }
 });
 
 const customOverride = { schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex", modelProviderId: "openai",
@@ -270,7 +309,7 @@ for (const mode of ["senior", "junior", "custom"]) test(`direct ${mode} work end
   assert.deepEqual(started(f), [AUTO_SAVE_STARTED]); assert.deepEqual(f.saves, [0]);
 });
 
-// whs2, 10 Dec 2026: asked to stop a check and archive a plan already archived, planning could only report wait, and the
+// A project, 10 Dec 2026: asked to stop a check and archive a plan already archived, planning could only report wait, and the
 // chat looped on "Waits for you: changing the plan", Continue, and the same answer. Such a request ends with complete.
 test("a request about the plan that finds nothing to change ends with complete; the plan stays as it was", async t => {
   const f = await fixture(t); f.router.respond = async () => ({ ok: true, text: '{"mode":"senior"}' });
@@ -441,7 +480,8 @@ test("the bound plan helper returns workflow identity without a plan and forward
   f.agent.sessionState = async () => ({ turn: { active: true, id: read.workflow.turnId } });
   const result = await commands.managePlan("session-1", { operation: "outcome", ...read.workflow, decision: "handoff", explanation: "Implementation and focused checks finished.", progress: true });
   assert.equal(result.outcome.decision, "handoff"); assert.equal(calls[0].vibe64User.username, "owner");
-  await assert.rejects(commands.managePlan("session-1", { operation: "outcome", ...read.workflow, turnId: "old", decision: "complete", explanation: "Spoofed", progress: true }));
+  await assert.rejects(commands.managePlan("session-1", { operation: "outcome", ...read.workflow, turnId: "old", decision: "complete", explanation: "Spoofed", progress: true }),
+    { code: "vibe64_assistant_workflow_outcome_mismatch" }, "a spoofed turn's outcome is refused as not the active turn's");
 });
 
 test("a live completion of a plan request observed before its native event continues it without reclassification", async t => {

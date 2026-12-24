@@ -86,3 +86,62 @@ test("Vibe64 event streams release every resource when a close handler fails", a
   assert.equal(released, true);
   assert.equal(reply.raw.ended, true);
 });
+
+/** The heartbeat timers a stream starts and clears, held by the test, which fires them itself. */
+function heldHeartbeats(t) {
+  const { setInterval: realSet, clearInterval: realClear } = globalThis;
+  const started = [];
+  const cleared = [];
+  globalThis.setInterval = (tick, ms) => {
+    const timer = { tick, ms, unref() {} };
+    started.push(timer);
+    return timer;
+  };
+  globalThis.clearInterval = (timer) => {
+    cleared.push(timer);
+  };
+  t.after(() => {
+    globalThis.setInterval = realSet;
+    globalThis.clearInterval = realClear;
+  });
+  return { started, cleared };
+}
+
+test("Vibe64 event streams stop writing and release every resource once, without ending the reply, when the client goes away", async (t) => {
+  const heartbeats = heldHeartbeats(t);
+  const reply = eventStreamReply();
+  const released = [];
+  let stream = null;
+  let finish = () => {};
+  const running = sendVibe64EventStream(reply, (api) => {
+    stream = api;
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  }, { heartbeatMs: 1000, retryMs: 0 });
+
+  assert.deepEqual(heartbeats.started.map((timer) => timer.ms), [1000]);
+  const [heartbeat] = heartbeats.started;
+  stream.onClose(() => released.push("watcher"));
+  stream.onClose(() => released.push("timer"));
+  heartbeat.tick();
+  assert.equal(reply.raw.chunks.join(""), ": connected\n\n: heartbeat\n\n", "no retry line when retryMs is 0, and a heartbeat while open");
+
+  reply.raw.emit("close");
+  assert.deepEqual(released, ["watcher", "timer"]);
+  assert.equal(stream.isClosed(), true);
+  stream.emit("source.updated", { path: "src/app.js" });
+  heartbeat.tick();
+  assert.equal(reply.raw.chunks.join(""), ": connected\n\n: heartbeat\n\n", "nothing is written after the client went away");
+  stream.onClose(() => released.push("late"));
+  assert.deepEqual(released, ["watcher", "timer", "late"], "a handler registered after the close runs at once");
+  reply.raw.emit("close");
+  assert.deepEqual(released, ["watcher", "timer", "late"], "a second close runs no handler again");
+
+  finish();
+  await running;
+  assert.deepEqual(released, ["watcher", "timer", "late"]);
+  assert.equal(reply.raw.ended, false, "a stream the client closed is not ended again");
+  assert.equal(reply.raw.listenerCount("close"), 0);
+  assert.deepEqual(heartbeats.cleared, [heartbeat], "the heartbeat is cleared");
+});

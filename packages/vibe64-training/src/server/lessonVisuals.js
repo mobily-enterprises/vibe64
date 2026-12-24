@@ -29,9 +29,10 @@ function createTrainingLessonVisuals({ learners, content }) {
         messageCode: "VIBE64_TRAINING_VISUAL_AUTH_REQUIRED"
       });
     }
-    const state = await learners.readState({ actor, attemptId, includeCompletion: true });
     // The reader shows ended lessons too, so any of this learner's retained
-    // attempts may read its pinned diagram.
+    // attempts may read its pinned diagram: only the saved attempts are read,
+    // never the lesson in progress, whose lesson the diagram does not need.
+    const state = await learners.readState({ actor });
     const attempt = state.progress.attempts.find(value => value.attemptId === attemptId);
     if (!attempt) {
       throw conflictFailure(

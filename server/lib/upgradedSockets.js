@@ -1,7 +1,7 @@
 // Node's closeAllConnections() closes only the connections its HTTP parser still owns. A connection upgraded to a
 // WebSocket (a terminal, the realtime socket, a Preview socket a host proxies, any owner's) has left the parser, yet
-// server.close() still waits for it, and a WebSocket's own close waits for its peer's answer, up to 30 seconds. On the
-// FINAL canary's restart one open browser kept Fastify's close running past the 8-second stop deadline.
+// server.close() still waits for it, and a WebSocket's own close waits for its peer's answer, up to 30 seconds. In a
+// host's release check, a restart with one open browser kept Fastify's close running past the 8-second stop deadline.
 // Every upgraded connection is kept here from its upgrade, so the stop's drain ends it with the rest.
 
 import { observeUpgrades } from "./upgradeObserver.js";

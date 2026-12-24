@@ -322,3 +322,55 @@ test("zips unpack without a system unzip, keeping executable bits and inner link
   }
   assert.equal(await stat(path.join(root, "evil")).catch(() => null), null);
 });
+
+// Each check above reads an entry's path as text, which a link the unpack made earlier can make wrong: on disk a path
+// below a link goes where the link points. The unpacking folder sits in `root`, so a write that escapes it lands here.
+test("a zip whose earlier links lead a later entry out of its folder never writes outside it", async (t) => {
+  const root = await temporaryFolder(t, "vibe64-zip-chain-");
+  for (const [name, entries, code] of [
+    // l1 is the unpacking folder; l2, made below l1, is really beside it and names the folder above; evil goes there.
+    ["chain.zip", [
+      { name: "cmdline-tools/l1", data: "..", mode: 0o120777 },
+      { name: "cmdline-tools/l1/l2", data: "..", mode: 0o120777 },
+      { name: "cmdline-tools/l1/l2/evil", data: "x" }
+    ], "VIBE64_PUBLISH_TOOLCHAIN_ENTRY_OUTSIDE"],
+    // l4's target reads as inside, but passes through l1, so it names the folder above; a file entry l4 writes through it.
+    ["relink.zip", [
+      { name: "cmdline-tools/l1", data: "..", mode: 0o120777 },
+      { name: "cmdline-tools/l4", data: "l1/../evil", mode: 0o120777 },
+      { name: "cmdline-tools/l4", data: "x" }
+    ], "VIBE64_PUBLISH_TOOLCHAIN_LINK_OUTSIDE"]
+  ]) {
+    await writeFile(path.join(root, name), zipOf(entries));
+    await assert.rejects(
+      unpackInto(path.join(root, name), path.join(root, `out-${name}`), { inner: "cmdline-tools", kind: "zip", baseEnvironment: process.env }),
+      (error) => error.code === code && /outside its folder/u.test(error.message),
+      name
+    );
+    assert.equal(await stat(path.join(root, "evil")).catch(() => null), null, `${name} wrote outside its folder`);
+  }
+});
+
+// A link was judged against the links made before it, and against the unpacking folder rather than the one folder of it
+// that is installed: a link through a later link, or one naming the unpacking folder, was left leading out.
+test("no link of an installed zip leads out of its folder, whatever order the archive lists its entries in", async (t) => {
+  const root = await temporaryFolder(t, "vibe64-zip-late-link-");
+  for (const [name, entries] of [
+    // a reads as cmdline-tools' parent, inside the unpacking folder; once x is made, a really names the parent of that.
+    ["later.zip", [
+      { name: "cmdline-tools/a", data: "x/../..", mode: 0o120777 },
+      { name: "cmdline-tools/x", data: ".", mode: 0o120777 }
+    ]],
+    // l1 names the unpacking folder, which is inside it; installed, cmdline-tools becomes the destination, and l1 its parent.
+    ["unpacking.zip", [{ name: "cmdline-tools/l1", data: "..", mode: 0o120777 }]]
+  ]) {
+    await writeFile(path.join(root, name), zipOf(entries));
+    const out = path.join(root, `out-${name}`);
+    await assert.rejects(
+      unpackInto(path.join(root, name), out, { inner: "cmdline-tools", kind: "zip", baseEnvironment: process.env }),
+      (error) => error.code === "VIBE64_PUBLISH_TOOLCHAIN_LINK_OUTSIDE" && /outside its folder/u.test(error.message),
+      name
+    );
+    assert.equal(await stat(out).catch(() => null), null, `${name} installed nothing`);
+  }
+});

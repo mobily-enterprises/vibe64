@@ -109,6 +109,9 @@ async function fixture(t, preferences = { mode: "auto" }, {
   checkRunner = PASSING_CHECK_RUNNER,
   // The note to the session a queued plan came from (projectPlanQueue.js's noteQueuedPlanToSender): none by default.
   noteQueuedPlanSender,
+  // What declares finished the pass an archived plan ran (serviceSessionWork.js's finishArchivedPlan): routing's own
+  // default, which records nothing, unless a test watches it.
+  finishPlanPass,
   // Genesis's record of an ended Master pass (masterPassRecord.js): none by default.
   finishMasterPass
 } = {}) {
@@ -261,6 +264,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
   const routingOptions = { systemRoot: root, allowAuto, serverRun, agent, exclusive, logger: silentLogger, onPlanCompleted, prepareSelection: async () => {},
     ...(turnShellRuns ? { turnShellRuns } : {}),
     ...(noteQueuedPlanSender ? { noteQueuedPlanSender } : {}),
+    ...(finishPlanPass ? { finishPlanPass } : {}),
     ...(finishMasterPass ? { finishMasterPass } : {}),
     checkRunner,
     writesWhileAssistantWorks: writes,

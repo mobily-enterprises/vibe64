@@ -1,4 +1,4 @@
-import { prepareReleaseChange } from "@local/vibe64-packaging/server/release";
+import { checkReleaseChanges, prepareReleaseChange } from "@local/vibe64-packaging/server/release";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 
 import { publishingError } from "./publishingError.js";
@@ -76,6 +76,16 @@ function createSessionReleaseWriter({
     if (result?.ok === false) throw writerError(result.error || `Could not ${file.before === null ? "create" : "change"} ${file.path}.`);
   }
 
+  /**
+   * Refuses, before anything is written, what any of several packages' changes
+   * would refuse once the packages before it were written: an external
+   * version, a missing version file, a version that is not newer, two packages
+   * that read one version file.
+   */
+  async function check({ sessionId, packages, notes }) {
+    await checkReleaseChanges({ projectRoot: await sessionRoot(sessionId), packages, notes });
+  }
+
   async function prepareAndWrite({ sessionId, entry, version, notes, user }) {
     const projectRoot = await sessionRoot(sessionId);
     const change = await prepareReleaseChange({ projectRoot, entry, version, notes, date: today() });
@@ -84,7 +94,10 @@ function createSessionReleaseWriter({
     return change;
   }
 
-  return Object.freeze({ prepareAndWrite });
+  return Object.freeze({
+    check,
+    prepareAndWrite
+  });
 }
 
 export { createSessionReleaseWriter };

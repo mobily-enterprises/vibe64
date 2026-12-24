@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import test from "../fixtures/codexNativeNetwork.js";
+import test, { codexAppServerArguments } from "../fixtures/codexNativeNetwork.js";
+import { stopProcessGroup } from "../fixtures/processGroupMembers.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { gunzipSync, zstdDecompressSync } from "node:zlib";
 import { CodexAppServerJsonRpcClient } from "@jskit-ai/assistant-core/testing/native-codex";
@@ -60,7 +60,8 @@ test("native Codex Stop kills current and late commands while preserving other w
         assert.ok(tool, "Native command tool must be available");
         const background = ["prior", "other"].includes(label);
         const args = {
-          cmd: `python3 -c "from pathlib import Path; import os, time; Path('${label}.started').write_text(str(os.getpid())); time.sleep(${background ? 50 : 4}); Path('${label}.finished').write_text('FINISHED')"`,
+          // The command runs in the Node that runs this test, which every host running it has.
+          cmd: `'${process.execPath}' -e "const fs = require('node:fs'); fs.writeFileSync('${label}.started', String(process.pid)); setTimeout(() => fs.writeFileSync('${label}.finished', 'FINISHED'), ${background ? 50 : 4} * 1000)"`,
           yield_time_ms: background ? 1000 : 30000
         };
         item = {
@@ -89,11 +90,7 @@ test("native Codex Stop kills current and late commands while preserving other w
   t.after(async () => {
     for (const threadId of threads) await client?.request("thread/backgroundTerminals/clean", { threadId }).catch(() => null);
     client?.close();
-    if (child?.exitCode === null && child.signalCode === null) {
-      const exited = once(child, "exit");
-      process.kill(-child.pid, "SIGTERM");
-      await exited;
-    }
+    await stopProcessGroup(child);
     provider.close();
     api.closeAllConnections();
     await new Promise((resolve) => api.close(resolve));
@@ -104,7 +101,7 @@ test("native Codex Stop kills current and late commands while preserving other w
     '[model_providers.probe]', 'name="probe"', `base_url="http://127.0.0.1:${api.address().port}/v1"`,
     'wire_api="responses"', 'requires_openai_auth=false', 'supports_websockets=false'
   ].join("\n"));
-  child = spawn("codex", ["app-server", "--listen", `unix://${socket}`, "-c", "features.remote_control=false", "-c", "features.plugins=false", "-c", "features.remote_plugin=false"], {
+  child = spawn("codex", codexAppServerArguments(socket), {
     cwd, env: { PATH: process.env.PATH, HOME: home, CODEX_HOME: home, LANG: "C.UTF-8" }, stdio: ["ignore", "ignore", "pipe"], detached: true
   });
   child.stderr.on("data", (chunk) => { stderr += chunk; });

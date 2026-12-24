@@ -13,7 +13,7 @@ import path from "node:path";
 import semver from "semver";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { notUsed } from "./adapterResults.js";
-import { errorSummary, lastLine } from "./commandOutput.js";
+import { commandFailure, commandFailureReason, commandSaid, errorSummary, lastLinesSaid } from "./commandOutput.js";
 import { inputsDigest, readDerivedFile, refuseTracked, removeDerivedFiles, writeDerivedFiles, writeTreeFile } from "./derivedFiles.js";
 
 const CONFIG = ".cargo/config.toml";
@@ -98,6 +98,10 @@ function refuseForeignConfig(connection, sessionSourceRoot, text) {
   }
 }
 
+// What a failed cargo command said: its first error line beside its last line, or its last line alone.
+const cargoSaid = result => errorSummary(commandSaid(result));
+const lastSaid = lastLinesSaid(1);
+
 async function cargoJson({ connection, runCommand, args, cwd }) {
   const result = await runCommand({ command: "cargo", args, cwd, timeout: CARGO_TIMEOUT_MS });
   let parsed = null;
@@ -108,7 +112,7 @@ async function cargoJson({ connection, runCommand, args, cwd }) {
   }
   if (result?.ok !== true || !parsed) {
     throw vibe64Error(
-      `Connected ${connection.name}: cargo ${args.join(" ")} failed. ${errorSummary(result?.stderr || result?.error)}`.trim(),
+      commandFailure(`Connected ${connection.name}: cargo ${args.join(" ")} failed.`, result, cargoSaid),
       "vibe64_connected_cargo_metadata_failed"
     );
   }
@@ -120,7 +124,7 @@ async function refuseOldCargo({ connection, runCommand, cwd }) {
   const match = /^cargo (\d+)\.(\d+)\.(\d+)/u.exec(String(result?.stdout || "").trim());
   if (result?.ok !== true || !match) {
     throw vibe64Error(
-      `Connected ${connection.name}: cargo --version failed. ${lastLine(result?.stderr || result?.error)}`.trim(),
+      commandFailure(`Connected ${connection.name}: cargo --version failed.`, result, lastSaid),
       "vibe64_connected_cargo_unavailable"
     );
   }
@@ -160,7 +164,7 @@ function recordedUnused(lines) {
  * The [patch] table each crate belongs in, from where the session's packages declare it; `unused`
  * names the crates no package of the session depends on, which get none.
  */
-function patchTables(connection, crates, metadata) {
+function patchTables(crates, metadata) {
   const tables = new Map();
   const unused = new Set();
   for (const crate of crates) {
@@ -184,7 +188,7 @@ function patchTables(connection, crates, metadata) {
     const key = patchKey(source);
     if (!key) {
       throw vibe64Error(
-        `Connected ${connection.name}: ${crate.name} comes from ${source || "a path"}, which Vibe64 cannot patch to the connected checkout.`,
+        `Connected ${crate.connection.name}: ${crate.name} comes from ${source || "a path"}, which Vibe64 cannot patch to the connected checkout.`,
         "vibe64_connected_cargo_source_unsupported"
       );
     }
@@ -224,7 +228,7 @@ async function applyCargo({ connection, connections, sessionSourceRoot, runComma
     cwd: sessionSourceRoot
   });
   const trackedLock = await readDerivedFile(sessionSourceRoot, "Cargo.lock");
-  const { tables, unused } = patchTables(connection, crates, declared);
+  const { tables, unused } = patchTables(crates, declared);
   // Every apply starts the derived lock from the tracked one, so the two differ only by the patched crates.
   await writeDerivedFiles({
     connection,
@@ -249,7 +253,11 @@ async function applyCargo({ connection, connections, sessionSourceRoot, runComma
     });
     if (moved?.ok !== true) {
       throw vibe64Error(
-        `Connected ${crate.connection.name}: Cargo cannot build the checkout's ${crate.name} ${crate.version} in place of the locked ${entries[0].version}: ${errorSummary(moved?.stderr || moved?.error)}`,
+        commandFailure(
+          `Connected ${crate.connection.name}: Cargo cannot build the checkout's ${crate.name} ${crate.version} in place of the locked ${entries[0].version}:`,
+          moved,
+          cargoSaid
+        ),
         "vibe64_connected_cargo_patch_unusable"
       );
     }
@@ -455,7 +463,7 @@ async function bumpCargo(context) {
       if (await tracked("Cargo.lock").catch(() => null) !== lock) await writeTreeFile(sessionSourceRoot, "Cargo.lock", lock);
       const output = `${result?.stderr || ""}\n${result?.stdout || ""}`;
       if (!UNPUBLISHED.test(output)) {
-        lines.push(`[Connected] ${connection.name}: could not check whether ${entry.package} ${entry.connected} is published: ${lastLine(result?.stderr || result?.error) || "cargo update failed"}.`);
+        lines.push(`[Connected] ${connection.name}: could not check whether ${entry.package} ${entry.connected} is published: ${commandFailureReason(result, lastSaid) || "cargo update failed"}.`);
       }
       continue;
     }

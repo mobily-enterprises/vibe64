@@ -475,7 +475,7 @@ describe("Vibe64 launch controls surface", () => {
   it("normalizes configured identity names across app-owned selector types", () => {
     expect(normalizeConfiguredPreviewIdentities([
       { name: "admin", type: "email", value: " GRACE@EXAMPLE.COM " },
-      { name: "worker", type: "login", value: "merc" },
+      { name: "worker", type: "login", value: "kim" },
       { name: "auditor", type: "user-id", value: "user-7" },
       { name: "worker", type: "email", value: "duplicate@example.com" },
       { name: "", type: "email", value: "invalid@example.com" }
@@ -488,9 +488,9 @@ describe("Vibe64 launch controls surface", () => {
       },
       {
         name: "worker",
-        selector: { type: "login", value: "merc" },
+        selector: { type: "login", value: "kim" },
         type: "login",
-        value: "merc"
+        value: "kim"
       },
       {
         name: "auditor",
@@ -1091,22 +1091,32 @@ it("sends nothing while Learning covers the app, for a code or self-check step, 
 
 it("opt-in Preview diagnostics capture each failed module and retry without accepting a foreign iframe", async () => {
   vi.useFakeTimers();
-  const f = mountPreviewSurface();
-  const failure = { type: PREVIEW_RESOURCE_FAILURE_MESSAGE_TYPE, version: PREVIEW_BRIDGE_VERSION,
-    kind: "script", href: "https://preview.example.test/src/jobs.js?token=secret" };
-  f.announce(failure);
-  expect(f.outputs.publishPreviewDiagnostic).not.toHaveBeenCalled();
-  f.windowObject.location.href += "?vibe64_preview_debug";
-  f.announce({ ...failure, recover: false }, {}, "https://preview.example.test");
-  f.announce({ ...failure, recover: false }, f.frame.contentWindow, "https://untrusted.example");
-  expect(f.outputs.publishPreviewDiagnostic).not.toHaveBeenCalled();
-  f.announce({ ...failure, recover: false });
-  expect(f.outputs.publishPreviewDiagnostic).toHaveBeenCalledWith(expect.objectContaining({ event: "resource.failed", resourceKind: "script" }));
-  await vi.advanceTimersByTimeAsync(5_000);
-  expect(f.outputs.publishPreviewDiagnostic.mock.calls.some(([entry]) => entry.event === "resource.retry")).toBe(true);
-  vi.useRealTimers();
+  // Real timers come back whatever fails here, so one failure never shows up again in the tests after it.
+  try {
+    const f = mountPreviewSurface();
+    const failure = { type: PREVIEW_RESOURCE_FAILURE_MESSAGE_TYPE, version: PREVIEW_BRIDGE_VERSION,
+      kind: "script", href: "https://preview.example.test/src/jobs.js?token=secret" };
+    f.announce(failure);
+    expect(f.outputs.publishPreviewDiagnostic).not.toHaveBeenCalled();
+    f.windowObject.location.href += "?vibe64_preview_debug";
+    f.announce({ ...failure, recover: false }, {}, "https://preview.example.test");
+    f.announce({ ...failure, recover: false }, f.frame.contentWindow, "https://untrusted.example");
+    expect(f.outputs.publishPreviewDiagnostic).not.toHaveBeenCalled();
+    f.announce({ ...failure, recover: false });
+    expect(f.outputs.publishPreviewDiagnostic).toHaveBeenCalledWith(expect.objectContaining({ event: "resource.failed", resourceKind: "script" }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(f.outputs.publishPreviewDiagnostic.mock.calls.some(([entry]) => entry.event === "resource.retry")).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
+it("gives the empty Preview's pulse from its presentation: on while a start is in progress", () => {
+  const f = mountPreviewSurface();
+  expect(f.state.previewPulseActive.value).toBe(false);
+  f.outputs.launchStarting.value = true;
+  expect(f.state.previewPulseActive.value).toBe(true);
+});
 
 it("suspends only its own frame, cancels retries and resumes the same route and app identity", async () => {
   vi.useFakeTimers();

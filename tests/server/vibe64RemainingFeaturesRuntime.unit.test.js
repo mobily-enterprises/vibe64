@@ -18,6 +18,7 @@ import {
 import { Vibe64SystemGraphFeature } from "../../packages/vibe64-system-graph/src/server/Vibe64SystemGraphFeature.js";
 import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
+import { vibe64ProjectSessionsRoom, vibe64SessionViewersRoom } from "@local/vibe64-core/server/sessionRealtimeEvents";
 
 // The server configures the Studio project context before any feature reads it.
 configureStudioProjectContext({ env: process.env });
@@ -183,6 +184,10 @@ test("source editor builds explicit top-level realtime events", async () => {
   assert.equal(saved.realtime.event, "vibe64.source-editor.file.changed");
   assert.equal(saved.type, "entity.changed");
   assert.equal(saved.operation, "saved");
+  // Only pages watching the file's project or its session hear of it, never every connected client.
+  assert.deepEqual(saved.realtime.audience, {
+    rooms: [vibe64ProjectSessionsRoom("example"), vibe64SessionViewersRoom("example", "session-1")]
+  });
 
   const created = sourceEditorFileCreatedEvent({
     result: {

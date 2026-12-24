@@ -15,6 +15,7 @@ import {
   publishingRecoveryRestoreInput,
   publishingReleaseInput,
   publishingShareInput,
+  publishingShareStopInput,
   publishingStateInput,
   publishingTargetAddInput,
   publishingTargetInput,
@@ -293,9 +294,9 @@ function createPublishingActions({ publishing }) {
     Object.freeze({
       ...VIBE64_COMMAND,
       id: PUBLISHING_ACTIONS.SHARE_STOP,
-      input: publishingStateInput,
+      input: publishingShareStopInput,
       extensions: { vibe64: PROJECT_OPERATION },
-      execute: () => publishing.stopShare()
+      execute: (input) => publishing.stopShare(input)
     })
   ]);
 }

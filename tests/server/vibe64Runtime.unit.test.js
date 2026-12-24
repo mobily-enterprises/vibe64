@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import process from "node:process";
 import test from "node:test";
 
+import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
 import { VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server/sessionStore";
 import { Vibe64SessionRuntime } from "@local/vibe64-runtime/server/runtime";
+import { requireLearningNativeDirectory } from "@local/vibe64-runtime/server/sessionRuntimeChecks";
+import { sessionSecretsPath } from "@local/vibe64-runtime/server/sessionTempFolder";
 import {
   WORKSPACE_SETUP_METADATA_NAME,
   writeWorkspaceSetupState
@@ -21,7 +25,7 @@ import {
 test("session runtime never derives private state from a project context path", () => {
   assert.throws(
     () => new Vibe64SessionRuntime({
-      projectContextRoot: "/home/merc/.local/state/vibe64/managed-sources/merc/projects/example"
+      projectContextRoot: "/home/kim/.local/state/vibe64/managed-sources/kim/projects/example"
     }),
     (error) => error?.code === "vibe64_session_runtime_root_required"
   );
@@ -826,6 +830,186 @@ test("renewal retry rejects mismatched durable source ownership without repairin
       (await runtime.store.readSessionForRenewal("renewal-successor")).metadata.source_path,
       path.join(targetRoot, "wrong", "sessions", "active", "renewal-successor", "source")
     );
+    // Discarding it is refused the same way, and removes nothing.
+    await assert.rejects(
+      () => runtime.discardRenewalSession("renewal-successor", { renewalId: "runtime-mismatched-renewal" }),
+      { code: "vibe64_session_renewal_source_path_mismatch" }
+    );
+    assert.equal(
+      (await runtime.store.readSessionForRenewal("renewal-successor")).status,
+      VIBE64_SESSION_STATUS.RENEWAL_PENDING
+    );
+  });
+});
+
+/** Runs `run` with TMPDIR (the editor's, where sessions' temporary folders and given values are) in the test's own folder. */
+async function withOwnTmpdir(targetRoot, run) {
+  const previous = process.env.TMPDIR;
+  const tmpdir = path.join(path.dirname(targetRoot), "tmp");
+  await mkdir(tmpdir, { recursive: true });
+  process.env.TMPDIR = tmpdir;
+  try {
+    return await run();
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+  }
+}
+
+/** A runtime with a quiesced predecessor, `renewal-source`, for renewal `renewalId`. */
+async function renewalRuntime(targetRoot, {
+  createSessionSource = async ({ session, store }) => {
+    const metadata = sourceMetadata(targetRoot, session.sessionId);
+    await mkdir(metadata.source_path, { recursive: true });
+    for (const [name, value] of Object.entries(metadata)) await store.writeMetadataValueForRenewal(session.sessionId, name, value);
+  },
+  projectSessionSourceRoot = managedSessionSourceRoot(targetRoot),
+  renewalId
+}) {
+  const runtime = new Vibe64SessionRuntime({
+    createSessionSource,
+    projectContextRoot: targetRoot,
+    projectRuntimeRoot: projectRuntimeRoot(targetRoot),
+    projectSessionSourceRoot
+  });
+  await mkdir(sourcePath(targetRoot, "renewal-source"), { recursive: true });
+  await runtime.store.createSession({
+    metadata: sourceMetadata(targetRoot, "renewal-source"),
+    runtimeKind: "genesis",
+    sessionId: "renewal-source"
+  });
+  await runtime.quiesceSessionForRenewal({ renewalId, sourceSessionId: "renewal-source" });
+  return runtime;
+}
+
+test("discarding a pending successor removes its source, its throwaway files, its given values and its record, and only for its own renewal", async () => {
+  await withTemporaryRoot(async (targetRoot) => withOwnTmpdir(targetRoot, async () => {
+    const renewalId = "runtime-discard-renewal";
+    const runtime = await renewalRuntime(targetRoot, { renewalId });
+    await runtime.createRenewalSession({
+      actorId: "ada-owner",
+      confirmedAt: "2026-08-24T01:01:00.000Z",
+      renewalId,
+      renewedFrom: "renewal-source",
+      sessionId: "renewal-successor"
+    });
+    const source = sourcePath(targetRoot, "renewal-successor");
+    // What its handover turn or setup made while it was pending.
+    const temp = sessionTempPath(source);
+    const secrets = sessionSecretsPath(source);
+    await mkdir(path.join(temp, "cache"), { recursive: true });
+    await mkdir(secrets, { recursive: true });
+    await writeFile(path.join(secrets, "API_TOKEN"), "given\n");
+
+    for (const [sessionId, id] of [["renewal-successor", "another-renewal"], ["renewal-source", renewalId]]) {
+      await assert.rejects(
+        () => runtime.discardRenewalSession(sessionId, { renewalId: id }),
+        { code: "vibe64_session_renewal_transition_invalid" }
+      );
+    }
+    await access(source);
+
+    assert.equal((await runtime.discardRenewalSession("renewal-successor", { renewalId })).removed, true);
+    await assert.rejects(
+      () => runtime.store.readSessionForRenewal("renewal-successor"),
+      { code: "vibe64_session_not_found" }
+    );
+    for (const gone of [path.dirname(source), temp, secrets]) {
+      await assert.rejects(() => access(gone), { code: "ENOENT" }, gone);
+    }
+    assert.equal(
+      (await runtime.getSessionWithoutSource("renewal-source")).status,
+      VIBE64_SESSION_STATUS.RENEWAL_QUIESCED
+    );
+  }));
+});
+
+test("a failed successor creation removes the throwaway files and given values its source creation made", async () => {
+  await withTemporaryRoot(async (targetRoot) => withOwnTmpdir(targetRoot, async () => {
+    const renewalId = "runtime-failed-temp-renewal";
+    const source = sourcePath(targetRoot, "renewal-successor");
+    const runtime = await renewalRuntime(targetRoot, {
+      async createSessionSource() {
+        await mkdir(path.join(sessionTempPath(source), "clone"), { recursive: true });
+        await mkdir(sessionSecretsPath(source), { recursive: true });
+        throw new Error("clone failed");
+      },
+      renewalId
+    });
+    await assert.rejects(
+      () => runtime.createRenewalSession({
+        actorId: "ada-owner",
+        confirmedAt: "2026-08-24T01:01:00.000Z",
+        renewalId,
+        renewedFrom: "renewal-source",
+        sessionId: "renewal-successor"
+      }),
+      /clone failed/u
+    );
+    for (const gone of [sessionTempPath(source), sessionSecretsPath(source)]) {
+      await assert.rejects(() => access(gone), { code: "ENOENT" }, gone);
+    }
+  }));
+});
+
+test("discarding a successor without the sessions' source root is refused and removes nothing", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const renewalId = "runtime-rootless-discard";
+    const runtime = await renewalRuntime(targetRoot, { projectSessionSourceRoot: "", renewalId });
+    await runtime.store.createRenewalPendingSession({
+      actorDisplayName: "Ada",
+      actorId: "ada-owner",
+      confirmedAt: "2026-08-24T01:01:00.000Z",
+      renewalId,
+      renewedFrom: "renewal-source",
+      runtimeKind: "genesis",
+      sessionId: "renewal-successor",
+      startedAt: "2026-08-24T01:00:00.000Z"
+    });
+    // With no root its managed source has no path, whose folder is ".": the working directory, this test's own here.
+    const workingDirectory = path.join(targetRoot, "working-directory");
+    await mkdir(workingDirectory, { recursive: true });
+    await writeFile(path.join(workingDirectory, "keep.txt"), "keep\n");
+    const previous = process.cwd();
+    process.chdir(workingDirectory);
+    try {
+      await assert.rejects(
+        () => runtime.discardRenewalSession("renewal-successor", { renewalId }),
+        { code: "vibe64_session_renewal_source_root_required" }
+      );
+    } finally {
+      process.chdir(previous);
+    }
+    assert.equal(await readFile(path.join(workingDirectory, "keep.txt"), "utf8"), "keep\n");
+    assert.equal(
+      (await runtime.store.readSessionForRenewal("renewal-successor")).status,
+      VIBE64_SESSION_STATUS.RENEWAL_PENDING
+    );
+  });
+});
+
+test("a learning session's native folder may sit below a linked state root, and is refused when missing or when it or its session's folder is a link", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const realState = path.join(targetRoot, "real-state");
+    const linkedState = path.join(targetRoot, "linked-state");
+    const native = (stateRoot, sessionId) => path.join(stateRoot, "sessions", "active", sessionId, "native");
+    await mkdir(native(realState, "lesson"), { recursive: true });
+    await symlink(realState, linkedState);
+    assert.equal(await requireLearningNativeDirectory({ sessionId: "lesson", stateRoot: realState }), native(realState, "lesson"));
+    assert.equal(await requireLearningNativeDirectory({ sessionId: "lesson", stateRoot: linkedState }), native(linkedState, "lesson"));
+
+    const elsewhere = path.join(targetRoot, "elsewhere");
+    await mkdir(path.join(elsewhere, "native"), { recursive: true });
+    await mkdir(path.dirname(native(realState, "linked-native")), { recursive: true });
+    await symlink(path.join(elsewhere, "native"), native(realState, "linked-native"));
+    await symlink(elsewhere, path.dirname(native(realState, "linked-session")));
+    for (const sessionId of ["missing", "linked-native", "linked-session"]) {
+      await assert.rejects(
+        () => requireLearningNativeDirectory({ sessionId, stateRoot: linkedState }),
+        { code: "vibe64_learning_native_directory_unavailable" },
+        sessionId
+      );
+    }
   });
 });
 

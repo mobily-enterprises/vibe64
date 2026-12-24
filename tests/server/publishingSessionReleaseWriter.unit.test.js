@@ -68,3 +68,24 @@ test("an edit to a later file leaves every file as it was", async (t) => {
   assert.equal(await readFile(path.join(root, "CHANGELOG.md"), "utf8"), edited);
   assert.deepEqual(saves, []);
 });
+
+// Several packages are prepared one at a time; each one's refusal is found before the first is written.
+test("every package's change is checked before any is written", async (t) => {
+  const { saves, writer } = await fixture(t);
+  const check = (packages, notes = "- Faster.") => writer.check({ sessionId: "s1", packages, notes });
+  const valid = { entry: ENTRY, version: "1.1.0" };
+  await check([valid]);
+  await assert.rejects(check([valid, { entry: { ...ENTRY, id: "again" }, version: "1.0.0" }]), { code: "VIBE64_PUBLISH_PREPARE_VERSION_NOT_NEWER" });
+  await assert.rejects(check([valid, { entry: { ...ENTRY, id: "ext", versionFrom: "external" }, version: "2.0.0" }]),
+    { code: "VIBE64_PUBLISH_VERSION_EXTERNAL" });
+  await assert.rejects(check([valid, { entry: { id: "py", packer: "python-dist", workdir: "py", versionFrom: "pyproject.toml" }, version: "1.1.0" }]),
+    { code: "VIBE64_PUBLISH_PREPARE_VERSION_FILE_ABSENT" });
+  await assert.rejects(check([valid, { entry: { ...ENTRY, id: "twin" }, version: "1.1.0" }]), { code: "VIBE64_PUBLISH_PREPARE_CHANGELOG_ENTRY_EXISTS" },
+    "two packages sharing one CHANGELOG.md cannot both add the same version's entry");
+  // Each is newer than 1.0.0 on its own; written in turn, the second was refused as not newer than the first, which
+  // was already in the session.
+  await assert.rejects(check([{ entry: ENTRY, version: "1.2.0" }, { entry: { ...ENTRY, id: "app" }, version: "1.1.0" }]),
+    { code: "VIBE64_PUBLISH_PREPARE_VERSION_FILE_SHARED" }, "two packages reading one version file get one version, never two");
+  await assert.rejects(check([valid], "## Heading"), { code: "VIBE64_PUBLISH_PREPARE_NOTES_HEADINGS" });
+  assert.deepEqual(saves, [], "checking writes nothing");
+});

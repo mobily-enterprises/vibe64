@@ -438,6 +438,26 @@ describe("useAccountAuthSessions", () => {
     expect(auth.localError.value).toBe("");
   });
 
+  it("forgets a sign-in cancelled in another view as soon as its cancel is announced", async () => {
+    const session = { id: "auth-session-1", account: { id: "codex" }, mode: "device", status: "authenticating" };
+    const accounts = { loadError: "", startAuthCommand: {}, refresh: vi.fn(),
+      startAuth: vi.fn().mockResolvedValue(session), readAuthSession: vi.fn().mockResolvedValue(session) };
+    const clearIntervalFn = vi.fn();
+    const auth = await mountAccountAuthSessions(accounts, {
+      accountRows: [{ id: "codex" }], browserWindow: null,
+      clearIntervalFn, setIntervalFn: vi.fn(() => 1)
+    });
+    await auth.startDeviceAuth("codex");
+    await flushAsyncWork();
+    lastSocketHandler()({ accountId: "codex", reason: "cancelled", sessionId: "auth-session-1", status: "cancelled" });
+    await flushAsyncWork();
+    expect(auth.activeSessionFor("codex")).toBe(null);
+    expect(accounts.readAuthSession).not.toHaveBeenCalled();
+    expect(accounts.refresh).toHaveBeenCalledTimes(1);
+    expect(clearIntervalFn).toHaveBeenCalled();
+    expect(auth.localError.value).toBe("");
+  });
+
   it("does not reopen routing from a cancelled login's late status response", async () => {
     const pending = deferred();
     const session = { id: "cancelled-login", account: { id: "codex" }, status: "authenticating" };

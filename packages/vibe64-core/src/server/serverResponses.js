@@ -104,6 +104,19 @@ function requestQueryObject(request) {
   return query && typeof query === "object" && !Array.isArray(query) ? query : {};
 }
 
+/**
+ * Whether a failure is the server's own fault rather than a refusal the person can act on: it has no status of its own,
+ * and no code, or a Node system error's (EACCES, ENOSPC), Node's own (ERR_…) or a command's exit status. Its message
+ * is the error's own, which may name the host's paths, so an answer made of it uses the editor's words instead.
+ * @param {unknown} error
+ */
+function vibe64ServerFault(error) {
+  const failure = /** @type {{ statusCode?: unknown, code?: unknown } | null | undefined} */ (error);
+  if (Number.isInteger(failure?.statusCode)) return false;
+  const code = typeof failure?.code === "string" ? failure.code : "";
+  return !code || /^E[A-Z0-9]+$/u.test(code) || code.startsWith("ERR_") || /^\d+$/u.test(code);
+}
+
 function normalizePlainObject(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
@@ -111,6 +124,7 @@ function normalizePlainObject(value) {
 export {
   vibe64ErrorResponse,
   vibe64Result,
+  vibe64ServerFault,
   vibe64StatusCode,
   normalizePlainObject,
   requestBodyObject,

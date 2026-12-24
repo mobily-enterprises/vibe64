@@ -49,6 +49,7 @@ try {
   let details = args[1];
   if (details === "-") {
     details = "";
+    process.stdin.setEncoding("utf8");
     for await (const chunk of process.stdin) {
       details += chunk;
       if (Buffer.byteLength(details) > ${STDIN_BYTES}) throw new Error("The details are too large.");

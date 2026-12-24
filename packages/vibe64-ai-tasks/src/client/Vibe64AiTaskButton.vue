@@ -61,14 +61,20 @@ watch(() => own.value?.phase === AI_TASK_PHASES.DONE ? own.value.id : "", (doneI
 
 /**
  * The open task of this kind shows at once; a person who may start one still sends their press while it runs, which the
- * server counts for the open task (one Colleague opened, say) and answers with it. An ended task's press (See result)
- * only shows it: a start would close it and begin a new fix, which saves and publishes again.
+ * server counts for the open task (one Colleague opened, say) and answers with it. The server refuses it when the
+ * kind's problem moved while the task works (the AI's edits changed what its key reads): the press then only shows the
+ * task, quietly, since the window shows the very task the refusal names. An ended task's press (See result) only shows
+ * it: a start would close it and begin a new fix, which saves and publishes again.
  * @param {MouseEvent} event
  */
 function activate(event) {
   const opener = /** @type {HTMLElement} */ (event.currentTarget);
-  if (own.value) void tasks.show(opener);
-  if (!own.value || (props.allowed && !aiTaskEnded(own.value))) void tasks.start(props.kind, opener, props.input);
+  if (!own.value) {
+    void tasks.start(props.kind, opener, props.input);
+    return;
+  }
+  void tasks.show(opener);
+  if (props.allowed && !aiTaskEnded(own.value)) void tasks.start(props.kind, opener, props.input, { quiet: true });
 }
 </script>
 

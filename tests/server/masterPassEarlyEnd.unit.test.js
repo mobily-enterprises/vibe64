@@ -65,9 +65,15 @@ test("a failed record is kept with its error, and recording again records it", a
   assert.deepEqual(retried.recorded, ["review"]);
 });
 
-function routing({ finishMasterPass }) {
+/**
+ * The routing's plan finish over a stand-in store. `request`: the session's saved request, as Retry reads it;
+ * `noticeFails`: the chat's line can't be written; `sessionRoot`: the session's folder, where an ended Master pass
+ * looks for plans queued during it (none there: an empty queue starts nothing).
+ */
+function routing({ finishMasterPass, request = null, noticeFails = false, sessionRoot = null }) {
   const notices = [];
   const ended = [];
+  const warnings = [];
   const records = createAssistantRoutingRecords({
     routingState: { timings: new Map(), cancelling: new Set(), stopping: new Set() },
     agent: {},
@@ -77,17 +83,22 @@ function routing({ finishMasterPass }) {
   });
   const planFinish = createAssistantRoutingPlanFinish({
     records, publish: async () => {}, onPlanCompleted: () => "", finishPlanPass: async () => null, finishMasterPass,
-    logger: { warn: () => {} }
+    logger: { warn: (_fields, message) => warnings.push(message) }
   });
   const context = {
     session: { sessionId: "s1" },
     runtime: { stateRoot: "/state", store: {
+      ...(sessionRoot ? { paths: () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") }) } : {}),
       writeMetadataValue: async () => ({ revision: 1 }),
-      readMetadataValue: async () => "",
-      writeConversationSystemMessage: async (_scope, notice) => { notices.push(notice.text); return null; }
+      readMetadataValue: async (_sessionId, key) => (key === "assistant_routing_request" && request ? JSON.stringify(request) : ""),
+      writeConversationSystemMessage: async (_scope, notice) => {
+        if (noticeFails) throw new Error("The chat could not be written.");
+        notices.push(notice.text);
+        return null;
+      }
     } }
   };
-  return { records, planFinish, context, notices, ended };
+  return { records, planFinish, context, notices, ended, warnings };
 }
 
 const masterPass = (extra = {}) => ({ messageId: "m1", task: "master-pass", status: "complete", input: { message: REQUEST }, ...extra });
@@ -132,6 +143,49 @@ test("the chat says what was recorded, once at a time, and a failure offers Retr
 
 test("Retry is refused when the session's request is no ended Master pass", async () => {
   const w = routing({ finishMasterPass: async () => ({ recorded: [], commit: null }) });
+  await assert.rejects(w.planFinish.retryMasterPassRecord(w.context), { code: "vibe64_master_pass_record_none" });
+});
+
+// The session's request as it is saved: an ended Master pass, which Retry reads.
+const savedMasterPass = () => ({ ...masterPass(), schemaVersion: 8, delivery: "accepted" });
+
+test("a Retry whose record fails says why, never that it is being made now; one beside a record being made is refused as such", async () => {
+  const failing = routing({ request: savedMasterPass(), finishMasterPass: async () => {
+    throw new Error("The finish record could not be read.");
+  } });
+  await assert.rejects(failing.planFinish.retryMasterPassRecord(failing.context), (error) => {
+    assert.equal(error.code, "vibe64_master_pass_record_failed");
+    assert.match(error.message, /The finish record could not be read\./u);
+    return true;
+  });
+
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const busy = routing({ request: savedMasterPass(), finishMasterPass: async () => {
+    await gate;
+    return { recorded: ["review"], commit: "d".repeat(40) };
+  } });
+  const first = busy.planFinish.masterPassEnded(busy.context, masterPass());
+  await assert.rejects(busy.planFinish.retryMasterPassRecord(busy.context), { code: "vibe64_master_pass_record_running" });
+  release();
+  await first;
+});
+
+test("a Retry whose record is made answers it, even when the chat's line about it can't be written", async (t) => {
+  // A session folder of its own: since 3d4a21c2 an ended Master pass starts the plans queued during it, and without one
+  // that look fails beside the warning this test is about.
+  const sessionRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-master-pass-retry-notice-"));
+  t.after(() => rm(sessionRoot, { force: true, recursive: true }));
+  const w = routing({ request: savedMasterPass(), noticeFails: true, sessionRoot,
+    finishMasterPass: async () => ({ recorded: ["review"], commit: "e".repeat(40) }) });
+  const retried = await w.planFinish.retryMasterPassRecord(w.context);
+  assert.deepEqual(retried.recorded, ["review"]);
+  assert.match(retried.note, /^Master pass ended: Genesis recorded review/u);
+  assert.deepEqual(w.warnings, ["An ended Master pass was recorded, but the chat could not say so."]);
+});
+
+test("a host that records no Master pass refuses its Retry as nothing to record", async () => {
+  const w = routing({ request: savedMasterPass(), finishMasterPass: async () => null });
   await assert.rejects(w.planFinish.retryMasterPassRecord(w.context), { code: "vibe64_master_pass_record_none" });
 });
 
@@ -300,7 +354,7 @@ test("a pass review that waits for the person keeps the Master pass running, and
   assert.deepEqual([f.state().messageId, f.state().task, f.state().status], ["master-1", "master-pass", "working"],
     "the request is still the running Master pass");
   assert.equal(f.state().awaitingAnswer, true, "it waits for the person's answer");
-  assert.equal(await sessionMasterPassRunning(f.context.runtime, { sessionId: "session-1", metadata: f.metadata }), true,
+  assert.ok(await sessionMasterPassRunning(f.context.runtime, { sessionId: "session-1", metadata: f.metadata }),
     "Save and Update stay held");
   assert.deepEqual([ended, saves], [[], []], "nothing records or saves the Master pass mid-run");
 
@@ -346,7 +400,7 @@ test("a pass plan's failed final check and its report turn keep the Master pass 
   assert.deepEqual([f.state().messageId, f.state().task, f.state().status], ["master-1", "master-pass", "working"],
     "the report turn's end leaves the Master pass running");
   assert.equal(f.state().awaitingAnswer, true, "it waits for the person's reply");
-  assert.equal(await sessionMasterPassRunning(f.context.runtime, { sessionId: "session-1", metadata: f.metadata }), true,
+  assert.ok(await sessionMasterPassRunning(f.context.runtime, { sessionId: "session-1", metadata: f.metadata }),
     "Save and Update stay held");
   assert.deepEqual([ended, saves], [[], []]);
 
@@ -544,7 +598,7 @@ test("a Master pass turn reporting complete while its pass plan waits ends the M
   await finish(f, "complete", { involved: false });
   assert.deepEqual([f.state().messageId, f.state().task, f.state().status, f.state().awaitingAnswer],
     ["master-1", "master-pass", "working", true], "the report turn's complete is a wait: the Master pass goes on");
-  assert.equal(await sessionMasterPassRunning(f.context.runtime, { sessionId: "session-1", metadata: f.metadata }), true);
+  assert.ok(await sessionMasterPassRunning(f.context.runtime, { sessionId: "session-1", metadata: f.metadata }));
   await turns();
   assert.deepEqual(ended, [], "nothing records it");
   // The person's reply carries it on; that turn, a turn of the Master pass, reports it complete while the plan waits.
@@ -575,7 +629,7 @@ test("a stall inside a running Master pass, by the stall rule or a refused next 
   const stillRunning = async (f, { ended, saves }, why) => {
     assert.deepEqual([f.state().messageId, f.state().task, f.state().status, f.state().awaitingAnswer],
       ["master-1", "master-pass", "working", true], `${why}: still the running Master pass, waiting for the person`);
-    assert.equal(await sessionMasterPassRunning(f.context.runtime, { sessionId: "session-1", metadata: f.metadata }), true,
+    assert.ok(await sessionMasterPassRunning(f.context.runtime, { sessionId: "session-1", metadata: f.metadata }),
       `${why}: Save and Update stay held`);
     await turns();
     assert.deepEqual([ended, saves], [[], []], `${why}: nothing records or saves it`);

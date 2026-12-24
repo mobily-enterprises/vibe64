@@ -2,6 +2,8 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 
 import { PREVIEW_IDENTITY_LOGOUT_OPERATION, verifyPreviewIdentityGrant } from "@local/vibe64-core/server/previewAuth";
+import { vibe64ServerFault } from "@local/vibe64-core/server/serverResponses";
+import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { previewSetCookies, previewTokenCookie } from "./launchPreviewHeaders.js";
 
 const PREVIEW_IDENTITY_REQUEST_BODY_LIMIT_BYTES = 64 * 1024;
@@ -76,13 +78,25 @@ function previewIdentityProxyError(message, code, statusCode = 400) {
   return new AppError(statusCode, message, { code });
 }
 
-function previewIdentityErrorPayload(error = {}, options = {}) {
+/**
+ * The refusal a failed exchange answers, as a raw proxy response that cannot leave it to the framework's 500: a refusal
+ * keeps its words, and its own status or 400; the server's own fault (vibe64ServerFault: the Preview auth secret's file
+ * unreadable, a crash) is logged and answered 500 in the proxy's words, since its message may name the host's paths.
+ * @param {any} error
+ */
+function previewIdentityRefusal(error) {
+  if (!vibe64ServerFault(error)) return error;
+  vibe64SessionDebugLog("server.previewIdentity.fault", { error: vibe64SessionDebugError(error) }, { level: "warn" });
+  return previewIdentityProxyError("Preview identity exchange failed.", "vibe64_preview_identity_exchange_failed", 500);
+}
+
+function previewIdentityErrorPayload(error, options = {}) {
   const {
     signedOut = false
   } = options;
   return {
     code: String(error.code || "vibe64_preview_identity_exchange_failed"),
-    error: String(error.message || error || "Preview identity exchange failed."),
+    error: String(error.message || "Preview identity exchange failed."),
     ok: false,
     signedOut: signedOut === true
   };
@@ -158,6 +172,8 @@ function createPreviewIdentityGrantConsumer(previewAuth = {}) {
  *   Preview has no identity signing
  * @param {((input: object) => Promise<object>) | null} options.executePreviewIdentityCommand null when the Preview was launched without identity switching
  * @param {(header: string) => boolean} [options.holdCookie] keeps an app cookie the Preview holds for the page's held session
+ * @param {(widened: { cookie: string, domain: string, host: string }) => void} options.reportWidenedCookieDomain logs a
+ *   cookie Domain taken off, as for the Preview's other answers
  */
 async function proxyPreviewIdentityExchange(request, response, {
   consumeIdentityGrant,
@@ -165,6 +181,7 @@ async function proxyPreviewIdentityExchange(request, response, {
   holdCookie,
   previewAuth = null,
   proxyOrigin = "",
+  reportWidenedCookieDomain,
   token = ""
 } = {}) {
   const setCookie = [];
@@ -193,7 +210,7 @@ async function proxyPreviewIdentityExchange(request, response, {
     });
     // The app's session cookies, as the Preview's other answers give them (previewSetCookies).
     const appSetCookie = Array.isArray(commandResult?.setCookie) ? commandResult.setCookie : [];
-    setCookie.push(...previewSetCookies(appSetCookie, { holdCookie, proxyOrigin }));
+    setCookie.push(...previewSetCookies(appSetCookie, { holdCookie, proxyOrigin, reportWidenedCookieDomain }));
     signedOut = commandResult?.signedOut === true;
     if (commandResult?.ok !== true) {
       throw previewIdentityProxyError(
@@ -212,10 +229,11 @@ async function proxyPreviewIdentityExchange(request, response, {
       ]
     );
   } catch (error) {
+    const refusal = previewIdentityRefusal(error);
     writePreviewIdentityJson(
       response,
-      Number(error?.statusCode || 400),
-      previewIdentityErrorPayload(error, {
+      Number.isInteger(refusal.statusCode) ? refusal.statusCode : 400,
+      previewIdentityErrorPayload(refusal, {
         signedOut
       }),
       setCookie

@@ -17,7 +17,8 @@ const OAUTH_PATHS = Object.freeze({
 });
 /**
  * The paths that carry their own authority (a bearer token, a registration, a code and its verifier, or nothing
- * secret at all), which a host's sign-in gate lets through to the editor without a signed-in session. The authorize
+ * secret at all), which a host's sign-in gate, and the standalone editor's local access gate and development server,
+ * let through to the editor without a signed-in session. The authorize
  * path only redirects to the editor's page, which is signed in as usual.
  */
 const MCP_PUBLIC_PATHS = Object.freeze([
@@ -168,6 +169,8 @@ function registerMcpOAuthRoutes(fastify, { store, endAccess, handleMcp }) {
       clientId: client.clientId,
       clientName: client.clientName,
       redirectUri,
+      // OAuth 2.1: the token request repeats redirect_uri only when this request named it.
+      redirectUriNamed: Boolean(query.redirect_uri),
       state: String(query.state || ""),
       codeChallenge: String(query.code_challenge),
       resource: String(query.resource || ""),

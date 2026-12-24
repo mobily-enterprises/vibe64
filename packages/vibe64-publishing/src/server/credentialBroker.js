@@ -70,7 +70,16 @@ function createCredentialBroker({
     }));
   }
 
-  async function addAccount({ kind, label, address = "", token, source = "token" } = {}) {
+  /**
+   * Add account adds a new account and never overwrites one: a name its kind already has is refused. Replace token
+   * (`replace`, the account's id) gives that one account a new token and keeps its kind, name and address, so targets
+   * using it keep working.
+   */
+  async function addAccount({ kind, label, address = "", token, source = "token", replace = "" } = {}) {
+    const existing = await accounts();
+    const replaced = replace ? existing.find((account) => account.id === replace) : null;
+    if (replace && !replaced) throw publishingError("Your publishing keys no longer hold that account.", "vibe64_publishing_account_invalid");
+    if (replaced) ({ kind, label, address } = replaced);
     if (!ACCOUNT_KINDS.includes(kind)) throw publishingError("Choose npm, PyPI or GitHub.", "vibe64_publishing_account_kind_invalid");
     let value = typeof token === "string" ? token.trim() : "";
     if (source === "github-cli") {
@@ -78,8 +87,14 @@ function createCredentialBroker({
       value = await githubCliToken();
     }
     if (!/^[\x21-\x7e]{8,4096}$/u.test(value)) throw publishingError("Paste the whole token: it is one word of at least 8 characters.", "vibe64_publishing_account_token_invalid");
-    const id = slug(`${kind}-${label || address || kind}`) || kind;
+    const id = replaced ? replaced.id : slug(`${kind}-${label || address || kind}`) || kind;
     if (!ACCOUNT_ID.test(id)) throw publishingError("Give the account a short name.", "vibe64_publishing_account_name_invalid");
+    if (!replaced && existing.some((account) => account.id === id)) {
+      throw publishingError(
+        "You already have an account of this kind with this name. Give the new one another name, or use Replace token on that one.",
+        "vibe64_publishing_account_exists"
+      );
+    }
     const entry = await keys.put(accountEntryId(id), {
       value,
       kind: "account",

@@ -73,6 +73,20 @@ describe("the newer saved versions message on the page", () => {
     expect(summaryDetail(statusState(status, true))).not.toMatch(/merge/iu);
   });
 
+  it("the Updates card says what the summary says: a pin Save would move is unsaved work, and an unread answer is not known", () => {
+    const status = behindMain();
+    const message = "Update this session to take it in";
+    // The session's own files are saved, but Save would move a connected repository's pin.
+    const pin = { commit: "05a1ec9".padEnd(40, "0"), from: "0123456789ab".padEnd(40, "c"), fullName: "example/shop" };
+    const pinOnly = { ...statusState(status, false), workState: { changedPaths: [], pinsToRecord: [pin], unsaved: true } };
+    expect(summaryDetail(pinOnly)).toContain(`${message} (your unsaved work stays), then Save.`);
+    expect(updateDetail(pinOnly)).toContain(`${message} (your unsaved work stays), then Save.`);
+    // While the session's changes are still read, or their read failed, whether it has unsaved work is not known.
+    for (const changes of [{ error: "", loading: true, payload: null }, { error: "Unreadable.", loading: false, payload: null }]) {
+      expect(updateDetail({ ...statusState(status, false), changes })).toContain(`${message} (any unsaved work stays) before saving.`);
+    }
+  });
+
   it("the session's tab says it in its hover text, from the session's answer", () => {
     const status = behindMain();
     const clock = TIME.format(new Date(status.incomingVersions[0].savedBy.savedAt));

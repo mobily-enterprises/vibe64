@@ -6,7 +6,7 @@ import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { createServer } from "node:http";
 import path from "node:path";
-import test from "../fixtures/codexNativeNetwork.js";
+import test, { codexAppServerArguments } from "../fixtures/codexNativeNetwork.js";
 import { createCodexAppServerAgentProvider } from "../fixtures/codexAppServerAgentProvider.js";
 
 /** `controls`, when given, is the managed control environment every thread binding prepares instead of the rotating test one. */
@@ -199,7 +199,18 @@ test("control probe filtering preserves a concurrent native user's turn", async 
 });
 
 for (const valid of [true, false]) {
-  test(`control verification uses its exact live completion and rejects an incorrect digest (valid: ${valid})`, async () => {
+  test(`control verification uses its exact live completion and rejects an incorrect digest (valid: ${valid})`, async (t) => {
+    // The check polls for its command's completion every 25 ms; the test moves that clock itself, so whether the
+    // events below could finish the check never depends on how busy the machine is.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let settled = "pending";
+    const polled = async (polls) => {
+      for (let poll = 0; settled === "pending" && poll < polls; poll += 1) {
+        t.mock.timers.tick(25);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      return settled;
+    };
     const environment = { VIBE64_TEST_CONTROL: "B" };
     const h = harness({ controls: environment });
     const forwarded = [];
@@ -213,7 +224,7 @@ for (const valid of [true, false]) {
       return {};
     };
     const check = h.provider.ensureThreadControls("thread-1");
-    const settled = check.then(() => "resolved", () => "rejected");
+    check.then(() => { settled = "resolved"; }, () => { settled = "rejected"; });
     const params = await shellCommand.promise;
     const marker = params.command.match(/VIBE64_CONTROL_CHECK_[0-9a-f-]+:/u)?.[0];
     assert.ok(marker);
@@ -225,10 +236,12 @@ for (const valid of [true, false]) {
     // A different turn's completion cannot finish this check after its own command reports.
     emit("turn/completed", { turn: { id: "other-turn", status: "completed" } });
     emit("item/completed", { turnId: "probe-turn", item: { ...item, exitCode: 0, aggregatedOutput: `${marker}${valid ? digest : "incorrect"}` } });
-    assert.equal(await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 100, "pending"))]), "pending");
+    // Four of the check's polls after the events above: they could have finished it by now, and must not have.
+    assert.equal(await polled(4), "pending");
     // A different item's correct digest cannot replace the command's own result.
     emit("item/completed", { turnId: "probe-turn", item: { ...item, id: "other-item", exitCode: 0, aggregatedOutput: `${marker}${digest}` } });
     emit("turn/completed", { turn: { id: "probe-turn", status: "completed" } });
+    assert.equal(await polled(4), valid ? "resolved" : "rejected", "its own turn's completion finishes the check");
     if (valid) {
       await check;
       assert.equal(h.provider.conversationRuntime.bindingCount, 1);
@@ -284,8 +297,7 @@ test("native Codex paginated reload applies changed controls and preserves histo
     'wire_api = "responses"', 'requires_openai_auth = false', 'supports_websockets = false', ''
   ].join("\n"));
   const socketPath = path.join(root, "app-server.sock");
-  const child = spawn("codex", ["app-server", "--listen", `unix://${socketPath}`, "-c", "features.remote_control=false",
-    "-c", "features.plugins=false", "-c", "features.remote_plugin=false"], {
+  const child = spawn("codex", codexAppServerArguments(socketPath), {
     env: { PATH: process.env.PATH, HOME: process.env.HOME, CODEX_HOME: root, LANG: "C.UTF-8" },
     detached: true, stdio: ["ignore", "ignore", "pipe"]
   });
@@ -485,19 +497,17 @@ test("native Codex completes once when its active command deletes and restores a
           .flatMap(tool => tool.type === "namespace" ? tool.tools.map(nested => ({ ...nested, namespace: tool.name })) : [tool]);
         const tool = tools.find(value => ["exec_command", "exec"].includes(value.name));
         assert.ok(tool, "The real native execution tool must be available");
-        const args = { login: false, yield_time_ms: 30_000, cmd: `python3 - <<'PY'
-from pathlib import Path
-import time
-source = Path("referenced.js")
-source.unlink()
-Path("deleted.marker").write_text("deleted")
-while not Path("restore.release").exists():
-    time.sleep(0.02)
-source.write_text("export const reference = 'restored';\\n")
-Path("restored.marker").write_text("restored")
-while not Path("finish.release").exists():
-    time.sleep(0.02)
-PY` };
+        // The command runs in the Node that runs this test, which every host running it has.
+        const args = { login: false, yield_time_ms: 30_000, cmd: `'${process.execPath}' - <<'JS'
+const fs = require("node:fs");
+const waitFor = (file) => { while (!fs.existsSync(file)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); };
+fs.unlinkSync("referenced.js");
+fs.writeFileSync("deleted.marker", "deleted");
+waitFor("restore.release");
+fs.writeFileSync("referenced.js", "export const reference = 'restored';\\n");
+fs.writeFileSync("restored.marker", "restored");
+waitFor("finish.release");
+JS` };
         item = { id, call_id: id, type: tool.type === "custom" ? "custom_tool_call" : "function_call",
           name: tool.name, ...(tool.namespace ? { namespace: tool.namespace } : {}), status: "completed",
           ...(tool.type === "custom" ? { input: `text(await tools.exec_command(${JSON.stringify(args)}));` } : { arguments: JSON.stringify(args) }) };
@@ -560,8 +570,7 @@ PY` };
     '[model_providers.probe]', 'name="probe"', `base_url="http://127.0.0.1:${model.address().port}/v1"`,
     'wire_api="responses"', 'requires_openai_auth=false', 'supports_websockets=false'
   ].join("\n"));
-  child = spawn("codex", ["app-server", "--listen", `unix://${socket}`, "-c", "features.remote_control=false",
-    "-c", "features.plugins=false", "-c", "features.remote_plugin=false"], {
+  child = spawn("codex", codexAppServerArguments(socket), {
     cwd, env: { PATH: process.env.PATH, HOME: home, CODEX_HOME: home, LANG: "C.UTF-8", ...hostEnvironment },
     stdio: ["ignore", "ignore", "pipe"], detached: true
   });

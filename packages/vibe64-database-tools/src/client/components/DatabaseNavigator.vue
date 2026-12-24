@@ -28,24 +28,26 @@
       </template>
     </DatabaseTableList>
     <div v-else-if="tab === 'saved'" class="database-workspace__nav-scroll">
-      <button
-        v-for="snippet in snippets"
-        :key="snippet.id"
-        class="database-workspace__saved-query"
-        type="button"
-        @click="emit('load-sql', snippet.sql)"
-      >
-        <v-icon icon="$bookmark" size="15" />
-        <span><strong>{{ snippet.name }}</strong><small>{{ shortDate(snippet.updatedAt) }}</small></span>
+      <!-- Load and Delete snippet are two buttons side by side: a button inside a button is not reachable. -->
+      <div v-for="snippet in snippets" :key="snippet.id" class="database-workspace__snippet">
+        <button
+          class="database-workspace__saved-query"
+          type="button"
+          @click="emit('load-sql', snippet.sql)"
+        >
+          <v-icon icon="$bookmark" size="15" />
+          <span><strong>{{ snippet.name }}</strong><small>{{ shortDate(snippet.updatedAt) }}</small></span>
+        </button>
         <v-btn
+          :aria-label="`Delete snippet ${snippet.name}`"
           icon="$delete"
           size="x-small"
           title="Delete snippet"
           type="button"
           variant="text"
-          @click.stop="emit('remove-snippet', snippet.id)"
+          @click="emit('remove-snippet', snippet.id)"
         />
-      </button>
+      </div>
       <p v-if="snippets.length === 0" class="database-workspace__empty-copy">Saved queries stay with this session.</p>
     </div>
 
@@ -95,6 +97,10 @@ const tab = defineModel("tab", { type: String, default: "tables" });
 .database-workspace__saved-query:hover { background: rgba(var(--v-theme-on-surface), 0.055); }
 .database-workspace__saved-query:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
 .database-workspace__saved-query span { min-width: 0; }
+.database-workspace__snippet { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-radius: 10px; }
+.database-workspace__snippet:hover { background: rgba(var(--v-theme-on-surface), 0.055); }
+.database-workspace__snippet > .database-workspace__saved-query { grid-template-columns: 1.25rem minmax(0, 1fr); }
+.database-workspace__snippet > .database-workspace__saved-query:hover { background: transparent; }
 .database-workspace__saved-query strong, .database-workspace__saved-query small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .database-workspace__saved-query strong { font-size: 0.75rem; }
 .database-workspace__saved-query small { color: rgba(var(--v-theme-on-surface), 0.55); font-size: 0.62rem; }

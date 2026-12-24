@@ -27,6 +27,16 @@ function sessionHasWorkToSave({ ownUnsaved, copiesUnsaved, pins }) {
 }
 
 /**
+ * Whether the session's own repository saves too, given the copies with work (`readyRepositories`, as GitHub
+ * owner/name): when it has work, when the lock is behind the copies or when a composition is about to push. A pull
+ * request proposes only the session's own commits, so it is refused without them.
+ * @param {{ ownUnsaved: boolean, pins: { changed: boolean, compositions: string[] }, readyRepositories: string[] }} work
+ */
+function ownRepositorySaves({ ownUnsaved, pins, readyRepositories }) {
+  return ownUnsaved || pins.changed || readyRepositories.some(repository => pins.compositions.includes(repository));
+}
+
+/**
  * What Save would pin from these copies' recorded commits: Project's plan of the connections lock.
  * @param {{ copies: object[], project: ProjectService, session: object }} input
  * @returns {Promise<{ changed: boolean, compositions: string[], pinsToRecord: Array<{ fullName: string, from: string, commit: string }> }>}
@@ -42,7 +52,8 @@ async function planCopyPins({ copies, project, session }) {
 /**
  * The session's work to save, read without changing anything: its own repository's (`own`), each
  * connected copy's (`connected`), the pins Save would record (`pinsToRecord`, each a change, which
- * sessionWorkChanges counts and names with the files) and the answer (`unsaved`).
+ * sessionWorkChanges counts and names with the files), the answer (`unsaved`) and whether the session's own repository
+ * would save too (`ownSaves`, ownRepositorySaves).
  * @param {{ project: ProjectService, projectRecord: object, session: object }} input
  */
 async function inspectSessionWorkToSave({ project, projectRecord, session }) {
@@ -61,6 +72,11 @@ async function inspectSessionWorkToSave({ project, projectRecord, session }) {
   return {
     connected,
     own,
+    ownSaves: ownRepositorySaves({
+      ownUnsaved: own.unsaved === true,
+      pins,
+      readyRepositories: connected.filter(copy => copy.unsaved).map(copy => copy.repository)
+    }),
     pinsToRecord: pins.pinsToRecord,
     unsaved: sessionHasWorkToSave({ ownUnsaved: own.unsaved === true, copiesUnsaved: connected.some(copy => copy.unsaved), pins })
   };
@@ -194,9 +210,8 @@ function createSessionConnectedRelease({ project, workspaceSetup }) {
       finishing,
       // Whether this Save has work, given the copies about to push: Save refuses before any push when not.
       hasWork: (ownUnsaved, ready) => sessionHasWorkToSave({ ownUnsaved, copiesUnsaved: ready.length > 0, pins }),
-      // The session's own repository saves too when it has work, when the lock is behind the copies
-      // or when a composition is about to push: its Save is then refused first, before any push.
-      ownSaves: (ownUnsaved, ready) => ownUnsaved || pins.changed || ready.some(copy => pins.compositions.includes(copy.repository)),
+      // The session's own repository saves too (ownRepositorySaves): its Save is then refused first, before any push.
+      ownSaves: (ownUnsaved, ready) => ownRepositorySaves({ ownUnsaved, pins, readyRepositories: ready.map(copy => copy.repository) }),
       // A Save with copies records once they pushed; one with nothing to save was refused before.
       record: async (connected) => {
         if (!copies.length) return [];

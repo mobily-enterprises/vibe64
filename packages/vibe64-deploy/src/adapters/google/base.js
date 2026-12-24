@@ -11,8 +11,10 @@ const SERVICE_PORT = 3000;
 const REPOSITORY = "vibe64";
 // Google's front ends: the load balancer's requests and health checks come from these.
 const HEALTH_RANGES = Object.freeze(["35.191.0.0/16", "130.211.0.0/22"]);
-const SUBNET_RANGE = "10.64.0.0/20";
-const RUN_RANGE = "10.64.16.0/20";
+// Each region's two subnets (its machines', Cloud Run's egress) are the first /20s of this space that nothing on the
+// network holds yet: Google refuses a subnet overlapping another of its network, whatever its region.
+const SUBNET_SPACE = "10.64.0.0/12";
+const SUBNET_BITS = 20;
 const PEERING_RANGE = "vibe64-services";
 const PEERING = "services/servicenetworking.googleapis.com/connections";
 const HEALTH_FIREWALL = "vibe64-health-checks";
@@ -23,6 +25,14 @@ const sleep = (ms) => new Promise((resolve) => {
   setTimeout(resolve, ms);
 });
 const last = (path) => String(path ?? "").split("/").pop();
+/** An IPv4 range's first and last addresses, as numbers. @param {string} range such as 10.64.0.0/20 */
+function spanOf(range) {
+  const [ip, bits] = String(range).split("/");
+  const start = ip.split(".").reduce((value, part) => value * 256 + Number(part), 0);
+  return [start, start + 2 ** (32 - Number(bits)) - 1];
+}
+/** An address as a number, written. @param {number} value */
+const addressOf = (value) => [24, 16, 8, 0].map((shift) => Math.floor(value / 2 ** shift) % 256).join(".");
 
 /**
  * @param {{ client: any, project: string, region: string, buildServiceAccount?: string, pause?: (ms: number) => Promise<void>, waitTries?: number }} options
@@ -131,14 +141,35 @@ function createGoogleBase({ client, project, region, buildServiceAccount, pause 
   };
 
   /**
-   * The network, its subnets in the region (the machines', Cloud Run's egress; Private Google Access on both, which an
-   * internal Cloud Run service is reached through), its NAT for the internet, and the health checks' way in.
+   * The first /20 of SUBNET_SPACE that no subnet of the network (in any region) and no private services range of it
+   * holds: a region's new subnet's range.
+   */
+  async function freeRange() {
+    const { subnetworks = [] } = await compute("GET", `global/networks/${NETWORK}`);
+    const held = [];
+    for (const url of subnetworks) held.push((await compute("GET", String(url).slice(String(url).indexOf(`${P}/`) + P.length + 1))).ipCidrRange);
+    const services = await orNull(() => compute("GET", `global/addresses/${PEERING_RANGE}`));
+    if (services?.address && services.prefixLength) held.push(`${services.address}/${services.prefixLength}`);
+    const spans = held.filter(Boolean).map(spanOf);
+    const [first, end] = spanOf(SUBNET_SPACE);
+    const size = 2 ** (32 - SUBNET_BITS);
+    for (let start = first; start + size - 1 <= end; start += size) {
+      if (!spans.some(([from, to]) => from <= start + size - 1 && start <= to)) return `${addressOf(start)}/${SUBNET_BITS}`;
+    }
+    throw failed(`The network ${NETWORK} has no /${SUBNET_BITS} left in ${SUBNET_SPACE} for ${region}'s subnets.`, "network_full");
+  }
+
+  /**
+   * The network, its subnets in the region (the machines', Cloud Run's egress, each a range of its own; Private Google
+   * Access on both, which an internal Cloud Run service is reached through), its NAT for the internet, and the health
+   * checks' way in.
    */
   const network = once(async () => {
     await ensureCompute(`global/networks/${NETWORK}`, "global/networks", { name: NETWORK, autoCreateSubnetworks: false, description: DESCRIPTION });
-    for (const [name, ipCidrRange] of [[subnet, SUBNET_RANGE], [runSubnet, RUN_RANGE]]) {
+    for (const name of [subnet, runSubnet]) {
+      if (await orNull(() => compute("GET", `regions/${region}/subnetworks/${name}`))) continue;
       await ensureCompute(`regions/${region}/subnetworks/${name}`, `regions/${region}/subnetworks`, {
-        name, network: networkUrl, ipCidrRange, privateIpGoogleAccess: true, description: DESCRIPTION
+        name, network: networkUrl, ipCidrRange: await freeRange(), privateIpGoogleAccess: true, description: DESCRIPTION
       });
     }
     await ensureCompute(`regions/${region}/routers/${subnet}`, `regions/${region}/routers`, {
@@ -244,16 +275,20 @@ function createGoogleBase({ client, project, region, buildServiceAccount, pause 
     filter: `labels.${LABEL.deployment}=${labels[LABEL.deployment]} AND labels.${LABEL.item}=${labels[LABEL.item]}`
   });
 
-  /** A project role given to (or taken from) a machine's account: what writing its logs needs. */
+  /**
+   * A project role given to (or taken from) a machine's account: what writing its logs needs. The policy is read and
+   * written as version 3, the one that holds conditional bindings: read as version 1, Google answers them without their
+   * conditions and refuses the write.
+   */
   async function projectRole(role, email, grant) {
-    const policy = await call("cloudresourcemanager", "POST", `v1/projects/${project}:getIamPolicy`, { body: {} });
+    const policy = await call("cloudresourcemanager", "POST", `v1/projects/${project}:getIamPolicy`, { body: { options: { requestedPolicyVersion: 3 } } });
     const member = `serviceAccount:${email}`;
     const bindings = (policy.bindings ?? []).map((binding) => ({ ...binding, members: [...(binding.members ?? [])] }));
     let binding = bindings.find((one) => one.role === role && !one.condition);
     if (grant === Boolean(binding?.members.includes(member))) return;
     if (!binding) bindings.push((binding = { role, members: [] }));
     binding.members = grant ? [...binding.members, member].sort() : binding.members.filter((one) => one !== member);
-    await call("cloudresourcemanager", "POST", `v1/projects/${project}:setIamPolicy`, { body: { policy: { ...policy, bindings: bindings.filter((one) => one.members.length > 0) } } });
+    await call("cloudresourcemanager", "POST", `v1/projects/${project}:setIamPolicy`, { body: { policy: { ...policy, version: 3, bindings: bindings.filter((one) => one.members.length > 0) } } });
   }
 
   /** The registry's images readable by a machine's account, which pulls its service's image. */
@@ -276,4 +311,4 @@ function createGoogleBase({ client, project, region, buildServiceAccount, pause 
   };
 }
 
-export { CONSUMER_LABEL, DESCRIPTION, HEALTH_RANGES, REPOSITORY, RUN_RANGE, SERVICE_PORT, createGoogleBase, last };
+export { CONSUMER_LABEL, DESCRIPTION, HEALTH_RANGES, REPOSITORY, SERVICE_PORT, createGoogleBase, last };

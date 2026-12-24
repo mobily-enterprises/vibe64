@@ -14,6 +14,9 @@ import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 const ATTACHMENT_FILES_DIRECTORY = "files";
 const ATTACHMENT_LOCKS_DIRECTORY = "locks";
 const ATTACHMENT_LEASE_LOCK_FILE = ".lease-lock";
+// A pin an earlier release left beside an upload that a historical message request used. Nothing writes one now; a
+// folder that still holds one keeps its upload: never expired, refused for deletion, and otherwise its upload as any
+// other, for reading, sending and renewal alike (isSuggestionPin).
 const ATTACHMENT_SUGGESTION_PIN_PREFIX = ".suggestion-pin-";
 const ATTACHMENT_LOCK_POLL_MS = 25;
 

@@ -74,10 +74,14 @@ function* conversationFiles(record, version = TRANSCRIPT_LOG_VERSION) {
  */
 function checkConversationFiles(record) {
   const ids = [...record.turns.keys()];
-  const segments = new Set();
+  // The generation each history file's name gives, by segment position, and the index's: the reader opens a file only
+  // under the generation the current file's header and the index name (sessionTranscriptHistory.js's segmentName and
+  // indexName), so a file named under any other is one it never finds.
+  const segments = new Map();
   const shards = [];
   let header;
   let index = null;
+  let indexGeneration = 0;
   const same = (turnId, turn) => isDeepStrictEqual(turn, record.turns.get(turnId));
   function file(relative, contents) {
     const name = path.basename(relative);
@@ -94,17 +98,20 @@ function checkConversationFiles(record) {
       }
       return;
     }
-    const segment = /^segment-(\d{6})-\d+\.json$/u.exec(name);
+    const segment = /^segment-(\d{6})-(\d+)\.json$/u.exec(name);
     const shard = /^ids-(\d+)-(\d+)\.jsonl$/u.exec(name);
+    const indexFile = /^index-(\d+)\.json$/u.exec(name);
     if (segment) {
       const position = Number(segment[1]);
       const turns = segmentTurns(JSON.parse(text), ids.slice(position * SEGMENT_TURNS, (position + 1) * SEGMENT_TURNS));
       if ([...turns].some(([turnId, turn]) => !same(turnId, turn))) throw new Error(`${name} differs from the chat`);
-      segments.add(position);
+      if (segments.has(position)) throw new Error(`${name} repeats a segment of the chat`);
+      segments.set(position, Number(segment[2]));
     } else if (shard) {
       shards.push([Number(shard[1]), Number(shard[2]), text.split("\n").filter(Boolean).map((line) => JSON.parse(line))]);
-    } else if (/^index-\d+\.json$/u.test(name)) {
+    } else if (indexFile) {
       index = JSON.parse(text);
+      indexGeneration = Number(indexFile[1]);
     } else {
       throw new Error(`${relative} is no file of a chat`);
     }
@@ -121,6 +128,9 @@ function checkConversationFiles(record) {
         (header.revision !== undefined && !isDeepStrictEqual(index.revisions, revisions)) ||
         segments.size !== header.turns / SEGMENT_TURNS) {
       throw new Error("its history index differs from the chat");
+    }
+    if (indexGeneration !== header.generation || [...segments.values()].some((generation) => generation !== header.generation)) {
+      throw new Error("a history file is named under another generation than the chat's");
     }
     const lines = new Set();
     let count = 0;

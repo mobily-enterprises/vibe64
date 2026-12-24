@@ -137,7 +137,7 @@ async function fixture(t, { change, afterRepairUpgrade } = {}) {
   for (const suffix of [".tar.gz", ".json"]) {
     await rename(path.join(archivedRoot, ".renewals", "renewed-later", `renewed-later${suffix}`), path.join(archivedRoot, `renewed-later${suffix}`));
   }
-  await afterRepairUpgrade?.({ store, createSession, writeChat, archivedRoot });
+  await afterRepairUpgrade?.({ store, createSession, writeChat, archivedRoot, systemRoot });
 
   // Engine-owned native storage the upgrade must never touch.
   const codexRollout = path.join(root, "codex/sessions/2026/11/04/rollout-2026-11-04T00-00-00-019a7c55-closed-thread.jsonl");
@@ -167,6 +167,11 @@ async function fixture(t, { change, afterRepairUpgrade } = {}) {
     run: (apply, reporter = report) => retireArchivedClosingChats({ systemRoot, apply, backupRoot, report: reporter, env })
   };
 }
+
+/** The manifest of the 20261104 upgrade's backups, which names the before copy of each archive it changed. */
+const repairManifest = (systemRoot) =>
+  path.join(systemRoot, "upgrades/backups/20261104-temporary-repair-chats-removed/sessions/manifest.json");
+const isArchiveEntry = (entry) => entry.path?.endsWith(".tar.gz") && entry.before;
 
 async function archiveMembers(archive) {
   return (await exec("tar", ["-tzf", archive])).stdout.split("\n").filter(Boolean);
@@ -292,7 +297,34 @@ for (const [label, change, expected, afterRepairUpgrade] of [
   /kept: it names a native conversation Vibe64 does not know/],
   ["an archived chat record cannot be read", ({ store }) =>
     writeFile(path.join(store.paths("published").conversationsRoot, "kept", "conversation.json"), "{ not json"),
-  /Invalid temporary conversation record/]
+  /Invalid temporary conversation record/],
+  ["a closing chat names a Claude conversation id Claude does not use", ({ store }) =>
+    store.writeSessionConversation("published", "closed", { providerConversationId: "claude-closed-chat" }),
+  /published \(archive\)\/closed: it names a Claude conversation id Claude does not use/],
+  ["a closing chat's Claude conversation is the main chat's", ({ store }) =>
+    store.writeMetadataValue("published", `claude_conversation_${claudeId(1)}`, JSON.stringify({ main: true })),
+  /published \(archive\)\/closed: its Claude conversation is also the main chat's/],
+  ["the main chat's native bindings are unreadable", ({ store }) =>
+    store.writeMetadataValue("published", "assistant_changeover", "{ not json"),
+  /published \(archive\): its main chat's native bindings are unreadable/],
+  ["the saved conversation changeover is not a record", ({ store }) =>
+    store.writeMetadataValue("published", "assistant_changeover", "[]"),
+  /published \(archive\): its saved conversation changeover is unreadable/],
+  ["the 20261104 backup manifest is unreadable", null, /The 20261104-temporary-repair-chats-removed backup manifest is unreadable/,
+    ({ systemRoot }) => writeFile(repairManifest(systemRoot), "{ not json")],
+  ["the 20261104 backup names an archive outside every project", null,
+    /The 20261104-temporary-repair-chats-removed backup names an archive outside every project: elsewhere\/renewed\.tar\.gz\./,
+    async ({ systemRoot }) => {
+      const manifest = JSON.parse(await readFile(repairManifest(systemRoot), "utf8"));
+      manifest.files.find(isArchiveEntry).path = "elsewhere/renewed.tar.gz";
+      await writeFile(repairManifest(systemRoot), JSON.stringify(manifest));
+    }],
+  ["a 20261104 before copy changed", null, /The 20261104-temporary-repair-chats-removed before copy of .+\.tar\.gz is missing or changed/,
+    async ({ systemRoot }) => {
+      const { files } = JSON.parse(await readFile(repairManifest(systemRoot), "utf8"));
+      const copy = path.join(path.dirname(repairManifest(systemRoot)), "before", files.find(isArchiveEntry).path);
+      await writeFile(copy, Buffer.concat([await readFile(copy), Buffer.from([0])]));
+    }]
 ]) {
   test(`an archive where ${label} stops the upgrade before any change`, async (t) => {
     const f = await fixture(t, { change, afterRepairUpgrade });
@@ -301,6 +333,42 @@ for (const [label, change, expected, afterRepairUpgrade] of [
     assert.deepEqual(await snapshot(f.root), tree);
   });
 }
+
+test("conversations without a saved folder, those of a session with no archive left, and a Claude history that cannot be " +
+  "deleted are each warned about and left where they are", async (t) => {
+  const f = await fixture(t, {
+    // The prepared renewal's session has no folder of its own: no source, and no folder saved for its Claude conversation.
+    change: ({ store }) => store.deleteMetadataValues("renewed", ["source_path", `claude_conversation_${claudeId(2)}`]),
+    // The renewal 20261104 left a repair chat's conversation in has no archive any more.
+    afterRepairUpgrade: async ({ archivedRoot }) => {
+      for (const suffix of [".tar.gz", ".json"]) await rm(path.join(archivedRoot, `renewed-later${suffix}`));
+    }
+  });
+  // Claude's history of the published archive's closing chat can't be kept in the upgrade's backup, so it is not deleted.
+  await mkdir(f.backupRoot, { recursive: true });
+  await writeFile(path.join(f.backupRoot, "claude"), "not a folder");
+  await f.run(true);
+  const warnings = f.reports.filter(message => message.startsWith("warning:"));
+  assert.deepEqual(warnings.slice(0, 4), [
+    "warning: example/renewed (prepared renewal archive): its OpenCode conversation has no saved folder, so it is left in the " +
+      "engine's own storage.",
+    "warning: example/renewed (prepared renewal archive): its Codex conversation has no saved folder, so it is left in the " +
+      "engine's own storage.",
+    "warning: example/renewed-later: 20261104-temporary-repair-chats-removed left Codex or OpenCode conversations of its repair " +
+      "chats, but the session has no archive any more, so they stay in the engine's own storage.",
+    "warning: example/renewed (prepared renewal archive)/own: its Claude history has no saved folder, so it is left in Claude's " +
+      "own storage."
+  ]);
+  assert.equal(warnings.length, 5);
+  assert.match(warnings[4], /^warning: example\/published \(archive\)\/closed: its Claude history could not be deleted \(.+\); it is left in Claude's own storage\.$/u);
+  assert.ok(f.reports.some(message => message.endsWith("left in the engine's own storage: 3 without a saved folder.")));
+  // The closing records go; what has no folder is not recorded for retirement, and both Claude histories stay.
+  const renewed = await f.read("renewed");
+  assert.deepEqual(renewed.conversations, []);
+  assert.equal(retired(renewed), undefined);
+  assert.deepEqual((await f.read("published")).conversations.map(record => record.conversationId).sort(), ["kept", "task"]);
+  for (const id of [claudeId(1), claudeId(2)]) assert.equal(await exists(f.claudeHistory[id]), true);
+});
 
 test("the numbered upgrade requires its Terminals owner and passes the runner's context through", async () => {
   await assert.rejects(upgrade.run({ systemRoot: "/state" }), /candidate upgrade-state command/);

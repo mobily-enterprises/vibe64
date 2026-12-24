@@ -84,3 +84,31 @@ describe("a page's address", () => {
     expect(route.value.fullPath).toBe(`${PAGE}?session=s1&aiTask=task-1`);
   });
 });
+
+describe("Colleague's navigation", () => {
+  // Show me's view replaces the shown one: the lesson's ?lesson=1 and another project's session stay behind.
+  it("opens the requested view from a clean query", async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/app/project/:slug/:rest(.*)*", component: { render: () => null } }]
+    });
+    await router.push("/app/project/a?lesson=1&session=s0");
+    let navigate;
+    const Root = defineComponent({
+      setup() {
+        ({ navigate } = useVibe64ColleagueNavigation({ conversationQuery: true }));
+        return () => null;
+      }
+    });
+    const app = createRenderer(nodeOps).createApp(Root);
+    app.use(router);
+    const layout = { projectSlug: "b", ready: true, projectVisible: true, chatVisible: false, lessonVisible: false, showProject() {}, showChat() {} };
+    provideShellContext(app, { learning: reactive({}), colleagueLayout: shallowRef(layout) });
+    app.mount({});
+    unmounts.push(() => app.unmount());
+    await settle();
+
+    await navigate({ projectSlug: "b", pane: "files" });
+    expect(router.currentRoute.value.fullPath).toBe("/app/project/b/dashboard/files");
+  });
+});

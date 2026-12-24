@@ -48,10 +48,15 @@ test("SQLite maps a declared filename and keeps browser reads enforced on the sa
   assert.throws(() => normalizeResourceEnvironment([resource], { ...provided, resourceValues: [{
     ...provided.resourceValues[0], values: { database: "/another.sqlite" }
   }] }), { code: "vibe64_database_tool_writer_mismatch" });
-  for (const filename of [":memory:", "relative.sqlite", ""]) {
-    assert.throws(() => applicationDatabaseToolEnvironment([resource], { DB_DATABASE: filename }));
+  // An in-memory database, or a relative filename with no source root to resolve it from, is no file to browse.
+  for (const filename of [":memory:", "relative.sqlite"]) {
+    assert.throws(() => applicationDatabaseToolEnvironment([resource], { DB_DATABASE: filename }),
+      { code: "vibe64_session_database_file_required" }, filename);
   }
-  assert.throws(() => normalizeDatabaseToolEnvironment({ ...browser, read: { ...browser.read, host: "localhost" } }));
+  assert.throws(() => applicationDatabaseToolEnvironment([resource], { DB_DATABASE: "" }),
+    { code: "vibe64_session_database_environment_incomplete" });
+  assert.throws(() => normalizeDatabaseToolEnvironment({ ...browser, read: { ...browser.read, host: "localhost" } }),
+    { code: "vibe64_database_tool_sqlite_endpoint_invalid" });
   assert.deepEqual(normalizeResourceEnvironment([resource], {
     ...provided, databaseToolEnvironment: undefined
   }, { requireDatabaseTool: false }).environment, { DB_DATABASE: browser.write.database });

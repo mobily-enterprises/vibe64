@@ -39,7 +39,11 @@ archive resumes from the failed step: `runtime-closed`, `source-archived`,
 `source-removed`, `state-removal-started` and `state-removed`. `source-removed`
 first removes each active session's temporary folder (its AI's TMPDIR, outside
 the namespace, with the private values its secret questions hold), as archiving
-one session does; nothing in it is archived.
+one session does; nothing in it is archived. The namespace, the runtime state
+and the project's private state are removed with execution's `removeTree`
+(`removePath`'s default): a session's source can hold folders a tool left
+read-only (a `.jskit` folder 0550, a Go module cache), in which a plain
+recursive `rm` stops half way with EACCES and the deletion could never finish.
 
 A deletion that fails keeps why on its marker, `deletion.failure` (`{code,
 message, at}`: the error's code, the first three non-empty lines of its message, at
@@ -64,7 +68,9 @@ Before `state-archived` is recorded, the editor copies the project's own private
 state (`privateProjectRoot`: its Development Env values) into the bundle's
 private part, which waits in the editor's private state, in its building area
 (`<systemRoot>/editor-private/project-archives-building/<slug>/<UTC>-<slug>.private-state/<key>/`),
-and the removal of the project's state removes the original. Once
+and the removal of the project's state removes the original. A retry before
+`state-archived` copies every file again, so a copy an earlier run stopped
+inside is never kept torn. Once
 `state-removed` is recorded the editor finishes the bundle into
 `<systemRoot>/editor-private/project-archives/<slug>/<UTC>-<slug>/`
 (`privateArchiveBundles.js`), which holds finished bundles alone and which no
@@ -82,7 +88,9 @@ private state. The bundle holds:
   left out: `node_modules`, `dist`, `build`, `out`, `coverage`, `vendor`,
   `.next`, `.turbo`, `.jskit/cache` and `cmake-build-*`, at the root of every
   session source (`<slug>/sessions/*/*/source/<path>` and its contents); a
-  directory of that name deeper in the source is kept.
+  directory of that name deeper in the source is kept. The project's setup
+  cache (`<slug>/setup-cache`), which Workspace setup works without, is left
+  out too (`PROJECT_NAMESPACE_DISPOSABLE_PATHS`).
 - `runtime-state.tgz`: the runtime root (`<systemRoot>/projects/<slug>`), without
   session Drop Zones, usage recordings and architecture caches. The
   project-wide Project Dropzone (`<runtime>/drop-zone`) and Project Backups are
@@ -97,7 +105,8 @@ The manifest reuses the evidence the same run produced when it created each
 tarball, and that run's `bundle-validated` result serves the removal steps; only
 a resumed run validates again. One uninterrupted run therefore lists and hashes
 each tarball twice: once when created and once when validated.
-The record is removed last. Archiving a project whose record is gone returns its
+The record goes with the runtime state, which only the steps named below follow.
+Archiving a project whose record is gone returns its
 completed bundle again from the newest matching `lifecycle.json`, so a replay
 after the final step changes nothing: a kept bundle in the private state first,
 checked in the editor's process alone (each artifact's size and digest; no
@@ -105,6 +114,10 @@ command can read it there), then one whose finish stopped after its first rename
 building area), finished and returned from there; then one finished where it
 was built (by an editor before 1 Dec 2026, or a finish that never began), which
 is validated, finished into the private state and returned from there.
+Since the record goes with the runtime state, what follows it (the project's
+private state, a practice namespace's empty parent and the host's `forget`)
+runs again on every replay that returns a completed bundle, so an archive that
+stopped between them leaves no Env values for a later project of that name.
 
 `checkHeadroom: true` calls the host's `assertArchiveHeadroom({slug,
 projectContextRoot, projectRuntimeRoot, archiveRoot})` before a fresh archive
@@ -114,7 +127,9 @@ space. Without `checkHeadroom` (the normal Delete project), nothing is asked.
 **Host resources.** `hostResources` is the one host contract:
 `archive(ctx)` returns artifacts written inside `ctx.bundlePath`;
 `remove(ctx)` runs at `resources-removed` (with the validated `ctx.manifest`, or
-`null` for `removeProject`); `forget(ctx)` runs after the runtime state is gone;
+`null` for `removeProject`); `forget(ctx)` runs after the runtime state is gone,
+and again on each replay that finds it gone (`ctx.metadata` is then `{}`), so it
+is a no-op once done;
 `artifactKinds[kind]` supplies `evidence(artifact, file)` and
 `validate(artifact, file)` for the host's own artifact kinds. The archiver checks
 that each artifact is inside the bundle, unique and non-empty, and records its
@@ -152,7 +167,9 @@ archive-only deletion. A pinned session refuses it ("Unpin session … before
 deleting this practice project."). `canRemoveProject` returns the same refusals
 as `{ok: false, code, reason}` and writes nothing. `projectExists` is true while a
 record or any storage remains, so an interrupted removal stays listed for the
-retry; a completed removal replays as `{ok: true, removed: false}`.
+retry; a completed removal replays as `{ok: true, removed: false}`, removing
+again what follows the runtime state (the private state, the empty practice
+directory and the host's `forget`), in case the removal stopped among them.
 
 There is no restore operation. The bundle is private recovery evidence, not a
 portable export.

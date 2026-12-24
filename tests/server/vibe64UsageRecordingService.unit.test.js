@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
+import { currentProjectRequestContext, runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { activeUsageRecording, stopActiveUsageRecording } from "@local/vibe64-usage-recording/server/activeRecordings";
 import { installVibe64ManagedExecutionProvider, runVibe64Command } from "@local/vibe64-execution/server";
 import { configureVibe64Host } from "@local/vibe64-execution/server/hostProfile";
@@ -451,6 +451,28 @@ test("stop during starting succeeds, and a session that ends stops its recording
   assert.equal(ended.stopReason, "session-ended");
 });
 
+test("deleting a recording that still records stops it, and removes its folder only once its last writes are done", async (t) => {
+  const { call, current, published, warnings } = await recorder(t);
+  const { recording } = await call("start", { targetId: "preview" });
+  const directory = launchOf({ web: true }).environment.VIBE64_USAGE_RECORDING_DIR;
+  activeUsageRecording(SCOPE, SESSION_ID).proxyRequest({ method: "GET", path: "/api/sessions" }).finish({ status: 200 });
+  // A tracer that never goes idle: the stop waits out its idle wait before it writes the recording's last files.
+  const trace = tracer(directory);
+  await trace.ready();
+  await trace.hit("r_000001");
+  await waitFor(current, (value) => value?.state === "recording" && value.counts.requests === 1, "recording");
+  assert.deepEqual(await call("delete", { recordingId: recording.id }), { ok: true });
+  // The stop had finished, its last state saved and published, before the folder went: nothing it writes later
+  // can land in a folder that is gone, or bring it back.
+  const states = published.filter((event) => event.realtime.payload.recordingId === recording.id).map((event) => event.realtime.payload.state);
+  assert.deepEqual(states.slice(-2), ["stopping", "stopped"]);
+  assert.equal(activeUsageRecording(SCOPE, SESSION_ID), null);
+  await assert.rejects(stat(directory), { code: "ENOENT" });
+  assert.deepEqual((await call("list")).recordings, []);
+  assert.equal(await current(), null);
+  assert.deepEqual(warnings, []);
+});
+
 test("server shutdown stops every running recording, so none stays registered", async (t) => {
   const { call, current, service } = await recorder(t);
   const { recording } = await call("start", { targetId: "preview" });
@@ -699,4 +721,139 @@ test("a usage recordings folder swapped for a link is refused, and nothing it le
   assert.equal((await stat(outside)).mode & 0o7777, 0o700, "the folder the link leads to was made group-writable");
   assert.equal(readCurrent.code, "vibe64_path_root_link");
   assert.equal(start.code, "vibe64_path_link");
+});
+
+test("a recording whose control file cannot be replaced still ends, and no stop rejects", async (t) => {
+  // A stop started by a timer or an exiting target is awaited by nobody: a rejection there would end the server.
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(reason);
+  process.on("unhandledRejection", onRejection);
+  t.after(() => process.off("unhandledRejection", onRejection));
+  // The recorded application can write in its recording's folder: a control.json it made a folder that is not empty
+  // (here holding a folder) cannot be replaced by a rename.
+  const blockControl = async (directory) => {
+    await rm(path.join(directory, "control.json"), { force: true });
+    await mkdir(path.join(directory, "control.json", "held"), { recursive: true });
+  };
+  const ended = async (current, id, state) => waitFor(current, (value) => value?.id === id && value.state === state, state);
+
+  await t.test("a stop the person asks for", async (t2) => {
+    const { call, current, warnings } = await recorder(t2);
+    const { recording } = await call("start", { targetId: "preview" });
+    await blockControl(launchOf({ web: true }).environment.VIBE64_USAGE_RECORDING_DIR);
+    assert.equal((await call("stop", { recordingId: recording.id })).recording.state, "stopping");
+    assert.equal((await ended(current, recording.id, "stopped")).stopReason, "person");
+    assert.equal(activeUsageRecording(SCOPE, SESSION_ID), null);
+    assert.ok(warnings.some((message) => /could not tell its tracers to stop/u.test(message)), JSON.stringify(warnings));
+    // The session records again.
+    await call("start", { targetId: "preview" });
+  });
+  await t.test("a run that exits", async (t2) => {
+    const { call, current } = await recorder(t2);
+    const { recording } = await call("start", { targetId: "output:sessions-cli" });
+    const launch = launchOf({ web: false, outputTargetId: "sessions-cli" });
+    await blockControl(launch.environment.VIBE64_USAGE_RECORDING_DIR);
+    launch.exited();
+    await ended(current, recording.id, "unavailable");
+  });
+  await t.test("a launch that fails", async (t2) => {
+    const launched = Promise.withResolvers();
+    const { call, current } = await recorder(t2, { startResult: () => launched.promise });
+    const { recording } = await call("start", { targetId: "preview" });
+    await blockControl(launchOf({ web: true }).environment.VIBE64_USAGE_RECORDING_DIR);
+    launched.resolve({ ok: false, error: "Output target is disabled." });
+    await ended(current, recording.id, "failed");
+    assert.equal(activeUsageRecording(SCOPE, SESSION_ID), null);
+  });
+  await t.test("a recording an earlier server process left running", async (t2) => {
+    const { call, sessionRoot } = await recorder(t2);
+    const directory = path.join(sessionRoot, "usage-recordings", "rec_abcdefghijklmnopqrst");
+    await mkdir(directory, { recursive: true });
+    await writeFile(path.join(directory, "recording.json"), JSON.stringify({
+      schema: "vibe64.usage-recording.v1", id: "rec_abcdefghijklmnopqrst", sessionId: SESSION_ID, state: "recording",
+      target: { id: "preview", kind: "web", label: "Preview" }, runtimes: ["nodejs"], tracers: [], startedAt: new Date().toISOString(),
+      stoppedAt: null, stopReason: null, counts: { requests: 0, functions: 0 }, truncated: false, dismissedAt: null, sourceIdentity: null
+    }));
+    await blockControl(directory);
+    const { recording } = await call("readCurrent");
+    assert.deepEqual([recording.state, recording.stopReason], ["stopped", "error"]);
+  });
+  assert.deepEqual(rejections, []);
+});
+
+test("a session's recordings are its project's own, when another project has a session of the same id", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-usage-projects-"));
+  const sessions = new Map();
+  for (const slug of ["demo", "shop"]) {
+    const sourceRoot = path.join(root, slug, "state/sessions/active", SESSION_ID, "source");
+    const sessionRoot = path.join(root, slug, "state/roots", SESSION_ID);
+    await mkdir(sourceRoot, { recursive: true });
+    await mkdir(sessionRoot, { recursive: true });
+    sessions.set(slug, {
+      sessionId: SESSION_ID, status: "active", sessionRoot,
+      metadata: { source_kind: "session_clone", source_path: sourceRoot, source_path_authority: "managed_session_source" }
+    });
+  }
+  const service = createService({
+    admission: admitUsageRecording,
+    events: { publish: async () => {} },
+    logger: { warn: () => {} },
+    // Each project's runtime opens that project's session.
+    project: { createRuntime: async () => {
+      const session = sessions.get(currentProjectRequestContext()?.slug);
+      return { getSession: async () => session };
+    } },
+    terminals: {
+      usageRecordingTargets: async () => ({ ok: true, previewTargetId: "web", targets: TARGETS }),
+      startOutputTargetTerminal: async () => ({ ok: true })
+    },
+    timing: { durationMs: 60_000, eventMs: 0, pollMs: 10, readyMs: 5000, stopIdleMs: 150 }
+  });
+  t.after(async () => {
+    try {
+      await service.close();
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+  const inProjectNamed = (slug) => (method, input = {}) => runWithProjectRequestContext({ slug },
+    () => service[method]({ sessionId: SESSION_ID, ...input }));
+  const shop = inProjectNamed("shop");
+  const demo = inProjectNamed("demo");
+  const { recording } = await shop("start", { targetId: "preview" });
+  assert.equal((await demo("readCurrent")).recording, null, "demo's session showed shop's recording");
+  assert.deepEqual((await demo("list")).recordings, []);
+  const notFound = { statusCode: 404, code: "vibe64_usage_recording_not_found" };
+  for (const method of ["stop", "dismiss", "delete", "readRequests"]) {
+    await assert.rejects(demo(method, { recordingId: recording.id }), notFound, method);
+  }
+  // Shop's recording runs on, untouched.
+  assert.equal(activeUsageRecording("project:shop", SESSION_ID)?.recordingId, recording.id);
+  const shopCurrent = (await shop("readCurrent")).recording;
+  assert.deepEqual([shopCurrent.id, shopCurrent.state, shopCurrent.dismissedAt], [recording.id, "starting", null]);
+});
+
+test("an old recording that cannot be removed fails neither a start nor a read of the current recording", async (t) => {
+  const expiredId = "rec_aaaaaaaaaaaaaaaaaaaa";
+  // Its folder cannot be removed: what the recorded application leaves in it can be another account's.
+  const realRmdir = fs.rmdir;
+  fs.rmdir = async (target, ...rest) => {
+    if (String(target).endsWith(expiredId)) throw Object.assign(new Error(`EACCES: permission denied, rmdir '${target}'`), { code: "EACCES" });
+    return realRmdir(target, ...rest);
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.rmdir = realRmdir; syncBuiltinESMExports(); });
+  const { call, current, sessionRoot, starts, warnings } = await recorder(t);
+  const expired = path.join(sessionRoot, "usage-recordings", expiredId);
+  await mkdir(expired, { recursive: true });
+  await writeFile(path.join(expired, "recording.json"), JSON.stringify({
+    schema: "vibe64.usage-recording.v1", id: expiredId, sessionId: SESSION_ID, state: "stopped",
+    target: { id: "preview", kind: "web", label: "Preview" }, runtimes: ["nodejs"], tracers: [],
+    startedAt: "2020-01-01T00:00:00.000Z", stoppedAt: "2020-01-01T00:00:01.000Z", stopReason: "person",
+    counts: { requests: 0, functions: 0 }, truncated: false, dismissedAt: null, sourceIdentity: null
+  }));
+  const { recording } = await call("start", { targetId: "preview" });
+  await waitFor(async () => starts.length, (count) => count === 1, "the Preview restart");
+  assert.equal((await current()).id, recording.id);
+  assert.ok(warnings.some((message) => /could not remove an old recording/u.test(message)), JSON.stringify(warnings));
 });

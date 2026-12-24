@@ -31,6 +31,7 @@ import {
   prepareCodexGitCommand
 } from "@local/vibe64-terminals/server/codexGitCommand";
 import { PUSH_CHECK_ENV, PUSH_CHECK_HOOKS_DIR, PUSH_CHECK_SCRIPT } from "../../packages/vibe64-terminals/src/server/gitPushCheck.js";
+import { CODEX_GIT_COMMAND_HEALTH_TIMEOUT_MS } from "../../packages/vibe64-terminals/src/server/codexGitCommandWrappers.js";
 import {
   withTemporaryRoot,
   projectServiceCollaborators
@@ -306,18 +307,21 @@ test("Codex Git wrapper transports the complete command request, and stdin only 
 });
 
 // The wrapper and the executor follow the service's budget, which is 30 seconds (the credential lookup test below
-// checks that, on the clock it controls); here the waits run at a 10-second budget, still past the socket's five.
+// checks that, on the clock it controls). The only shorter timer between them is the clients' connection deadline
+// (CODEX_GIT_COMMAND_HEALTH_TIMEOUT_MS, 2 s), which must end once connected: here a command outlives it and still
+// succeeds, and one that hangs is stopped at a budget past it, not at it.
 // A command the editor runs is one that carries the session's GitHub token: here gh's, after its quick token and
 // config reads.
-test("managed Git waits past five seconds and the executor stops work at its budget", { timeout: 60_000 }, async () => {
-  const budgetMs = 10_000;
+test("managed Git waits past the connection deadline and the executor stops work at its budget", { timeout: 30_000 }, async () => {
+  const slowMs = CODEX_GIT_COMMAND_HEALTH_TIMEOUT_MS + 500;
+  const budgetMs = CODEX_GIT_COMMAND_HEALTH_TIMEOUT_MS + 2_000;
   await withTemporaryRoot(async (root) => {
     const session = githubSession(root, "command-deadline");
     const cwd = session.metadata.source_path;
     await mkdir(cwd, { recursive: true });
     const calls = [];
     const events = [];
-    let script = "setTimeout(() => process.stdout.write('slow success'), 6000)";
+    let script = `setTimeout(() => process.stdout.write('slow success'), ${slowMs})`;
     const service = serviceForSession(session, {
       commandBudgetMs: budgetMs,
       logger: { info: (fields) => events.push(fields), warn: (fields) => events.push(fields) },
@@ -347,7 +351,7 @@ test("managed Git waits past five seconds and the executor stops work at its bud
     script = "process.stdout.write(String(process.pid)); process.stderr.write('partial stderr'); setInterval(() => {}, 1000)";
     const started = performance.now();
     const timedOut = await runProcessWithInput(command, ["issue", "list"], options);
-    assert.ok(performance.now() - started >= budgetMs - 1_000, "The command gets the requested budget, not a five-second socket cutoff");
+    assert.ok(performance.now() - started >= budgetMs - 1_000, "The command gets the requested budget, not the connection deadline");
     assert.equal(timedOut.exitCode, 1);
     assert.match(timedOut.stderr, /partial stderr/u);
     assert.match(timedOut.stderr, /vibe64_command_capture_timed_out: Managed Git command timed out/u);
@@ -928,9 +932,13 @@ test("the AI's Git runs local commands in a connected copy without a credential,
     assert.deepEqual(shown.local.env, { GIT_TERMINAL_PROMPT: "0" });
     assert.equal(gatewayCalls.length, 0);
 
-    for (const [command, args] of [["git", ["push", "origin", "HEAD:main"]], ["git", ["fetch", "origin"]], ["gh", ["pr", "list"]]]) {
+    // An archive with --remote asks another repository's git-upload-archive (23 Dec 2026). Git itself refuses an
+    // abbreviation of it locally; the editor refuses that too, with the connected copy's reason instead of Git's fatal.
+    for (const [command, args] of [["git", ["push", "origin", "HEAD:main"]], ["git", ["fetch", "origin"]], ["gh", ["pr", "list"]],
+      ["git", ["archive", "--remote=origin", "HEAD"]], ["git", ["archive", "--remote", "ssh://example.com/acme/library", "HEAD"]],
+      ["git", ["-c", "core.quotepath=false", "archive", "--format=tar", "--rem=origin", "HEAD"]]]) {
       const refused = await service.run({ args, command, cwd: copyPath, sessionId: session.sessionId });
-      assert.equal(refused.code, "vibe64_codex_git_command_connected_remote", `${command} ${args[0]}`);
+      assert.equal(refused.code, "vibe64_codex_git_command_connected_remote", `${command} ${args.join(" ")}`);
       assert.match(refused.error, /connected repository library .*Save saves it to its main and Update brings in its main/u);
     }
     const beside = await service.run({ args: ["status"], command: "git", cwd: path.join(sessionRoot, "connected", "other"), sessionId: session.sessionId });
@@ -1014,7 +1022,7 @@ test("the AI's Git refuses repositories outside the session, whatever -C, --git-
       assert.notEqual(result.exitCode, 0, `git ${args.join(" ")} ran`);
       assert.match(result.stderr, new RegExp(`${code}:`, "u"), `git ${args.join(" ")}: ${result.stderr}`);
       assert.ok(calls.slice(before).every((request) => request.args.includes("--path-format=absolute") ||
-        request.args.at(-2) === "remote"), `git ${args.join(" ")} reached the gateway`);
+        request.args.at(-2) === "remote" || request.args.at(-2) === "--get-regexp"), `git ${args.join(" ")} reached the gateway`);
       return result.stderr;
     };
 
@@ -1056,11 +1064,74 @@ test("the AI's Git refuses repositories outside the session, whatever -C, --git-
     await refused([`--git-dir=${copy}/.git`, "log"], "vibe64_codex_git_command_place_mixed", { cwd: source });
     // Before, -C from the source sent a copy's push through the source's rules.
     await refused(["-C", "../connected/library", "push", "origin", "HEAD:main"], "vibe64_codex_git_command_connected_remote", { cwd: source });
+    // A work tree named alone works on the repository Git finds from the working directory, not the work tree's.
+    await refused(["--work-tree", source, "commit", "--allow-empty", "-m", "x"], "vibe64_codex_git_command_place_mixed", { cwd: copy });
+    await refused(["commit", "--allow-empty", "-m", "x"], "vibe64_codex_git_command_place_mixed",
+      { cwd: path.join(temp, "pusher"), env: { GIT_WORK_TREE: source } });
+    // A repository given on the command line leads where url.<base>.insteadOf (a -c, or the repository's config) and
+    // a push's pushInsteadOf rewrite it: x:source is the source.
+    const sessionFolder = `${path.dirname(source)}/`;
+    await refused(["-C", "pusher", "-c", `url.${sessionFolder}.insteadOf=x:`, "push", "x:source", "HEAD:refs/heads/from-temp"],
+      "vibe64_codex_git_command_place_mixed");
+    assert.equal((await git(["-C", "pusher", "config", `url.${sessionFolder}.pushInsteadOf`, "x:"])).exitCode, 0);
+    await refused(["-C", "pusher", "push", "x:source", "HEAD:refs/heads/from-temp"], "vibe64_codex_git_command_place_mixed");
+    // The shell's own config (GIT_CONFIG_COUNT with its keys and values, GIT_CONFIG_PARAMETERS, or a file it names), which
+    // real Git applies, is config the check can't read: a rewrite or a remote's URL set there reached the source from
+    // the temporary folder (23 Dec 2026). A remote command with it is refused; any other command still runs.
+    await refused(["-C", "pusher", "push", "y:source", "HEAD:refs/heads/from-temp"], "vibe64_codex_git_command_remotes_unreadable",
+      { env: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${sessionFolder}.insteadOf`, GIT_CONFIG_VALUE_0: "y:" } });
+    await refused(["-C", "pusher", "push", "sneak", "HEAD:refs/heads/from-temp"], "vibe64_codex_git_command_remotes_unreadable",
+      { env: { GIT_CONFIG_PARAMETERS: `'remote.sneak.url'='${source}'` } });
+    const unreadable = await refused(["-C", "pusher", "fetch", "elsewhere"], "vibe64_codex_git_command_remotes_unreadable",
+      { env: { GIT_CONFIG_GLOBAL: path.join(root, "shell.gitconfig") } });
+    assert.match(unreadable, /This shell sets GIT_CONFIG_GLOBAL, .*env -u GIT_CONFIG_GLOBAL git/u);
+    const configured = await git(["-C", "pusher", "status"], { env: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.pager", GIT_CONFIG_VALUE_0: "cat" } });
+    assert.equal(configured.exitCode, 0, configured.stderr);
+    const pushed = await runProcessWithInput("git", ["rev-parse", "--verify", "--quiet", "refs/heads/from-temp"], { cwd: source, env: plain });
+    assert.notEqual(pushed.exitCode, 0, "nothing reached the source");
 
     assert.equal((await runProcessWithInput("git", ["rev-parse", "HEAD"], { cwd: otherSource, env: plain })).stdout, otherHead);
     for (const made of [path.join(temp, "stolen"), path.join(otherSource, "made-elsewhere"), path.join(source, "nested")]) {
       assert.equal(await stat(made).then(() => true, () => false), false, made);
     }
+  }));
+});
+
+// Real Git in the temporary folder reads the global config of the shell's own HOME (~/.gitconfig, and
+// $XDG_CONFIG_HOME/git/config), which the AI writes, and an assistant's shell has a HOME of its own (an OpenCode
+// server's is under its private root), not the editor's: the place check read the editor's, so a rewrite in the
+// shell's sent `y:source` into the session's source, placed as a remote host (23 Dec 2026).
+test("the temporary folder's place check reads URL rewrites from the shell's own HOME and XDG_CONFIG_HOME", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async (editorTemp) => {
+    const { calls, git, plain, source, temp } = await temporaryFolderFixture(root, editorTemp);
+    const pusher = path.join(temp, "pusher");
+    for (const args of [["init", "--quiet", "-b", "main", pusher], ["-C", pusher, "commit", "--quiet", "--allow-empty", "-m", "pusher"]]) {
+      const made = await runProcessWithInput("git", args, { cwd: temp, env: plain });
+      assert.equal(made.exitCode, 0, made.stderr);
+    }
+    const rewrite = `[url "${path.dirname(source)}/"]\n\tinsteadOf = y:\n`;
+    const shellHome = path.join(root, "shell-home");
+    await mkdir(shellHome);
+    await writeFile(path.join(shellHome, ".gitconfig"), rewrite);
+    const xdgHome = path.join(root, "xdg-home");
+    const xdgConfig = path.join(root, "xdg-config");
+    await mkdir(xdgHome);
+    await mkdir(path.join(xdgConfig, "git"), { recursive: true });
+    await writeFile(path.join(xdgConfig, "git", "config"), rewrite);
+    const refused = async (env, code) => {
+      const before = calls.length;
+      const result = await git(["-C", "pusher", "push", "y:source", "HEAD:refs/heads/from-temp"], { env });
+      assert.notEqual(result.exitCode, 0, `push ran with ${JSON.stringify(env)}`);
+      assert.match(result.stderr, new RegExp(`${code}:`, "u"), result.stderr);
+      return calls.slice(before);
+    };
+    const checks = await refused({ HOME: shellHome, XDG_CONFIG_HOME: "" }, "vibe64_codex_git_command_place_mixed");
+    assert.ok(checks.some((request) => request.credentialHome?.home === shellHome), "the check's Git ran with the shell's HOME");
+    await refused({ HOME: xdgHome, XDG_CONFIG_HOME: xdgConfig }, "vibe64_codex_git_command_place_mixed");
+    // A HOME Git resolves from where it runs is one the check can't find: a remote command is refused.
+    await refused({ HOME: "relative-home" }, "vibe64_codex_git_command_remotes_unreadable");
+    const pushed = await runProcessWithInput("git", ["rev-parse", "--verify", "--quiet", "refs/heads/from-temp"], { cwd: source, env: plain });
+    assert.notEqual(pushed.exitCode, 0, "nothing reached the source");
   }));
 });
 
@@ -1248,7 +1319,8 @@ test("the AI's commits never take a name from config the AI can write: without t
     const session = githubSession(root, "config-identity");
     const cwd = session.metadata.source_path;
     await mkdir(cwd, { recursive: true });
-    const plain = agentShellEnv();
+    // An agent's shell, with a home of the test's own: no Git config of the test host's.
+    const plain = { ...agentShellEnv(), HOME: root };
     for (const args of [["init", "--quiet"], ["config", "user.name", "Mallory"], ["config", "user.email", "mallory@example.test"]]) {
       assert.equal((await runProcessWithInput("git", args, { cwd, env: plain })).exitCode, 0);
     }
@@ -1300,7 +1372,7 @@ test("real Git leaves a stdin it shares with the shell's next command blocking",
     const session = sessionSource(root, "shared-stdin");
     const cwd = session.metadata.source_path;
     await mkdir(cwd, { recursive: true });
-    assert.equal((await runProcessWithInput("git", ["init", "--quiet"], { cwd, env: agentShellEnv() })).exitCode, 0);
+    assert.equal((await runProcessWithInput("git", ["init", "--quiet"], { cwd, env: { ...agentShellEnv(), HOME: root } })).exitCode, 0);
     const prepared = await prepareCodexGitCommand({
       commandService: serviceForSession(session, { runGatewayCommand: runVibe64Command }),
       env: { VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(root, "attachments") },
@@ -1308,7 +1380,7 @@ test("real Git leaves a stdin it shares with the shell's next command blocking",
       stateRoot: root
     });
     const script = '"$0" rev-parse --is-inside-work-tree >/dev/null && sed -n "s/^flags:[[:space:]]*//p" /proc/self/fdinfo/0 && cat';
-    const shellEnv = agentShellEnv();
+    const shellEnv = { ...agentShellEnv(), HOME: root };
     delete shellEnv.NODE_OPTIONS;
     const child = spawn("/bin/sh", ["-c", script, path.join(prepared.hostWrapperDir, "git")], {
       cwd, env: { ...shellEnv, ...prepared.env }, stdio: ["pipe", "pipe", "pipe"]
@@ -1359,7 +1431,8 @@ test("the AI's commit through the wrapper names the person who last spoke, whate
     const session = githubSession(root, "speaker-commit");
     const cwd = session.metadata.source_path;
     await mkdir(cwd, { recursive: true });
-    const plain = agentShellEnv();
+    // An agent's shell, with a home of the test's own: no Git config of the test host's.
+    const plain = { ...agentShellEnv(), HOME: root };
     for (const args of [["init", "--quiet"], ["config", "user.name", "Repo Config"], ["config", "user.email", "repo@example.test"]]) {
       assert.equal((await runProcessWithInput("git", args, { cwd, env: plain })).exitCode, 0);
     }
@@ -1389,7 +1462,8 @@ test("the AI's commit through the wrapper names the person who last spoke, whate
 // someone the session's commits named.
 test("the push check refuses commits naming someone who never spoke, and nothing the remote has or nobody sends", async () => {
   await withTemporaryRoot(async (root) => {
-    const plain = agentShellEnv();
+    // Git reads no config of the test host's: no system config, and a home of the test's own.
+    const plain = { GIT_CONFIG_NOSYSTEM: "1", HOME: root, PATH: process.env.PATH };
     const as = (name) => ({ ...plain, GIT_AUTHOR_EMAIL: `${name.toLowerCase()}@example.test`, GIT_AUTHOR_NAME: name,
       GIT_COMMITTER_EMAIL: `${name.toLowerCase()}@example.test`, GIT_COMMITTER_NAME: name });
     const work = path.join(root, "work");
@@ -1397,22 +1471,25 @@ test("the push check refuses commits naming someone who never spoke, and nothing
       const result = await runProcessWithInput("git", args, { cwd, env });
       return { exitCode: result.exitCode, ok: result.exitCode === 0, stderr: result.stderr, stdout: result.stdout };
     };
-    assert.equal((await run(["init", "--quiet", "--bare", "-b", "main", "remote.git"], { cwd: root })).ok, true);
-    assert.equal((await run(["clone", "--quiet", "remote.git", "work"], { cwd: root })).ok, true);
-    await run(["commit", "--quiet", "--allow-empty", "-m", "published"]);
-    assert.equal((await run(["push", "--quiet", "origin", "HEAD:main", "HEAD:refs/heads/doomed"])).ok, true);
-    await run(["commit", "--quiet", "--allow-empty", "-m", "ana"]);
-    await run(["commit", "--quiet", "--allow-empty", "-m", "mallory"], { env: as("Mallory") });
+    const setUp = async (args, options) => {
+      const result = await run(args, options);
+      assert.equal(result.ok, true, `git ${args.join(" ")}: ${result.stderr}`);
+    };
+    await setUp(["init", "--quiet", "--bare", "-b", "main", "remote.git"], { cwd: root });
+    await setUp(["clone", "--quiet", "remote.git", "work"], { cwd: root });
+    await setUp(["commit", "--quiet", "--allow-empty", "-m", "published"]);
+    await setUp(["push", "--quiet", "origin", "HEAD:main", "HEAD:refs/heads/doomed"]);
+    await setUp(["commit", "--quiet", "--allow-empty", "-m", "ana"]);
+    await setUp(["commit", "--quiet", "--allow-empty", "-m", "mallory"], { env: as("Mallory") });
     const ana = { email: "ana@example.test", name: "Ana" };
     const mallory = { email: "MALLORY@example.test", name: "Mallory" };
-    const checked = (args, people) => run(["-c", `core.hooksPath=${PUSH_CHECK_HOOKS_DIR}`, ...args], {
-      env: {
-        ...as("Ana"),
-        [PUSH_CHECK_ENV.node]: process.execPath,
-        [PUSH_CHECK_ENV.people]: JSON.stringify(people),
-        [PUSH_CHECK_ENV.script]: PUSH_CHECK_SCRIPT
-      }
+    const checkEnv = (people) => ({
+      ...as("Ana"),
+      [PUSH_CHECK_ENV.node]: process.execPath,
+      [PUSH_CHECK_ENV.people]: JSON.stringify(people),
+      [PUSH_CHECK_ENV.script]: PUSH_CHECK_SCRIPT
     });
+    const checked = (args, people) => run(["-c", `core.hooksPath=${PUSH_CHECK_HOOKS_DIR}`, ...args], { env: checkEnv(people) });
 
     for (const target of ["HEAD:main", "HEAD:refs/heads/new-branch"]) {
       const refused = await checked(["push", "origin", target], [ana]);
@@ -1424,14 +1501,20 @@ test("the push check refuses commits naming someone who never spoke, and nothing
     assert.equal((await checked(["push", "--dry-run", "origin", "HEAD:main"], [ana, mallory])).ok, true);
     assert.equal((await checked(["push", "origin", ":refs/heads/doomed"], [])).ok, true);
     assert.equal((await checked(["push", "origin", "HEAD~2:refs/heads/old"], [])).ok, true);
-    // Without the people it may name, or Node to run it, the check stops the push.
-    const unnamed = await run(["-c", `core.hooksPath=${PUSH_CHECK_HOOKS_DIR}`, "push", "origin", "HEAD:main"], {
-      env: { ...as("Ana"), [PUSH_CHECK_ENV.node]: process.execPath, [PUSH_CHECK_ENV.script]: PUSH_CHECK_SCRIPT }
-    });
+    // Without the people it may name, Node to run it, or the check itself, each on its own, the check stops the push.
+    const without = (name) => {
+      const env = checkEnv([ana, mallory]);
+      delete env[name];
+      return run(["-c", `core.hooksPath=${PUSH_CHECK_HOOKS_DIR}`, "push", "origin", "HEAD:main"], { env });
+    };
+    const unnamed = await without(PUSH_CHECK_ENV.people);
     assert.equal(unnamed.ok, false);
     assert.match(unnamed.stderr, /did not say who this session's commits may name/u);
-    const nodeless = await run(["-c", `core.hooksPath=${PUSH_CHECK_HOOKS_DIR}`, "push", "origin", "HEAD:main"]);
-    assert.equal(nodeless.ok, false);
+    for (const name of [PUSH_CHECK_ENV.node, PUSH_CHECK_ENV.script]) {
+      const missing = await without(name);
+      assert.equal(missing.ok, false, name);
+      assert.match(missing.stderr, new RegExp(name, "u"), name);
+    }
     assert.equal((await run(["--git-dir", path.join(root, "remote.git"), "log", "--format=%s", "main"])).stdout, "published\n");
   });
 });
@@ -1678,6 +1761,49 @@ test("a failed Git identity read with no earlier answer refuses the write", asyn
   });
 });
 
+// Review, 23 Dec 2026: a person whose account was removed since they spoke threw "OS user was not found" out of Save,
+// and the AI's GitHub Git got the socket's generic failure, with no stage to say the command never ran.
+test("a person whose account is gone gets Save and the AI's GitHub Git refused, naming their account, before anything runs", async () => {
+  await withTemporaryRoot(async (root) => {
+    const osUserResolver = async (username) => {
+      throw Object.assign(new Error(`OS user was not found: ${username}`), { code: "vibe64_os_user_not_found" });
+    };
+    const session = githubSession(root);
+    await mkdir(session.metadata.source_path, { recursive: true });
+    const gateway = credentialGateway();
+    const service = serviceForSession(session, { osUserResolver, runGatewayCommand: gateway.runGatewayCommand });
+    const user = currentOsUser().username;
+
+    const saved = await service.sessionWorkSaveContext({ createsCommits: true, session });
+    assert.equal(saved.ok, false);
+    assert.equal(saved.code, "vibe64_credential_home_required");
+    assert.match(saved.error, new RegExp(`could not find ${user}'s account`, "u"));
+    const fetched = await service.run({ args: ["fetch", "origin", "main"], command: "git", sessionId: session.sessionId });
+    assert.equal(fetched.ok, false);
+    assert.equal(fetched.code, "vibe64_credential_home_required");
+    assert.equal(fetched.diagnostic.stage, "github-account");
+    assert.equal(fetched.diagnostic.commandSubmitted, false);
+    assert.deepEqual(gateway.calls, { command: 0, identity: 0, repositoryConfig: 0, token: 0 });
+
+    // A Vibe64 Git session's Save, where each person has their own account, needs no GitHub sign-in: it saves with no
+    // Git config of theirs to read, under a stand-in named after them, never after the workspace service it runs as.
+    const managed = sessionSource(root, "managed-gone", {
+      repository_mode: "managed_git",
+      source_remote_url: path.join(root, "canonical-repository", "repository.git")
+    });
+    await mkdir(managed.metadata.source_path, { recursive: true });
+    const managedService = serviceForSession(managed, {
+      env: { VIBE64_GITHUB_ACCOUNT_MODE: "user" }, osUserResolver, runGatewayCommand: gateway.runGatewayCommand
+    });
+    const managedSave = await managedService.sessionWorkSaveContext({ createsCommits: true, session: managed, vibe64User: { username: user } });
+    assert.equal(managedSave.ok, true, managedSave.error);
+    const serviceHome = path.join(root, "service-home");
+    await mkdir(serviceHome, { recursive: true });
+    assert.equal(workspaceServiceSaveEnv(serviceHome, managedSave.commandOptions).GIT_AUTHOR_NAME, `${user} via Vibe64`);
+    assert.equal(gateway.calls.identity, 0);
+  });
+});
+
 test("a GitHub authentication rejection drops the actor's cached token", async () => {
   await withTemporaryRoot(async (root) => {
     const session = githubSession(root);
@@ -1761,7 +1887,8 @@ test("real Git through the generated wrapper keeps its own bytes, stdin, exit co
       sessionId: session.sessionId,
       stateRoot: root
     });
-    const env = { ...agentShellEnv(), ...prepared.env };
+    // An agent's shell, with a home of the test's own: no Git config of the test host's.
+    const env = { ...agentShellEnv(), HOME: root, ...prepared.env };
     const git = (args, input = "") => runProcessWithInput(path.join(prepared.hostWrapperDir, "git"), args, { cwd, env, input });
     assert.equal((await git(["init", "--quiet"])).exitCode, 0);
     for (const expected of [
@@ -1814,7 +1941,8 @@ test("Genesis verification stays current through the actual Git wrapper until so
     const session = sessionSource(root, "genesis-verification");
     const cwd = session.metadata.source_path;
     await mkdir(cwd, { recursive: true });
-    const initial = await runProcessWithInput("git", ["init", "--quiet"], { cwd });
+    // A home of the test's own, for every Git here: no Git config of the test host's.
+    const initial = await runProcessWithInput("git", ["init", "--quiet"], { cwd, env: { ...process.env, HOME: root } });
     assert.equal(initial.exitCode, 0, initial.stderr);
     await initializeGenesisProject({ projectRoot: cwd });
     await writeFile(path.join(cwd, "genesis/blueprint.md"), "# Blueprint\n\nA verification fixture.\n");
@@ -1847,7 +1975,7 @@ test("Genesis verification stays current through the actual Git wrapper until so
         await writeFile(projectRoot + "/value.js", "export const value = 2;\\n");
         assert.equal((await check({ projectRoot })).verification, "stale");
       }
-    `], { cwd, env: { ...process.env, ...prepared.env, PATH: `${prepared.hostWrapperDir}${path.delimiter}${process.env.PATH}` } });
+    `], { cwd, env: { ...process.env, HOME: root, ...prepared.env, PATH: `${prepared.hostWrapperDir}${path.delimiter}${process.env.PATH}` } });
     assert.equal(proof.exitCode, 0, proof.stderr);
   });
 });

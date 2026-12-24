@@ -85,6 +85,12 @@ test("the first plan makes everything new, offers each service the sizes that me
   assert.deepEqual(big.problems.map(({ code, message }) => ({ code, message })), [{
     code: "production_size_unavailable", message: "mobilynet offers no size with at least 16 vCPU and 64 GiB right now, which computers needs."
   }]);
+  // One with no `- Needs at least` is refused the same way when the offer has no size at all (none priced there).
+  const services = NEEDS.services.map((one) => ({ ...one, atLeast: null }));
+  const unpriced = planOf({ needs: { ...NEEDS, services }, record: null, observed: [], offer: { ...offer, sizes: [], machineSizes: [] } });
+  assert.deepEqual(unpriced.problems.map(({ code, message }) => ({ code, message })), ["web", "computers"].map((id) => ({
+    code: "production_size_unavailable", message: `mobilynet offers no size right now that ${id} can run on.`
+  })));
   // A choice outside what the Stack and the offer allow is refused, naming the choice.
   const wrong = planOf({ needs: NEEDS, record: null, observed: [], offer, choices: { services: { computers: { size: "a-4", instances: 21 } } } });
   assert.deepEqual(wrong.problems.map((one) => one.message), [

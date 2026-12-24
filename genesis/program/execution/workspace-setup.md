@@ -155,7 +155,12 @@ share one development database (`developmentDatabasePolicy` scope `project`), as
 that plain cause: another session sharing it applied those files from unsaved
 work, with the two ways out (save that work and update this session, or switch
 to a database per session), `sharedDatabaseMigrationsDiagnostic` in
-`workspaceSetupRules.js`; with a database of its own the tool's words stay. Running output and terminal expansion are unchanged.
+`workspaceSetupRules.js`; with a database of its own the tool's words stay. A
+step stopped from outside, by its 15-minute limit or a signal, says so before
+what it printed ("Install dependencies timed out after 15 minutes.", "… ended by
+SIGKILL."; `commandDiagnostic`), and its output ends with the command runner's
+own line for it (`capturedCommandOutput`): a warning it printed first is not why
+it ended. Running output and terminal expansion are unchanged.
 The session header and compact Session actions menu retain Prepare workspace
 after success or notice dismissal. An explicit request reruns the complete current
 recipe through the same managed runner and admission, including an unchanged
@@ -204,7 +209,18 @@ inside an already-started preparation attempt.
 Before Update or its interrupted-operation recovery replaces session source,
 the terminal service invalidates preparation durably. The `required` state
 clears the successful recipe identity and retains the earlier transcript with
-the reason for invalidation. An unchanged installer command cannot certify
+the reason for invalidation. A start that stops at the connected repositories
+before any step ran appends its reason to that transcript and keeps what
+earlier runs prepared, since nothing it describes changed: while it waits for a
+person (`required`) it keeps the prepared tree and step records, so the next
+start still skips what is unchanged; after a copy failed (`failed`, which never
+carries the tree, below) only the step records, so the next start skips only
+each step that names its inputs and whose inputs are unchanged; the same
+stop met again by a start no person asked for leaves the record as it is
+(`workspaceSetupStart.js`). Its reason is kept sanitised in both cases (Git's
+output can name a URL with its credentials), and the stop already recorded is
+compared as the state keeps it, cut to 1600 characters, so a long reason or one
+that named credentials is recorded once too. An unchanged installer command cannot certify
 dependencies for updated source. A no-op Update retains preparation. The next
 preparation uses the existing managed execution and admission path; Update
 does not run installers itself.

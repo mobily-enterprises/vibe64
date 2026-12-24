@@ -23,13 +23,16 @@ configureStudioProjectContext({ env: process.env });
 
 const PROJECT_SLUG = "claude-goal-restart";
 
-// Four test files use this harness (claudeGoalRestart, claudeGoalRestartControls,
+// The goal tests use this harness in four files (claudeGoalRestart, claudeGoalRestartControls,
 // claudeGoalUsageLimit and claudeMainApplicationTools), which the suite runs at once within the machine's
 // test budget. Their ten tests were one file: one after another they took 50
 // to 95 s on a busy test host, past the 60 s file budget, while the file's
 // process spent three quarters of that waiting on the processes each terminal
 // starts. Run at once inside that file, they slowed every step past the usage
 // limit tests' 3 s reset window, so within each file they still run in turn.
+// claudeGoalAccountSet, plannedRestartResume (the only user of plannedRestart and noticeFile) and
+// turnResumeAfterKill use it too, the last through fixtures/turnResumeServer.mjs, a server process that
+// serves the harness's root (root) until the test kills it.
 
 /**
  * One Main chat session served by the real terminals service, manager, Claude
@@ -300,8 +303,18 @@ createInterface({ input: process.stdin }).on('line', async line => {
   let accessRevoked = false;
   let senderRemoved = false;
   const warnings = [];
+  // The current server's ended Main chat turns, and those whose follow-up work (the goal's continuation or wait,
+  // serviceTurnPublication.js) has ended since: the service announces that end with conversationTurns.settled.
+  let mainTurns = { ended: 0, followedUp: 0 };
   const createService = () => {
+    const turns = mainTurns = { ended: 0, followedUp: 0 };
     const value = createTerminalService(terminalsServiceCollaborators({ project, actions,
+      publishSessionChanged: { agentTerminal: async (_sessionId, payload) => {
+        if (payload?.reason === "claude-stream-turn-idle") turns.ended += 1;
+      } },
+      conversationTurns: { admitted: async () => null, starting: async () => null, settled: async (_sessionId, conversationId) => {
+        if (!conversationId) turns.followedUp += 1;
+      } },
       logger: { info() {}, warn: record => warnings.push(record), error: record => warnings.push(record) },
       env: { CLAUDE_CONFIG_DIR: path.join(root, "config"), VIBE64_AGENT_RUNTIME_DIR: path.join(root, "agent-runtime"),
         VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(root, "attachments"), VIBE64_CLAUDE_COMMAND: command,
@@ -375,6 +388,8 @@ createInterface({ input: process.stdin }).on('line', async line => {
     /** The project no longer authorizes the person's messages, as once they have been removed from it. */
     removeSender() { senderRemoved = true; },
     options, store, warnings, actor, goalCommands, intent, turnActive, waitFor, trace,
+    /** Whether the follow-up work of every Main chat turn the current server saw end has ended too. */
+    mainTurnsFollowedUp: () => mainTurns.ended > 0 && mainTurns.followedUp === mainTurns.ended,
     failNextStart: () => writeFile(failStartPath, ""),
     /**
      * Claude's account from now on, as `claude auth status` reports it: another account, or signed out, which ends a

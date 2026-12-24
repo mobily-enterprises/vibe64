@@ -106,12 +106,11 @@ const {
 const previewIdentityFailedSelection = ref(null);
 const previewIdentityFixAvailable = computed(() => Boolean(previewIdentityError.value && previewIdentityFailedSelection.value));
 
+// Kept once the selection has ended: the selection clears the error while its request is out, which drops a failed
+// selection kept before it (the watch below), so a retry that failed again would offer no fix.
 async function selectPreviewIdentityFromMenu(identity = {}) {
-  previewIdentityFailedSelection.value = identity;
   const selected = await selectPreviewConfiguredIdentity(identity);
-  if (selected) {
-    previewIdentityFailedSelection.value = null;
-  }
+  previewIdentityFailedSelection.value = !selected && previewIdentityError.value ? identity : null;
   return selected;
 }
 

@@ -148,6 +148,26 @@ test("a port nobody listens on is reported as not running, quickly", async () =>
   assert.equal((await checkDatabaseServer({ kind: "mysql", endpoint: null })).state, "incomplete");
 });
 
+test("a server that takes the connection and never answers is reported as not answering in time, by both drivers", async (t) => {
+  const sockets = new Set();
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    return new Promise((resolve) => server.close(resolve));
+  });
+  const { port } = server.address();
+  for (const kind of ["mysql", "postgresql"]) {
+    const result = await checkDatabaseServer({ kind, timeoutMs: 200,
+      endpoint: { host: "127.0.0.1", port, database: "app", username: "app", password: "x" } });
+    assert.equal(result.state, "unreachable", `${kind}: ${result.message}`);
+    assert.match(result.message, /didn't answer in time/u, kind);
+  }
+});
+
 test("commands: per computer, never for an administrator, quoted safely", () => {
   const apt = databaseServerGuide({ kind: "postgresql", family: "apt" });
   assert.equal(apt.install.command, "sudo apt install postgresql");
@@ -192,11 +212,9 @@ test("the MariaDB command grants each test database's numbered copies, so a JSKI
   // Both usual names when none is declared.
   assert.deepEqual(databaseServerGuide({ kind: "mysql", family: "apt", database: "dj", username: "dj", password: "pw" }).create.command
     .match(/ON `[^`]*\\__`/gu), ["ON `test\\_dj\\__`", "ON `dj\\_test\\__`"]);
-  // A % or \ in the name is literal too, and a name too long for a GRANT once escaped gets no copies.
+  // A % or \ in the name is literal too (a name too long for its copies' grants is refused: the test below).
   assert.deepEqual(copyGrantNames("a%b\\c"), ["a\\%b\\\\c\\__", "a\\%b\\\\c\\___"]);
   assert.deepEqual(copyGrantNames("x".repeat(60)), [`${"x".repeat(60)}\\__`, `${"x".repeat(60)}\\___`]);
-  assert.deepEqual(copyGrantNames("x".repeat(61)), []);
-  assert.deepEqual(copyGrantNames("a_".repeat(25)), []);
   assert.doesNotMatch(databaseServerGuide({ kind: "postgresql", family: "apt", database: "app", username: "app", password: "pw" })
     .create.command, /GRANT/u, "PostgreSQL's CREATEDB already covers the copies");
 });
@@ -228,7 +246,17 @@ test("each MariaDB grant names one database exactly, and a name a grant can't ho
   assert.equal(guessed.create, null, "test_ and 59 letters are 64 characters, 65 escaped");
   assert.match(guessed.refusal, new RegExp(`test database “test_${"x".repeat(59)}”`, "u"));
   assert.match(guessed.refusal, /Shorten DB_NAME/u);
-  assert.notEqual(guide({ database: "x".repeat(58) }).create, null);
+  // A test database's numbered copies need 4 more: its escaped name, \_ and two characters. One whose own name fits
+  // but whose copies don't gets no command either, rather than one that silently grants no copies.
+  const copies = guide({ database: "shop", testDatabase: "x".repeat(61), testDatabaseVariable: "TEST_DB_NAME" });
+  assert.equal(copies.create, null);
+  assert.match(copies.refusal, new RegExp(`test database “${"x".repeat(61)}”`, "u"));
+  assert.match(copies.refusal, /numbered copies/u);
+  assert.match(copies.refusal, /needs 65/u);
+  assert.match(copies.refusal, /Shorten TEST_DB_NAME/u);
+  assert.notEqual(guide({ database: "shop", testDatabase: "x".repeat(60) }).create, null);
+  assert.equal(guide({ database: "x".repeat(55) }).create, null, "test_ and 55 letters are 61 escaped, 65 with a copy's suffix");
+  assert.notEqual(guide({ database: "x".repeat(54) }).create, null);
   // Without the variables' names the fix still reads as a sentence; PostgreSQL grants nothing, so it refuses nothing.
   assert.match(guide({ database: `${fits}c` }).refusal, /Shorten the database name/u);
   assert.equal(databaseServerGuide({ kind: "postgresql", family: "apt", database: `${fits}c`, username: "a", password: "p" }).refusal, "");

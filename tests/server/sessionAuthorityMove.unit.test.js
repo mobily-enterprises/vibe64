@@ -146,3 +146,43 @@ test("only sessions that save to Vibe64 Git move, and restore puts their records
   await moved.restore();
   assert.deepEqual(records, before);
 });
+
+// Each metadata value is its own file write: a move that fails after a session's first write leaves that session
+// half-moved (its record says GitHub, its origin and the project still Vibe64 Git) unless the move puts it back too.
+test("a session whose record fails partway through its move is put back with the sessions moved before it", async () => {
+  const records = {
+    first: { repository_mode: "managed_git", repository_update_check: "{\"checkedAt\":\"then\"}", source_remote_url: "/canonical" },
+    second: { repository_mode: "managed_git", source_remote_url: "/canonical" }
+  };
+  const before = structuredClone(records);
+  const refused = Object.assign(new Error("The disk refused the write."), { code: "EIO" });
+  const runtime = {
+    async listSessionSummaries() {
+      return Object.entries(records).map(([sessionId, metadata]) => ({ metadata: { ...metadata }, sessionId, sourcePath: "" }));
+    },
+    store: {
+      async deleteMetadataValue(id, name) {
+        delete records[id][name];
+      },
+      async mutateSession(_id, operation) {
+        return operation();
+      },
+      async readMetadataValue(id, name) {
+        return records[id][name] || "";
+      },
+      async writeMetadataValue(id, name, value) {
+        if (id === "second" && name === "source_remote_url" && value !== "/canonical") throw refused;
+        records[id][name] = value;
+      }
+    }
+  };
+  const failure = await moveOpenSessionsToGithub({
+    github: githubProject().githubRepository,
+    managedRepositoryPath: "/canonical",
+    runtime
+  }).then(() => assert.fail("the move went on past a failed write"), (error) => error);
+  assert.equal(failure, refused);
+  assert.equal(failure.restoreError, undefined);
+  assert.deepEqual(records, before);
+  assert.equal(sessionRequiresGithubActor({ metadata: records.second }), false);
+});

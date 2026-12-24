@@ -648,9 +648,7 @@ function useVibe64Terminal({
     terminalStatus,
     terminalSummaryLine,
     terminalVisible,
-    terminalSnapshot,
-    waitForExit: lifecycle.waitForExit,
-    waitForSettlement: lifecycle.waitForSettlement
+    terminalSnapshot
   };
 }
 

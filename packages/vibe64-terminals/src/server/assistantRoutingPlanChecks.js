@@ -24,7 +24,7 @@ import { manageWorkPlan, readPlanState, readWorkPlan } from "./assistantWorkPlan
 import { fixRequest } from "./assistantRoutingAdmission.js";
 import { recordFullTestSuitePass } from "./fullTestSuiteRecord.js";
 import { treeIdentity } from "./planItemChecks.js";
-import { endWithPlan, noticeKey, read, runsFullTestSuite, stepWaitsForIdle, waitInMasterPass } from "./assistantRoutingRequests.js";
+import { CONVERSATION_BUSY, endWithPlan, noticeKey, read, runsFullTestSuite, stepWaitsForIdle, waitInMasterPass } from "./assistantRoutingRequests.js";
 import { runningMasterPass } from "./masterPassRecord.js";
 
 /** A part of a run, as the plan keeps it. */
@@ -422,7 +422,7 @@ function createAssistantRoutingPlanChecks({
 
   /**
    * The part the host starts now, for the plan bar ("the full test suite, part N of M (name)"), while the plan is
-   * Checking, whatever request a message made meanwhile (8 Dec 2026: Katie's bar stayed at the part her message came
+   * Checking, whatever request a message made meanwhile (8 Dec 2026: a project's bar stayed at the part a message came
    * during, part 2 of 9, while the check ran on; E81 keeps a check running past a message). The host announces a part
    * as its check is made, naming it (`checkId`), and the record's time is the part's start: `plan read` gives the AI the
    * check to follow (vibe64-helper check follow <id>) and since when. No person-facing text shows the id.
@@ -480,8 +480,9 @@ function createAssistantRoutingPlanChecks({
    * chat's request as it is (`state`): the plan is recorded Building with its fix used (`automaticFix: "used"`, 15 Dec
    * 2026: the plan keeps it, not the request), a plan its Review and Deslop completed opens again, and the plan's
    * implementation is told what failed (admission's fixRequest), on Junior in Auto as Implement plan sends it, or the
-   * chat's own role. Its report of the plan finished goes through its Review and Deslop to the check again. A fix that
-   * can't start leaves the plan waiting with the failure, unless its message may have left (Check delivery).
+   * chat's own role. Its report of the plan finished goes through its Review and Deslop to the check again. A fix refused
+   * because another turn runs is owed to that turn's end (owedAtTurnEnd); one whose message may have left waits for
+   * Check delivery; any other that can't start leaves the plan waiting with the failure, the chat saying why.
    * @param {object} context under the session's lock
    * @param {object} state the request the fix goes on
    * @param {ReturnType<typeof planWaiting>} failed the check's failure (planWaiting, kind check-failed)
@@ -523,8 +524,23 @@ function createAssistantRoutingPlanChecks({
         error: error?.message
       }, "The failed final check's automatic fix could not start.");
       if (state.attemptedMessageId) return settleRefusedStep(context, state, error);
+      // Refused because another turn runs (the engine started the plan's turn again by itself, or a steer of the
+      // person's started its own): the fix is owed, and that turn's end sends it (owedAtTurnEnd), as one a check that
+      // failed beside the person's turn owes. Never a pending step: that is prepared afresh and would lose what failed.
+      if (await turnRunsBeside(context, error)) return waitWithRequest(context, state, planWaiting({ ...failed, owed: "fix" }));
+      await records.writeNotice(context, noticeOf, {
+        messageId: `assistant-plan-check-fix-refused:${noticeKey(noticeOf)}`,
+        text: `The automatic fix couldn't start: ${String(error?.message || "its delivery was refused").replace(/\.$/u, "")}. ` +
+          "The plan waits for you: your next message has the AI fix it and runs the check again."
+      });
       await waitWithRequest(context, state, failed);
     }
+  }
+
+  /** Whether a delivery was refused because another turn of this chat's engine runs now (CONVERSATION_BUSY). */
+  async function turnRunsBeside(context, error) {
+    if (!CONVERSATION_BUSY.includes(error?.code)) return false;
+    return (await agent.sessionState(context.session.sessionId, context).catch(() => null))?.turn?.active === true;
   }
 
   /**
@@ -566,7 +582,7 @@ function createAssistantRoutingPlanChecks({
    * `run`) and the full test suite's pass is recorded (a host's run, or the AI's turn's report, `suitePassed`; a plan
    * finished without its suite records none); otherwise the plan waits for the person, still on, saying why. A failure
    * while the plan's one automatic fix is unused (its record's `automaticFix`) gets that fix now (fixOnce), unless the
-   * person paused the plan, Vibe64 may take no turn now or the chat's one model only reads a plan (Custom); one after
+   * person paused the plan, Vibe64 may take no turn now or the chat is Custom, where Vibe64 starts no building turn; one after
    * it waits with its short headline (CHECK_FAILED_AFTER_FIX). A host's run that leaves the plan waiting gets the report
    * turn, whose reply explains it, a message's request the check ran beside (E81) included; the AI's own check turn is
    * its own report. While the person's own turn runs, the fix or report is owed, and that turn's end starts it
@@ -582,7 +598,7 @@ function createAssistantRoutingPlanChecks({
       // A check whose request a message replaced (`saves` false) is the plan's alone: every request of the chat's is
       // the person's, even one its own end is told as (a check run again after a restart, checkAgain).
       const when = await ownTurnWhen(context, saves ? state : null);
-      // A failure the automatic fix hasn't met gets it (not in a Custom chat, whose one model only reads a plan); a
+      // A failure the automatic fix hasn't met gets it (not in a Custom chat, where Vibe64 starts no building turn); a
       // host's run that leaves the plan waiting gets the report turn; the AI's own check turn is its own report. A
       // stopped check has nothing to explain: its message says so, and the person's next message runs it again. A check
       // that ends while the person paused the plan records its result and starts nothing after it (15 Dec 2026).
@@ -656,8 +672,8 @@ function createAssistantRoutingPlanChecks({
    * request. Inside a running Master pass it is a turn of the Master pass's own request, which keeps its step and, at
    * the turn's end, waits for the person with its plan (waitInMasterPass), whatever it reported: its message says to
    * report wait, and its followup is marked (`reportsCheck`) so a complete or handoff it reported anyway never ends the
-   * Master pass (assistantRoutingOutcomes.js). A refused delivery is logged and leaves the
-   * plan waiting as it is.
+   * Master pass (assistantRoutingOutcomes.js). A refused delivery is logged and leaves the plan waiting as it is; one
+   * refused because another turn runs owes the report turn to that turn's end (owedAtTurnEnd).
    * @param {object} state the chat's request, which the report turn follows
    * @param {boolean} fixed the plan's automatic fix ran before this failure
    */
@@ -686,8 +702,15 @@ function createAssistantRoutingPlanChecks({
         code: error?.code,
         error: error?.message
       }, "The failed final check's report turn could not start.");
-      // One whose message may have left waits for Check delivery; one that never left ends: the plan waits as it is.
+      // One whose message may have left waits for Check delivery; one that never left ends: the plan waits as it is,
+      // owing the report turn to the end of a turn that ran beside it (owedAtTurnEnd), as the automatic fix does.
       if (state.attemptedMessageId) return settleRefusedStep(context, state, error);
+      if (await turnRunsBeside(context, error)) {
+        const { at: _at, ...record } = (await readPlanState(context).catch(() => null)) || {};
+        if (record.waiting && !record.waiting.owed) {
+          await records.recordPlanState(context, { ...record, waiting: { ...record.waiting, owed: "report" } }, { partOnly: false });
+        }
+      }
       if (!waitInMasterPass(state)) endWithPlan(state);
       await records.save(context, state);
     }

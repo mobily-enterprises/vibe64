@@ -30,7 +30,7 @@ const idleCycle = computed(() => expression.value === "idle" && !props.still && 
 
 <template>
   <div
-    aria-label="Illustrated blue-haired manga girl AI avatar of Merc"
+    aria-label="Illustrated blue-haired manga AI avatar of Yu"
     class="merc-avatar merc-avatar--blond-girl"
     :class="idleCycle ? ['merc-avatar--idle', 'merc-avatar--idle-cycle', 'merc-avatar--mouth-soft-smile'] : [
       `merc-avatar--${expression}`,

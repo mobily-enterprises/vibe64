@@ -15,6 +15,7 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { connectionError, notInEffect, notUsed } from "./adapterResults.js";
+import { commandFailure, commandFailureReason, lastLinesSaid } from "./commandOutput.js";
 import {
   readDerivedFile,
   refuseTracked,
@@ -67,8 +68,9 @@ define_singleton_method(:gem) do |name, *args|
   super(name, *args, options.merge(path: path))
 end
 eval_gemfile File.expand_path(${rubyString(GEMFILE)}, __dir__)
-# A connected gem the Gemfile does not declare itself (a dependency of one it does) still comes from its copy.
-(connected.keys - declared).each { |name| gem name, path: connected[name] }
+# A connected gem the Gemfile does not declare itself (a dependency of one it does) still comes from its copy; only
+# where it loads from changes, so it is never required on its own (Bundler.require) where the tracked Gemfile does not.
+(connected.keys - declared).each { |name| gem name, path: connected[name], require: false }
 `;
 }
 
@@ -79,6 +81,23 @@ function lockedGems(lockText) {
 
 function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+/** A Gemfile's own `gem "<name>"` line, with the version requirements written right after the name. */
+function gemDeclaration(name) {
+  return new RegExp(`^(\\s*gem\\s*\\(?\\s*["']${escapeRegExp(name)}["'])((?:\\s*,\\s*["'][^"'\\n]*["'])*)`, "mu");
+}
+
+/**
+ * Why the session's bundle does not use this gem, or "" when it does: the lock lists every gem the bundle takes, and
+ * without one only the gems the Gemfile declares itself are known to be used.
+ */
+function unusedGemReason({ lockText, gemfile }, name) {
+  if (lockText !== null) {
+    return lockedGems(lockText).has(name) ? "" : `The session's Gemfile.lock does not use ${name}, so nothing would take it from the connected copy.`;
+  }
+  return gemDeclaration(name).test(gemfile || "") ? "" : `The session's Gemfile does not declare ${name}, and there is no Gemfile.lock `
+    + "to show what else uses it, so nothing would take it from the connected copy.";
 }
 
 /** Whether a Bundler lockfile locks this gem to a path source at this root. */
@@ -109,7 +128,7 @@ async function bundlerPlan({ connections, sessionSourceRoot }) {
     return { gemfileText: derivedGemfile(gems), gems, lockText: null, unused };
   }
   const lockText = await readDerivedFile(sessionSourceRoot, "Gemfile.lock");
-  const locked = lockedGems(lockText);
+  const gemfile = lockText === null ? await readDerivedFile(sessionSourceRoot, GEMFILE) : null;
   for (const connection of connections) {
     const root = await realRoot(connection);
     const gemspecs = (await readdir(root)).filter(entry => entry.endsWith(".gemspec"));
@@ -121,8 +140,9 @@ async function bundlerPlan({ connections, sessionSourceRoot }) {
       );
     }
     const name = gemspecs[0].slice(0, -".gemspec".length);
-    if (lockText !== null && !locked.has(name)) {
-      unused.set(connection.repository, `The session's Gemfile.lock does not use ${name}, so nothing would take it from the connected copy.`);
+    const why = unusedGemReason({ lockText, gemfile }, name);
+    if (why) {
+      unused.set(connection.repository, why);
       continue;
     }
     gems.push({
@@ -144,9 +164,8 @@ function planEntry(plan, connection) {
   return plan.gems.find(entry => entry.connection.repository === connection.repository);
 }
 
-function failure(result) {
-  return String(result?.stderr || result?.error || "").trim().split("\n").slice(-8).join("\n");
-}
+// What a failed Ruby or Bundler command said: its last lines.
+const bundlerSaid = lastLinesSaid(8);
 
 /**
  * Puts every connected Bundler dependency the session uses in effect in the session source. With
@@ -168,7 +187,7 @@ async function applyBundler({ connection, connections, sessionSourceRoot, runCom
     if (named?.ok !== true) {
       throw connectionError(
         gem.connection,
-        `Ruby could not load ${gem.gemspec}. ${failure(named)}`.trim(),
+        commandFailure(`Ruby could not load ${gem.gemspec}.`, named, bundlerSaid),
         "vibe64_connected_bundler_gemspec_invalid"
       );
     }
@@ -208,7 +227,7 @@ async function applyBundler({ connection, connections, sessionSourceRoot, runCom
   if (selected?.ok !== true) {
     throw connectionError(
       connection,
-      `Bundler could not select ${DERIVED_GEMFILE}. ${failure(selected)}`.trim(),
+      commandFailure(`Bundler could not select ${DERIVED_GEMFILE}.`, selected, bundlerSaid),
       "vibe64_connected_bundler_install_failed"
     );
   }
@@ -222,7 +241,7 @@ async function applyBundler({ connection, connections, sessionSourceRoot, runCom
   if (installed?.ok !== true) {
     throw connectionError(
       connection,
-      `bundle install could not take the connected gems. ${failure(installed)}`.trim(),
+      commandFailure("bundle install could not take the connected gems.", installed, bundlerSaid),
       "vibe64_connected_bundler_install_failed"
     );
   }
@@ -271,7 +290,7 @@ async function proveBundler({ connection, connections, sessionSourceRoot, runCom
     cwd: sessionSourceRoot,
     timeout: 120_000
   });
-  if (probe?.ok !== true) return notInEffect(`bundle exec could not load the bundle. ${failure(probe)}`.trim());
+  if (probe?.ok !== true) return notInEffect(commandFailure("bundle exec could not load the bundle.", probe, bundlerSaid));
   const answer = probeAnswer(probe.stdout);
   if (answer.gemfile !== DERIVED_GEMFILE) return notInEffect(`bundle exec uses ${answer.gemfile || "no Gemfile"}, not ${DERIVED_GEMFILE}.`);
   if (!answer.path) return notInEffect(`bundle exec does not load ${own.name}.`);
@@ -346,7 +365,8 @@ async function lockedBundler({ connection, sessionSourceRoot }) {
   if (gemspecs.length !== 1) return [];
   const name = gemspecs[0].slice(0, -".gemspec".length);
   const lockText = await readDerivedFile(sessionSourceRoot, "Gemfile.lock");
-  if (lockText !== null && !lockedGems(lockText).has(name)) return [];
+  const gemfile = lockText === null ? await readDerivedFile(sessionSourceRoot, GEMFILE) : null;
+  if (unusedGemReason({ lockText, gemfile }, name)) return [];
   return [{
     package: name,
     connected: await declaredVersion(root, gemspecs[0], name),
@@ -356,7 +376,7 @@ async function lockedBundler({ connection, sessionSourceRoot }) {
 
 /** The Gemfile with the gem's own declaration pinned to exactly this version, or null when it declares none. */
 function pinnedGemfile(gemfile, name, version) {
-  const declaration = new RegExp(`^(\\s*gem\\s*\\(?\\s*["']${escapeRegExp(name)}["'])((?:\\s*,\\s*["'][^"'\\n]*["'])*)`, "mu");
+  const declaration = gemDeclaration(name);
   return declaration.test(gemfile) ? gemfile.replace(declaration, `$1, "${version}"`) : null;
 }
 
@@ -384,7 +404,7 @@ async function lockAt({ sessionSourceRoot, runCommand, gemfile, lockText, name, 
     });
     if (locked?.ok !== true) {
       const said = `${locked?.stderr || ""}\n${locked?.stdout || ""}`;
-      return /Could not find gem/u.test(said) ? { unpublished: true } : { failed: failure(locked) || "bundle lock failed" };
+      return /Could not find gem/u.test(said) ? { unpublished: true } : { failed: commandFailureReason(locked, bundlerSaid) || "bundle lock failed" };
     }
     const newLock = await readDerivedFile(sessionSourceRoot, `${BUMP_GEMFILE}.lock`) ?? "";
     return lockedVersion(newLock, name) === version ? { newLock } : { failed: `bundle lock locked ${lockedVersion(newLock, name)}` };

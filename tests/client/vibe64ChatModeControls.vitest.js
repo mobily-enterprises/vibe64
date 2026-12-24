@@ -14,7 +14,9 @@ import { AUTO_SAVE_SETTING, FULL_TEST_SUITE_SETTING, WORK_IN_PARALLEL_SETTING } 
 
 const override = { schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex",
   modelProviderId: "deepseek", modelId: "deepseek-flash", variantId: "low", catalogRevision: `sha256:${"a".repeat(64)}` };
+// The last mounted controls; every mount stays in mounted until the test ends, whatever its assertions did.
 let app;
+const mounted = [];
 function mount(savePreferences, temporary = false, props = {}) {
   app = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} })
     .createApp({ ...Vibe64ChatModeControls, render: () => null }, {
@@ -24,11 +26,15 @@ function mount(savePreferences, temporary = false, props = {}) {
     });
   app.provide(ssrContextKey, { modules: new Set() });
   app.mount({});
+  mounted.push(app);
   return app._instance.setupState;
 }
 const routing = (preferences) => ({ session: { sessionId: "session-1", metadata: { assistant_routing: JSON.stringify({ autoSave: true, ...preferences }) } } });
 beforeEach(() => { mocks.save.mockReset(); mocks.save.mockResolvedValue({ ok: true }); });
-afterEach(() => { app?.unmount(); });
+afterEach(() => {
+  for (const each of mounted.splice(0)) if (each._container?.__vue_app__) each.unmount();
+  app = null;
+});
 
 for (const temporary of [false, true]) {
   it(`${temporary ? "temporary" : "main"} direct roles retain their custom model; ${temporary ? "no" : "every"} mode offers Automatically save changes`, async () => {

@@ -30,6 +30,16 @@ const kind = computed(() => kinds.value.find((entry) => entry.id === form.value.
 const installKeys = computed(() => (keys.value.entries || []).filter((entry) => entry.kind === "android-sideload-key"));
 const kitDate = computed(() => keys.value.recoveryKit?.createdAt || "");
 const kitStale = computed(() => (keys.value.entries || []).some((entry) => !entry.coveredByRecoveryKit));
+// The recovery kit row's words: whether there is a kit, and whether it holds every key.
+const kitNote = computed(() => {
+  const title = !kitDate.value ? "No recovery kit yet" : kitStale.value ? "Your recovery kit is out of date" : `Saved ${relativeTime(kitDate.value)}`;
+  const lines = [];
+  if (kitStale.value && installKeys.value.length) lines.push("Save a new kit: an install key is not in it yet.");
+  else if (kitStale.value) lines.push("Save a new kit so it holds every key.");
+  if (kitStale.value && kitDate.value) lines.push(`Last saved ${relativeTime(kitDate.value)}.`);
+  else if (kitDate.value) lines.push("Holds every key. Keep it somewhere safe off this computer.");
+  return { title, lines };
+});
 const until = computed(() => keys.value.unlockedUntil ? new Date(keys.value.unlockedUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
 
 watch(() => props.modelValue, (open) => {
@@ -84,7 +94,9 @@ const unlock = () => run("unlock", async () => {
 const lock = () => run("lock", () => props.call("/keys/lock"));
 const addAccount = () => run("add", async () => {
   const { kind: kindId, label, address, token, source } = form.value;
-  await props.call("/accounts", { body: { kind: kindId, label: label || kind.value?.label, address, source, ...(source === "token" ? { token } : {}) } });
+  // Replace token names its account by id; Add account names none, and is refused a name its kind already has.
+  await props.call("/accounts", { body: { kind: kindId, label: label || kind.value?.label, address, source, ...(source === "token" ? { token } : {}),
+    ...(replacing.value ? { replace: replacing.value } : {}) } });
   form.value.token = "";
   adding.value = false;
   replacing.value = "";
@@ -159,11 +171,8 @@ const removeAccount = (id) => run(`remove:${id}`, () => props.call(`/accounts/${
           <div class="publish-keys__kit" :class="{ 'is-stale': kitStale }">
             <v-icon icon="$support" size="22" />
             <div>
-              <strong>{{ !kitDate ? "No recovery kit yet" : kitStale ? "Your recovery kit is out of date" : `Saved ${relativeTime(kitDate)}` }}</strong>
-              <span v-if="kitStale && installKeys.length">Save a new kit: an install key is not in it yet.</span>
-              <span v-else-if="kitStale">Save a new kit so it holds every key.</span>
-              <span v-if="kitStale && kitDate" class="on-surface-variant">Last saved {{ relativeTime(kitDate) }}.</span>
-              <span v-else>Holds every key. Keep it somewhere safe off this computer.</span>
+              <strong>{{ kitNote.title }}</strong>
+              <span v-for="line in kitNote.lines" :key="line">{{ line }}</span>
             </div>
             <v-btn :color="kitStale ? 'primary' : undefined" :variant="kitStale ? 'flat' : 'tonal'" rounded="pill" size="small" @click="emit('recovery-kit')">{{ kitStale ? "Save kit" : "Manage" }}</v-btn>
           </div>

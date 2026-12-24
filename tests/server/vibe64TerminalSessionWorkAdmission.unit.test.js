@@ -17,7 +17,7 @@ import { Readable } from "node:stream";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { controllerHarness } from "../fixtures/opencodeController.js";
+import { closeControllerHarness, controllerHarness } from "../fixtures/opencodeController.js";
 import { fixture as routingFixture } from "../fixtures/assistantRouting.js";
 import { withUploadedAgentAttachment } from "../../packages/vibe64-terminals/src/server/codexAttachments.js";
 import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
@@ -45,6 +45,7 @@ import {
 } from "../../packages/vibe64-terminals/src/server/service.js";
 import { createServiceAgentConversations } from "../../packages/vibe64-terminals/src/server/serviceAgentConversations.js";
 import { createServiceGoals } from "../../packages/vibe64-terminals/src/server/serviceGoals.js";
+import { createProjectServices } from "../../packages/vibe64-terminals/src/server/projectServices.js";
 import { terminalsServiceCollaborators } from "../fixtures/terminalsServiceCollaborators.js";
 import {
   addGenesisStack,
@@ -144,6 +145,7 @@ async function terminalServiceFixture(t, lock, {
   inspectAgentSkills,
   logger = silentLogger,
   opencodeTerminalController = {},
+  projectServices = null,
   publishSessionChanged = {},
   runCodexGitGatewayCommand
 } = {}) {
@@ -266,6 +268,7 @@ async function terminalServiceFixture(t, lock, {
     },
     project,
     opencodeTerminalController,
+    projectServices,
     publishSessionChanged,
     runCodexGitGatewayCommand
   }));
@@ -756,10 +759,7 @@ for (const [kind, tracked] of [["main", false], ["temporary", false], ["goal", f
     withCommandBoundary: true,
     beforePrompt() { throw new Error("This fixture does not perform inference."); }
   }) : null;
-  if (provider) t.after(async () => {
-    await provider.controller.closeAllForProject();
-    await rm(provider.root, { recursive: true, force: true });
-  });
+  if (provider) t.after(() => closeControllerHarness(provider));
   const lock = agentWriteLockHarness();
   const events = [];
   const { service, session, project, runtime, root } = await terminalServiceFixture(t, lock, {
@@ -1030,7 +1030,7 @@ async function unreadableFileNotices(runtime, sessionId) {
 
 test("a malformed Verification line neither stops the message nor the AI that can fix it", async (t) => {
   const provider = await controllerHarness();
-  t.after(async () => { await provider.controller.closeAllForProject(); await rm(provider.root, { recursive: true, force: true }); });
+  t.after(() => closeControllerHarness(provider));
   const warnings = [];
   const { service, session, runtime, project } = await terminalServiceFixture(t, agentWriteLockHarness(), {
     assistantSelection: provider.selection,
@@ -1129,10 +1129,7 @@ test("integration continuation recovers provider acceptance after local write fa
     withCommandBoundary: true,
     beforeMessages() { if (historyUnavailable) throw new Error("History unavailable."); }
   });
-  t.after(async () => {
-    await provider.controller.closeAllForProject();
-    await rm(provider.root, { recursive: true, force: true });
-  });
+  t.after(() => closeControllerHarness(provider));
   const lock = { store: {} };
   const { service, runtime, session, root } = await terminalServiceFixture(t, lock, {
     opencodeTerminalController: provider.controllerOptions
@@ -1198,7 +1195,7 @@ test("integration continuation recovers provider acceptance after local write fa
 
 test("a member's integration continuation waits for the owner's main AI without sending", async (t) => {
   const provider = await controllerHarness();
-  t.after(async () => { await provider.controller.closeAllForProject(); await rm(provider.root, { recursive: true, force: true }); });
+  t.after(() => closeControllerHarness(provider));
   const { service, runtime, session, root } = await terminalServiceFixture(t, { store: {} }, {
     opencodeTerminalController: provider.controllerOptions
   });
@@ -1315,7 +1312,7 @@ test("workspace setup admission uses the session agent-write lock", async (t) =>
 
 test("foreground chat waits for workspace setup admission instead of failing", async (t) => {
   const provider = await controllerHarness();
-  t.after(async () => { await provider.controller.closeAllForProject(); await rm(provider.root, { recursive: true, force: true }); });
+  t.after(() => closeControllerHarness(provider));
   const lock = agentWriteLockHarness({
     holdFirst: true
   });
@@ -1416,26 +1413,26 @@ test("assistant reconciliation retains structured failure diagnostics", async (t
   });
   runtime.store.runSessionExclusive = async () => ({ acquired: false });
   const busy = await service.ensureAgentSession(session.sessionId, {
-    vibe64User: { username: "matt", role: "member", password: "never-log-this" }
+    vibe64User: { username: "lee", role: "member", password: "never-log-this" }
   });
   assert.equal(busy.code, "vibe64_agent_write_mode_busy");
   assert.equal(warnings[0].event, "vibe64.agent_session.reconciliation_failed");
   assert.equal(warnings[0].code, busy.code);
   assert.equal(warnings[0].sessionId, session.sessionId);
-  assert.equal(warnings[0].username, "matt");
+  assert.equal(warnings[0].username, "lee");
   assert.equal(typeof warnings[0].durationMs, "number");
 
   const failure = Object.assign(new Error("Provider connection failed"), { code: "provider_unavailable" });
   runtime.store.runSessionExclusive = async () => { throw failure; };
-  const failed = await runWithProjectRequestContext({ vibe64User: { username: "merc", role: "owner" } }, () => (
-    service.ensureAgentSession(session.sessionId, { vibe64User: { username: "matt" } })
+  const failed = await runWithProjectRequestContext({ vibe64User: { username: "kim", role: "owner" } }, () => (
+    service.ensureAgentSession(session.sessionId, { vibe64User: { username: "lee" } })
   ));
   assert.equal(failed.ok, false);
   assert.equal(failed.code, failure.code);
   assert.equal(failed.error, failure.message);
   assert.equal(warnings[1].code, failure.code);
   assert.equal(warnings[1].event, "vibe64.agent_session.reconciliation_failed");
-  assert.equal(warnings[1].username, "merc");
+  assert.equal(warnings[1].username, "kim");
 
   await service.ensureAgentSession(session.sessionId);
   assert.equal(warnings[2].username, null);
@@ -1451,10 +1448,10 @@ test("assistant reconciliation identifies the member rejected by an owner-only c
   service.configureAssistantRuntime({ readAssistantAccess: async () => ({ ownerOnly: true }) });
   await assert.rejects(service.ensureAgentSession(session.sessionId, {
     engineId: "opencode",
-    vibe64User: { username: "matt", role: "member" }
+    vibe64User: { username: "lee", role: "member" }
   }), { code: "vibe64_assistant_owner_required" });
   assert.equal(warnings[0].code, "vibe64_assistant_owner_required");
-  assert.equal(warnings[0].username, "matt");
+  assert.equal(warnings[0].username, "lee");
 });
 
 test("message failure logs identify the authenticated actor without copying message input", async (t) => {
@@ -1463,13 +1460,13 @@ test("message failure logs identify the authenticated actor without copying mess
     logger: { ...silentLogger, warn(fields) { warnings.push(fields); } }
   });
   runtime.store.runSessionExclusive = async () => ({ acquired: false });
-  await assert.rejects(runWithProjectRequestContext({ vibe64User: { username: "matt", role: "member" } }, () => (
+  await assert.rejects(runWithProjectRequestContext({ vibe64User: { username: "lee", role: "member" } }, () => (
     service.sendAgentMessage(session.sessionId, {
       message: "private-message-text", username: "spoofed-user"
-    }, { vibe64User: { username: "merc" } })
+    }, { vibe64User: { username: "kim" } })
   )), { code: "vibe64_agent_write_mode_busy" });
   const event = warnings.find((entry) => entry.event === "vibe64.agent_message.delivery_failed");
-  assert.equal(event.username, "matt");
+  assert.equal(event.username, "lee");
   assert.doesNotMatch(JSON.stringify(event), /private-message-text|spoofed-user/u);
 });
 
@@ -1950,7 +1947,22 @@ test("renewal terminal cleanup accepts a restored active predecessor for a later
 
 test("renewal terminal cleanup rejects foreign quiescence and already-renewed predecessors", async (t) => {
   const lock = agentWriteLockHarness();
-  const { runtime, service, session } = await terminalServiceFixture(t, lock);
+  // The session's services are one cleanup step: a refusal leaves them, and every other step, untouched.
+  const closedServices = [];
+  const realProjectServices = createProjectServices();
+  const projectServices = {
+    ...realProjectServices,
+    closeSession(context, sessionId) {
+      closedServices.push(sessionId);
+      return realProjectServices.closeSession(context, sessionId);
+    }
+  };
+  const { runtime, service, session } = await terminalServiceFixture(t, lock, { projectServices });
+  // The guard's own refusal, not a later failure of a cleanup it wrongly let through.
+  const refused = {
+    message: /exact active or quiesced session and runtime/u,
+    name: "TypeError"
+  };
 
   session.metadata.renewal_quiesced_id = "foreign-renewal";
   await assert.rejects(
@@ -1958,7 +1970,8 @@ test("renewal terminal cleanup rejects foreign quiescence and already-renewed pr
       renewalId: "requested-renewal",
       runtime
     }),
-    { name: "TypeError" }
+    refused,
+    "an active session quiesced by another renewal"
   );
 
   session.status = "renewal_quiesced";
@@ -1967,7 +1980,8 @@ test("renewal terminal cleanup rejects foreign quiescence and already-renewed pr
       renewalId: "requested-renewal",
       runtime
     }),
-    { name: "TypeError" }
+    refused,
+    "a session quiesced by another renewal"
   );
 
   session.status = "active";
@@ -1978,8 +1992,10 @@ test("renewal terminal cleanup rejects foreign quiescence and already-renewed pr
       renewalId: "requested-renewal",
       runtime
     }),
-    { name: "TypeError" }
+    refused,
+    "a session already renewed"
   );
+  assert.deepEqual(closedServices, [], "no refused cleanup closed the session's services");
 });
 
 test("concurrent attachment uploads wait for one another and all retain their bytes", async (t) => {
@@ -2222,7 +2238,7 @@ for (const personalMember of [false, true]) {
 
 test("shutdown requested by a dependent feature closes main and temporary routing admission", async (t) => {
   const provider = await controllerHarness();
-  t.after(async () => { await provider.controller.closeAllForProject(); await rm(provider.root, { recursive: true, force: true }); });
+  t.after(() => closeControllerHarness(provider));
   const { service, session } = await terminalServiceFixture(t, { store: {} }, { opencodeTerminalController: provider.controllerOptions });
   session.metadata.assistant_selection = provider.session.metadata.assistant_selection;
   session.metadata.assistant_routing = JSON.stringify({ mode: "junior" });
@@ -2239,7 +2255,7 @@ test("shutdown requested by a dependent feature closes main and temporary routin
 
 test("server shutdown stops AI runtimes once, for every feature that asks for it", async (t) => {
   const provider = await controllerHarness();
-  t.after(async () => { await provider.controller.closeAllForProject(); await rm(provider.root, { recursive: true, force: true }); });
+  t.after(() => closeControllerHarness(provider));
   const { service } = await terminalServiceFixture(t, { store: {} }, { opencodeTerminalController: provider.controllerOptions });
   // Sessions, a host feature and Terminals' own close each make sure AI is
   // stopped before their cleanup; they share one stop and its one result.
@@ -2255,7 +2271,7 @@ test("server shutdown stops AI runtimes once, for every feature that asks for it
 
 test("purpose access sends a member's main chat to the owner and keeps their helpers on the team setup", async (t) => {
   const provider = await controllerHarness();
-  t.after(async () => { await provider.controller.closeAllForProject(); await rm(provider.root, { recursive: true, force: true }); });
+  t.after(() => closeControllerHarness(provider));
   const { service, session, root } = await terminalServiceFixture(t, { store: {} }, { opencodeTerminalController: provider.controllerOptions });
   const shared = { ...JSON.parse(provider.session.metadata.assistant_selection), selectionSource: "explicit" };
   const personal = { ...shared, modelProviderId: "personal", modelId: "personal-model" };
@@ -2412,8 +2428,7 @@ for (const method of ["runDetachedAgentChatTurn", "streamDetachedAgentChatTurn"]
     } });
     t.after(async () => {
       finish.resolve();
-      await native.controller.closeAllForProject();
-      await rm(native.root, { recursive: true, force: true });
+      await closeControllerHarness(native);
     });
     const lock = agentWriteLockHarness();
     const f = await terminalServiceFixture(t, lock, { assistantSelection: native.selection,
@@ -2444,10 +2459,7 @@ for (const method of ["runDetachedAgentChatTurn", "streamDetachedAgentChatTurn"]
 
 test("detached helper execution keeps its original profile admission without a Main lease", async (t) => {
   const native = await controllerHarness({ withCommandBoundary: true });
-  t.after(async () => {
-    await native.controller.closeAllForProject();
-    await rm(native.root, { recursive: true, force: true });
-  });
+  t.after(() => closeControllerHarness(native));
   const lock = agentWriteLockHarness();
   const f = await terminalServiceFixture(t, lock, { assistantSelection: native.selection,
     opencodeTerminalController: native.controllerOptions });
@@ -2470,10 +2482,7 @@ test("detached helper execution keeps its original profile admission without a M
 
 test("detached Main failure releases admission and an inherited writer can run the same original operation", async (t) => {
   const native = await controllerHarness({ withCommandBoundary: true });
-  t.after(async () => {
-    await native.controller.closeAllForProject();
-    await rm(native.root, { recursive: true, force: true });
-  });
+  t.after(() => closeControllerHarness(native));
   const f = await terminalServiceFixture(t, { store: {} }, { assistantSelection: native.selection,
     opencodeTerminalController: native.controllerOptions });
   f.service.configureAssistantRuntime({

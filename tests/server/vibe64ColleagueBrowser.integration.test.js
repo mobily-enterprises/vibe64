@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { after, before, mock } from "node:test";
@@ -27,10 +27,9 @@ const conversationEvent = "assistant.conversation.event";
 
 // Each step waits for its answer, its event or its connection, and the test's
 // own limit bounds them all. Each Colleague read checks the AI accounts'
-// sign-in, which runs the status commands of the AI CLIs installed on the
-// host: 0.4 s on a warm test host, 2 to 3 s right after npm ci, and on a busy
-// host with a cold disk cache past the 5 s that each step once had, so the
-// test failed with a TimeoutError while the answer was still on its way.
+// sign-in, which runs the AI CLIs' status commands: this file's own stand-ins
+// (before), never the CLIs installed on the host or the machine account's
+// sign-in, which once made a read take 0.4 s to more than 5 s.
 const command = (socket, event, input) => socket.emitWithAck(event, input);
 
 async function connect(socket) {
@@ -53,11 +52,13 @@ async function connect(socket) {
 // no provider registration, action, conversation or transport is substituted.
 // The server starts with the file, so the test's 30 s limit covers only the test's own work: on a busy machine,
 // loading the server's modules from a cold disk cache could use it up alone.
-const previousNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
+const previousEnv = Object.fromEntries(["HOME", "PATH", "VIBE64_CLAUDE_COMMAND", "VIBE64_RUNTIME_NAMESPACE"]
+  .map(name => [name, process.env[name]]));
 const httpFetch = globalThis.fetch.bind(globalThis);
 const sockets = [];
 let temporaryRoot;
 let systemRoot;
+let cliRuns;
 let inference;
 let app;
 let origin;
@@ -66,6 +67,19 @@ before(async () => {
   temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-colleague-browser-"));
   systemRoot = path.join(temporaryRoot, "state");
   process.env.VIBE64_RUNTIME_NAMESPACE = `colleague-browser-${process.pid}`;
+  // The AI CLIs a sign-in check runs are this file's stand-ins, first on PATH, which log the home they ran in and
+  // answer "not signed in"; that home is this file's own, not the run's shared one.
+  const cliRoot = path.join(temporaryRoot, "ai-clis");
+  cliRuns = path.join(temporaryRoot, "ai-cli-runs.log");
+  await mkdir(cliRoot);
+  await mkdir(path.join(temporaryRoot, "home"));
+  process.env.HOME = path.join(temporaryRoot, "home");
+  for (const tool of ["claude", "codex", "opencode"]) {
+    await writeFile(path.join(cliRoot, tool),
+      `#!/bin/sh\nprintf '%s\\t%s\\n' ${tool} "$HOME" >> '${cliRuns}'\necho "Not logged in" >&2\nexit 1\n`, { mode: 0o755 });
+  }
+  process.env.PATH = [cliRoot, previousEnv.PATH].filter(Boolean).join(path.delimiter);
+  delete process.env.VIBE64_CLAUDE_COMMAND;
   inference = mock.method(globalThis, "fetch", () => {
     throw new Error("Reading and stopping an unconfigured Colleague must not invoke account or model requests.");
   });
@@ -84,8 +98,10 @@ after(async () => {
     finally { await app?.close(); }
   } finally {
     inference?.mock.restore();
-    if (previousNamespace === undefined) delete process.env.VIBE64_RUNTIME_NAMESPACE;
-    else process.env.VIBE64_RUNTIME_NAMESPACE = previousNamespace;
+    for (const [name, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     if (temporaryRoot) await rm(temporaryRoot, { recursive: true, force: true });
     assert.equal(inference?.mock.callCount() ?? 0, 0);
   }
@@ -193,6 +209,13 @@ test("the installed Public Colleague shares its canonical HTTP and private realt
   assert.equal(saved.conversationMetadata?.runtime, undefined, "Browser opening must not initialize an AI runtime");
   assert.deepEqual(saved.conversationLog, []);
   assert.deepEqual((await api.readConversation(id)).conversationLog, []);
+
+  // Every sign-in check ran a stand-in CLI in this test's own home, never the machine account's.
+  const runs = (await readFile(cliRuns, "utf8").catch(() => "")).split("\n").filter(Boolean).map(line => line.split("\t"));
+  assert.ok(runs.length > 0, "a Colleague read checks the AI sign-ins with the stand-in CLIs");
+  for (const [tool, home] of runs) {
+    assert.ok(home.startsWith(`${temporaryRoot}${path.sep}`), `${tool} checked its sign-in in ${home}, outside the test's own folder`);
+  }
 });
 
 // Keep the installed standalone integration above intact. This cookie-authorized

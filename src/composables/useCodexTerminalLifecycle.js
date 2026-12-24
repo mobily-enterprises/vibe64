@@ -15,7 +15,6 @@ import {
   codexReconnectRequiredResult
 } from "@/lib/vibe64CodexTerminalAttention.js";
 import {
-  terminalOwnerAccessDenied,
   terminalSessionMissingError,
   vibe64TerminalErrorMessage
 } from "@/lib/vibe64TerminalErrors.js";
@@ -43,7 +42,6 @@ function codexAccountConnectedPayload(payload) {
  *   emit: (event: "session-update", payload: object) => void,
  *   codexCommands: import("@/types.js").Vibe64CodexCommands,
  *   terminalController: import("@/types.js").Vibe64Terminal,
- *   resetTerminalOutput: import("@/types.js").CodexTerminalOutput["resetTerminalOutput"],
  *   sessionId: import("vue").ComputedRef<string>,
  *   serverTerminalSession: import("vue").ComputedRef<{ commandPreview: string, id: string, status: string }>,
  *   staleTerminalSessionIds: import("vue").Ref<Set<string>>,
@@ -60,7 +58,6 @@ function useCodexTerminalLifecycle({
   emit,
   codexCommands,
   terminalController,
-  resetTerminalOutput,
   sessionId,
   serverTerminalSession,
   staleTerminalSessionIds,
@@ -113,9 +110,11 @@ function useCodexTerminalLifecycle({
     if (terminalStartPromise) {
       return terminalStartPromise;
     }
-    terminalStartPromise = startTerminalOnce();
-    return terminalStartPromise.finally(() => {
-      terminalStartPromise = null;
+    // A start from before a detach may settle after a newer one began: it clears only its own guard.
+    const start = startTerminalOnce();
+    terminalStartPromise = start;
+    return start.finally(() => {
+      if (terminalStartPromise === start) terminalStartPromise = null;
     });
   }
 
@@ -148,14 +147,6 @@ function useCodexTerminalLifecycle({
 
     const previousTerminalSessionId = String(terminalSessionId.value || "");
     const sameTerminalSession = previousTerminalSessionId === nextTerminalSessionId;
-    const terminalSessionChanged = Boolean(
-      previousTerminalSessionId &&
-      previousTerminalSessionId !== nextTerminalSessionId
-    );
-    if (terminalSessionChanged) {
-      resetTerminalOutput();
-    }
-
     await terminalController.attachTerminal({
       ...session,
       id: nextTerminalSessionId
@@ -169,7 +160,6 @@ function useCodexTerminalLifecycle({
     return {
       applied: true,
       sameTerminalSession,
-      terminalSessionChanged,
       terminalSessionId: nextTerminalSessionId
     };
   }
@@ -182,7 +172,6 @@ function useCodexTerminalLifecycle({
     closeTerminalSocket();
     resetTerminalSessionState();
     resetTerminalDisplay();
-    resetTerminalOutput();
     await ensureTerminalReady();
   }
 
@@ -240,7 +229,7 @@ function useCodexTerminalLifecycle({
   async function connectAttachedTerminal() {
     if (!(await connectTerminalSocket())) {
       const message = String(terminalError.value || "Terminal stream failed to connect.");
-      if (terminalSessionMissingError(message) || terminalOwnerAccessDenied(message)) {
+      if (terminalSessionMissingError(message)) {
         markTerminalSessionStale(terminalSessionId.value || serverTerminalSession.value.id, message);
         return false;
       }
@@ -258,7 +247,6 @@ function useCodexTerminalLifecycle({
       closeTerminalSocket();
       resetTerminalSessionState();
       resetTerminalDisplay();
-      resetTerminalOutput();
     }
     if (terminalSessionId.value) {
       return await connectAttachedTerminal();
@@ -275,12 +263,6 @@ function useCodexTerminalLifecycle({
         if (codexReconnectRequiredResult(session)) {
           terminalError.value = CODEX_RECONNECT_REQUIRED_MESSAGE;
           openCodexReconnectDialog();
-          return false;
-        }
-        if (terminalOwnerAccessDenied(session)) {
-          const message = vibe64TerminalErrorMessage(session, "Codex terminal failed to start.");
-          markTerminalSessionStale(serverTerminalSession.value.id, message);
-          terminalError.value = message;
           return false;
         }
         throw new Error(vibe64TerminalErrorMessage(session, "Codex terminal failed to start."));
@@ -327,13 +309,7 @@ function useCodexTerminalLifecycle({
     try {
       return await connectAttachedTerminal();
     } catch (attachError) {
-      const message = String(attachError?.message || attachError || "Terminal stream failed to connect.");
-      if (terminalOwnerAccessDenied(message)) {
-        markTerminalSessionStale(session.id || terminalSessionId.value || serverTerminalSession.value.id, message);
-        terminalError.value = message;
-        return false;
-      }
-      terminalError.value = terminalError.value || message;
+      terminalError.value = terminalError.value || String(attachError?.message || attachError || "Terminal stream failed to connect.");
       return false;
     }
   }
@@ -349,7 +325,6 @@ function useCodexTerminalLifecycle({
     closeTerminalSocket();
     resetTerminalSessionState();
     resetTerminalDisplay();
-    resetTerminalOutput();
     void abandonTerminalAttachments();
     terminalError.value = String(message || "");
     emitTerminalSessionState({
@@ -364,7 +339,6 @@ function useCodexTerminalLifecycle({
     closeTerminalSocket();
     resetTerminalSessionState();
     resetTerminalDisplay();
-    resetTerminalOutput();
     clearAttachmentStatus();
     resetAttachmentDragState();
   }
@@ -381,7 +355,6 @@ function useCodexTerminalLifecycle({
       return false;
     }
     terminalStartPromise = null;
-    resetTerminalOutput();
     clearAttachmentStatus();
     resetAttachmentDragState();
     return true;

@@ -40,6 +40,11 @@ export function githubApi(input, options) {
   const identity = githubCredentialContext({ vibe64User: input.vibe64User }, { accountMode });
   if (!identity.ok) throw vibe64Error(identity.error, identity.code);
 
+  /**
+   * One GitHub API call. With allowNotFound, what GitHub cannot find is an answer, not a failure: a GET's 404 is null,
+   * and a GraphQL answer whose every error is NOT_FOUND (GitHub's null where a missing issue, pull request or node would
+   * be) is returned with its data, for the caller to refuse as unavailable.
+   */
   return async function api(endpoint, payload, method = "POST", options = {}) {
     const { allowNotFound = false } = options;
     const result = await runCommand({
@@ -66,6 +71,10 @@ export function githubApi(input, options) {
       value = JSON.parse(result.stdout || "");
     } catch { /* Handled as an unsuccessful response below. */ }
     if (allowNotFound && method === "GET" && String(value?.status) === "404") return null;
+    if (allowNotFound && endpoint === "graphql" && value?.data && typeof value.data === "object" && Array.isArray(value.errors) &&
+        value.errors.length && value.errors.every((error) => error?.type === "NOT_FOUND")) {
+      return value;
+    }
     if (!result.ok || !value || value.errors?.length) {
       const output = String(result.stderr || "");
       if (/401|Bad credentials|auth login|authentication/iu.test(output)) {

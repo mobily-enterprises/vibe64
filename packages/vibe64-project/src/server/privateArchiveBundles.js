@@ -10,7 +10,7 @@
 // one place and finishes the renames left; a bundle already in the place a rename would take is refused, never merged.
 
 import { constants as fsConstants } from "node:fs";
-import { copyFile, lstat, mkdir, readdir, rename, rmdir } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readdir, rename, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
 import { ARCHIVES_BUILDING_FOLDER, privateProjectRoot, privateStatePath } from "@local/vibe64-core/server/privateStores";
 import { PROJECT_ARCHIVE_LIFECYCLE_KIND } from "./projectArchiveBundle.js";
@@ -61,7 +61,11 @@ function missing(error) {
   return error?.code === "ENOENT" || error?.code === "ENOTDIR";
 }
 
-/** Copies the plain files and folders below source into target, keeping each file there; links are left out. */
+/**
+ * Copies the plain files and folders below source into target; links are left out. Each file is copied again over
+ * what is there, since a copy an earlier run stopped inside is torn; what is there is removed first, so the copy
+ * never writes through a link.
+ */
 async function copyTree(source, target) {
   let entries;
   try {
@@ -77,16 +81,16 @@ async function copyTree(source, target) {
     if (entry.isDirectory()) {
       await copyTree(from, to);
     } else if (entry.isFile()) {
-      await copyFile(from, to, fsConstants.COPYFILE_EXCL).catch(error => {
-        if (error.code !== "EEXIST") throw error;
-      });
+      await rm(to, { force: true });
+      await copyFile(from, to, fsConstants.COPYFILE_EXCL);
     }
   }
 }
 
 /**
  * Copies the project's private state (privateProjectRoot) into the bundle's private part, which waits in the building
- * area beside the bundle's place there, once: what a retry finds there is kept.
+ * area beside the bundle's place there. A retry, which runs until state-archived is recorded, copies every file again:
+ * the original stays until then, and a file an earlier run stopped inside is never kept torn.
  * @param {{ buildingBundlePath: string, projectRuntimeRoot: string }} options
  */
 async function keepPrivateProjectState({ buildingBundlePath, projectRuntimeRoot }) {

@@ -135,7 +135,7 @@ function createTrainingActions({ operations }) {
           topics: {
             type: "array",
             required: true,
-            maxLength: 32,
+            maxItems: 32,
             items: {
               type: "object",
               required: true,

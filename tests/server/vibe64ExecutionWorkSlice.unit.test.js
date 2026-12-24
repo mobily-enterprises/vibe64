@@ -94,8 +94,8 @@ test("a missing, stopped or differently limited work slice is configured through
 
 test("a work slice's cgroup follows systemd's dash hierarchy for every workspace name", () => {
   assert.equal(managedExecutionSliceCgroup("vibe64-test-work.slice"), sliceGroup);
-  assert.equal(managedExecutionSliceCgroup("vibe64-team-a2-work.slice"),
-    "/sys/fs/cgroup/vibe64.slice/vibe64-team.slice/vibe64-team-a2.slice/vibe64-team-a2-work.slice");
+  assert.equal(managedExecutionSliceCgroup("vibe64-team2-work.slice"),
+    "/sys/fs/cgroup/vibe64.slice/vibe64-team2.slice/vibe64-team2-work.slice");
 });
 
 test("an execution run as the workspace daemon reuses the daemon already resolved", () => {

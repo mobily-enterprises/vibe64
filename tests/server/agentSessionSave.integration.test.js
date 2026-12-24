@@ -23,13 +23,16 @@ test("two sessions of a project with no GitHub coordinate through its main: each
   // the turn under the agent-write lock and releases it once the AI accepts the message.
   await writeFile(path.join(alpha.sourcePath, "feature.txt"), "alpha's finished stage\n");
   assert.equal((await runVibe64AgentWriteExclusive(p.runtime, "alpha", async () => "accepted", { operation: "assistant-operation" })).acquired, true);
+  // Outside a turn of its own the AI's Save refuses and saves nothing, so the Save below ran inside alpha's turn; that
+  // turn runs until the test ends it, so its answer arrived while the turn ran (Save waits for no turn's end).
+  const outsideTurn = await p.helpers.alpha(["save", "--json"]);
+  assert.deepEqual([outsideTurn.code, outsideTurn.json.code], [1, "vibe64_agent_session_save_no_turn"]);
+  assert.equal(await p.canonical("main"), initial);
   alpha.agentRuns = [{ active: true }];
   const saved = await p.helpers.alpha(["save", "--json"]);
-  const turnStillRunning = alpha.agentRuns.length > 0;
   alpha.agentRuns = [];
 
   assert.equal(saved.code, 0, saved.stderr || saved.stdout);
-  assert.equal(turnStillRunning, true, "the answer arrived while alpha's turn was running");
   const alphaCommit = await p.canonical("main");
   assert.notEqual(alphaCommit, initial);
   assert.deepEqual(

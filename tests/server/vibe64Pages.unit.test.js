@@ -147,6 +147,9 @@ test("a page's files must stay inside it, within its limits, and leave Vibe64's 
 const ada = { username: "ada" };
 const ben = { username: "ben" };
 const starredIds = async (pages, inProject, user) => (await inProject(() => pages.starredPages({ vibe64User: user }))).pages.map((page) => page.id);
+// A person's stars as stored: starredPages hides a page that is gone, while a stale id still counts toward the limit.
+const storedStarIds = async (projectRuntimeRoot, user) => JSON.parse(await readFile(
+  path.join(projectRuntimeRoot, "pages", ".stars", `${createHash("sha256").update(user.username).digest("hex")}.json`), "utf8")).pageIds;
 
 test("a starred page is one person's, in one project, kept with its pages and shown in every session", async () => {
   await withPages(async ({ pages, inProject, projectRuntimeRoot, root }) => {
@@ -182,7 +185,7 @@ test("a starred page is one person's, in one project, kept with its pages and sh
 });
 
 test("an archived page leaves the starred pages until it is restored, and a deleted page loses its stars", async () => {
-  await withPages(async ({ pages, inProject }) => {
+  await withPages(async ({ pages, inProject, projectRuntimeRoot }) => {
     const publish = (title) => inProject(() => pages.publishPage({ title, files: files(`<p>${title}</p>`), by: alice, sessionId: "s" }));
     const first = (await publish("First")).page;
     const second = (await publish("Second")).page;
@@ -198,11 +201,39 @@ test("an archived page leaves the starred pages until it is restored, and a dele
     await inProject(() => pages.deletePage({ pageId: first.id }));
     for (const user of [ada, ben]) {
       assert.deepEqual(await starredIds(pages, inProject, user), [second.id]);
+      assert.deepEqual(await storedStarIds(projectRuntimeRoot, user), [second.id], "the deleted page's id leaves each person's stars");
     }
     const again = (await publish("First")).page;
     await inProject(() => pages.setPageStar({ pageId: again.id, starred: true, vibe64User: ada }));
     assert.deepEqual(await starredIds(pages, inProject, ada), [second.id, again.id], "the deleted page left no star behind");
   });
+});
+
+test("a person's unreadable stars never stop a page's deletion, nor the other people's stars going with it", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const { publishPagesChanged, pageChanges } = recordedAnnouncements();
+  await withPages(async ({ pages, inProject, projectRuntimeRoot }) => {
+    const { page } = await inProject(() => pages.publishPage({ title: "Board", files: files("<p>Board</p>"), by: alice, sessionId: "s" }));
+    for (const user of [ada, ben]) await inProject(() => pages.setPageStar({ pageId: page.id, starred: true, vibe64User: user }));
+    const starsFolder = path.join(projectRuntimeRoot, "pages", ".stars");
+    // Damaged in each way a read refuses: not JSON, JSON null, and a list that is not one.
+    const damaged = { carl: "{ not json", dora: "null", eve: JSON.stringify({ pageIds: page.id }) };
+    for (const [person, text] of Object.entries(damaged)) {
+      await writeFile(path.join(starsFolder, `${createHash("sha256").update(person).digest("hex")}.json`), text);
+    }
+    await inProject(() => pages.archivePage({ pageId: page.id }));
+    assert.deepEqual(await inProject(() => pages.deletePage({ pageId: page.id })), { ok: true, pageId: page.id });
+    assert.deepEqual(pageChanges().at(-1), { pageId: page.id, version: 1, action: "deleted" }, "the deletion is announced");
+    for (const user of [ada, ben]) {
+      assert.deepEqual(await starredIds(pages, inProject, user), []);
+      assert.deepEqual(await storedStarIds(projectRuntimeRoot, user), [], "the deleted page's id leaves each readable file");
+    }
+    for (const [person, text] of Object.entries(damaged)) {
+      assert.equal(await readFile(path.join(starsFolder, `${createHash("sha256").update(person).digest("hex")}.json`), "utf8"), text,
+        "a damaged file is left as it is");
+    }
+    assert.equal(warn.mock.calls.filter(call => String(call.arguments[0]).includes("could not read")).length, 3, "each one is logged");
+  }, { publishPagesChanged });
 });
 
 test("stars made at once are all kept, and a star past the limit is refused with the saved stars kept", async () => {
@@ -293,11 +324,9 @@ test("project members' page routes run their actions behind the project access c
     assert.deepEqual([resumed.paused, resumed.scheduledBy], [false, { id: "carol", name: "Carol" }], "it runs as the member who resumed it");
     assert.ok((await call("POST", "/pages/:pageId/refresh/run", { pageId: page.id })).payload.page.refresh.running);
     await call("POST", "/pages/:pageId/refresh/cancel", { pageId: page.id });
-    let runs = [];
-    for (let attempt = 0; attempt < 200 && !runs.length; attempt += 1) {
-      runs = (await call("GET", "/pages/:pageId/refresh/runs", { pageId: page.id })).payload.runs;
-      if (!runs.length) await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    // Stopping the scheduler waits for the run under way to record how it ended; this page refreshes no more here.
+    await pages.closeRefreshes();
+    const { runs } = (await call("GET", "/pages/:pageId/refresh/runs", { pageId: page.id })).payload;
     assert.equal(runs.length, 1);
     assert.equal(runs[0].message, "AI refreshes are unavailable here.", "without the AI task window an AI refresh fails and says so");
     // The shared schema reads "yes", "on" and 1 as true; anything else, or nothing, is refused.
@@ -512,6 +541,19 @@ test("each change to a page is announced once to its project, with the page and 
   }, { publishPagesChanged });
 });
 
+/**
+ * The page's refresh runs once the run under way has recorded how it ended, however it ended, read until it has: a
+ * failed run is reported with its message at once, never waited on to the test's time limit (5 s at most).
+ */
+async function endedRuns(readRuns) {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    const { runs } = await readRuns();
+    if (runs.length || Date.now() > deadline) return runs;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
 test("a command refresh's new data.json is announced with the page's new version", async () => {
   const { publishPagesChanged, pageChanges } = recordedAnnouncements();
   const source = await mkdtemp(path.join(tmpdir(), "vibe64-pages-saved-"));
@@ -530,15 +572,14 @@ test("a command refresh's new data.json is announced with the page's new version
         pageId: page.id, kind: "command", every: "30m", script: { name: "refresh.mjs", base64: Buffer.from("// played").toString("base64") }, by: alice, sessionId: "s"
       }));
       await inProject(() => pages.runRefreshNow({ pageId: page.id }));
-      // The run ends by recording itself, after its new version is written and announced.
-      let runs = [];
-      while (!runs.length) runs = (await inProject(() => pages.refreshRuns({ pageId: page.id }))).runs;
-      assert.equal(runs[0].outcome, "refreshed", runs[0].message);
+      // The run ends by recording itself, after its new version is written and announced, or as soon as it fails.
+      const runs = await endedRuns(() => inProject(() => pages.refreshRuns({ pageId: page.id })));
+      await pages.closeRefreshes();
+      assert.equal(runs[0]?.outcome, "refreshed", runs[0]?.message ?? "no run was recorded");
       assert.deepEqual(pageChanges(), [
         { pageId: page.id, version: 1, action: "published" },
         { pageId: page.id, version: 2, action: "refreshed" }
       ]);
-      await pages.closeRefreshes();
     }, {
       publishPagesChanged,
       runCommand,

@@ -259,6 +259,31 @@ it("Run asks what one pass covers: since it last ran by default, else the full c
   expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ genesisTask: "deslop", passRun: "whole" }));
 });
 
+// A completed pass whose record names no commit in HEAD's history (a record with only a time, or a commit history no
+// longer has) has no since-last run in Genesis's listing, so Since it last ran covers the full codebase: the dialog said
+// "Its changes since …" and the run silently read the whole app.
+it("Since it last ran says it covers the full codebase for a completed pass Genesis offers no since-last run for", async () => {
+  const lastRun = new Date().toISOString();
+  mocks.resource.data.value.passes = listed({ "quality-pass": { lastRun, filesSince: null }, "ux-pass": { lastRun } })
+    .map((pass) => (pass.id === "quality-pass" ? { ...pass, runs: pass.runs.filter(({ id }) => id === "whole") } : pass));
+  const { state, send } = passes();
+  const menu = mount(Vibe64PassesMenu, { passes: state });
+  menu.toggle(menu.list.find(({ id }) => id === "quality-pass"));
+  menu.openRun();
+  expect(menu.sinceLastNote).toBe("Vibe64 can't tell what changed since it last ran, so this covers the full codebase.");
+  await menu.runChosen();
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ genesisTask: "quality-pass", passRun: "whole" }));
+
+  menu.selected = ["deslop", "ux-pass", "quality-pass"];
+  menu.openRun();
+  expect(menu.sinceLastNote).toBe("Each pass covers its changes since it last ran; Deslop never ran and Vibe64 can't tell what "
+    + "changed since Quality pass last ran, so they cover the full codebase.");
+  menu.selected = ["quality-pass", "deslop"];
+  menu.openRun();
+  expect(menu.sinceLastNote).toBe("Deslop never ran and Vibe64 can't tell what changed since Quality pass last ran, so they cover "
+    + "the full codebase.");
+});
+
 it("several selected passes run one after another in Genesis's order; the dialog names those that never ran", async () => {
   mocks.resource.data.value.passes = listed({ "quality-pass": { lastRun: new Date().toISOString() }, "ux-pass": { lastRun: new Date().toISOString() } });
   const { state, send } = passes();
@@ -566,4 +591,21 @@ it("the Passes list heads with the full test suite: due when suggested, otherwis
   expect(menu.suggested.title).toBe("Full test suite");
   expect(menu.suiteLabel).toBe("No passing run recorded");
   expect(mount(Vibe64PassesMenu, { passes: state, blockedReason: "The assistant is working." }).runBlocked, "only while the chat is idle").toBe(true);
+});
+
+it("a suggestion left open counts its days on as they pass, without a new read", () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    vi.setSystemTime(new Date(2026, 11, 20, 9, 0));
+    const ran = new Date(Date.now() - 2 * DAY - 60 * 60 * 1000);
+    mocks.resource.data.value = { ok: true, recommendation: "quality-pass",
+      passes: listed({ "quality-pass": { lastRun: ran.toISOString(), filesSince: 40 } }) };
+    const { state } = passes();
+    const suggestion = mount(Vibe64PassSuggestion, { passes: state, pass: state.recommendation.value });
+    expect(suggestion.detail).toBe("40 files changed in 2 days.");
+    vi.advanceTimersByTime(23 * 60 * 60 * 1000);
+    expect(suggestion.detail).toBe("40 files changed in 3 days.");
+  } finally {
+    vi.useRealTimers();
+  }
 });

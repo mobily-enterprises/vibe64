@@ -60,6 +60,7 @@ import {
   GITHUB_RECONNECT_REQUIRED_CODE,
   githubCliFailureDetails
 } from "../../packages/vibe64-accounts/src/server/githubCliAuth.js";
+import { readGithubStatus } from "../../packages/vibe64-accounts/src/server/githubAccountStatus.js";
 import { createService } from "../../packages/vibe64-accounts/src/server/service.js";
 import { createAccountsRuntime } from "../../packages/vibe64-accounts/src/server/accountsRuntime.js";
 import { ACCOUNT_AUTH_NAMESPACE } from "../../packages/vibe64-accounts/src/server/authCommands.js";
@@ -285,7 +286,8 @@ async function waitForAccountRuntimeCondition(predicate, message = "Timed out wa
   assert.fail(message);
 }
 
-function withEnv(values, callback) {
+// The values stay set until the callback's promise settles, so asynchronous work inside it sees them too.
+async function withEnv(values, callback) {
   const previous = new Map();
   for (const key of Object.keys(values)) {
     previous.set(key, process.env[key]);
@@ -296,7 +298,7 @@ function withEnv(values, callback) {
     }
   }
   try {
-    return callback();
+    return await callback();
   } finally {
     for (const [key, value] of previous) {
       if (value == null) {
@@ -452,25 +454,31 @@ test("accounts feature reads roots only from its named runtime env capability", 
     });
     await writeReadyCodexMarker(systemRoot);
 
-    const feature = await withEnv({
+    // The process environment names the wrong roots through startup and the status read alike, so a root read from it
+    // at any point, not only during startup's synchronous part, shows up here.
+    await withEnv({
       [VIBE64_SYSTEM_ROOT_ENV]: path.join(root, "wrong-system"),
       [VIBE64_TARGET_ROOT_ENV]: path.join(root, "wrong-target")
-    }, () => startAccountsFeature({
-      env: {
-        [VIBE64_SYSTEM_ROOT_ENV]: systemRoot,
-        [VIBE64_TARGET_ROOT_ENV]: targetRoot
+    }, async () => {
+      const feature = await startAccountsFeature({
+        env: {
+          [VIBE64_SYSTEM_ROOT_ENV]: systemRoot,
+          [VIBE64_TARGET_ROOT_ENV]: targetRoot
+        }
+      });
+      try {
+        const status = await feature.accounts.getStatus({
+          accountIds: ["codex"]
+        });
+        assert.equal(status.ok, true);
+        assert.equal(status.ready, true);
+        assert.equal(status.accounts.find((account) => account.id === "codex")?.connected, true);
+        assert.equal(status.targetRoot, targetRoot);
+        assert.equal(feature.registeredRoutes.some((route) => route.path.endsWith("/vibe64/accounts")), true);
+      } finally {
+        await feature.runtime.shutdown();
       }
-    }));
-
-    const status = await feature.accounts.getStatus({
-      accountIds: ["codex"]
     });
-    assert.equal(status.ok, true);
-    assert.equal(status.ready, true);
-    assert.equal(status.accounts.find((account) => account.id === "codex")?.connected, true);
-    assert.equal(status.targetRoot, targetRoot);
-    assert.equal(feature.registeredRoutes.some((route) => route.path.endsWith("/vibe64/accounts")), true);
-    await feature.runtime.shutdown();
   });
 });
 
@@ -991,6 +999,52 @@ test("GitHub identity save updates Git config without starting an auth terminal"
     assert.equal(commands[0][0], "bash");
     assert.match(commands[0][2], /git config --global user\.name Tony/u);
     assert.match(commands[0][2], /git config --global user\.email tony@example\.test/u);
+  });
+});
+
+test("GitHub is ready only with a token that holds every scope by name, whatever else gh prints", async () => {
+  await withTempDir(async (systemRoot) => {
+    // gh's own layout: one block per account, the active one's scopes quoted.
+    const accountBlock = (login, scopes, active = true) => [
+      `  ✓ Logged in to github.com account ${login} (keyring)`,
+      `  - Active account: ${active}`,
+      "  - Git operations protocol: https",
+      "  - Token: gho_************************************",
+      `  - Token scopes: ${scopes.map(scope => `'${scope}'`).join(", ")}`
+    ].join("\n");
+    const ghStatus = (...blocks) => ["github.com", ...blocks].join("\n");
+    const status = (login, scopes, output = ghStatus(accountBlock(login, scopes))) => readGithubStatus({
+      githubContext: { accountMode: GITHUB_ACCOUNT_MODE_USER, username: "tony" },
+      previousGithub: null,
+      systemRoot,
+      runHostToolCommand: async (args = []) => {
+        if (args[0] === "gh" && args[2] === "status") return { ok: true, output };
+        if (args[0] === "gh" && args[1] === "api") return { ok: true, stdout: login, output: login };
+        if (args.includes("credential.helper")) return { ok: true, stdout: "!/usr/bin/gh auth git-credential" };
+        if (args.at(-1) === "user.name") return { ok: true, stdout: "Tony" };
+        if (args.at(-1) === "user.email") return { ok: true, stdout: "tony@example.test" };
+        throw new Error(`Unexpected host command: ${args.join(" ")}`);
+      }
+    });
+
+    const ready = await status("octocat", ["gist", "read:org", "repo", "workflow"]);
+    assert.equal(ready.connected, true);
+
+    // public_repo is not repo, and a login that spells a scope is not that scope.
+    const narrow = await status("workflow-bot", ["gist", "public_repo", "read:org"]);
+    assert.equal(narrow.connected, false);
+    assert.match(narrow.message, /Missing scopes: repo, workflow\./u);
+    const another = await status("octocat", ["admin:repo_hook", "read:org", "gist", "workflow"]);
+    assert.equal(another.connected, false);
+    assert.match(another.message, /Missing scopes: repo\./u);
+
+    // Only the active account's token counts: an inactive account's broader token, listed first, does not.
+    const inactiveBroader = await status("octocat", [], ghStatus(
+      accountBlock("octocat-admin", ["gist", "read:org", "repo", "workflow"], false),
+      accountBlock("octocat", ["gist", "read:org"])
+    ));
+    assert.equal(inactiveBroader.connected, false);
+    assert.match(inactiveBroader.message, /Missing scopes: repo, workflow\./u);
   });
 });
 
@@ -2026,10 +2080,11 @@ test("cancelled Codex auth sessions do not clear reconnect-required state", asyn
     });
 
     const terminalRequests = [];
+    const published = [];
     const service = createTestService({ logger: silentLogger,
       invalidateAgentRuntimes: async () => null,
       publishAccountChanged: async () => null,
-      publishAuthSessionChanged: async () => null,
+      publishAuthSessionChanged: async (session, options = {}) => { published.push({ ...session, reason: options.reason }); },
       accountRuntime: createAccountsRuntime({
         env: process.env,
         daemonHome,
@@ -2078,6 +2133,9 @@ test("cancelled Codex auth sessions do not clear reconnect-required state", asyn
       sessionId: session.id
     });
     assert.equal(cancel.ok, true);
+    const cancelled = published.find((entry) => entry.reason === "cancelled");
+    assert.deepEqual([cancelled?.id, cancelled?.account?.id, cancelled?.status], [session.id, "codex", "cancelled"],
+      "a cancel tells the sign-in's other open views at once");
     await waitForAccountRuntimeCondition(
       async () => (await readCodexAuthStatus(systemRoot))?.status === "reconnect_required",
       "Cancelling the device sign-in did not mark Codex for reconnecting."
@@ -2506,6 +2564,71 @@ test("a Claude check that gives no answer is a logged error row, never signed ou
   });
 });
 
+test("a Codex check that gets no answer keeps its sign-in, login identity and runtimes until Codex answers signed out", async () => {
+  await withTempDir(async (root) => {
+    const systemRoot = path.join(root, "system");
+    await writeReadyCodexMarker(systemRoot);
+    const markerPath = codexAuthMarkerPath(systemRoot);
+    const markerText = await readFile(markerPath, "utf8");
+    const invalidations = [];
+    let answer = null;
+    const service = createTestService({ logger: silentLogger,
+      invalidateAgentRuntimes: async (input) => { invalidations.push(input.reason); return { ok: true }; },
+      publishAccountChanged: async () => null,
+      publishAuthSessionChanged: async () => null,
+      accountRuntime: createAccountsRuntime({ env: process.env, daemonHome: path.join(root, "daemon"), systemRoot }),
+      runHostToolCommand: async () => answer
+    });
+    const refreshedCodex = async () => (await service.getStatus({ accountIds: ["codex"], refresh: true })).accounts[0];
+
+    answer = { ok: false, exitCode: null, timedOut: true, output: "Command timed out after 20000 milliseconds" };
+    const timedOut = await refreshedCodex();
+    assert.deepEqual([timedOut.connected, timedOut.status, timedOut.code], [false, "error", "vibe64_account_status_failed"]);
+    assert.equal(await readFile(markerPath, "utf8"), markerText, "a check with no answer keeps the sign-in marker and its loginId");
+    assert.equal(await readCodexAuthStatus(systemRoot), null);
+    assert.deepEqual(invalidations, [], "a check with no answer retires no runtime");
+
+    // Codex's own signed-out answer still signs out.
+    answer = { ok: false, exitCode: 1, output: "Not logged in" };
+    const signedOut = await refreshedCodex();
+    assert.deepEqual([signedOut.connected, signedOut.status], [false, "not_connected"]);
+    await assert.rejects(readFile(markerPath, "utf8"), /ENOENT/u);
+    assert.deepEqual(invalidations, ["accounts-status-refresh"]);
+  });
+});
+
+test("without runtime packs a Codex that did not start keeps its sign-in instead of signing out", async () => {
+  configureVibe64Host(null);
+  try {
+    await withTempDir(async (root) => {
+      const systemRoot = path.join(root, "system");
+      await writeReadyCodexMarker(systemRoot);
+      const markerPath = codexAuthMarkerPath(systemRoot);
+      const markerText = await readFile(markerPath, "utf8");
+      const bin = path.join(root, "bin");
+      await mkdir(bin, { recursive: true });
+      await writeFile(path.join(bin, "codex"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      const env = { ...process.env, HOME: path.join(root, "home"), PATH: bin };
+      const invalidations = [];
+      const service = createTestService({ logger: silentLogger,
+        invalidateAgentRuntimes: async (input) => { invalidations.push(input.reason); return { ok: true }; },
+        publishAccountChanged: async () => null,
+        publishAuthSessionChanged: async () => null,
+        accountRuntime: createAccountsRuntime({ env, daemonHome: path.join(root, "home"), systemRoot }),
+        env,
+        runHostToolCommand: async () => ({ ok: false, exitCode: 127, output: "codex: cannot execute" })
+      });
+      const unstartable = await service.getCodexStatus();
+      assert.deepEqual([unstartable.account.connected, unstartable.account.status], [false, "unavailable"]);
+      assert.equal(await readFile(markerPath, "utf8"), markerText, "a Codex that did not start keeps the sign-in marker and its loginId");
+      assert.equal(await readCodexAuthStatus(systemRoot), null);
+      assert.deepEqual(invalidations, [], "a Codex that did not start retires no runtime");
+    });
+  } finally {
+    configureVibe64Host({ runtimePackRoot: RUNTIME_PACK_ROOT });
+  }
+});
+
 test("without runtime packs a missing Claude Code is reported with its installer, not as signed out", async () => {
   configureVibe64Host(null);
   try {
@@ -2763,6 +2886,9 @@ test("one default AI management policy refuses a team member for every AI settin
       requireAiManagement: () => ({ ok: false, code: "host_refused", error: "Refused by the host." }) });
     assert.equal((await createTestService({ logger: silentLogger, invalidateAgentRuntimes: async () => null, publishAccountChanged: async () => null, publishAuthSessionChanged: async () => null, accountRuntime: composed }).startAuth({ accountId: "claude", vibe64User: owner })).code, "host_refused",
       "a host policy replaces the default for Claude too");
+    // Every caller reads the policy's answer at once, so a promise would refuse everyone without saying why.
+    const asyncPolicy = createAccountsRuntime({ env: process.env, systemRoot: path.join(root, "system"), requireAiManagement: async () => null });
+    assert.throws(() => asyncPolicy.requireAiManagement({ vibe64User: owner }), { name: "TypeError", message: /answers at once/u });
   });
 });
 

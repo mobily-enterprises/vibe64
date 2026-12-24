@@ -3,6 +3,8 @@
 const PAGE_LIMITS = Object.freeze({
   maxFiles: 500,
   maxTotalBytes: 20 * 1024 * 1024,
+  // A version's data.json, however it comes: the agent command's, or a refresh's.
+  maxDataBytes: 5 * 1024 * 1024,
   maxPathLength: 240,
   maxSegmentLength: 120,
   maxTitleLength: 120,

@@ -28,6 +28,7 @@ test("OS user identity parses passwd records without inventing Vibe64 identity",
 
 test("OS user resolver uses getent passwd for the named OS user", async () => {
   const user = await resolveOsUser("ada", {
+    platform: "linux",
     readFileFn: async () => "",
     async execFileFn(command, args) {
       assert.equal(command, "getent");
@@ -188,11 +189,20 @@ test("OS lookup delegates absent users, unavailable files, and non-Linux systems
 });
 
 test("a user NSS does not know is not found, as getent answers with its exit status 2; any other failure stays one", async () => {
-  // The host's own getent: a key the database lacks exits 2, with nothing on standard output.
+  // getent(1): a key the database lacks exits 2, with nothing on standard output. The command is the test's own, as the
+  // host's getent would ask the host's directory services and is missing where getent is not installed.
+  const lookups = [];
   await assert.rejects(resolveOsUser("v64-no-such-user-0b8d1f", {
     platform: "linux",
-    readFileFn: async () => ""
+    readFileFn: async () => "",
+    execFileFn: async (command, args) => {
+      lookups.push([command, ...args]);
+      throw Object.assign(new Error(`Command failed: ${command} ${args.join(" ")}\n`), {
+        code: 2, killed: false, signal: null, stderr: "", stdout: ""
+      });
+    }
   }), { code: "vibe64_os_user_not_found", message: "OS user was not found: v64-no-such-user-0b8d1f" });
+  assert.deepEqual(lookups, [["getent", "passwd", "v64-no-such-user-0b8d1f"]]);
   const broken = Object.assign(new Error("Command failed: getent passwd ada"), { code: 1 });
   await assert.rejects(resolveOsUser("ada", {
     platform: "linux",

@@ -178,20 +178,23 @@ function encodeCursor(value = {}) {
   return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
 }
 
+/**
+ * A page cursor: the pinned version the history is read from (`snapshot`) and the first version of the next page
+ * (`next`, the first parent of the last one shown). A page's log starts at `next`, so it costs its own size, never the
+ * pages before it.
+ */
 function decodeCursor(value = "") {
   if (!value) {
     return null;
   }
   try {
     const parsed = JSON.parse(Buffer.from(String(value), "base64url").toString("utf8"));
-    if (!parsed || typeof parsed !== "object" || !/^[a-f0-9]{40,64}$/u.test(normalizeText(parsed.snapshot))) {
+    const snapshot = normalizeText(parsed?.snapshot);
+    const next = normalizeText(parsed?.next);
+    if (!/^[a-f0-9]{40,64}$/u.test(snapshot) || !/^[a-f0-9]{40,64}$/u.test(next)) {
       throw new Error("invalid cursor");
     }
-    const offset = Number(parsed.offset);
-    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
-      throw new Error("invalid cursor offset");
-    }
-    return { offset, snapshot: normalizeText(parsed.snapshot) };
+    return { next, snapshot };
   } catch {
     throw repositoryError("Version history has an invalid page cursor.", "vibe64_repository_history_cursor_invalid");
   }
@@ -204,7 +207,7 @@ async function resolveSnapshot(context, cursor, runCommand) {
   if (!/^[a-f0-9]{40,64}$/u.test(snapshot)) {
     throw repositoryError("Version history could not pin a repository version.", "vibe64_repository_history_snapshot_unresolved");
   }
-  return { offset: decoded?.offset || 0, snapshot };
+  return { from: decoded?.next || snapshot, snapshot };
 }
 
 async function inspectRepositoryHistory({
@@ -221,10 +224,9 @@ async function inspectRepositoryHistory({
     "log",
     "--first-parent",
     `--max-count=${boundedLimit + 1}`,
-    `--skip=${pinned.offset}`,
     "-z",
     `--format=${GIT_HISTORY_RECORD_FORMAT}`,
-    pinned.snapshot
+    pinned.from
   ], { runCommand });
   const records = parseGitHistoryRecords(output(result));
   const hasMore = records.length > boundedLimit;
@@ -235,7 +237,7 @@ async function inspectRepositoryHistory({
     historySnapshotCommit: pinned.snapshot,
     limit: boundedLimit,
     nextCursor: hasMore
-      ? encodeCursor({ offset: pinned.offset + boundedLimit, snapshot: pinned.snapshot })
+      ? encodeCursor({ next: records[boundedLimit].commit, snapshot: pinned.snapshot })
       : "",
     ok: true,
     repositoryMode: context.mode,

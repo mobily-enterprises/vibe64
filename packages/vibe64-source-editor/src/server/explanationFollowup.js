@@ -14,8 +14,7 @@ import {
   SOURCE_EDITOR_FOLLOWUP_ANSWER_MAX_CHARS,
   sourceEditorExplanationFollowupMessage,
   sourceEditorExplanationFollowupPrompt,
-  sourceEditorExplanationMessageId,
-  sourceEditorExplanationSummary
+  sourceEditorExplanationMessageId
 } from "./explanationText.js";
 import { sourceEditorError } from "./sourceFiles.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -173,13 +172,15 @@ async function streamSourceEditorExplanationFollowup(context, input, options) {
       text: result.text
     }
   ];
+  // The answer joins the chat; the explanation keeps its own body and summary, which the next follow-up asks about.
   return await stream.finish(result.text, {
     agentThreadId: result.threadId || stream.currentExplanation().agentThreadId,
     agentTurnId: result.turnId || stream.currentExplanation().agentTurnId,
+    body: baseExplanation.body,
     executionProfile: result.executionProfile,
     followups: nextFollowups,
     model: result.executionProfile.model,
-    summary: sourceEditorExplanationSummary(result.text)
+    summary: baseExplanation.summary
   });
 }
 

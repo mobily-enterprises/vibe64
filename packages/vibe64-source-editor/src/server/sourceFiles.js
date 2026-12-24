@@ -1,9 +1,11 @@
 import crypto from "node:crypto";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
+import { commandFailureMessage } from "@local/vibe64-core/server/commandFailureDetail";
 import { isMissingPathError } from "@local/vibe64-core/server/core";
+import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { mkdirBeneath, openFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
-import { vibe64ErrorResponse } from "@local/vibe64-core/server/serverResponses";
+import { vibe64ErrorResponse, vibe64ServerFault } from "@local/vibe64-core/server/serverResponses";
 import { runVibe64Command } from "@local/vibe64-execution/server";
 import { writeSourceFileAtomic } from "@local/vibe64-project/server/projectEnvironmentFiles";
 import { normalizePolicyPath, sourceEditorPathExcluded } from "./filePolicy.js";
@@ -39,6 +41,9 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 // Session source files: path policy, tree, file matching, search, resolution
 // and read/create/save. The Files areas and integrations reuse these helpers.
 const SOURCE_EDITOR_CONFLICT_CODE = "vibe64_source_editor_conflict";
+// What the person reads for the server's own failure, and for a path that went away under the editor.
+const SOURCE_EDITOR_FAILED = "Source editor operation failed.";
+const SOURCE_EDITOR_PATH_GONE = "That file or folder is no longer in the session's source. Refresh and try again.";
 
 const SOURCE_EDITOR_SEARCH_RESULT_LIMIT = 120;
 
@@ -151,11 +156,16 @@ async function downloadSessionFile(context, relativePath) {
   }
 }
 
-async function runSourceEditorOperation(operation) {
+/**
+ * @param {() => Promise<unknown>} operation
+ * @param {{ pathGone?: string }} [options] What the person reads for a path that went away: the session's source by
+ *   default, a Files area's own words for its operations.
+ */
+async function runSourceEditorOperation(operation, { pathGone = SOURCE_EDITOR_PATH_GONE } = {}) {
   try {
     return await operation();
   } catch (error) {
-    return sourceEditorErrorResponse(error);
+    return sourceEditorErrorResponse(error, { pathGone });
   }
 }
 
@@ -174,15 +184,33 @@ async function streamSourceEditorOperation(operation, { emit }) {
   }
 }
 
-function sourceEditorErrorResponse(error) {
+/**
+ * The refusal a source editor failure is answered with, as a response or a stream's error event, which cannot leave it
+ * to the framework's 500: a refusal keeps its words, and its own status or 400; a path that is gone (ENOENT, ENOTDIR) is
+ * a 404 in `pathGone`'s words; the server's own fault (vibe64ServerFault: a read the disk refused, a crash) is logged
+ * and answered 500 in the editor's words, since its message may name the host's paths.
+ * @param {unknown} error
+ * @param {{ pathGone?: string }} [options]
+ */
+function sourceEditorErrorResponse(error, { pathGone = SOURCE_EDITOR_PATH_GONE } = {}) {
+  const failure = /** @type {any} */ (error);
+  const refusal = isMissingPathError(failure)
+    ? sourceEditorError(pathGone, "vibe64_source_editor_path_missing", {}, 404)
+    : vibe64ServerFault(failure) ? sourceEditorFault(failure) : failure;
   return {
-    ...vibe64ErrorResponse(error, {
+    ...vibe64ErrorResponse(refusal, {
       fallbackCode: "vibe64_source_editor_failed",
-      fallbackMessage: "Source editor operation failed."
+      fallbackMessage: SOURCE_EDITOR_FAILED
     }),
-    statusCode: error?.statusCode || 400,
-    ...(error?.fieldErrors ? { fieldErrors: error.fieldErrors } : {})
+    statusCode: refusal.statusCode || 400,
+    ...(refusal.fieldErrors ? { fieldErrors: refusal.fieldErrors } : {})
   };
+}
+
+/** The server's own failure, logged with its words, as the 500 the person reads in the editor's. @param {unknown} error */
+function sourceEditorFault(error) {
+  vibe64SessionDebugLog("server.sourceEditor.fault", { error: vibe64SessionDebugError(error) }, { level: "warn" });
+  return sourceEditorError(SOURCE_EDITOR_FAILED, "vibe64_source_editor_failed", {}, 500);
 }
 
 function publicSourceEditorPolicy(policy = {}) {
@@ -387,19 +415,54 @@ async function runRipgrepLines(args = [], options = {}) {
     }
   }
 
-  if (stopped || result.ok || result.exitCode === 1 || result.timedOut) {
-    return {
-      timedOut: result.timedOut === true,
-      truncated: stopped || result.timedOut === true
-    };
+  const failure = stopped ? null : ripgrepListingFailure(result);
+  if (failure) throw failure;
+  return {
+    timedOut: result.timedOut === true,
+    truncated: stopped || result.timedOut === true
+  };
+}
+
+// A command that never started, as its runner reports it here (its error) or in a managed runner (its stderr).
+const SPAWN_FAILURE = /\bspawn \S+ E[A-Z]+\b/u;
+// rg's own start failing: rg is not on the host.
+const RIPGREP_MISSING = /\bspawn (?:\S*\/)?rg ENOENT\b/u;
+// rg's line for a path it could not read ("rg: ./gone.js: No such file or directory (os error 2)"), which
+// --no-messages keeps off stderr.
+const RIPGREP_PATH_ERROR = /^rg: .+ \(os error \d+\)$/u;
+
+/**
+ * Whether rg ran to its own end: it started, no signal stopped it, and its stderr holds nothing but its lines for
+ * paths it could not read (a run its runner refused says why there).
+ * @param {Awaited<ReturnType<typeof runVibe64Command>>} result
+ */
+function ripgrepRanToItsEnd(result) {
+  const stderr = String(result.stderr || "");
+  if (result.signal || SPAWN_FAILURE.test(`${result.error}\n${stderr}`)) return false;
+  return stderr.split("\n").every((line) => !line.trim() || RIPGREP_PATH_ERROR.test(line.trim()));
+}
+
+/**
+ * The error a finished rg listing fails with, or null when what it listed is the answer.
+ * @param {Awaited<ReturnType<typeof runVibe64Command>>} result
+ */
+function ripgrepListingFailure(result) {
+  // Exit 1 lists no file. Exit 2 says some path could not be read (a folder
+  // another identity keeps to itself, a file removed mid-walk), whether or not
+  // anything was listed: what was read is the listing, as the editor could not
+  // open the rest either.
+  if (result.ok || result.timedOut || ([1, 2].includes(result.exitCode) && ripgrepRanToItsEnd(result))) {
+    return null;
   }
 
-  const failureText = [result.error, result.output, result.stderr].filter(Boolean).join("\n");
-  if (/\b(?:ENOENT|not found|No such file or directory)\b/iu.test(failureText)) {
-    throw sourceEditorError("Source search requires ripgrep (rg) on the Vibe64 host.", "vibe64_source_editor_rg_missing", {}, 500);
+  // The listing on stdout is never read as an error: a path named like one
+  // is not a missing ripgrep, and a failure never echoes the source's names.
+  if (RIPGREP_MISSING.test(`${result.error}\n${result.stderr}`)) {
+    return sourceEditorError("Source search requires ripgrep (rg) on the Vibe64 host.", "vibe64_source_editor_rg_missing", {}, 500);
   }
-  throw sourceEditorError(
-    result.stderr || result.output || "Source search failed.",
+  // A search stopped by a signal says so before what it printed; its listing on stdout is left out, as above.
+  return sourceEditorError(
+    commandFailureMessage("Source search failed.", { ...result, stdout: "" }),
     "vibe64_source_editor_rg_failed",
     { exitCode: result.exitCode },
     500
@@ -667,7 +730,10 @@ function sourceEditorFilePayload(relativePath, buffer, stats, overrides = {}) {
   };
 }
 
+const __testables = Object.freeze({ ripgrepListingFailure });
+
 export {
+  __testables,
   SOURCE_EDITOR_CONFLICT_CODE,
   SOURCE_EDITOR_SEARCH_RESULT_LIMIT,
   absoluteSourceEditorPath,

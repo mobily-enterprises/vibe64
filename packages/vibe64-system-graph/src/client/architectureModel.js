@@ -27,25 +27,41 @@ export function pageComposition(ui, pageId) {
 }
 
 export function pageConnections(ui, pageId) {
-  // Operation reachability uses the complete relationship graph, independent
-  // of the bounded expansion of repeated component instances in the UI.
-  const parents = new Set([pageId]);
-  const children = new Map();
-  for (const use of ui?.componentUses || []) {
-    if (!children.has(use.parentId)) children.set(use.parentId, []);
-    children.get(use.parentId).push(use);
+  return pageConnectionsIndex(ui)(pageId);
+}
+
+// Each page's UI calls, from uses and calls grouped once, so finding every
+// page's calls costs what each page reaches, never pages x calls.
+function pageConnectionsIndex(ui) {
+  const children = groupBy(ui?.componentUses, use => use.parentId);
+  const callsByParent = groupBy(ui?.connections, connection => connection.parentId);
+  const order = new Map((ui?.connections || []).map((connection, index) => [connection, index]));
+  return pageId => {
+    // Operation reachability uses the complete relationship graph, independent
+    // of the bounded expansion of repeated component instances in the UI.
+    const parents = new Set([pageId]);
+    const pending = [pageId];
+    while (pending.length) for (const use of children.get(pending.pop()) || []) for (const id of [use.id, use.componentId]) {
+      if (!id || parents.has(id)) continue;
+      parents.add(id); pending.push(id);
+    }
+    return [...parents].flatMap(id => callsByParent.get(id) || []).sort((a, b) => order.get(a) - order.get(b));
+  };
+}
+
+function groupBy(items, keyOf) {
+  const groups = new Map();
+  for (const item of items || []) {
+    const key = keyOf(item);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
   }
-  const pending = [pageId];
-  while (pending.length) for (const use of children.get(pending.pop()) || []) for (const id of [use.id, use.componentId]) {
-    if (!id || parents.has(id)) continue;
-    parents.add(id); pending.push(id);
-  }
-  return (ui?.connections || []).filter(connection => parents.has(connection.parentId));
+  return groups;
 }
 
 export function pageHierarchy(ui) {
   const pages = ui?.pages || [];
-  const registrations = ui?.registrations || [];
+  const registrationsByPage = groupBy(ui?.registrations, entry => entry.pageId);
   const rows = [];
   const children = new Map();
   for (const page of pages) {
@@ -57,7 +73,7 @@ export function pageHierarchy(ui) {
   const stack = (children.get(null) || []).map(page => ({ page, depth: 0 }));
   while (stack.length) {
     const { page, depth } = stack.pop();
-    rows.push({ ...page, depth, registrations: registrations.filter(entry => entry.pageId === page.id) });
+    rows.push({ ...page, depth, registrations: registrationsByPage.get(page.id) || [] });
     stack.push(...(children.get(page.id) || []).map(child => ({ page: child, depth: depth + 1 })));
   }
   return rows;
@@ -140,6 +156,18 @@ export function engineOverview(architecture, order = []) {
   const totals = applicationLayers.flatMap(layer => layer.groups.flatMap(group => group.members)).map(subsystem =>
     (subsystem.fileIds || []).map(id => files.get(id)?.sourceLines).filter(Number.isSafeInteger).reduce((sum, lines) => sum + Math.max(0, lines), 0));
   const largest = Math.max(1, ...totals);
+  // Packages, entry points and files receiving imports from other owners,
+  // grouped by owner once rather than searched again for every owner.
+  const packagesByOwner = groupBy(architecture?.packages, pkg => pkg.subsystemId);
+  const entriesByOwner = groupBy(architecture?.entryPoints, entry => entry.subsystemId);
+  const receivingByOwner = new Map();
+  for (const relation of architecture?.relations || []) {
+    if (relation.resolution !== 'resolved') continue;
+    const owner = files.get(relation.targetFileId)?.subsystemId;
+    if (owner === undefined || files.get(relation.fromFileId)?.subsystemId === owner) continue;
+    if (!receivingByOwner.has(owner)) receivingByOwner.set(owner, new Set());
+    receivingByOwner.get(owner).add(relation.targetFileId);
+  }
   for (const layer of applicationLayers) for (const group of layer.groups) for (const subsystem of group.members) {
     const sourceFiles = (subsystem.fileIds || []).map(id => files.get(id)).filter(Boolean);
     const measured = sourceFiles.filter(file => Number.isSafeInteger(file.sourceLines) && file.sourceLines >= 0);
@@ -150,9 +178,8 @@ export function engineOverview(architecture, order = []) {
     const placement = placements.get(subsystem.root);
     const width = 260 + 160 * volume;
     const height = width;
-    const publicEntries = (architecture?.packages || []).filter(pkg => pkg.subsystemId === subsystem.id).flatMap(pkg => pkg.entryPoints || []);
-    const receivingFiles = new Set((architecture?.relations || []).filter(relation => relation.resolution === 'resolved'
-      && files.get(relation.targetFileId)?.subsystemId === subsystem.id && files.get(relation.fromFileId)?.subsystemId !== subsystem.id).map(relation => relation.targetFileId));
+    const publicEntries = (packagesByOwner.get(subsystem.id) || []).flatMap(pkg => pkg.entryPoints || []);
+    const receivingFiles = receivingByOwner.get(subsystem.id) || new Set();
     const publicCount = new Set(publicEntries.flatMap(entry => (entry.symbols || []).map(symbol => `${symbol.sourceFile || entry.file}:${symbol.qualifiedName || symbol.name}:${symbol.start?.line || ''}`))).size;
     const publicSummary = publicCount ? `${publicCount} public declaration${publicCount === 1 ? '' : 's'}` : publicEntries.length ? 'Public declarations need analysis'
       : receivingFiles.size ? 'Exported signatures to review' : 'Public interface not recorded';
@@ -160,7 +187,7 @@ export function engineOverview(architecture, order = []) {
       id: subsystem.id, type: 'subsystem', style: { width: `${width}px`, height: `${height}px` },
       data: { ...subsystem, ...(placement ? { placementKind: placement.kind } : {}), publicSummary,
         library: placement?.kind === 'libraries', presentationOrder: placement?.order ?? Infinity, memberOrder: placement?.memberOrder ?? Infinity, sourceLines, sizePartial: measured.length !== sourceFiles.length, measuredFiles: measured.length, sourceVolume: (sourceLines || 0) / largest,
-        entryFiles: (architecture?.entryPoints || []).filter(entry => entry.subsystemId === subsystem.id).map(entry => entry.file),
+        entryFiles: (entriesByOwner.get(subsystem.id) || []).map(entry => entry.file),
         cycleLabel: group.cyclic ? group.cycleLabel : '', disconnected: graph.disconnectedIds.has(subsystem.id), rank: layer.rank }
     });
   }
@@ -317,12 +344,19 @@ export function subsystemOutline(architecture, subsystemId) {
     }
   }
   const pages = architecture?.ui?.pages || [];
-  let callsByPage; // page id -> ids of the UI calls it reaches, built once when needed
+  let pagesByCall; // UI call id -> the pages that reach it, in page order, built once when needed
   const operations = (architecture?.ui?.connections || []).filter(connection => connection.resolution === 'resolved' && localIds.has(connection.controllerFileId)).map(connection => {
     const file = files.get(connection.controllerFileId);
     addEntry(file, 'Receives UI calls');
-    callsByPage ||= new Map(pages.map(page => [page.id, new Set(pageConnections(architecture.ui, page.id).map(call => call.id))]));
-    return { ...connection, file, pages: pages.filter(page => callsByPage.get(page.id).has(connection.id)) };
+    if (!pagesByCall) {
+      const callsOf = pageConnectionsIndex(architecture.ui);
+      pagesByCall = new Map();
+      for (const page of pages) for (const id of new Set(callsOf(page.id).map(call => call.id))) {
+        if (!pagesByCall.has(id)) pagesByCall.set(id, []);
+        pagesByCall.get(id).push(page);
+      }
+    }
+    return { ...connection, file, pages: [...(pagesByCall.get(connection.id) || [])] };
   });
   const entryFiles = [...entries.values()].map(entry => ({ ...entry, reasons: [...entry.reasons], consumers: [...entry.consumers.values()],
     symbols: symbolsByFile.get(entry.file.id) || []
@@ -406,8 +440,9 @@ export function architectureOverview(architecture, expandedSubsystemId = '', ord
   const files = new Map((architecture?.files || []).map(file => [file.id, file]));
   const owners = new Map(engine.nodes.map(node => [node.id, node]));
   const bridges = [];
+  const callsOf = pageConnectionsIndex(architecture?.ui);
   for (const page of ui.nodes) {
-    const connections = pageConnections(architecture?.ui, page.id);
+    const connections = callsOf(page.id);
     page.data.unresolvedCalls = 0;
     page.data.callCount = 0;
     for (const connection of connections) {

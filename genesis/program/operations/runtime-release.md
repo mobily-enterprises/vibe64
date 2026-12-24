@@ -12,6 +12,8 @@ so the same command works without a source checkout in the relocated runtime.
 - `favicon.svg`
 - `vite.config.mjs`
 - `src/main.js`
+- `src/lib/reducedMotionMenus.js`
+- `tests/client/reducedMotionMenus.vitest.js`
 - `src/theme/index.js`
 - `src/theme/icons.js`
 - `src/theme/extensions.js`
@@ -48,6 +50,8 @@ so the same command works without a source checkout in the relocated runtime.
 - `tests/server/webBuildFiles.unit.test.js`
 - `tests/server/webBuildReload.browser.test.js`
 - `tooling/package-install-smoke.mjs`
+- `tooling/verify-new-project-foundation.mjs`
+- `tests/server/newProjectFoundation.unit.test.js`
 - `tooling/verify-package-boundaries.mjs`
 - `tests/server/runtimePackage.unit.test.js`
 - `tooling/development/source-roots.mjs`
@@ -231,9 +235,9 @@ sends. A guard fails naming any such key the predicate leaves out
 (`tests/client/vibe64LiveQueryRecovery.vitest.js`). A connection can also die
 without the browser saying so (a frozen tab, a laptop that slept): the main client
 provider attaches `packages/main/src/client/vibe64RealtimeLiveness.js`, which
-records each server ping and, when the tab is shown, focused, back online or its
-15 s tick runs while visible, cycles a socket that still says connected but has not
-heard the server for 50 s (engine.io's 25 s ping interval and 20 s timeout, plus
+records each server ping and, when the tab is shown, focused, back online,
+restored from the back/forward cache or its 15 s tick runs while visible, cycles
+a socket that still says connected but has not heard the server for 50 s (engine.io's 25 s ping interval and 20 s timeout, plus
 slack), so every connect handler reads again; a socket that is already
 disconnected it leaves to Socket.IO's and JSKIT's own recovery
 (`tests/client/vibe64RealtimeLiveness.vitest.js`). A connection dropped mid-turn
@@ -397,6 +401,14 @@ The native-terminal proof is shared with release artifact creation: it starts a
 real PTY from the assembled package before release, catching missing packages
 and unusable native binaries without depending on a project's dependencies.
 
+`npm run smoke:new-project` (`tooling/verify-new-project-foundation.mjs`) is
+an operator's proof run by hand: it makes a managed project, applies the
+official JSKIT public starter, installs it from the registry with `npm ci`,
+runs its `jskit:check`, `npm ls` and `verify`, and starts it until its health
+URL answers. It needs the registry and takes minutes, so no check runs it;
+`tests/server/newProjectFoundation.unit.test.js` only proves it still loads,
+every module it imports resolving, and that loading it runs nothing.
+
 `npm run npm-publish` runs `tooling/release/npm-publish.mjs`, which drives the
 shared JSKIT release tool, whose `jskitRelease.pack` command is
 `tooling/release/pack-release.mjs`, in this folder, wherever the repository
@@ -499,7 +511,8 @@ then gives every CSS transition no duration and every animation a single
 near-instant run, except Vuetify's indeterminate progress, which keeps moving to
 show work under way, and turns off smooth scrolling. `src/main.js` opens Vuetify's
 menus, selects and dialogs without their JavaScript fade, which no stylesheet
-can end. Browser tests ask for reduced motion, so no step waits out an
+can end, through `src/lib/reducedMotionMenus.js`, which follows the setting as
+it changes, as the stylesheet does, without a reload. Browser tests ask for reduced motion, so no step waits out an
 animation.
 
 

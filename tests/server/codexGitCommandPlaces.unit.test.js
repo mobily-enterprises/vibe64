@@ -45,14 +45,20 @@ async function placesFixture(root, sessionId = "places-session") {
 }
 
 // Plain local Git as the editor would answer it: the probe finds `found` (git folder, common folder, bare, top level),
-// or no repository; `remote -v` lists `remotes`.
-function plainGit({ found = null, remotes = "", remotesFail = false } = {}) {
+// or no repository; `remote -v` lists `remotes`; `config -z --get-regexp` lists the URL rewrites `rewrites` names
+// (`[base, "insteadof" | "pushinsteadof", prefix]`), none (Git's exit 1), or fails.
+function plainGit({ found = null, remotes = "", remotesFail = false, rewrites = [], rewritesFail = false } = {}) {
   const calls = [];
   async function run(args, env) {
     calls.push({ args, env });
     if (args.includes("--path-format=absolute")) return found ? { ok: true, stdout: `${found.join("\n")}\n` } : { ok: false, stdout: "" };
     if (args.at(-2) === "remote" && args.at(-1) === "-v") {
       return remotesFail ? { ok: false, exitCode: 128, stdout: "", stderr: "fatal: bad config" } : { ok: true, stdout: remotes };
+    }
+    if (args.at(-2) === "--get-regexp") {
+      if (rewritesFail) return { ok: false, exitCode: 128, stdout: "", stderr: "fatal: bad config" };
+      if (rewrites.length === 0) return { ok: false, exitCode: 1, stdout: "" };
+      return { ok: true, exitCode: 0, stdout: rewrites.map(([base, key, prefix]) => `url.${base}.${key}\n${prefix}\0`).join("") };
     }
     throw new Error(`Placement ran git ${args.join(" ")}`);
   }
@@ -227,6 +233,51 @@ test("a temporary folder's push, fetch or pull reaches the remotes its repositor
   }));
 });
 
+// Git rewrites a repository given on the command line (a URL or a path, anything but a remote's name) by
+// url.<base>.insteadOf, and a push's by pushInsteadOf too, from the repository's config or a -c: `push x:y` with
+// url.<source>.insteadOf=x: pushed into the source from the temporary folder, as plain local Git.
+test("a temporary folder's remote given on the command line is placed where url.<base>.insteadOf and pushInsteadOf rewrite it", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const { copy, other, places, temp } = await placesFixture(root);
+    const repo = path.join(temp, "repo");
+    await mkdir(repo);
+    const found = [path.join(repo, ".git"), path.join(repo, ".git"), "false", repo];
+    const place = async (args, options = {}) => {
+      const git = plainGit({ found, ...options });
+      const result = await placeGitCommand({ args, cwd: repo, env: {}, places, runPlainGit: git.run });
+      return { calls: git.calls.map((call) => call.args), code: result.failure?.code ?? result.place.kind };
+    };
+    // x:library leads to the copy, connected/library.
+    const connected = `${path.dirname(copy)}/`;
+    const rewrite = `url.${connected}.insteadOf=x:`;
+    const rewritten = await place(["-c", rewrite, "push", "x:library", "HEAD:refs/heads/b"], { rewrites: [[connected, "insteadof", "x:"]] });
+    assert.deepEqual(rewritten, {
+      calls: [["-c", rewrite, ...PROBE_ARGS], ["-c", rewrite, "config", "-z", "--get-regexp", "^url\\..*\\.(push)?insteadof$"]],
+      code: "vibe64_codex_git_command_place_mixed"
+    });
+    assert.deepEqual([
+      // pushInsteadOf rewrites only a push; the longest matching prefix wins; a path is rewritten too.
+      (await place(["push", "x:library", "HEAD:refs/heads/b"], { rewrites: [[connected, "pushinsteadof", "x:"]] })).code,
+      (await place(["fetch", "x:library"], { rewrites: [[connected, "pushinsteadof", "x:"]] })).code,
+      (await place(["fetch", "x:repo"], { rewrites: [["https://example.invalid/", "insteadof", "x:"], [other, "insteadof", "x:repo"]] })).code,
+      (await place(["push", "scratch", "HEAD:refs/heads/b"], { rewrites: [[other, "insteadof", "scratch"]] })).code,
+      // No rewrite (Git's exit 1) leaves the URL as given; a listing that fails can't tell where it leads.
+      (await place(["push", "https://example.invalid/r.git", "HEAD:main"])).code,
+      (await place(["push", "https://example.invalid/r.git", "HEAD:main"], { rewritesFail: true })).code,
+      // A remote's name is listed by `remote -v`, which prints its URLs already rewritten.
+      (await place(["push", "origin", "HEAD:main"], { remotes: "origin\thttps://example.invalid/r.git (fetch)\norigin\thttps://example.invalid/r.git (push)\n" })).calls.at(-1)
+    ], [
+      "vibe64_codex_git_command_place_mixed",
+      "temp",
+      "vibe64_codex_git_command_place_invalid",
+      "vibe64_codex_git_command_place_invalid",
+      "temp",
+      "vibe64_codex_git_command_remotes_unreadable",
+      ["remote", "-v"]
+    ]);
+  }));
+});
+
 // Git also takes a remote from its repository's legacy files ($GIT_DIR/remotes/<name>, branches/<name>), which
 // `remote -v` never lists: a push named after one reached wherever the file said. A repository with any such file has
 // remotes this check cannot see, so its remote commands are refused; the empty branches folder Git's template makes
@@ -359,6 +410,34 @@ test("a temporary folder's repository leading into the source reads it without l
   }));
 });
 
+// A work tree named with no git folder (--work-tree, GIT_WORK_TREE) changes the repository Git finds from the
+// working directory, not the work tree's own: from a copy, a push with the source as work tree pushed the copy's
+// repository under the source's rules and token, and from the temporary folder a commit changed the source's tree.
+test("a work tree named without a git folder is placed with the repository Git finds from the working directory", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const { copy, places, source, temp } = await placesFixture(root);
+    const repo = path.join(temp, "repo");
+    await mkdir(repo);
+    const git = plainGit({ found: [path.join(repo, ".git"), path.join(repo, ".git"), "false", repo] });
+    const place = (args, cwd, env = {}) => placeGitCommand({ args, cwd, env, places, runPlainGit: git.run });
+    const outcomes = [];
+    for (const [args, cwd, env] of [
+      [["--work-tree", source, "push", "origin", "HEAD:main"], copy],
+      [["push", "origin", "HEAD:main"], copy, { GIT_WORK_TREE: source }],
+      [["--work-tree", source, "commit", "-m", "x"], repo],
+      [["commit", "-m", "x"], repo, { GIT_WORK_TREE: source }],
+      [[`--work-tree=${temp}`, "checkout", "main"], source]
+    ]) {
+      const result = await place(args, cwd, env);
+      outcomes.push([[...args, JSON.stringify(env || {})].join(" "), result.failure?.code ?? result.place.kind]);
+    }
+    assert.deepEqual(outcomes.map(([, outcome]) => outcome), Array(5).fill("vibe64_codex_git_command_place_mixed"),
+      JSON.stringify(outcomes));
+    // A work tree in the same place as the working directory's repository keeps that place's rules.
+    assert.deepEqual((await place(["--work-tree", ".", "status"], source)).place, { kind: "source", path: source, root: source });
+  }));
+});
+
 test("the service places the AI's Git: the source's hot path reads no copies, --git-dir resolves, and plain Git's plan and probe are the temporary folder's", async () => {
   await withTemporaryRoot(async (root) => withEditorTemp(async () => {
     const session = sessionSource(root, "places-service");
@@ -476,19 +555,6 @@ test("on a managed host the AI's Git in /tmp is placed in the session's temporar
     const named = await run(["-C", "/tmp/repo", "status"], source);
     assert.equal(named.ok, true, named.error);
     assert.equal((await run(["status"], "/tmpx/repo")).code, "vibe64_codex_git_command_cwd_invalid");
-  }));
-});
-
-test("a command budget already spent runs no probe of the temporary folder", async () => {
-  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
-    const session = sessionSource(root, "places-budget");
-    const temp = sessionTempPath(session.metadata.source_path);
-    await mkdir(session.metadata.source_path, { recursive: true });
-    await mkdir(path.join(temp, "work"), { recursive: true });
-    const calls = [];
-    const service = serviceForSession(session, { commandBudgetMs: 1, runGatewayCommand: async (request) => calls.push(request) });
-    await service.run({ args: ["status"], command: "git", cwd: path.join(temp, "work"), runsLocally: true, sessionId: session.sessionId });
-    assert.deepEqual(calls, []);
   }));
 });
 

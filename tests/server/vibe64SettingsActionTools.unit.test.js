@@ -348,13 +348,13 @@ test("preview identity tools preserve the full ordered list and share API source
 test("Colleague's identity read names each invalid entry and the file's problem, so a replacement can fix them", async () => {
   await withSettingsTools(async ({ execute, state }) => {
     const reason = "The name \"you\" is reserved by Vibe64 (default, guest and you are). Choose another, such as admin or user.";
-    state.invalidIdentities = [{ code: "vibe64_application_identity_name_reserved", name: "you", position: 2, reason, type: "login", value: "merc" }];
+    state.invalidIdentities = [{ code: "vibe64_application_identity_name_reserved", name: "you", position: 2, reason, type: "login", value: "kim" }];
     const read = await execute("preview-identities.read");
     assert.equal(read.ok, true, JSON.stringify(read));
     assert.deepEqual(read.result, {
       ok: true,
       identities: state.identities,
-      invalidIdentities: [{ name: "you", position: 2, reason, type: "login", value: "merc" }]
+      invalidIdentities: [{ name: "you", position: 2, reason, type: "login", value: "kim" }]
     });
     state.identities = [];
     state.invalidIdentities = null;
@@ -409,6 +409,16 @@ test("workflow and database policy tools share canonical actions, preserve block
     assert.equal(changed.result.developmentDatabase.scope, "session");
     assert.equal(changed.result.developmentDatabase.canChange, true);
     assert.equal(JSON.stringify(changed).includes("private"), false);
+    // The database choice is an ordinary project setting: a member saves it as the owner does, while the
+    // pull-request requirement stays the owner's.
+    state.actor = { username: "member", role: "member" };
+    assert.equal((await execute("repository.workflow.save", { requirePullRequest: false })).ok, false);
+    const memberSaved = await execute("development-database.scope.save", { scope: "project", allowSharedDatabaseSessions: true });
+    assert.equal(memberSaved.ok, true, JSON.stringify(memberSaved));
+    assert.equal(memberSaved.result.developmentDatabase.scope, "project");
+    assert.equal(memberSaved.result.developmentDatabase.allowSharedDatabaseSessions, true);
+    assert.equal(calls.at(-1).input.vibe64User, state.actor);
+    state.actor = { username: "owner", role: "owner" };
     // API and automation callers invoke one owner, with the same trusted project context.
     const api = await actions.execute({ actionId: "vibe64.project.development-database.scope.save",
       input: { projectSlug: slug, scope: "project" }, context: { surface: "app", channel: "api" } });

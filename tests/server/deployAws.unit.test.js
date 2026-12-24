@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { specPlaceOf } from "../../packages/vibe64-deploy/src/adapters/aws/machine.js";
+import { fault } from "../../packages/vibe64-deploy/src/adapters/aws/standIn/wire.js";
 import { setInstances } from "../../packages/vibe64-deploy/src/instances.js";
 import { LABEL, labelsFor } from "../../packages/vibe64-deploy/src/record.js";
 import { deleteResource, takeOffline } from "../../packages/vibe64-deploy/src/offline.js";
@@ -17,18 +18,35 @@ const READS = /^(Describe|List|Get|BatchGet)|^GET |^HEAD /u;
 const isWrite = (request) => !READS.test(String(request.action));
 const shortOf = (record) => record.deploymentId.slice(-8);
 
-/** A VPC, two subnets and an RDS instance someone made by hand in the same account, untagged. */
+/** A call tried again while AWS answers that it isn't ready yet, AWS moving on in between. */
+async function settled(standIn, call) {
+  for (let tries = 0; tries < 30; tries += 1) {
+    try {
+      return await call();
+    } catch (error) {
+      if (error?.retryable !== true) throw error;
+      standIn.advance();
+    }
+  }
+  throw new Error("never settled");
+}
+
+/**
+ * A VPC, two subnets and an RDS instance someone made by hand in the same account, untagged: what names each of them
+ * (the VPC's and subnets' ids, the subnet group's and instance's names), so a test finds any request about one.
+ */
 function handMade(standIn, identifier = "hand-made") {
   const { ec2, rds } = standIn.handlers;
   const vpc = ec2.CreateVpc({ CidrBlock: "172.31.0.0/16" }).vpc.vpcId;
   const subnets = ["a", "b"].map((zone, index) => ec2.CreateSubnet({ VpcId: vpc, CidrBlock: `172.31.${index * 16}.0/20`, AvailabilityZone: `us-east-1${zone}` }).subnet.subnetId);
   rds.CreateDBSubnetGroup({ DBSubnetGroupName: "hand", DBSubnetGroupDescription: "by hand", SubnetIds: { SubnetIdentifier: { 1: subnets[0], 2: subnets[1] } } });
   rds.CreateDBInstance({ DBInstanceIdentifier: identifier, Engine: "postgres", DBInstanceClass: "db.t4g.micro", MasterUsername: "me", MasterUserPassword: "by-hand-1", DBSubnetGroupName: "hand" });
+  return [vpc, ...subnets, "hand", identifier];
 }
 
 test("a two-service deploy runs web on Fargate and workers on machines of their own, tagged, linked and reached", async () => {
   const { standIn, client, adapter, run, record } = awsWorld();
-  handMade(standIn);
+  const byHand = handMade(standIn);
   const before = standIn.requests().length;
   const short = shortOf(record);
 
@@ -74,6 +92,15 @@ test("a two-service deploy runs web on Fargate and workers on machines of their 
   // workers: an Auto Scaling group of two m7i.xlarge machines, ready, privileged for gVisor and FUSE on a machine of
   // their own; each says it is ready only once its service answers.
   const group = view.scalingGroups.find((one) => one.name === `v64-${short}-service-workers`);
+  // Their role changes the private names' records of its own service alone: its entry in Cloud Map and the names'
+  // hosted zone, never every hosted zone of the account (an app on the machine's network reaches its credentials).
+  const machineRights = JSON.parse(view.roles.find((one) => one.name === `v64-${short}-machine-workers`).policies.get("vibe64")).Statement;
+  const grants = (action) => machineRights.filter((one) => [one.Action].flat().includes(action)).flatMap((one) => [one.Resource].flat());
+  const namesService = view.names.find((one) => one.name === "shop-workers");
+  const namespace = view.namespaces.find((one) => one.name === `v64-${short}-names.internal`);
+  assert.deepEqual([grants("servicediscovery:RegisterInstance"), grants("servicediscovery:DeregisterInstance")],
+    [[`arn:aws:servicediscovery:us-east-1:*:service/${namesService.id}`], [`arn:aws:servicediscovery:us-east-1:*:service/${namesService.id}`]]);
+  assert.deepEqual(grants("route53:ChangeResourceRecordSets"), [`arn:aws:route53:::hostedzone/${namespace.hostedZone}`]);
   assert.equal(items["service.workers"].id, group.arn);
   assert.deepEqual([group.desired, group.min, group.instances.map((one) => one.state)], [2, 2, ["InService", "InService"]]);
   assert.equal(group.hook.DefaultResult, "ABANDON");
@@ -148,8 +175,8 @@ test("a two-service deploy runs web on Fargate and workers on machines of their 
   assert.deepEqual(view.natGateways, []);
   assert.deepEqual(standIn.requests().filter((request) => request.action === "CreateNatGateway"), []);
 
-  // What was made by hand was read at most, never written.
-  assert.deepEqual(standIn.requests().slice(before).filter((request) => isWrite(request) && JSON.stringify(request.params ?? {}).includes("hand")), []);
+  // What was made by hand was read at most, never written: no write names its VPC, subnets, subnet group or database.
+  assert.deepEqual(standIn.requests().slice(before).filter((request) => isWrite(request) && byHand.some((name) => JSON.stringify(request.params ?? {}).includes(name))), []);
   assert.equal(view.databases.find((one) => one.id === "hand-made").status, "available");
 });
 
@@ -197,6 +224,17 @@ test("a second deploy rolls web onto a new revision and workers onto new machine
     for (let count = 0; count < 3; count += 1) standIn.advance();
     assert.deepEqual([(await adapter.readRefresh(id, refreshId)).state, (await adapter.inventory()).find((one) => one.id === id).refresh], ["succeeded", null]);
   }
+
+  // An image gone from ECR after its build succeeded (removed by hand, or by a lifecycle rule) is built again: before, its
+  // build's SUCCEEDED meant it was under way, and the release waited for it at every step.
+  const repository = `v64-${shortOf(record)}-images/shop-web`;
+  const tag = second.record.run.services.web.version;
+  standIn.handlers.ecr.BatchDeleteImage({ repositoryName: repository, imageIds: [{ imageTag: tag }] });
+  const { id: webId } = second.record.items["service.web"];
+  const rebuilt = await settled(standIn, () => adapter.releaseService(webId, adapter.serviceUpload(release.archive, release.declarations.web)));
+  assert.equal(rebuilt.version, tag);
+  assert.equal(standIn.view().builds.length, builds + 1);
+  assert.ok(standIn.view().repositories.find((one) => one.name === repository).images.includes(tag));
 });
 
 test("changed counts and sizes: setInstances counts web's tasks and workers' machines in place, at once; workers' bigger machines roll in by a Deploy's refresh", async () => {
@@ -306,35 +344,101 @@ test("a release whose tasks never get healthy is rolled back by ECS to the versi
   assert.equal(web.deployments[0].rolloutState, "COMPLETED");
 });
 
+test("a refused change of a service's revision is no rollback: the service still reports what it runs", async () => {
+  const { standIn, adapter, run, record } = awsWorld();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const web = first.record.items["service.web"].id;
+  // ECS refuses the next UpdateService (a throttle, a limit). Before, the service was tagged with the new revision first,
+  // so it then read as "failed: ECS put the revision before back".
+  const { ecs } = standIn.handlers;
+  const update = ecs.UpdateService;
+  ecs.UpdateService = () => {
+    ecs.UpdateService = update;
+    throw fault(400, "InvalidParameterException", "The service is being updated by another request.");
+  };
+  const refused = await adapter.putSettings(web, { settings: { SESSION_LABEL: "two" }, secrets: {}, secretRefs: [], hash: "refused" }).catch((error) => error);
+  assert.equal(refused.code, "InvalidParameterException");
+  const thing = async () => (await adapter.inventory()).find((one) => one.id === web);
+  assert.deepEqual([(await thing()).state, (await thing()).lastError, (await thing()).refresh], ["running", null, null]);
+  assert.equal(standIn.environmentOf("shop-web").env.SESSION_LABEL, undefined);
+
+  // ECS takes the update and the editor stops before tagging it: the newer revision is what the service was given, rolled
+  // out, never a rollback.
+  const tag = ecs.TagResource;
+  ecs.TagResource = () => {
+    ecs.TagResource = tag;
+    throw fault(400, "AccessDeniedException", "User is not authorized to perform: ecs:TagResource");
+  };
+  await adapter.putSettings(web, { settings: { SESSION_LABEL: "three" }, secrets: {}, secretRefs: [], hash: "cut-short" }).catch((error) => error);
+  for (let step = 0; step < 3; step += 1) standIn.advance();
+  assert.deepEqual([(await thing()).state, (await thing()).lastError], ["running", null]);
+  assert.equal(standIn.environmentOf("shop-web").env.SESSION_LABEL, "three");
+});
+
+test("a public service deleted while another serves leaves the way in to that one; the last one's leaves it starting", async () => {
+  const { standIn, adapter, run, record } = awsWorld();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const short = shortOf(record);
+  // The Stack's public service renamed: site is made and routed (the steps' 4), then web is deleted (their 8).
+  const site = await settled(standIn, () => adapter.createService({
+    name: "shop-site", exposure: "public", size: "fargate-1x2", instances: 1, app: "shop-web", version: first.record.run.services.web.version, settings: {}, secrets: {},
+    secretRefs: [], connections: [], labels: labelsFor(record, { kind: "service", name: "site" })
+  }, { idempotencyKey: "site-1" }));
+  const routed = () => standIn.view().listeners.find((one) => one.port === 443).actions[0];
+  const siteGroup = standIn.view().targetGroups.find((one) => one.name === `v64-${short}-site`).arn;
+  assert.deepEqual(routed(), { Type: "forward", TargetGroupArn: siteGroup });
+  // Before, any public service's deletion put the listener back at "This app is starting", and nothing routed it again.
+  await adapter.deleteService(first.record.items["service.web"].id);
+  assert.deepEqual(routed(), { Type: "forward", TargetGroupArn: siteGroup });
+  standIn.advance();
+  await adapter.deleteService(site.id);
+  assert.equal(routed().Type, "fixed-response");
+});
+
+test("the shared parts found under the deployment's names are refused unless tagged as its own: its private names and its log group", async () => {
+  for (const made of ["names", "logs"]) {
+    const { standIn, adapter, record } = awsWorld();
+    const short = shortOf(record);
+    if (made === "names") {
+      // Made by hand in another VPC: before, it was used, and the private names never answered in the deployment's VPC.
+      standIn.handlers.servicediscovery.CreatePrivateDnsNamespace({ Name: `v64-${short}-names.internal`, Vpc: "vpc-elsewhere" });
+      standIn.advance();
+      standIn.advance();
+    } else {
+      standIn.handlers.logs.CreateLogGroup({ logGroupName: `/vibe64/shop/production/${short}` });
+    }
+    const refused = await settled(standIn, () => adapter.createResource({ name: adapter.hostedName("shop", "files"), kind: "bucket", size: "standard", labels: labelsFor(record, { kind: "resource", name: "files" }) }))
+      .catch((error) => error);
+    assert.deepEqual([refused.code, refused.retryable], ["aws_not_ours", false], made);
+    if (made === "logs") assert.equal(standIn.view().logGroups.find((one) => one.name === `/vibe64/shop/production/${short}`).retention, null, "its retention is left as it is");
+  }
+});
+
 test("a name another AWS account or someone's own hand holds is refused, never adopted; this deployment's own is", async () => {
-  const { standIn, adapter, record } = awsWorld();
+  const { standIn, client, adapter, record } = awsWorld();
   const short = shortOf(record);
   const labels = (name) => labelsFor(record, { kind: "resource", name });
-  /** A call tried again while AWS answers that it isn't ready yet, AWS moving on in between. */
-  const settled = async (call) => {
-    for (let tries = 0; tries < 30; tries += 1) {
-      try {
-        return await call();
-      } catch (error) {
-        if (error?.retryable !== true) throw error;
-        standIn.advance();
-      }
-    }
-    throw new Error("never settled");
-  };
   // Another account's bucket under the name: S3 answers BucketAlreadyExists.
   standIn.takeBucketName(`v64-${short}-bucket-files`);
-  const taken = await settled(() => adapter.createResource({ name: adapter.hostedName("shop", "files"), kind: "bucket", size: "standard", labels: labels("files") })).catch((error) => error);
+  const taken = await settled(standIn, () => adapter.createResource({ name: adapter.hostedName("shop", "files"), kind: "bucket", size: "standard", labels: labels("files") })).catch((error) => error);
   assert.deepEqual([taken.code, taken.retryable], ["aws_name_taken", false]);
+  // This account's own bucket of the name, made by hand: in us-east-1 S3 answers its make again with 200 OK, as it does a
+  // new one. Before, it was taken over, given this deployment's tags.
+  await client.s3("PUT", `v64-${short}-bucket-media`, "");
+  const owned = await settled(standIn, () => adapter.createResource({ name: adapter.hostedName("shop", "media"), kind: "bucket", size: "standard", labels: labels("media") })).catch((error) => error);
+  assert.deepEqual([owned.code, owned.retryable], ["aws_not_ours", false]);
+  assert.equal(standIn.view().buckets.find((one) => one.name === `v64-${short}-bucket-media`).tags, null);
   // An RDS instance of the name made by hand, untagged.
   handMade(standIn, `v64-${short}-cache`);
-  const hand = await settled(() => adapter.createResource({ name: adapter.hostedName("shop", "cache"), kind: "mysql", size: "db.t4g.small", labels: labels("cache") })).catch((error) => error);
+  const hand = await settled(standIn, () => adapter.createResource({ name: adapter.hostedName("shop", "cache"), kind: "mysql", size: "db.t4g.small", labels: labels("cache") })).catch((error) => error);
   assert.deepEqual([hand.code, hand.retryable], ["aws_not_ours", false]);
   assert.match(hand.message, new RegExp(`^The RDS database v64-${short}-cache is in this AWS account but isn't tagged as this deployment's`, "u"));
   assert.deepEqual(standIn.view().databases.find((one) => one.id === `v64-${short}-cache`).tags, {});
   // This deployment's own, made by a step cut short, is taken as it is.
   const spec = { name: adapter.hostedName("shop", "database"), kind: "postgresql", size: "db.t4g.small", labels: labels("database") };
-  const made = await settled(() => adapter.createResource(spec));
+  const made = await settled(standIn, () => adapter.createResource(spec));
   assert.deepEqual(await adapter.createResource(spec), made);
   assert.equal(standIn.view().databases.filter((one) => one.id === `v64-${short}-database`).length, 1);
   // A change while RDS applies another is tried again at the next step.
@@ -407,4 +511,68 @@ test("a service on machines takes the 100 settings mobilynet takes: its user dat
   const running = standIn.environmentOf(group.name);
   assert.deepEqual(extra.map(({ key }) => running.env[key]), extra.map(({ key }) => env[key]));
   assert.deepEqual(running.secrets.filter((name) => name.startsWith("WORKERS_SETTING_")).length, extra.filter((one) => one.secret).length);
+});
+
+// A public service's target group has one health check, which judges its running tasks or machines and the new ones
+// alike: moved to a new release's path before the roll, it failed those still serving the old release.
+test("a release that changes a public service's health path is refused before it changes anything", async () => {
+  const { standIn, run, record } = awsWorld();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const targets = () => standIn.view().targetGroups.map((one) => [one.name, one.healthPath]);
+  const before = targets();
+  const requests = standIn.requests().length;
+  const ready = (lines) => {
+    const at = lines.indexOf("- Ready when: `GET` `/api/health` returns `200`", lines.findIndex((line) => line.startsWith("### Service `web`")));
+    return lines.map((line, index) => (index === at ? "- Ready when: `GET` `/api/ready` returns `200`" : line));
+  };
+  const second = await run({ stack: workersStack(ready), record: first.record, commit: "c1" });
+  assert.equal(second.outcome, "failed", second.message);
+  assert.match(second.message, /web's Ready when path changes from \/api\/health to \/api\/ready\. .*keep \/api\/health in genesis\/stack\.md, or take the app offline, then deploy to production\./u);
+  assert.deepEqual(targets(), before);
+  // Nothing at all was written to AWS: no upload, build, settings, release or roll, of web or of workers.
+  assert.deepEqual(standIn.requests().slice(requests).filter(isWrite).map((request) => request.action), []);
+});
+
+// The refusal's way out: taken offline, the public service's target group stayed with its old path, and the Deploy that
+// made the service again found it and kept it, so the new release was judged on a path it no longer answered.
+test("taken offline, a public service deployed again with a new health path gets a target group asking the new path", async () => {
+  const { standIn, adapter, run, record } = awsWorld();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const offline = await takeOffline(adapter, first.record, { pause: () => standIn.advance() });
+  const ready = (lines) => {
+    const at = lines.indexOf("- Ready when: `GET` `/api/health` returns `200`", lines.findIndex((line) => line.startsWith("### Service `web`")));
+    return lines.map((line, index) => (index === at ? "- Ready when: `GET` `/api/ready` returns `200`" : line));
+  };
+
+  const again = await run({ stack: workersStack(ready), record: offline, commit: "c2" });
+
+  assert.equal(again.outcome, "live", again.message);
+  const view = standIn.view();
+  const web = view.services.find((one) => one.name === "shop-web" && one.status !== "INACTIVE");
+  const target = view.targetGroups.find((one) => one.arn === web.loadBalancers[0].targetGroupArn);
+  assert.deepEqual([target.healthPath, target.targetType], ["/api/ready", "ip"]);
+  assert.deepEqual(view.listeners.find((one) => one.port === 443).actions[0], { Type: "forward", TargetGroupArn: target.arn });
+  assert.deepEqual(view.targetGroups.map((one) => one.name), [target.name], "the old group is not left beside it");
+});
+
+// The same group serves a public service and the one made in its place while both run (an App Service made again on
+// its build's app): a new path there would judge the one still serving on a path it doesn't answer.
+test("a public service made beside the one serving its target group is refused a different health path", async () => {
+  const { standIn, adapter, run, record } = awsWorld();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const group = standIn.view().targetGroups[0];
+  standIn.handlers.elasticloadbalancing.ModifyTargetGroup({ TargetGroupArn: group.arn, HealthCheckPath: "/api/old" });
+
+  const refused = await settled(standIn, () => adapter.createService({
+    name: "shop-web-2", exposure: "public", size: "fargate-1x2", instances: 1, app: "shop-web", version: first.record.run.services.web.version, settings: {}, secrets: {},
+    secretRefs: [], connections: [], labels: labelsFor(record, { kind: "service", name: "web" })
+  }, { idempotencyKey: "web-2" })).catch((error) => error);
+
+  assert.deepEqual([refused.code, refused.retryable], ["aws_health_path_changed", false]);
+  assert.match(refused.message, /web's Ready when path changes from \/api\/old to \/api\/health\. /u);
+  assert.deepEqual(standIn.view().targetGroups.map((one) => [one.arn, one.healthPath]), [[group.arn, "/api/old"]]);
+  assert.equal(standIn.view().services.some((one) => one.name === "shop-web-2"), false);
 });

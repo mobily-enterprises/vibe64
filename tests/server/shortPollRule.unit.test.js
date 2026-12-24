@@ -25,6 +25,12 @@ const FIX = "wait on a watch or a completion signal with a >=1 s fallback, as wa
   "source lock do through createFileWake (packages/vibe64-execution/src/server/fileWake.js)";
 const ALLOWED = Object.freeze([
   {
+    file: "packages/vibe64-execution/src/server/managedExecution.js",
+    constant: "MANAGED_COMMAND_POLL_MS",
+    reason: "a managed detached start reads its new unit's processes every 25 ms only until its runner has started its " +
+      "command, at most 10 s (MANAGED_COMMAND_START_WAIT_MS) and once per start; the start's caller waits on it"
+  },
+  {
     file: "packages/vibe64-runtime/src/server/sessionLocks.js",
     constant: "SESSION_LOCK_POLL_MS",
     reason: "runSessionExclusive's callers (acquireSessionLock) try the lock every 20 ms while it is held, by this " +

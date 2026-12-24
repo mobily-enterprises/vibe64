@@ -45,3 +45,17 @@ test("an installation with no personal preferences has nothing to change, and a 
   await writeFile(path.join(f.systemRoot, "assistant-preferences/broken/colleague.json"), "not json");
   await assert.rejects(f.run(false), /Personal Colleague preferences are invalid: assistant-preferences\/broken\/colleague\.json/u);
 });
+
+test("a profile that is JSON but not an object with settings stops check and apply, and nothing changes", async t => {
+  for (const contents of ["null", "[]", "\"x\"", JSON.stringify({ schemaVersion: 1 }), JSON.stringify({ schemaVersion: 1, settings: "x" })]) {
+    const f = await fixture(t);
+    await f.save("MTAwMA", "colleague", { avatar: "merc", welcomeTourDone: true });
+    const before = await f.read("MTAwMA", "colleague");
+    await mkdir(path.join(f.systemRoot, "assistant-preferences/MzAwMzM"), { recursive: true });
+    await writeFile(path.join(f.systemRoot, "assistant-preferences/MzAwMzM/colleague.json"), contents);
+    for (const apply of [false, true]) {
+      await assert.rejects(f.run(apply), /Personal Colleague preferences are invalid: assistant-preferences\/MzAwMzM\/colleague\.json/u, contents);
+    }
+    assert.equal(await f.read("MTAwMA", "colleague"), before, `${contents}: the valid profile keeps its flag`);
+  }
+});

@@ -173,7 +173,15 @@ lines and the log), checks the environment first, fixes what failed and reports
 the plan finished; its Review and Deslop and then the final check run again.
 If it passes, the plan is Done. If the AI can't fix it, it ends its turn saying
 in plain words what failed, why, what it tried and what you should do, and the
-plan waits for you. A paused plan gets no automatic fix.
+plan waits for you. A paused plan gets no automatic fix, and nor does a plan
+in a **Custom** chat, whose message never has it fixed either: there the plan
+waits, and your next message, **Retry** or **Resume** runs the same check
+again; choose Senior, Junior or Auto in the chat to have the AI fix it. When the AI is still
+busy with another turn as the fix would start (its engine took up the plan's
+turn again by itself), the fix starts once that turn ends. When the fix can't
+start at all, the chat says **The automatic fix couldn't start:** and why, and
+the plan waits for you: your next message has the AI fix it and runs the check
+again.
 
 If the check fails again, the plan waits for you, still on: the card above the
 message box reads **Waiting for you: the final check still fails after one
@@ -199,7 +207,8 @@ keeps waiting for you. When you talked to the AI while the check ran, neither
 the automatic fix nor this turn starts beside its answer: the card reads
 **Waiting for you: the final check failed** (or **couldn't run**) until that
 answer ends (or, if it asked you something, until your reply's answer ends),
-and then the fix or the turn starts, once. Neither starts when the chat takes
+and then the fix or the turn starts, once. The same happens when the AI's
+engine took up the plan's turn again by itself as the check ended. Neither starts when the chat takes
 no automatic turns, while a goal runs or while the plan is paused: then it is
 up to you. Pressing **Stop** on that answer drops them too.
 
@@ -213,8 +222,9 @@ database is back up**, a question): the AI answers it first, then:
   explanation and the check simply runs again, and that it never changes how
   the project's Verification is split into parts, which is your decision. It
   checks the environment first, fixes what failed, and reports the plan
-  finished; its Review and Deslop and then the final check run again (only the
-  Review and Deslop, with **Run full test suite after plan** off). Your
+  finished; its Review and Deslop and then the final check run again (with
+  **Run full test suite after plan** off, the project's quick check where the
+  host has one, and only the Review and Deslop where it has none). Your
   message gives the plan back its one automatic fix: if that check fails, the
   AI fixes it once by itself and the check runs again, and a failure after that
   leaves the plan waiting for you again;

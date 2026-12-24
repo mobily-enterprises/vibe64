@@ -51,7 +51,7 @@ async function world(t, { checkResult = {} } = {}) {
   const committedAt = new Date(Date.now() - 20_000).toISOString();
   const service = createService({
     project: {
-      async readCurrentProject() { return { slug: "compas", repository: { mode: "managed_git", defaultBranch: "main" } }; },
+      async readCurrentProject() { return { slug: "books", repository: { mode: "managed_git", defaultBranch: "main" } }; },
       async createRuntime() { return runtime; },
       createRuntimeWithoutSource(options) { return this.createRuntime(options); }
     },

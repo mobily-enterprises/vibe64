@@ -1,12 +1,12 @@
 import { CodexAppServerJsonRpcClient } from "@jskit-ai/assistant-core/testing/native-codex";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "../fixtures/codexNativeNetwork.js";
+import { stopProcessGroup } from "../fixtures/processGroupMembers.js";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { createCodexAppServerAgentProvider } from "../fixtures/codexAppServerAgentProvider.js";
@@ -133,12 +133,7 @@ test("native paginated conversations accept their first message and survive reco
 
   async function stopProcess() {
     client?.close();
-    if (processHandle?.exitCode === null) {
-      const exited = once(processHandle, "exit");
-      process.kill(-processHandle.pid, "SIGTERM");
-      const force = setTimeout(() => process.kill(-processHandle.pid, "SIGKILL"), 5000);
-      try { await exited; } finally { clearTimeout(force); }
-    }
+    await stopProcessGroup(processHandle, { graceMs: 5_000 });
     await rm(socketPath, { force: true });
   }
 

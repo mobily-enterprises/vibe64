@@ -59,6 +59,8 @@ const HOST_OWNED_SETTING_PREFIX = "V64_";
 const STAGING_REAL_PEOPLE_SETTING = "STAGING_REACHES_REAL_PEOPLE";
 // The domain's other names, which Production gives the public service while its domain has any.
 const REDIRECT_SETTING = "APP_REDIRECT_HOSTS";
+// Every setting the host gives that a service may not name, as the Deployment spec lists them.
+const SERVICE_HOST_SETTINGS = Object.freeze([...HOST_OWNED_SETTINGS, STAGING_REAL_PEOPLE_SETTING, REDIRECT_SETTING]);
 
 const DEPLOYMENT_HEADING_FORMS = Object.freeze(["### Service `id`: summary", "### Resource `id`"]);
 const DEPLOYMENT_SERVICE_ENTRY_FORMS = Object.freeze([
@@ -370,7 +372,9 @@ export {
   DEPLOYMENT_HEADING_FORMS,
   DEPLOYMENT_RESOURCE_ENTRY_FORMS,
   DEPLOYMENT_SERVICE_ENTRY_FORMS,
+  HOST_OWNED_SETTING_PREFIX,
   RESOURCE_HEADING,
+  SERVICE_HOST_SETTINGS,
   SERVICE_HEADING,
   checkAgainstResources,
   finishServices,

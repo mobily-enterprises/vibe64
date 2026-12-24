@@ -37,7 +37,7 @@ function createSourceEditorFileIndex({
     entry = { loadedAt: 0, pending: null, value: null };
     entries.delete(key);
     entries.set(key, entry);
-    while (entries.size > maxEntries) entries.delete(entries.keys().next().value);
+    trimEntries(key);
     entry.pending = Promise.resolve().then(async () => {
       const target = snapshotPath(context);
       if (target && useSnapshot) {
@@ -78,8 +78,22 @@ function createSourceEditorFileIndex({
   }
 
   function invalidate(sourceRoot) {
-    entries.set(sourceRoot, { invalid: true });
-    while (entries.size > maxEntries) entries.delete(entries.keys().next().value);
+    entries.delete(sourceRoot);
+    entries.set(sourceRoot, { invalid: true, invalidatedAt: now() });
+    trimEntries(sourceRoot);
+  }
+
+  /**
+   * Evicts the least recently used names beyond maxEntries. An invalidation
+   * stays until the next read of its source uses it, or until maxAgeMs after
+   * it: evicted sooner, it would let that read take a snapshot written before
+   * the change, and every such snapshot is older than maxAgeMs by then.
+   */
+  function trimEntries(currentKey) {
+    for (const [key, entry] of entries) {
+      if (entries.size <= maxEntries) break;
+      if (key !== currentKey && (!entry.invalid || now() - entry.invalidatedAt >= maxAgeMs)) entries.delete(key);
+    }
   }
 
   function clear() {
@@ -89,7 +103,11 @@ function createSourceEditorFileIndex({
   return Object.freeze({
     read,
     invalidate,
-    clear
+    clear,
+    /** How many sources the index keeps names or an invalidation for. */
+    get size() {
+      return entries.size;
+    }
   });
 }
 

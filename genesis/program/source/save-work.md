@@ -43,21 +43,29 @@ in `serviceSessionRecords.js`: Main chat's request, or a temporary chat's in its
 own record, `temporaryChatRunsMasterPass`), `saveSessionWork` and
 `updateSessionWork` refuse with `vibe64_master_pass_running`
 (`refuseDuringMasterPass` in `sessionResults.js`): its passes keep commit ids a
-Save or Update would rewrite. It stays running, and both stay held, while it
-waits for the person, until their reply carries it on or their Stop ends it.
-One check covers the buttons, the actions and the AI's `session save` and
-`update`; the AI's Save and Update answers are both `held`, telling it not to
-run them again (`agentSessionSave.js`, `agentSessionUpdate.js`). Automatic save
-waits too (`automaticSaveWait.js`, whose `master-pass` wait comes first), and
-Vibe64 saves the Master pass's work once when it ends, however it ends
-(finished, stopped, cancelled, failed or replaced), after Genesis recorded its
-passes, or after a refused record (no run log, or another run's); a failed
-record saves nothing until its Retry records, then saves (Direct chat). That
-end save (`automaticSaveWait`'s `masterPass`) skips only the Master pass's own
-pass plan, the plan of the chat that ran it whose record changed since the
-request was made, which a Stop mid pass can leave waiting; a plan of the
-person's left waiting or paused before the Master pass started still holds the
-save, which then waits with its notice, saying so.
+Save or Update would rewrite. The refusal says what happens at its end, from
+the Automatically save changes switch of the chat that runs it
+(`sessionMasterPassRunning` answers `{ autoSave }`): with it on, Vibe64 saves
+its work then; with it off, the person saves it with Save once it ends. It
+stays running, and both stay held, while it waits for the person, until their
+reply carries it on or their Stop ends it. One check covers the buttons, the
+actions and the AI's `session save` and `update`; the AI's Save and Update
+answers are both `held`, telling it not to run them again, and pass the
+refusal's own words through (`agentSessionSave.js`, `agentSessionUpdate.js`).
+Automatic save waits too (`automaticSaveWait.js`, whose `master-pass` wait
+comes first), and, when that chat's Automatically save changes is on, Vibe64
+saves the Master pass's work once when it ends, however it ends (finished,
+stopped, cancelled, failed or replaced), after Genesis recorded its passes, or
+after a refused record (no run log, or another run's); a failed record saves
+nothing until its Retry records, then saves (Direct chat). That end save
+(`automaticSaveWait`'s `masterPass`) skips only the Master pass's own pass
+plan: the plan of the chat that ran it whose record names that request
+(`record.masterPass`, the request's `messageId`, which `startPassPlan`
+records), which a Stop mid pass can leave waiting. A plan whose record names no
+Master pass is the person's, also once the person paused or resumed it while
+the Master pass ran (which moves its `at`), and so is a pass plan's record made
+before 23 Dec 2026: left waiting or paused, it still holds the save, which then
+waits with its notice, saying so.
 
 **Repository needs help** comes from one shared reading of the stored Save and
 Update records, `sessionWorkProblem()` in the terminals package's shared code: a
@@ -272,7 +280,19 @@ changed in the source, Save returns their results without saving the session's
 own repository. Before the session's own Update, `restoreUnsavedConnectionsLock`
 puts back a lock an unfinished Save left changed, so it never conflicts and the
 session takes its main's pins. Creating a pull request runs
-the same copy Save before pushing the session's own work to its branch.
+the same copy Save before pushing the session's own work to its branch; one
+whose own repository would save nothing (its work is only in copies) is refused
+(`vibe64_session_pull_request_no_own_work`), since the pull request would hold
+no commit and the session would record none (23 Dec 2026: it once wrote an empty
+canonical and base commit). `createSessionPullRequest` refuses it from
+`inspectSessionWorkToSave`'s `ownSaves` before it links the session to the pull
+request or pushes its branch, so the Save the refusal advises still goes to the
+session's main (23 Dec 2026: refused only inside its Save, it had already linked
+the session and pushed the branch, and that Save went to the proposal branch);
+its Save refuses it again before any copy pushes. A session with no work at all
+is refused there too, before it is linked, with its Save's answer
+(`vibe64_session_save_no_changes`, from `inspectSessionWorkToSave`'s `unsaved`;
+`refusePullRequestWithoutOwnWork`), with copies or without.
 
 A session behind its main, its own repository or a copy, is told one message
 (`newerSavedMessage` in `@local/vibe64-core/shared`, from `newerSavedFacts`):
@@ -354,13 +374,15 @@ outer assistant turn's checkpoint is also taken in every copy. The AI's managed
 `git` decides by the repository a command acts on, not its working directory
 alone (`placeGitCommand` in `codexGitCommandPlaces.js`): its working directory
 with each `-C`, `--git-dir`, `--work-tree` and the `GIT_DIR` and `GIT_WORK_TREE`
-the wrapper forwards, the repository `init` or `clone` makes and the one `clone`
-reads, each resolved as the operating system resolves it. A command wholly in
+the wrapper forwards (a work tree named with no git folder works on the
+repository Git finds from the working directory, which counts too), the
+repository `init` or `clone` makes and the one `clone` reads, each resolved as
+the operating system resolves it. A command wholly in
 the source keeps the source's rules; one wholly in a recorded copy runs Git's
 local commands there with no credential, confined to that copy, and commands
 that reach the remote, and `gh`, are refused there
-(`vibe64_codex_git_command_connected_remote`), because Save publishes copies and
-Update brings in their main. Before, only the working directory was checked, so
+(`vibe64_codex_git_command_connected_remote`), because Save pushes each copy to
+its main and Update brings in their main. Before, only the working directory was checked, so
 `git -C ../connected/<name> push` from the source pushed a copy with the
 session's token and `-C` or `--git-dir` reached any repository; a command now
 naming two of the session's repositories is refused
@@ -384,14 +406,24 @@ and `config.worktree` content; a `.git` file or link, a `commondir`, a config
 naming an include or options other than `-C` are probed every call (on 7 Dec 2026
 each probe was a gateway run of about half a second), and a `GIT_DIR` the command
 names is keyed by that repository's own `HEAD`, `config` and folders (one with a
-`commondir` is probed every call). A check that runs out of the command's budget
+`commondir` is probed every call); on a managed host a `-C` under `/tmp` is
+keyed by the session's temporary folder, where the probe runs, never the
+editor's own `/tmp`. A check that runs out of the command's budget
 refuses it (`vibe64_codex_git_command_place_timed_out`) rather than placing it as
 if Git found nothing. For push, fetch, pull and ls-remote, a repository keeping
 legacy remote files (`remotes/<name>`, `branches/<name>`, which `remote -v` never
 lists) is refused (`vibe64_codex_git_command_remote_legacy`), so is one whose
 `remote -v` fails (`vibe64_codex_git_command_remotes_unreadable`), and a relative
 remote URL is checked from the command's folder, the work tree's top level and
-the git folder, wherever Git could resolve it. On a managed host the `remote -v`
+the git folder, wherever Git could resolve it. A repository the command names
+that is no listed remote (a URL or a path) is also checked where Git's
+`url.<base>.insteadOf`, and a push's `pushInsteadOf`, rewrite it, as `git config
+-z --get-regexp` lists them with the command's own options (a listing that
+fails is refused as unreadable). The probe and both listings run with the
+shell's own `HOME` and `XDG_CONFIG_HOME`, which the wrapper sends, so they read
+the global config (`~/.gitconfig`, `$XDG_CONFIG_HOME/git/config`) that real Git
+in the shell reads, not the editor's: an assistant's shell has a home of its own,
+which the AI writes; a relative one is refused as unreadable. On a managed host the `remote -v`
 answer is reused (`codexGitRemotesCache.js`, about 400 ms a gateway run on
 17 Dec 2026) only while everything Git reads for it is unchanged: the probe's key,
 the environment the gateway gives that Git (`resolveVibe64CommandEnvironment`, its
@@ -496,13 +528,14 @@ sessions may write (the attachments root): one a session left there would run
 outside any session and reach every session as its git (review, 22 Dec 2026).
 Each session's folder gets its own copy as `git`. A session's prepare never waits for
 the build (5 s on a fresh machine, which once moved a fresh editor's Preview
-start into the canary's release check, 22 Dec 2026): its `git` is the Node
+start into a host's release check, 22 Dec 2026): its `git` is the Node
 script until the native client is ready, then the native one. That later write
 is the session's to stop: a session's final close (`removeCodexGitCommandSession`)
-first stops its git writes (`stopGitWrites`; one not yet started never starts, one
-under way is waited for), then removes the folder whole, so the removal never
-races the program being put in place (CI, 23 Dec 2026: `ENOTEMPTY` removing the
-folder; `tests/server/sessionControlServer.unit.test.js`). Where there is no `cc` or the
+takes its git writes off (from then on none starts in the folder, and one under
+way is waited for) before it removes the folder whole (`removeWrappers`), so a
+native client written as the session is archived can neither race its removal
+nor give the removed session its `git` back (CI, 23 Dec 2026: `ENOTEMPTY`
+removing the folder; `tests/server/sessionControlServer.unit.test.js`). Where there is no `cc` or the
 build fails, `git` stays the Node script and the editor logs `Managed git uses
 the Node client: <reason>` once; `gh` and `vibe64-github` are always the Node
 script (`buildCodexGitCommandClient`, `nativeGitClient` and `writeWrappers` in
@@ -591,7 +624,10 @@ session's hooks. Sources: `tests/server/codexGitCommandToken.unit.test.js`,
 `tests/server/editorGitProgramsOff.unit.test.js`.
 
 Native Save confirms a lost push acknowledgement when the remote contains its
-exact proposed commit, then uses the original reconciliation path. An unreadable
+exact proposed commit, then uses the original reconciliation path. Recovery also
+takes the Save as published when the branch has newer saved work built on that
+commit: it records and reconciles the proposed commit and leaves the newer work
+to Update; only a branch that no longer holds it is refused. An unreadable
 post-push authority records `vibe64_session_save_publication_unknown` on the
 existing Save task; its original operation ID and prepared Git refs remain
 recovery evidence. Work inspection or an explicit retry resumes that verifier
@@ -738,8 +774,9 @@ recorded one), held in the session's `session_save_message` metadata
 (`SESSION_SAVE_MESSAGE_METADATA`) as JSON with the work it describes: the
 checkpoint tree Save would commit then in the session's own repository
 (`OWN_REPOSITORY_TREE`) and in each connected copy by its name, captured by
-Save's own checkpoint (`captureSessionWorkSaveCheckpointTree`, the session work
-child's `save-checkpoint`, through the session's Git execution;
+Save's own checkpoint (`captureSessionWorkSaveWork` in `sessionWorkSave.js`,
+which runs the session work child's `save-checkpoint`,
+`captureSessionWorkSaveCheckpointDirect`, through the session's Git execution;
 `recordSessionSaveMessage` in `serviceSessionWork.js`). `sessionSaveStory`
 (`sessionSaveCommitMessage.js`) checks it before anything is recorded: a subject
 held to the Quick helper's rules (at most 72 characters, no control characters,
@@ -747,9 +784,18 @@ not wrapped whole in quotes, though quoted words inside it are ordinary wording,
 no list or heading mark or trailing full stop, generic wording refused with
 `vibe64_session_save_message_generic`), each refusal naming its exact fault
 (`subjectFault`: "is 81 characters; at most 72", "is wrapped in quotes").
-A refused message is kept as its fault (`SESSION_SAVE_MESSAGE_REFUSED_METADATA`)
-until a message is recorded after it or a Save names its commit itself, whose
-result's `recordedMessageRefused` adds **Saved with a generated name: the commit
+A refused message is kept as its fault, plain text as every earlier release
+reads it (`SESSION_SAVE_MESSAGE_REFUSED_METADATA`; a record `{ fault, id }` is
+read as its fault too, so a later release may write that, a stored format
+changing over two releases), with an id of its own beside it
+(`SESSION_SAVE_MESSAGE_REFUSED_ID_METADATA`), and drops any message recorded before it,
+which is no longer the AI's last word on the work (23 Dec 2026: a valid message,
+then a refused one, left the first to be committed and the refusal erased
+without a word). The fault stays until a message is recorded after it or a Save
+spends it (a refusal written while that Save ran stays for the next, even in the
+same words: faults are a few fixed sentences, so the id, not the wording, tells
+them apart); a Save that names its commit itself then reports
+it, its result's `recordedMessageRefused` adding **Saved with a generated name: the commit
 message recorded for this Save was refused: <fault>.** to Save's status line and
 `vibe64-helper session save`'s answer (21 Dec 2026, Genesis 2268fc4: a refused
 message and a Save run straight after it committed a generated subject without
@@ -898,11 +944,14 @@ are the update check made afterwards. `agentSessionUpdateAnswer`
 `preview.restart`, true when files changed and a Preview started before Update
 still runs), `conflict` (the repository, its folder, files, saved and base
 commits and review id, with the repair steps and the `--resolved` run, which
-passes `reviewedConflictId` as **Review resolved conflicts** does) or `failed`
+passes `reviewedConflictId` as **Review resolved conflicts** does), `held` for
+`vibe64_master_pass_running` (a running Master pass holds Update as it holds
+Save: Update's own reason, which says whether the Master pass's end saves the
+work, with the next step not to run Update again while it runs), or `failed`
 for every other refusal or failure: Update's own message, whose code it keeps,
 with one next step (run it again in a moment when something else was running,
-fix a cause in this session's files, or tell the person), so the terminals keep
-no list of Update's codes.
+fix a cause in this session's files, or tell the person), so the terminals list
+no other code of Update's.
 The command exits 0 only when Update finished and allows 30 minutes; it never
 Saves. Sources: `tests/server/agentSessionUpdate.unit.test.js` and
 `tests/server/agentSessionUpdate.integration.test.js`.
@@ -923,7 +972,11 @@ afterwards, and merges its commit into HEAD's committed tree over their merge
 base. The result is a merge commit `Merge branch '<from>' into <branch>` with
 both parents; the session's saved commit stays its own branch's. A conflict
 carries `fromBranch` in its recovery, so **Review resolved conflicts** and
-`--resolved` repeat the same bring-in. Connected copies are left alone. Save
+`--resolved` repeat the same bring-in. Only the run of that review, with the
+session's HEAD and index as the conflict found them, may hold unsaved changes,
+and only in the conflicted files; if the branch has moved so the merge no longer
+conflicts, it refuses with `vibe64_session_bring_in_save_first` rather than
+switch the person's resolved files away. Connected copies are left alone. Save
 and Update keep such merge commits as they keep pass records
 (`keptSessionCommits` in `sessionPassRecords.js`): Save pushes each, with its
 extra parents, to the session's branch (`saveSegments`, `createSaveCommit`), and
@@ -948,8 +1001,8 @@ probe watches the session's own branch only, so a commit on the project's
 branch shows at the next check (opening the session, **Check for updates**,
 Update or Save). Sources: `tests/client/vibe64SessionBehindMain.vitest.js`.
 
-The project's branches read (`repositoryBranchCompare.js`), read only, under
-the project source lock and not an assistant tool: `GET
+The project's branches read (`repositoryBranchCompare.js`), read only, holding
+no project source lock (like every branch read) and not an assistant tool: `GET
 /repository/branches/overview` (`vibe64.project.repository.branches.overview`)
 answers a page of at most 20 branches compared with a base (the project's
 branch unless `base` names another), each with its last commit, author, date
@@ -973,9 +1026,12 @@ own records before anything runs: `agentSessionSaveRefusal`
 (`agentSessionSave.js`) answers `not_allowed` in a lesson (`learning_session`),
 while a temporary chat (turn `starting` or `inProgress`) or an AI task
 (`task.active`; Fix it with AI for the update, save, workspace-setup,
-preview-identity and project-setup kinds) is at work, alone or beside the main
-chat, without a main chat turn (`sessionAssistantWorking`), and with the switch
-off (`savesAutomatically`). The terminals' `sessionSave` host slot
+preview-identity, project-setup and session-archive kinds, `FIX_IT_KINDS`) is
+at work, alone or beside the main chat, without a main chat turn
+(`sessionAssistantWorking`), with the switch off (`savesAutomatically`), and
+while a plan in the session is Checking, Waiting for you or Paused, as
+automatic save waits then (`automaticSaveWait`;
+`vibe64_agent_session_save_plan_unchecked`, saying how that plan goes on). The terminals' `sessionSave` host slot
 (`setSessionSave`), which the sessions feature fills with
 `saveToCurrentDestination` (`sessionWork.js`, automatic save's own path) and
 clears on shutdown, then inspects the work, answers
@@ -995,7 +1051,10 @@ Save regenerated, the count left unsaved and whether the session is on the saved
 version, then the next steps: re-read regenerated files, run Update when the
 session is not on the saved version, and tell the other sessions with
 `message-project`), `nothing_to_save`, `update_first` for
-`vibe64_session_save_update_required` (run Update, then save again), or `failed`
+`vibe64_session_save_update_required` (run Update, then save again), `held` for
+`vibe64_master_pass_running` ("Not saved:" and Save's own reason, which says
+whether the Master pass's end saves the work, with the next step not to run Save
+again while the Master pass runs), or `failed`
 with Save's own message and code and one next step. It runs no pass. The command
 exits 0 only when Save saved and allows 30 minutes. Sources:
 `tests/server/agentSessionSave.unit.test.js` and
@@ -1194,8 +1253,8 @@ AI task running, the agent-write lock still held after its ten seconds, a
 superseded or unreadable publication) is still the answer, with the same code
 and status. The work then runs to its end whatever happens to the request; no
 signal ties it to the connection. A request while one of the same kind runs or
-is starting gets that one's answer instead of a second run. Update publishes
-`session-update-progress` at each step, as Save publishes `session-save-progress`.
+is starting gets that one's answer instead of a second run. Update sends the
+event `session-update-progress` at each step, as Save sends `session-save-progress`.
 The browser follows the task to its outcome (`workRequestOutcome` in
 `useVibe64SessionRuntimeHost.js`, `vibe64SessionWorkOutcome.js`): the task that
 leaves running with that operation id, or a later one of its kind, becomes the
@@ -1224,7 +1283,9 @@ A drain failure keeps its own code, naming what is still running.
 Before Update replaces source, including interrupted Update recovery, it
 invalidates the session's workspace preparation. That durable write must
 succeed before source changes; an unchanged setup recipe must run again for
-the updated source. An already-current Update leaves preparation intact.
+the updated source. An already-current Update leaves preparation intact, and so
+does an interrupted Update recovery that finds HEAD and the files already at its
+prepared result (the same recovery run again after a restart).
 
 An admission failure with no server operation identity is dismissed by clearing
 that request's local error. It does not borrow an identity from older history.
@@ -1284,7 +1345,11 @@ fetch error and Remote settings. Pull/Push close this menu before opening their
 existing review dialog. Long branch names truncate in the header; details wrap.
 Pending actions use stable labels.
 The toolbar refreshes while visible, at most once per minute in the background,
-and supports explicit Fetch. Transport failures show unknown counts and retain
+and supports explicit Fetch. Each status answer carries only what the dropdown
+shows (the local branches the Switch dialog offers among it): no remote-tracking
+branch list and no working-tree status, which would grow with the remote's
+branches and the folder's files inside the source lock
+(`tests/server/localRepositoryRemote.unit.test.js`). Transport failures show unknown counts and retain
 the last successful check time. Native branch upstream and push configuration,
 including a separate push URL, determine the displayed destinations. Missing
 or ambiguous destinations require Remote settings or terminal Git; the UI does
@@ -1347,9 +1412,11 @@ A Vibe64 Git project reads its refs locally and answers the same shapes, its
 page when Work on leaves the project branch, a search once typing pauses
 (300 ms), and a new branch's exact name the same way; the chosen branch stays
 chosen while a search's page does not list it.
-A selection carries its observed commit, which the server rechecks under
-the project source lock. Creating a branch is absent-only; opening an existing
-branch clones that branch's verified commit. No current worktree is retargeted.
+A selection carries its observed commit, which the server rechecks: under
+the project source lock when it creates the branch, which is absent-only, and
+without it when it opens an existing branch, which clones that branch's
+verified commit. Reads, the Branches overview and a comparison hold no lock, so
+they never wait behind a source operation. No current worktree is retargeted.
 The optional `repository_branch` metadata explicitly overrides the project branch
 for source inspection, publication, Update and renewal. Legacy sessions without
 it retain their existing project authority. Notifications only affect sessions

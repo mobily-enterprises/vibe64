@@ -83,7 +83,10 @@ Colleague's watch reading (`watchReading.js`: reading a watch, deciding whether 
 request, and which change events concern which watch) is one owner that Colleague's worker and the MCP door both
 use. A chat's conditions map onto Colleague's (reply, finished, attention); `question` and `failure` filter a reading,
 and `save` is the built-in `session-save` state source, which Colleague can watch too. The application's change
-events (a session's, a source's entity's) schedule a debounced reading under the person's access; nothing polls. A
+events (a session's, a source's entity's) schedule a debounced reading under the person's access; a state source with
+no entity publishes none, so its watch reads again every `pollMs` (30 s, Colleague's own `watchPollMs`). Every reading,
+the first included, runs after the one before it on the watch's own chain, so readings never overlap. A studio
+source's watch names no project and its input is the source's own; every other watch names its project. A
 reading that is news becomes `notifications/message` (logger `vibe64.watch`) on the connection's stream and joins
 the connection's queue for `wait_for_events`. A refused reading ends the watch with its reason.
 
@@ -100,6 +103,9 @@ only as its SHA-256; each person lists and revokes only their own, and a revocat
 at once. Each change is written as it is made; a use is written at once, or within the minute for later uses, and the
 editor's stop writes the file only when such a use still waits (`close` in `mcpAccessStore.js`), never rewriting it
 unchanged inside the stop's deadline. A host lets `MCP_PUBLIC_PATHS` through its sign-in gate: those paths carry their own authority.
+The standalone editor's local access gate (`server/lib/localAccess.js`) lets the same paths through without its
+start's key, compared exactly as sent, and its development server (`vite.config.mjs`) sends them to the editor, so
+an agent on this computer reaches `/mcp` at either address; the Connected agents page still needs the key.
 Without a valid token the endpoint answers 401 with `WWW-Authenticate` naming the protected resource metadata, and a
 JSON error; a browser's visit (a GET accepting `text/html`, with no token) gets the same 401 and header with a short
 page instead, saying the address is for AI agents, giving the `claude mcp add` command for this address and linking

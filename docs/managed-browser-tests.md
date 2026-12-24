@@ -2,8 +2,8 @@
 
 Use a declared test target when browser tests write fixtures or reset data that
 must stay separate from the ordinary application's working data. This works
-through the same Vibe64 commands for Codex and OpenCode, on any host that supplies
-the project's declared runtimes and resources.
+through the same Vibe64 commands for Claude Code, Codex and OpenCode, on any host
+that supplies the project's declared runtimes and resources.
 
 For interactive inspection, `vibe64-helper preview status --json` exposes the
 managed proxy as `endpoints.browser.url` and the observed page as `currentPage.url`.
@@ -173,8 +173,9 @@ project's harness gives each its own copy of the test database. Every other
 target serves one server, as before.
 
 - **How many.** The machine's test budget decides: a worker is a browser and an
-  app server, so a run gets half of `V64_TEST_CONCURRENCY` (else half of the CPUs
-  the process may use). `vibe64-helper playwright --target <id> --workers <n>`
+  app server, so a run gets half of the budget, which is `V64_TEST_CONCURRENCY`,
+  else half of the CPUs the process may use: a quarter of the CPUs by default
+  (4 workers on 16 CPUs). `vibe64-helper playwright --target <id> --workers <n>`
   asks for another count, never above the budget. A run never plans more than
   80% of the memory free for its work, at one app server's measure plus 512 MiB
   for Chromium per worker, and gets at least one and at most 64. The measure is
@@ -337,10 +338,11 @@ suite tests: pass `process.env.PLAYWRIGHT_STORAGE_STATE` unchanged to
 `use.storageState`. When Vibe64 supplies a login, it refuses to start the suite
 if any `playwright*.config.*` file at the application root tampers with that
 state, and says which file and why. Ignoring comments, a configuration that
-names `PLAYWRIGHT_STORAGE_STATE` tampers when it:
+names `PLAYWRIGHT_STORAGE_STATE` or `PLAYWRIGHT_WORKER_TARGETS` (the list of a
+parallel run's app servers, each with its own state file) tampers when it:
 
 - mentions `cookies` or `origins`, the contents of the state file; or
-- passes the variable, or a variable assigned from it, to a file read:
+- passes either variable, or a variable assigned from one, to a file read:
   `readFileSync`, `readFile`, `createReadStream`, `open`, `openSync`,
   `copyFile`, `copyFileSync`, `require` or `import`.
 

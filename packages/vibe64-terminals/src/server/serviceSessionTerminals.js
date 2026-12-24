@@ -396,7 +396,8 @@ function createServiceSessionTerminals({
     return result;
   }
 
-  function closeGlobalCodexTerminal(terminalSessionId) {
+  async function closeGlobalCodexTerminal(terminalSessionId, options = {}) {
+    await authorizeGlobalCodexTerminal(options);
     return codex.terminals.closeGlobalTerminal(terminalSessionId);
   }
 
@@ -410,7 +411,9 @@ function createServiceSessionTerminals({
     return codex.terminals.globalTerminalState();
   }
 
-  function readGlobalCodexTerminal(terminalSessionId) {
+  // Reading the global Codex terminal gives its whole output, as watching it does.
+  async function readGlobalCodexTerminal(terminalSessionId, options = {}) {
+    await authorizeGlobalCodexTerminal(options);
     return codex.terminals.readGlobalTerminal(terminalSessionId);
   }
 
@@ -537,7 +540,7 @@ function createServiceSessionTerminals({
     return sessionAgent.subscribeTerminal(sessionId, terminalSessionId, subscriber, options);
   }
 
-  // Watching and resizing the global Codex terminal need the same Codex access as opening and writing it.
+  // Watching and resizing the global Codex terminal need the same Codex access as opening, reading, writing and closing it.
   function subscribeGlobalCodexTerminal(terminalSessionId, subscriber, options = {}) {
     return vibe64Result(async () => {
       await authorizeGlobalCodexTerminal(options);

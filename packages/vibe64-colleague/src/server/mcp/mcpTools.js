@@ -455,7 +455,8 @@ function createMcpTools({
           const given = answers[0] || {};
           const choice = given.option ? matchChoice(choices, given.option) : null;
           if (given.option && !choice) throw refuse(`The chat offers ${choices.map(item => item.value).join(", ")}.`);
-          message = (choice ? String(choice.value) : String(given.answer || "").trim()) || extra;
+          // The context follows the answer, as it follows numbered answers; alone, it is the answer.
+          message = [choice ? String(choice.value) : String(given.answer || "").trim(), extra].filter(Boolean).join("\n\n");
           if (!message) throw refuse("Choose one of the chat's options, or answer in your own words.");
         }
         return send(call, projectSlug, sessionId, message, "answer");
@@ -483,13 +484,13 @@ function createMcpTools({
         Object.entries(CONDITIONS).map(([name, what]) => `${name} (${what})`).join(", ") +
         ". Or a watch source (list_watch_sources), such as a project's release. A watch only reports; it never acts.",
       inputSchema: object({
-        projectSlug: PROJECT,
+        projectSlug: { ...PROJECT, description: "The project's slug, as list_projects gives it (none for a studio watch source)." },
         sessionId: { ...SESSION, description: "The session whose chat to watch (not for a watch source)." },
         condition: stringField("reply, question, finished, failure or save for a chat; one of the source's conditions for a source.", { minLength: 1, maxLength: 64 }),
         source: stringField("A watch source's name, from list_watch_sources.", { maxLength: 64 }),
-        input: { type: "object", additionalProperties: { type: "string" }, description: "The source's input, besides projectSlug." },
+        input: { type: "object", additionalProperties: { type: "string" }, description: "The source's input, besides projectSlug (a studio source's is all of it)." },
         once: { type: "boolean", description: "End after the first report (default true)." }
-      }, ["projectSlug", "condition"]),
+      }, ["condition"]),
       annotations: { readOnlyHint: true },
       async run(call, args) {
         return { watch: await watches.create(call.session, call.access, args) };

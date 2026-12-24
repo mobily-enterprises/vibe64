@@ -9,8 +9,14 @@ import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
 const CODEX_APP_SERVER_TASK_ID = "codex_app_server";
 
+/**
+ * What went wrong, as text: a string itself, or an error's or result's `error` or `message`; `fallback` when there is
+ * none (an object is never written as its "[object Object]").
+ * @param {unknown} value
+ * @param {string} [fallback]
+ */
 export function errorMessage(value, fallback = "Codex could not be prepared.") {
-  return normalizeText(value?.error || value?.message || value) || fallback;
+  return normalizeText(typeof value === "string" ? value : value?.error || value?.message) || fallback;
 }
 
 function createCodexAppServerHealthAttempt() {
@@ -168,10 +174,11 @@ export function createCodexStartupHealth(publishSessionChanged) {
     const {
       terminalSessionId = ""
     } = options;
+    const reason = errorMessage(result, "Codex cannot start for this session clone.");
     await writeCodexAppServerTaskEvent(runtime, sessionId, {
-      error: errorMessage(result),
+      error: reason,
       kind: "blocked",
-      message: errorMessage(result) || "Codex cannot start for this session clone.",
+      message: reason,
       publishReason: "codex-app-server-blocked",
       retryable: false,
       status: "ready",

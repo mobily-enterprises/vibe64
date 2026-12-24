@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
+import { currentProjectRequestContext, runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 
 import {
   ACTION_CANCEL_SESSION_PROMPT_HINTS,
@@ -166,8 +166,11 @@ test("prompt-hint routes inject the authenticated actor and never trust client p
     assert.ok(cancelRoute);
 
     const calls = [];
+    const actors = [];
     const executeAction = async (action) => {
       calls.push(action);
+      // The actor the action runs as: the route's project request context, from the authenticated request.
+      actors.push(currentProjectRequestContext()?.vibe64User);
       return {
         basis: null,
         cached: false,
@@ -235,6 +238,7 @@ test("prompt-hint routes inject the authenticated actor and never trust client p
         }
       }
     ]);
+    assert.deepEqual(actors, [vibe64User, vibe64User], "each action runs as the authenticated actor, never the body's");
   });
 });
 

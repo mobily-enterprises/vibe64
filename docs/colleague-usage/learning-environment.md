@@ -286,7 +286,8 @@ also has:
 - **Teach me**: opens Colleague beside the step and sends it the message
   "Teach me this step." for you. The step stays on screen in the Lesson pane;
   Colleague answers in its conversation. On a phone Colleague's full-screen chat opens over the step.
-  If Colleague is not connected yet, an error says so; press **Teach me** again.
+  If Colleague is not connected yet, or does not receive the message, an error
+  says so; press **Teach me** again.
   If no AI is connected yet, nothing is sent:
   Colleague opens and says **Connect an AI first, then press Teach me again.
   Nothing was sent.** with **Set up your AI**. Connect an
@@ -350,6 +351,12 @@ attempt.
 - A failed **Restart**, **Delete** or archived-lesson delete shows its message
   in the Attempts list, not in the lesson; it stays there until you try that
   change again.
+- A start, resume or restart that is refused says what to do next in its own
+  words: a course release that was disabled after you read the list asks you to
+  read the courses again, and a practice project, session or Workspace setup
+  that no longer matches the lesson says to use the setup's recovery, then
+  resume. Only an unexpected failure says to keep the saved attempt and ask the
+  owner to inspect it.
 - If your lessons could not be read, the Attempts list says so; the message
   goes away as soon as they are read again, for example when you reopen the
   tab.

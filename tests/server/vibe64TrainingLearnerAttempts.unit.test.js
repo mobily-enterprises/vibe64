@@ -101,19 +101,27 @@ test("preparation rejects wrong actor, attempt, session, revision and unsafe fai
   const input = { actor: f.actor, attemptId: reserved.attempt.attemptId, expectedRevision: 1 };
   const initialSessionId = `training-${input.attemptId}`;
   const before = await treeState(f.systemRoot);
-  for (const extra of [{ actor: {} }, { actor: { uid: 7 } }, { attemptId: randomUUID() }, { attemptId: "../session" }, { expectedRevision: -1 }, { expectedRevision: 0 }]) {
-    await assert.rejects(() => f.state.beginPreparation({ ...input, ...extra }));
+  const noIdentity = /Learning state requires a valid identity from the admitted authenticated caller/u;
+  const unsaved = /Update preparation for the saved attempt with its current state revision/u;
+  const missing = { code: "VIBE64_TRAINING_ATTEMPT_MISSING" };
+  for (const [extra, expected] of [[{ actor: {} }, noIdentity], [{ actor: { uid: 7 } }, missing], [{ attemptId: randomUUID() }, missing],
+    [{ attemptId: "../session" }, unsaved], [{ expectedRevision: -1 }, unsaved], [{ expectedRevision: 0 }, { code: "VIBE64_TRAINING_STATE_REVISION_CONFLICT" }]]) {
+    await assert.rejects(() => f.state.beginPreparation({ ...input, ...extra }), expected, JSON.stringify(extra));
     assert.deepEqual(await treeState(f.systemRoot), before);
   }
   await f.state.beginPreparation(input);
   const preparingTree = await treeState(f.systemRoot);
   for (const session of [undefined, "../session", `training-${randomUUID()}`, `${initialSessionId} `]) {
-    await assert.rejects(() => f.state.recordPreparationReady({ ...input, expectedRevision: 2, initialSessionId: session }));
+    await assert.rejects(() => f.state.recordPreparationReady({ ...input, expectedRevision: 2, initialSessionId: session }),
+      /Observe preparation for the exact server-reserved initial session/u, String(session));
     assert.deepEqual(await treeState(f.systemRoot), preparingTree);
   }
   const failure = { ...input, initialSessionId, expectedRevision: 2, stage: "setup", code: "setup_failed", message: "Retry setup." };
-  for (const extra of [{ stage: "grading" }, { code: "../secret" }, { code: "x".repeat(65) }, { message: "x".repeat(513) }, { message: " two spaces " }, { message: "Raw output\nMore output" }]) {
-    await assert.rejects(() => f.state.recordPreparationFailure({ ...failure, ...extra }));
+  const schema = /Schema validation failed/u;
+  const unsafe = /Preparation failure must contain a bounded code and a single-line recovery message/u;
+  for (const [extra, expected] of [[{ stage: "grading" }, schema], [{ code: "../secret" }, unsafe], [{ code: "x".repeat(65) }, schema],
+    [{ message: "x".repeat(513) }, schema], [{ message: " two spaces " }, unsafe], [{ message: "Raw output\nMore output" }, unsafe]]) {
+    await assert.rejects(() => f.state.recordPreparationFailure({ ...failure, ...extra }), expected, JSON.stringify(extra));
     assert.deepEqual(await treeState(f.systemRoot), preparingTree);
   }
   const snapshot = path.join(f.systemRoot, "training/content", f.pin.topic.topicId, f.pin.topic.commit);
@@ -400,8 +408,10 @@ test("preparation exclusion admits only a saved exact actor-owned attempt and pi
   const reserved = await f.reserve();
   const input = { actor: f.actor, attemptId: reserved.attempt.attemptId };
   const before = await treeState(f.systemRoot);
-  for (const change of [{ actor: {} }, { actor: { uid: 43 } }, { attemptId: randomUUID() }, { attemptId: "../attempt" }]) {
-    await assert.rejects(() => f.state.runPreparationExclusive({ ...input, ...change }, operation));
+  for (const [change, expected] of [[{ actor: {} }, /Learning state requires a valid identity from the admitted authenticated caller/u],
+    [{ actor: { uid: 43 } }, { code: "VIBE64_TRAINING_ATTEMPT_MISSING" }], [{ attemptId: randomUUID() }, { code: "VIBE64_TRAINING_ATTEMPT_MISSING" }],
+    [{ attemptId: "../attempt" }, /Run preparation for the saved attempt with an admitted server operation/u]]) {
+    await assert.rejects(() => f.state.runPreparationExclusive({ ...input, ...change }, operation), expected, JSON.stringify(change));
     assert.deepEqual(await treeState(f.systemRoot), before);
   }
   await assert.rejects(() => f.state.runPreparationExclusive(input, null), /admitted server operation/u);
@@ -728,9 +738,11 @@ test("attempt end refuses malformed, other-actor and stale admissions and compos
   const reserved = await f.reserve();
   const input = { actor: f.actor, attemptId: reserved.attempt.attemptId, requestId: "end-1", expectedRevision: 1, reason: "deleted" };
   const before = await treeState(f.systemRoot);
-  for (const change of [{ actor: undefined }, { attemptId: "caller" }, { requestId: " " }, { expectedRevision: -1 }, { reason: "delete" },
+  await assert.rejects(() => f.state.endAttempt({ ...input, actor: undefined }), /Learning state requires an actor supplied by the admitted authenticated caller/u);
+  for (const change of [{ attemptId: "caller" }, { requestId: " " }, { expectedRevision: -1 }, { reason: "delete" },
     { reason: "left" }, { reason: "discard" }, { reason: "restart" }]) {
-    await assert.rejects(() => f.state.endAttempt({ ...input, ...change }));
+    await assert.rejects(() => f.state.endAttempt({ ...input, ...change }),
+      /End the exact saved attempt with a stable request ID, current revision and an explicit finished, archived or deleted reason/u, JSON.stringify(change));
   }
   await assert.rejects(() => f.state.endAttempt({ ...input, expectedRevision: 0 }), error => error.code === "VIBE64_TRAINING_STATE_REVISION_CONFLICT");
   assert.deepEqual(await treeState(f.systemRoot), before);
@@ -1196,4 +1208,63 @@ test("a lesson in progress that can no longer be taught can still be archived or
   }
   const next = await state.reserveAttempt({ actor: f.actor, requestId: "start-next", expectedRevision: revision, pin: f.secondPin });
   assert.equal(next.attempt.pin.lesson.code, "INTRO-02", "the learner can move on to a lesson this Vibe64 teaches");
+});
+
+test("reading progress shows a lesson in progress that can no longer be taught or uses a retired format, with no completion", async t => {
+  const f = await fixture(t, { noExercise: true });
+  const { content, unteachable } = unteachableReader(f.systemRoot);
+  let retired = false;
+  const reader = { ...content, readLesson: async input => {
+    const lesson = await content.readLesson(input);
+    return retired ? { ...lesson, lesson: { ...lesson.lesson, schemaVersion: 1 } } : lesson;
+  } };
+  const state = createTrainingLearnerState({ logger: silentLogger, systemRoot: f.systemRoot, content: reader });
+  const reserved = await state.reserveAttempt({ actor: f.actor, requestId: "start-1", expectedRevision: 0, pin: f.pin });
+  const open = { lessonCode: "INTRO-01", lessonHash: f.pin.lesson.hash, required: 0, passed: 0, completed: false, open: true };
+  for (const change of [() => unteachable.add("INTRO-01"), () => { unteachable.delete("INTRO-01"); retired = true; }]) {
+    change();
+    const read = await state.readState({ actor: f.actor, includeCompletion: true });
+    assert.equal(read.progress.activeAttemptId, reserved.attempt.attemptId, "the learner still sees the lesson, so they can leave it");
+    assert.equal(read.completion, null);
+    assert.deepEqual(read.lessonCompletions, [open]);
+  }
+});
+
+test("Learn mode's lesson title and a reader position read the lesson's identity, never the whole pinned topic", async t => {
+  const f = await fixture(t, { noExercise: true });
+  const installed = createInstalledTrainingContent({ systemRoot: f.systemRoot });
+  let reads = 0;
+  const state = createTrainingLearnerState({ logger: silentLogger, systemRoot: f.systemRoot,
+    content: { ...installed, readLesson: input => { reads++; return installed.readLesson(input); } } });
+  const { attempt } = await state.reserveAttempt({ actor: f.actor, requestId: "start-1", expectedRevision: 0, pin: f.pin });
+  reads = 0;
+  const mode = await state.readLearningMode({ actor: f.actor, includeTitle: true });
+  assert.deepEqual([mode.lessonTitle, mode.lessonStage], ["Try the practice app", ""]);
+  assert.deepEqual(await state.saveReader({ actor: f.actor, attemptId: attempt.attemptId, stepId: "try-it", scroll: 0 }),
+    { attemptId: attempt.attemptId, stepId: "try-it", scroll: 0 });
+  await assert.rejects(state.saveReader({ actor: f.actor, attemptId: attempt.attemptId, stepId: "missing", scroll: 0 }),
+    { code: "VIBE64_TRAINING_STEP_MISSING" });
+  assert.equal(reads, 0, "no full topic verification");
+});
+
+test("completions are bounded at 256: the 257th completed lesson takes the oldest completion's place", async t => {
+  const f = await fixture(t, { noExercise: true, secondLesson: true });
+  const finish = async (pin, stepId, index, expectedRevision) => {
+    const { attempt, revision } = await f.state.reserveAttempt({ actor: f.actor, requestId: `start-${index}`, expectedRevision, pin });
+    await f.state.updateStepProgress({ actor: f.actor, attemptId: attempt.attemptId },
+      async entry => ({ entry: { ...entry, results: [passedSelf(stepId, `pass-${index}`)] } }));
+    return f.state.endAttempt({ actor: f.actor, attemptId: attempt.attemptId, requestId: `finish-${index}`, expectedRevision: revision, reason: "finished" });
+  };
+  const first = await finish(f.pin, "try-it", 1, 0);
+  const progress = JSON.parse(await fs.readFile(f.paths.progress, "utf8"));
+  const older = Array.from({ length: 255 }, (_, index) => ({ code: `OLD-${index}`, hash: index.toString(16).padStart(64, "0"),
+    completedAt: progress.completedLessons[0].completedAt }));
+  progress.completedLessons = [...older, ...progress.completedLessons];
+  await fs.writeFile(f.paths.progress, `${JSON.stringify(progress, null, 2)}\n`);
+  await finish(f.secondPin, "read-it", 2, first.revision);
+  const read = await f.state.readState({ actor: f.actor, includeCompletion: true });
+  const codes = read.progress.completedLessons.map(value => value.code);
+  assert.equal(codes.length, 256);
+  assert.deepEqual([codes[0], ...codes.slice(-2)], ["OLD-1", "INTRO-01", "INTRO-02"], "the oldest completion left");
+  assert.equal(read.lessonCompletions.some(value => value.lessonCode === "OLD-0"), false);
 });

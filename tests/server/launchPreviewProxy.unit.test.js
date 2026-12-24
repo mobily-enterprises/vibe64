@@ -2325,6 +2325,16 @@ test("a terminal session's frame load records stop at their limit however often 
   assert.equal(records.length, PREVIEW_FRAME_LOAD_RECORD_LIMIT);
 });
 
+test("a terminal session's first real page is recorded with its status, with or without a starting page before it", () => {
+  const records = [];
+  const frameLoads = createPreviewFrameLoadRecorder(record => records.push(record));
+  const pageLoad = { headers: { "sec-fetch-dest": "document" } };
+  // The editor asks for its frame once the Preview is ready, so a normal start serves the app's page first.
+  frameLoads.pageServed(pageLoad, 500);
+  frameLoads.pageServed(pageLoad, 200);
+  assert.deepEqual(records, [{ details: { httpStatus: 500 }, reason: "first_page", status: "frame-load" }]);
+});
+
 test("launch preview proxy gives reused HTTP connections the configured request idle window", { timeout: 15000 }, async () => {
   const sockets = [];
   const server = createServer(async (request, response) => {
@@ -2352,13 +2362,18 @@ test("launch preview proxy gives reused HTTP connections the configured request 
   }
 });
 
-test("launch preview proxy handles aborted upstream response bodies", async () => {
-  const server = createServer((_request, response) => {
+test("launch preview proxy cuts the browser's body off where the app cut its own, and serves the next request", async () => {
+  const server = createServer((request, response) => {
     response.writeHead(200, {
       "Content-Type": "application/octet-stream"
     });
-    response.write("partial");
-    response.socket.destroy();
+    if (request.url.startsWith("/whole")) {
+      response.end("whole");
+      return;
+    }
+    // The connection ends only once the head and the first part of the body have left, so the proxy has an answer
+    // whose body stops part way (destroyed at once, the head never left and the proxy answered 503 instead).
+    response.write("partial", () => response.socket.destroy());
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -2371,12 +2386,17 @@ test("launch preview proxy handles aborted upstream response bodies", async () =
   try {
     const address = server.address();
     const preview = await registry.ensure("session-aborted-body", `http://127.0.0.1:${address.port}/stream`);
-    await fetch(preview.href).then(async (response) => {
-      await response.arrayBuffer();
-    }).catch(() => null);
-    // jskit-test: fixed-wait - the window in which the proxy's handling of the aborted body must raise no uncaught error: the proxy's last word on a forwarded body is its request.done debug event, logged before the pipe starts (pipePreviewResponseBody in launchPreviewForwarding.js), and nothing reports when the pipe's error and close listeners have run, so only an event for the pipe's end would let a test wait for it
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.ok(true);
+    const uncaught = await captureUncaughtException(async () => {
+      const response = await fetch(preview.href);
+      assert.equal(response.status, 200);
+      // The browser's read fails because the proxy destroys (aborts) its answer at the app's cut; ending it would
+      // send the last chunk and hand the truncated body over as complete.
+      await assert.rejects(response.arrayBuffer());
+      const next = await fetch(previewPath(preview.href, "/whole"));
+      assert.equal(next.status, 200);
+      assert.equal(await next.text(), "whole");
+    });
+    assert.equal(uncaught, null);
   } finally {
     await registry.closeAll();
     await new Promise((resolve) => {

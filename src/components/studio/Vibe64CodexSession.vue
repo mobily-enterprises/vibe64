@@ -40,7 +40,6 @@
       @clean-exit="closeTerminal"
       @close="closeTerminal"
       @copy="handleTerminalCopy"
-      @interrupt="handleTerminalInterrupt"
     >
       <template #error-actions>
         <v-btn
@@ -179,7 +178,6 @@ const {
   handleAttachmentDragLeave,
   handleAttachmentDragOver,
   handleAttachmentDrop,
-  handleTerminalInterrupt,
   removeAttachment,
   restartTerminal,
   retryAttachment,

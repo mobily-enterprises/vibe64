@@ -124,6 +124,49 @@ async function orderOf(directory, id) {
   return entry && { ...entry, entry };
 }
 
+// How much of an entry's record a list of the queue reads, up to its plan's text, which writeEntry writes last.
+const SUMMARY_BYTES = 16 * 1024;
+const TEXT_FIELD = ",\"text\":\"";
+
+/**
+ * A queued plan without its text, read from the start of its record alone: a JSON string never holds a bare quote, so
+ * the first `,"text":"` is the record's own text field. A record whose start doesn't give it (written in another order,
+ * fields longer than SUMMARY_BYTES, or not a record) is read in full. null when the file is gone; refused as readEntry
+ * refuses a record it can't use.
+ * @returns {Promise<Omit<QueueEntry, "text"> | null>}
+ */
+async function summaryOf(directory, id) {
+  const file = entryPath(directory, id);
+  let start = "";
+  let handle;
+  try {
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const info = await handle.stat();
+    if (info.isFile() && info.size <= ENTRY_LIMIT) {
+      const buffer = Buffer.alloc(Math.min(SUMMARY_BYTES, info.size));
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      start = buffer.subarray(0, bytesRead).toString("utf8");
+    }
+  } catch {
+    start = "";
+  } finally {
+    await handle?.close();
+  }
+  const textAt = start.indexOf(TEXT_FIELD);
+  let entry = null;
+  if (textAt > 0) {
+    try {
+      entry = parseEntry(`${start.slice(0, textAt)},"text":""}`, id);
+    } catch {
+      entry = null;
+    }
+  }
+  entry ||= await readEntry(directory, id);
+  if (!entry) return null;
+  const { text: _text, ...summary } = entry;
+  return summary;
+}
+
 /** What is wrong with a queue state's file Vibe64 can't read, in a few words. */
 function stateProblem(error) {
   return ["vibe64_work_plan_file_invalid", "vibe64_work_plan_too_large"].includes(error?.code)
@@ -198,29 +241,34 @@ function unreadableFolder(directory, error) {
 /**
  * The queue in order, whether it is paused and why, and the entry files it could not use (left out and named, as plan
  * history does). A missing queue folder is an empty queue that runs; one Vibe64 can't read is named (unreadableFolder).
+ * With `text: false` no plan's text is read (summaryOf): a record broken only in its text is then listed, and named
+ * once its text is read. Only adding an entry reads the queue so (addQueueEntry); the plan reads that show the queue
+ * as a list (queueView, in assistantWorkPlan.js) still read it in full, every queued plan's text included.
  * @param {string} directory the plans folder
+ * @param {{ text?: boolean }} [options]
  * @returns {Promise<Queue>}
  */
-async function readQueue(directory) {
+async function readQueue(directory, { text = true } = {}) {
   let ids;
   try {
     ids = await entryIds(directory);
   } catch (error) {
     return { entries: [], ...unreadableFolder(directory, error) };
   }
-  return readEntries(directory, ids);
+  return readEntries(directory, ids, { text });
 }
 
 /**
- * The queue of the entries `ids` names (entryIds'), read in full and in order.
+ * The queue of the entries `ids` names (entryIds'), in order: read in full, or with `text: false` without their text.
  * @param {string} directory the plans folder
  * @param {string[] | null} ids
+ * @param {{ text?: boolean }} [options]
  * @returns {Promise<Queue>}
  */
-async function readEntries(directory, ids) {
+async function readEntries(directory, ids, { text = true } = {}) {
   if (!ids) return { entries: [], paused: false, reason: "", problems: [] };
   const problems = [];
-  const read = await Promise.all(ids.map((id) => readEntry(directory, id).catch((error) => {
+  const read = await Promise.all(ids.map((id) => (text ? readEntry : summaryOf)(directory, id).catch((error) => {
     problems.push({ path: entryPath(directory, id), problem: planFileProblem(error) });
     return null;
   })));
@@ -310,7 +358,8 @@ async function addQueueEntry(directory, input) {
   if (from === undefined) {
     throw planError("A queued plan's origin names its project and session.", "vibe64_work_plan_queue_origin_invalid");
   }
-  const queue = await readEntries(directory, await entryIds(directory));
+  // Only the plans' count, positions and the last one's title: none of their text.
+  const queue = await readEntries(directory, await entryIds(directory), { text: false });
   if (queue.entries.length >= QUEUE_LIMIT) {
     throw planError(`The queue already holds ${QUEUE_LIMIT} plans. Remove one before queueing another.`, "vibe64_work_plan_queue_full");
   }

@@ -193,7 +193,7 @@
 // The chat's Passes: one line per pass Genesis offers, with when it last completed in this project (date and time) and
 // the files changed since, a tick to select it and an info button for its description and why it can't run. Selected passes, as emails are selected, run from
 // the bar above the list: its Run asks whether they cover their changes since each last ran (the default; a pass that
-// never ran covers the full codebase) or the full codebase, which are Genesis's own since-last and whole runs, sent as
+// never ran, or one Genesis offers no since-last run for, covers the full codebase) or the full codebase, which are Genesis's own since-last and whole runs, sent as
 // Genesis gives them. One selected runs as itself, several one after another in one request. The one pass
 // suggested now heads the list with Run, Later and Dismiss; the full test suite does when it is the suggestion ("Full
 // test suite is due"), and otherwise has its own row above the passes with when it last passed and its Run. Every run
@@ -259,7 +259,11 @@ const runPasses = computed(() => (oneOff.value ? [oneOff.value] : masterRun.valu
 // Run's dialog: open, and what the run covers, since each pass last ran unless the person picks the full codebase.
 const choosing = ref(false);
 const scope = ref(/** @type {"since-last" | "whole"} */ ("since-last"));
-const neverRun = computed(() => ordered(runPasses.value).filter((pass) => !pass.lastRun));
+// The passes Since it last ran gives the full codebase: those that never ran, and those whose last record names no commit
+// in the app's history, for which Genesis offers no since-last run.
+const wholeApp = computed(() => ordered(runPasses.value).filter((pass) => scopeRun(pass, "since-last")?.id !== "since-last"));
+const neverRun = computed(() => wholeApp.value.filter((pass) => !pass.lastRun));
+const untold = computed(() => wholeApp.value.filter((pass) => pass.lastRun));
 const runTitle = computed(() => (runPasses.value.length === 1 ? `Run ${runPasses.value[0].title}` : `Run ${runPasses.value.length} passes`));
 // The passes Run runs, in order: the Master pass's own (Genesis's list), or the selected passes.
 const runSeries = computed(() => (masterRun.value
@@ -267,16 +271,25 @@ const runSeries = computed(() => (masterRun.value
   : ordered(runPasses.value)));
 const runSubtitle = computed(() => (runPasses.value.length > 1 || masterRun.value
   ? `${titleList(runSeries.value.map(({ title }) => title))}, one after another.` : ""));
-// What Since it last ran covers: a pass that never ran covers the full codebase, and says so.
+// What Since it last ran covers: a pass that never ran, or whose changes since Vibe64 can't tell, covers the full
+// codebase, and says so.
 const sinceLastNote = computed(() => {
   if (runPasses.value.length === 1) {
     const [pass] = runPasses.value;
-    return pass.lastRun ? `Its changes since ${lastRunLabel(pass).replace(/^Last: /u, "")}.` : `It has never run here, so this covers the full codebase.`;
+    if (!pass.lastRun) return "It has never run here, so this covers the full codebase.";
+    return untold.value.length ? "Vibe64 can't tell what changed since it last ran, so this covers the full codebase."
+      : `Its changes since ${lastRunLabel(pass).replace(/^Last: /u, "")}.`;
   }
-  if (!neverRun.value.length) return "Each pass covers its changes since it last ran.";
+  if (!wholeApp.value.length) return "Each pass covers its changes since it last ran.";
   if (neverRun.value.length === runPasses.value.length) return "None of them has run here yet, so they cover the full codebase.";
-  return `Each pass covers its changes since it last ran; ${titleList(neverRun.value.map(({ title }) => title))} never ran, `
-    + `so ${neverRun.value.length === 1 ? "it covers" : "they cover"} the full codebase.`;
+  const titles = (passList) => titleList(passList.map(({ title }) => title));
+  const reasons = [
+    ...(neverRun.value.length ? [`${titles(neverRun.value)} never ran`] : []),
+    ...(untold.value.length ? [`Vibe64 can't tell what changed since ${titles(untold.value)} last ran`] : [])
+  ].join(" and ");
+  const covers = `so ${wholeApp.value.length === 1 ? "it covers" : "they cover"} the full codebase.`;
+  return wholeApp.value.length === runPasses.value.length ? `${reasons}, ${covers}`
+    : `Each pass covers its changes since it last ran; ${reasons}, ${covers}`;
 });
 
 /** Passes in Genesis's order, as several run. */

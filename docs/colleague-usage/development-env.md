@@ -12,7 +12,9 @@ and value; **Secret** is ticked from the start, so the value stays hidden: untic
 it for a plain setting. Then choose **Add** or **Replace value**, which reads
 **Adding…** or **Replacing…** while it saves. Each saved value is one row; its
 **Edit** opens a field on that row, with **Save** and **Cancel** (Escape also
-cancels), and **Remove** removes it.
+cancels), and **Remove** removes it. Choosing a row's name copies it: the row
+says **Copied** for a moment, or, when the browser refuses, shows the name to
+select and copy by hand.
 Stack defaults are editable fallbacks: saving one creates a project override,
 and removing that override reveals the current declared default again. Defaults
 are user-owned in Env; platform-injected runtime values remain system-owned and
@@ -56,10 +58,15 @@ every Development value, secrets included, as one plain file named
 environment and the download time, then lists **User values** (including linked
 rows) and **System values** as `KEY=value` lines; a variable without a value is
 written `KEY=`. Simple values stay bare and others are single-quoted, so `$`,
-`"` and `\` stay literal; only a value containing `'` or a line break is
-double-quoted, with `\n` for each line break. npm `dotenv`, Node's `--env-file`
-and Docker Compose read the file alike, except that in a double-quoted value
-Compose still expands `$` and Node ends the value at a `"`.
+`"` and `\` stay literal. A value with `'` or a line break is double-quoted,
+with `\n` for each break, when it holds no `"`, `\` or `$`; a line break with
+one of those (and no `'`) stays single-quoted across lines. npm `dotenv`,
+Node's `--env-file` and Docker Compose read all of these back exactly. Any
+other value (`'` with `"`, `\` or `$`, or one ending with `\`) gets the quotes
+`dotenv` and Node keep literally, under a comment saying that Docker Compose
+reads it otherwise; one holding `'`, `` ` `` and `"` or `\`, or a carriage
+return (a value pasted with Windows line ends), is written `KEY=` under a
+comment asking you to set it by hand.
 Only the Vibe64 owner can download, and the button shows its progress while the
 file is prepared; a refusal or failure appears above the list. The file holds
 real secrets: keep it private and never paste it into chat. Colleague cannot
@@ -181,7 +188,10 @@ on staging itself, to find out what is wrong there:
   where programs may start, as the service has. `scp`, `sftp` and `rsync` reach `staging:<path>` the
   same way. Inside, `staging-logs [--lines <n>] [--since <time>]`,
   `staging-status` and `staging-restart` read or restart the app's own
-  service, and `staging-enter [command]` runs the command, or a shell, where
+  service (of a release with several services, the public one's; the login
+  takes that one's Env too); when the host cannot read the service's
+  journal, they say so instead of showing output. `staging-enter [command]`
+  runs the command, or a shell, where
   that running service runs: the files it sees, its own mounts included (its
   private `/tmp`, a FUSE volume it mounted), which the login itself does not
   see. It is not root and has no general sudo, since the host may also run

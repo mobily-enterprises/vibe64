@@ -221,6 +221,12 @@ function createStandInCompute(world) {
       const missing = tags.find((tag) => !one.images.has(tag));
       if (missing) throw fault(400, "ImageNotFoundException", `The image with imageId {imageDigest:'null', imageTag:'${missing}'} does not exist within the repository with name '${one.name}'`);
       return { imageDetails: tags.map((tag) => ({ registryId: world.account, repositoryName: one.name, imageDigest: one.images.get(tag), imageTags: [tag], imagePushedAt: at() })) };
+    },
+    BatchDeleteImage: (body) => {
+      const one = repositories.get(required(body, "repositoryName"));
+      if (!one) throw fault(400, "RepositoryNotFoundException", `The repository with name '${body.repositoryName}' does not exist in the registry with id '${world.account}'`);
+      const imageIds = (body.imageIds ?? []).filter((image) => one.images.delete(image.imageTag));
+      return { imageIds, failures: [] };
     }
   };
 
@@ -276,10 +282,24 @@ function createStandInCompute(world) {
 
   // --- Cloud Map ----------------------------------------------------------------------------------------------------
 
+  // A private DNS namespace is a Route 53 private hosted zone of its own.
+  const namespaceView = (one) => ({ Id: one.id, Arn: one.arn, Name: one.name, Type: one.type, Properties: { DnsProperties: { HostedZoneId: one.hostedZone } } });
+
   const servicediscovery = {
     ListNamespaces: (body) => {
       const type = (body.Filters ?? []).find((one) => one.Name === "TYPE")?.Values?.[0];
-      return { Namespaces: [...namespaces.values()].filter((one) => !type || one.type === type).map((one) => ({ Id: one.id, Arn: one.arn, Name: one.name, Type: one.type })) };
+      return { Namespaces: [...namespaces.values()].filter((one) => !type || one.type === type).map(namespaceView) };
+    },
+    GetNamespace: (body) => {
+      const one = namespaces.get(required(body, "Id"));
+      if (!one) throw fault(400, "NamespaceNotFound", "The namespace does not exist.");
+      return { Namespace: namespaceView(one) };
+    },
+    ListTagsForResource: (body) => {
+      const arn = required(body, "ResourceARN");
+      const one = [...namespaces.values()].find((namespace) => namespace.arn === arn);
+      if (!one) throw fault(400, "ResourceNotFoundException", "The resource does not exist.");
+      return { Tags: one.tags.map((tag) => ({ Key: tag.Key, Value: tag.Value })) };
     },
     CreatePrivateDnsNamespace: (body) => {
       const name = required(body, "Name");
@@ -438,7 +458,10 @@ function createStandInCompute(world) {
       if (one.status === "SUBMITTED") one.status = "PENDING";
       else if (one.status === "PENDING" && !one.namespace) {
         const id = `ns-${world.id("n").slice(2).padStart(16, "0")}`;
-        namespaces.set(id, { id, arn: `arn:aws:servicediscovery:${world.region}:${world.account}:namespace/${id}`, name: one.name, type: "DNS_PRIVATE", vpc: one.vpc, tags: one.tags });
+        namespaces.set(id, {
+          id, arn: `arn:aws:servicediscovery:${world.region}:${world.account}:namespace/${id}`, name: one.name, type: "DNS_PRIVATE", vpc: one.vpc, tags: one.tags,
+          hostedZone: `Z${id.slice(3).toUpperCase()}`
+        });
         Object.assign(one, { status: "SUCCESS", namespace: id });
       }
     }

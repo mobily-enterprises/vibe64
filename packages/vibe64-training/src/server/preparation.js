@@ -167,19 +167,24 @@ function createTrainingService({
    * Restart: archive this attempt, then a new attempt of the same pinned
    * lesson with a fresh project, teacher and results. A retry with the same
    * request finishes a stopped restart: the close is resumable and the
-   * reservation replays.
+   * reservation replays. An archived attempt is restarted only as that retry:
+   * the request's new attempt exists, or, when the restart stopped before
+   * reserving it, the archived attempt is still the latest with none in
+   * progress. Any new attempt is admitted like a start.
    */
   async function restartLesson({ actor, attemptId, requestId, expectedRevision } = {}) {
     const saved = await learners.readState({ actor });
-    const attempt = saved.progress.attempts.find(value => value.attemptId === attemptId);
+    const { attempts, activeAttemptId } = saved.progress;
+    const attempt = attempts.find(value => value.attemptId === attemptId);
     if (!attempt) throw missingAttempt();
     if (!attempt.ended && expectedRevision !== saved.revision) throw revisionConflict();
-    if (attempt.ended && (attempt.ended.reason !== "archived" || saved.progress.activeAttemptId &&
-        !saved.progress.attempts.some(value =>
-          value.attemptId === saved.progress.activeAttemptId && value.requestIds?.includes(requestId)))) {
+    const reserved = attempts.find(value => value.requestIds?.includes(requestId));
+    if (attempt.ended && (attempt.ended.reason !== "archived" || (reserved
+      ? activeAttemptId && reserved.attemptId !== activeAttemptId
+      : activeAttemptId || attempts.at(-1) !== attempt))) {
       throw missingAttempt();
     }
-    if (!attempt.ended) await requireStartable(actor, attempt.pin);
+    if (!attempt.ended || !reserved) await requireStartable(actor, attempt.pin);
     // For an attempt already archived this finishes a close that stopped part-way.
     await learningSpace.closeAttempt({ actor, attemptId, archive: true, reason: "archived" });
     return reserveAndPrepare({ actor, requestId, expectedRevision: (await learners.readState({ actor })).revision, pin: attempt.pin });

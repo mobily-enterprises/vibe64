@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createServer, createSignalShutdownHandler } from "../../server.js";
 import { __testables as browserLifecycleTestables } from "../../server/lib/browserLifecycle.js";
 import { STOP_DRAIN_MS } from "../../server/lib/stopGate.js";
+import { serverTemporaryRoot } from "../fixtures/serverTemporaryRoot.js";
 
 const { BROWSER_LIFECYCLE_WEBSOCKET_PATH } = browserLifecycleTestables;
 const SHUTDOWN_TIMEOUT_MS = 3000;
@@ -63,9 +62,7 @@ async function openEventStream(address) {
 const closed = emitter => new Promise(resolve => emitter.once("close", resolve));
 
 test("a stop with an open WebSocket whose peer never answers, and an open event stream, ends within its drain", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-stop-open-connections-"));
-  // Work the closed server left running can recreate its state folder after the removal below.
-  process.once("exit", () => rmSync(temporaryRoot, { force: true, recursive: true }));
+  const temporaryRoot = await serverTemporaryRoot("vibe64-stop-open-connections-");
   const previousRuntimeNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = `stop-open-connections-${process.pid}`;
   let app = null;

@@ -12,7 +12,8 @@ root's systemd, the helper's `sudo -n` rule or a workspace account.
 launches, then deletes by its exact name on every exit, failures and
 interruptions included, and checks the VM is gone. It needs a machine whose
 Incus runs VMs (its own `incus`, else `sudo -n incus`), `node` on PATH and the
-tree's dependencies installed (`npm ci`), which the VM gets with the tree:
+tree's dependencies installed (`npm ci`), which the VM gets with the tree; the
+VM's image needs `python3`, which `run.sh` checks there:
 
 ```sh
 tooling/proof/session-escapes/run.sh
@@ -36,10 +37,13 @@ Inside the VM, `run.sh` makes by hand what a managed host's setup would make:
 - **Two managed databases' folders** below the workspace's `services`, each
   with an administrator's password, one with a `data` folder, and a project's
   SQLite database in `services/sqlite`.
+- **The execution controller's records** (a host's `resource-state` folder in
+  the workspace's folder), which say which session ran which execution.
 - **The helper's settings** (`exec-helper.env` in its `HOST_SETTINGS_ROOT`):
   the Staging area (`VIBE64_STAGING_AREA_ROOT`), the services folders sessions
-  use (`VIBE64_SESSION_SERVICE_FOLDERS=sqlite`) and those managed services own
-  (`VIBE64_MANAGED_SERVICE_FOLDERS=mariadb postgresql`).
+  use (`VIBE64_SESSION_SERVICE_FOLDERS=sqlite`), those managed services own
+  (`VIBE64_MANAGED_SERVICE_FOLDERS=mariadb postgresql`) and the workspace's
+  private folders (`VIBE64_PRIVATE_WORKSPACE_FOLDERS=resource-state`).
 - **A Staging application's area** below it: root's folders down to the
   project's, and the daemon's handover folder there, holding the application's
   environment and start script.

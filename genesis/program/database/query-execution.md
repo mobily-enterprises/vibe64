@@ -32,6 +32,7 @@ connection and share one query-ownership boundary.
 - `packages/vibe64-database-tools/src/client/components/DatabaseCopilotPanel.vue`
 - Main: `packages/vibe64-database-tools/src/server/queryExecutor.js`
 - `packages/vibe64-database-tools/src/server/sqlPolicy.js`
+- `packages/vibe64-database-tools/src/shared/sqlStatement.js`
 - `packages/vibe64-database-tools/src/server/databaseDialect.js`
 - `packages/vibe64-database-tools/src/server/boundedResultClients.js`
 - `tests/server/databaseBoundedResults.unit.test.js`
@@ -121,6 +122,11 @@ another search is available; credentials never enter the helper conversation.
 PostgreSQL and MySQL or MariaDB implement one server dialect contract for
 connection, inspection, SQL policy, read-only execution, and result
 interpretation, while the assistant consumes only the normalized schema contract.
+A MySQL connection configured by URL gets the same driver options as one
+configured by fields (BIGINT and dates as text, one statement per query), set
+in the URL whatever it said, so a key a cell edit binds is the stored one; the
+URL's client flags are left out too, as fields have none, so no
+`MULTI_STATEMENTS` flag turns multiple statements back on.
 Any requested query runs only through the session's read-only database identity.
 
 `runDatabaseAssistant()` delegates the original response-count and abort ordering
@@ -183,17 +189,96 @@ establish the installed native Helper or mounted historical recovery journey.
 
 Database access follows the host's project membership policy independently of
 AI access. Members can inspect schema, browse data, arrange diagrams and run
-manual SQL using the session's canonical database-tool connection. It accepts
-one statement at a time.
+manual SQL using the session's canonical database-tool connection. It runs
+one statement at a time, and the database never runs a second one (PostgreSQL
+and MySQL refuse it themselves; SQLite drops it), so no misread of the text can
+let a read's own `COMMIT` end its read-only transaction: PostgreSQL gets each run as a prepared statement (the dialect's
+`queryOptions.queryMode: "extended"`, which `boundedResultClients.js` passes to
+pg), which holds one command ("cannot insert multiple commands into a prepared
+statement"); MySQL and MariaDB connections never enable multiple statements,
+whether configured by fields or by a URL that asks for them (the dialect's
+connection options and `sanitizeConnectionUrl`, which also drops client
+flags); and SQLite prepares only a statement's first statement and drops its
+rest without an error (`sqliteWorker.js`). `databaseTools.unit.test.js` pins the first two
+settings, `databaseBoundedResults.unit.test.js` that pg prepares the run, and
+`databaseSqlite.integration.test.js` proves the third on a real database,
+sending past the count as a run does (`queryExecutor.js` `sendStatement`).
+Before that the
+editor counts statements itself (`sqlPolicy.js`), its first answer, which
+refuses with `vibe64_database_single_statement_required` in its own words; it
+splits where each server does as far as it reads them (PostgreSQL's nested
+comments, carriage return and dollar quotes, `postgresqlDollarQuoteAt` in
+`shared/sqlStatement.js`, under both of its string rules; MySQL's `#`, `--`
+only before a space or a control character and its executable comments), and
+an escaping backslash takes the next character before a doubled quote is read,
+so in `SELECT E'\''; COMMIT; DROP TABLE t; --'` the string ends at the third
+quote. On PostgreSQL and MySQL the count need not be perfect: the server
+refuses what it misses. On SQLite it is the only refusal: a text it misread as
+one statement would run only its first statement and report success, the rest
+dropped.
 Read-only execution uses the reader endpoint and a read-only transaction;
-manual write execution requires the existing unlock and confirmation checks.
+manual write execution requires the unlock and confirmation checks. Which one
+a statement takes, the read/write classification (`statementWrites` in
+`shared/sqlStatement.js`), asks when in doubt: a statement reads only when its
+text holds nothing whose meaning depends on the server or its settings
+(`plainCode`). Any of these makes it a write, which asks for confirmation: a
+MySQL executable comment of any kind (`/*!`, `/*!NNNNN`, `/*M!`, which run or
+not by the server's version and kind), a backslash anywhere (in a string it
+escapes or not by the string's prefix and the server's settings,
+`standard_conforming_strings`, `NO_BACKSLASH_ESCAPES`, `ANSI_QUOTES`), a nested
+comment (PostgreSQL nests them, MySQL and SQLite do not), and a quote, `$` or
+`/*` inside a comment, or a quote or comment opener inside a dollar quote
+(where a comment starts and ends differs by server: MySQL's `#` and `--1`,
+PostgreSQL's carriage return; a dollar quote is code on MySQL and SQLite). The
+rest every server reads alike, so one simple reading follows: quoted strings
+and names are blanked, comments and dollar quotes stay as text. Then the
+statement reads only when its verb reads (SELECT, SHOW, DESC, DESCRIBE,
+EXPLAIN, PRAGMA, TABLE and VALUES, and a WITH in which no data-changing
+keyword appears) and none of these appears outside a string, a comment's text
+included: `INTO` after any verb (a SELECT's, MySQL's `TABLE t INTO OUTFILE` or
+`INTO @v`, `VALUES ... INTO`), `:=` (MySQL's `SELECT @v := 1`, which sets a
+variable as `INTO @v` does, a change a read-only transaction does not refuse,
+though it lasts only as long as the run's own connection: each run opens its
+own and closes it, `withSessionKnex`), a data-changing verb
+(DELETE, INSERT, MERGE, REPLACE but its string function, UPDATE), and, in a
+PRAGMA, a value it sets (`= value`, or SQLite's `name(value)`: every PRAGMA
+called with an argument but those whose argument names what they read, such
+as `table_info`, `index_list` or `integrity_check`). Every other statement,
+including one whose verb cannot be read, may write. The confirmations this
+rule adds, against the server-by-server readings it replaced: any statement
+with a backslash in it (`LIKE 'a\_b'`, PostgreSQL's `~ '\d+'`, MySQL's
+`'it\'s'`); PostgreSQL's `#>` and `#>>` before a quoted path, and its `#`
+operator before a quote, which MySQL reads as a line comment; a comment that
+holds a quote, `$`, `/*`, INTO, `:=` or a data-changing verb
+(`SELECT 1 -- it's here`, `SELECT 1 -- INTO later`); a nested comment; a
+dollar quote holding a quote, a comment opener, INTO, `:=` or a data-changing
+verb; a data-changing verb after a reading one (`SELECT ... FOR UPDATE`,
+`EXPLAIN DELETE ...`, which EXPLAIN ANALYZE runs); and PostgreSQL's old
+`f(a := 1)` named argument. Run
+sends a reading statement read-only with no write fields. A reading verb can
+still write in ways its text does not show (PostgreSQL's `nextval` or
+`setval`, a function that inserts): the database refuses it in the read-only
+transaction, and **Run as write** sends any statement through the same
+confirmation as a write. A statement that may write, or one sent with **Run as
+write**, waits in **Run this write statement?**, which shows it and the database;
+**Unlock writes and run** sends that confirmed statement with `readOnly: false`,
+`writeUnlocked`, `confirmed` and `confirmationDatabase`, and **Cancel** sends
+nothing. The service reads the verb itself: a statement that may write, or any
+request with `readOnly: false`, is refused with
+`vibe64_database_write_confirmation_required` before it reaches the database
+unless all four name this session's write database, whatever read-only flag
+the request claims.
 Copilot SQL remains read-only and uses the same execution owner as manual SQL.
 A result set reports the statement's real command: PostgreSQL's driver supplies
 it, and SQLite and MySQL read it from the executed statement's leading verb, with
 a WITH statement counted as SELECT only when no data-changing keyword appears in
-it. After a cell edit, row insert or row delete the editor re-runs its SQL only
-for SELECT, SHOW, DESCRIBE or EXPLAIN results, so a row-returning write such as
-`INSERT ... RETURNING` or `CALL` is never repeated; otherwise it reloads state.
+it. A data-changing WITH that PostgreSQL's driver tags SELECT reports its write
+(`dataChangingCommand`). A result without rows names its statement too: by
+PostgreSQL's command tag, and on MySQL and SQLite, whose drivers report none, by
+the statement's verb (`UPDATE completed`). After a cell edit, row insert or row delete the editor
+re-runs its SQL only for SELECT, SHOW, DESCRIBE or EXPLAIN results whose SQL only
+reads, so a row-returning write such as `INSERT ... RETURNING`, `CALL` or
+`WITH ... DELETE ... RETURNING` is never repeated; otherwise it reloads state.
 A manual or Copilot query keeps at most 500 rows and 2 MB of its result. For
 PostgreSQL and MySQL, the session's Knex clients (`boundedResultClients.js`)
 stream that statement's rows from the driver and keep only the first 501, so a
@@ -206,11 +291,24 @@ application feature owns, so its Knex modules take JSKIT's data-access
 infrastructure exception, each listed in `jskit-data-access.json`. Its own SQL
 is written as literals with bindings; the SQL a person writes runs as written.
 A cell edit, row insert or row delete takes its table, columns and key from the
-refreshed schema and refuses generated and identity columns. Every cell, original,
+refreshed schema and refuses generated and identity columns (a MySQL column
+whose default is an expression, `DEFAULT_GENERATED`, is neither). A key is a primary
+key, a unique constraint, or a complete unique index of plain columns: an index
+with an expression part (`(store_id, lower(email))`) is unique only with that
+expression, so neither it nor a MySQL UNIQUE constraint of its name is one. A
+cell edit or row delete runs in its own transaction: one that matched no row, or
+several (a key no longer unique since the refresh), is rolled back and refused,
+so nothing changed. Every cell, original,
 key and new-row value it binds must be NULL, text, a number, a boolean, binary
 data (`{ kind: "binary", base64 }`) or, for an insert, `{ useDefault: true }`;
 only a JSON column takes an object or array (bound as JSON text), and a
-PostgreSQL array column an array of plain values. Anything else is refused with
+PostgreSQL array column an array of plain values. A cell edit checks a JSON
+original as JSON, not as text (`CAST(... AS jsonb)` on PostgreSQL, whose `json`
+has no equality, `CAST(? AS JSON)` on MySQL, `json()` on SQLite). On PostgreSQL
+and MySQL, whose drivers read every JSON value as the value it holds, a scalar
+original (a number, string or boolean) is checked as JSON too and the new value
+is written as JSON text; a NULL cell's typed text is written as the JSON text it
+is, and SQLite reads a JSON column as text. Anything else is refused with
 `vibe64_database_value_invalid` before any SQL is built, because MySQL's driver
 writes an object binding as `column` = value pairs and an array as a list, which
 would set other columns of the edited row.

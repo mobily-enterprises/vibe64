@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +8,7 @@ import planOnFlag from "../../packages/vibe64-core/src/server/stateUpgrades/2026
 import { planChecking, readPlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { __testables, upgradePlanOnFlag } from "../../packages/vibe64-terminals/src/server/planOnFlagUpgrade.js";
 import { CHECK_FAILED_AFTER_FIX, PLAN_WAITING_WHY, planRunState } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import { IO_COUNTED, bytesRead } from "./processIo.js";
 
 // 20261215-plan-on-flag: a plan is on until the person pauses it. Every plan record a release before it saved
 // (schemaVersion 1, with a Stopped state) keeps the plan as it was in schemaVersion 2: a Stopped plan waits for the
@@ -210,9 +210,7 @@ test("an unreadable record stops the upgrade with its path, before anything is w
   }
 });
 
-/** The bytes this process has read through read calls so far (rchar). */
-const bytesRead = () => Number(/rchar: (\d+)/u.exec(readFileSync("/proc/self/io", "utf8"))[1]);
-
+/** One apply of the upgrade: the bytes it read through read calls (rchar) and its wall time in milliseconds. */
 async function measuredApply(systemRoot) {
   const before = bytesRead();
   const started = performance.now();
@@ -223,7 +221,7 @@ async function measuredApply(systemRoot) {
 
 // An upgrade's cost follows what it changes, never what is stored (docs/state-upgrades.md, the size rule): it reads
 // only plan records, never a plan, its Progress, an archive or anything else a session holds.
-test("its cost follows the plan records, never the sessions' other files or archives", async (t) => {
+test("its cost follows the plan records, never the sessions' other files or archives", IO_COUNTED, async (t) => {
   const small = await workspace(t);
   await put(path.join(small.activeSessionsRoot, "one/plans/state.json"), json(stoppedIn("building", { reason: "ended" })));
   const smallRun = await measuredApply(small.systemRoot);

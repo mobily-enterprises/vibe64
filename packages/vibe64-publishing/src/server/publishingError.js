@@ -5,7 +5,9 @@ const CONFLICT_CODES = new Set([
   "VIBE64_PUBLISH_CONFIRMATION_USED",
   "VIBE64_PUBLISH_BASELINE_MOVED",
   "VIBE64_PUBLISH_TAG_CONFLICT",
+  "VIBE64_PUBLISH_RELEASE_RUNNING",
   "vibe64_publishing_target_exists",
+  "vibe64_publishing_account_exists",
   "vibe64_publishing_keys_exist"
 ]);
 const FORBIDDEN_CODES = new Set([

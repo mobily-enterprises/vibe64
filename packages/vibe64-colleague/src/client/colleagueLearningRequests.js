@@ -34,7 +34,9 @@ function watchColleagueLearningRequests({
       if (await reveal() === false) return;
       // open: a lesson's Do it for me opens Colleague and sends nothing.
       if (value.kind === "open") return;
-      if (await send(value.message) === false) {
+      // The send refuses as false (locally) or as { ok: false, error } (the server's refusal).
+      const result = await send(value.message);
+      if (result === false || result?.ok === false) {
         throw new Error(value.kind === "stuck" ? "Colleague could not receive I'm stuck. Open Colleague and tell it where you are stuck."
           : "Colleague could not receive Teach me. Open Colleague and ask it to teach this step.");
       }

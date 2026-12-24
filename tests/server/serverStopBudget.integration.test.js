@@ -76,13 +76,13 @@ function processIsAlive(pid) {
 
 /**
  * Starts the busy stop test server (`env` adds to its environment) and waits until its request, background job,
- * poller and terminal all run. The test's end kills whatever of it is left, by pid.
+ * poller and terminal all run. The test's end kills whatever of it is left, by pid, and only once all of it has ended
+ * removes its folder, which the server, its commands and its terminal write in.
  */
 async function startBusyServer(t, env = {}) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-stop-budget-"));
-  t.after(() => rm(root, { force: true, recursive: true }));
   const port = await portBelowEphemeralRange();
   const origin = `http://127.0.0.1:${port}`;
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-stop-budget-"));
   const server = spawn(process.execPath, [SERVER], {
     cwd: APP_ROOT,
     env: { ...process.env, ...env, HOST: "127.0.0.1", PORT: String(port), VIBE64_STOP_TEST_ROOT: root },
@@ -98,14 +98,21 @@ async function startBusyServer(t, env = {}) {
     .map(({ detail }) => Number(detail.split(" ")[1]));
   const terminalPids = () => readEvents(root).filter(({ event }) => event === "terminal-running")
     .map(({ detail }) => Number(detail));
+  // One hook, so the folder goes only after everything writing in it has ended, on a failed start or assertion too.
   t.after(async () => {
-    if (server.exitCode === null && server.signalCode === null) {
-      server.kill("SIGKILL");
-      await exited;
-    }
-    // What a stop left running, by its own pids.
-    for (const pid of [...childPids(), ...terminalPids()]) {
-      try { process.kill(pid, "SIGKILL"); } catch { /* ended */ }
+    try {
+      if (server.exitCode === null && server.signalCode === null) {
+        server.kill("SIGKILL");
+        await exited;
+      }
+      // What a stop left running, by its own pids.
+      const pids = [...childPids(), ...terminalPids()];
+      for (const pid of pids) {
+        try { process.kill(pid, "SIGKILL"); } catch { /* ended */ }
+      }
+      await waitUntil(() => pids.every((pid) => !processIsAlive(pid)), "the commands and the terminal to end", 10_000);
+    } finally {
+      await rm(root, { force: true, recursive: true });
     }
   });
 

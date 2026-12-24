@@ -28,13 +28,13 @@ beforeEach(() => {
       ]
     })) })));
 });
-function mount({ mode = "auto", saved = selection, disabled = false, saveSelection } = {}) {
+function mount({ mode = "auto", saved = selection, disabled = false, saveSelection, canConfigure = false } = {}) {
   const open = ref(false);
   const session = { sessionId: "one", assistantSelection: saved, metadata: { assistant_routing: JSON.stringify({ mode,
     ...(mode === "custom" ? { override: saved } : {}) }) } };
   const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
   app = renderer.createApp({ ...Menu, render: () => null }, { modelValue: open.value, session,
-    changesDisabled: disabled, sessionsApiPath: "/api/sessions", saveSelection });
+    changesDisabled: disabled, sessionsApiPath: "/api/sessions", saveSelection, canConfigure });
   app.provide(ssrContextKey, { modules: new Set() }); app.mount({});
   return app._instance.setupState;
 }
@@ -149,4 +149,36 @@ it("chooses a new session's AI without a session: nothing loads until it opens, 
   expect(saveSelection).toHaveBeenCalledWith(expect.objectContaining({ modelProviderId: "other", modelId: "glm" }));
   expect(mocks.save).not.toHaveBeenCalled();
   expect(state.menuOpen).toBe(false);
+});
+
+// Z.AI's paid models are unlocked on every orchestrator and the session runs a paid one.
+function unlockPaidModels({ agents } = {}) {
+  mocks.engines.value = mocks.engines.value.map(engine => ({ ...engine, ...(agents ? { agents } : {}),
+    modelProviders: engine.modelProviders.map(provider => ({ ...provider,
+      modelAccess: { configurable: true, label: "Unlock all models", mode: "all", recommendedModelId: "glm" },
+      models: provider.models.map(model => ({ ...model, status: "available" })) })) }));
+  return { ...selection, modelId: "paid", variantId: "" };
+}
+const accessChanges = () => mocks.save.mock.calls.filter(([context]) => "unlocked" in context);
+
+it("says why paid models stay unlocked when the chat cannot return to the recommended model first", async () => {
+  const saved = unlockPaidModels({ agents: [{ id: "build", mode: "primary", modelId: "paid" }] });
+  const state = mount({ saved, canConfigure: true }); state.menuOpen = true; await nextTick();
+  expect(state.modelAccessUnlocked).toBe(true);
+  state.requestModelAccessChange(false);
+  await vi.waitFor(() => expect(state.modelAccessUpdating).toBe(false));
+  expect(state.saveError).toMatch(/Paid models stay unlocked.*GLM/u);
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it("locking paid models returns the chat to the recommended model on its own orchestrator, not the one being viewed", async () => {
+  const saved = unlockPaidModels();
+  const state = mount({ saved, canConfigure: true }); state.menuOpen = true; await nextTick();
+  state.selectEngine("codex"); await nextTick(); await nextTick();
+  expect(state.choice.draftSelection.value).toMatchObject({ engineId: "codex", modelProviderId: "zai", modelId: "glm" });
+  state.requestModelAccessChange(false);
+  await vi.waitFor(() => expect(state.modelAccessUpdating).toBe(false));
+  expect(state.saveError).toBe("");
+  expect(mocks.save.mock.calls[0][0].assistantSelection).toMatchObject({ engineId: "opencode", modelProviderId: "zai", modelId: "glm" });
+  expect(accessChanges()).toEqual([[expect.objectContaining({ modelProviderId: "zai", unlocked: false })]]);
 });

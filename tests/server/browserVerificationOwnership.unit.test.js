@@ -11,11 +11,15 @@ test("a sole agent invites the user before continuing its own browser checks", (
 });
 
 // The owner, 22 Dec 2026: a level is only a model, so Auto's Junior no longer leaves its browser checks to Senior.
+// An implementation turn is a request's own (no intent) or a fix; the plan's instructions come with either.
 test("every level's implementation owns its own browser verification: none is handed to Senior", () => {
   for (const mode of ["junior", "senior"]) {
-    const prompt = assistantModePrompt(mode, "Implement the feature.", { browserReview: true });
-    assert.match(prompt, /You own the remaining verification/);
-    assert.doesNotMatch(prompt, /Senior review owns|Do not run those checks in this implementation turn|Senior will perform/);
+    for (const options of [{}, { intent: "fix" }, { planInstructions: "Follow the plan." }]) {
+      const prompt = assistantModePrompt(mode, "Implement the feature.", options);
+      const label = `${mode} ${JSON.stringify(options)}`;
+      assert.match(prompt, /You own the remaining verification, including relevant browser checks/, label);
+      assert.doesNotMatch(prompt, /Senior review owns|Do not run those checks in this implementation turn|Senior will perform/, label);
+    }
   }
 });
 

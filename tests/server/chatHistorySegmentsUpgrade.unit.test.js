@@ -7,6 +7,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { CONVERSATION_LOG_PAGE_ROLES } from "@jskit-ai/assistant-core/shared/conversation";
 import { upgradeChatHistorySegments } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
+import { checkConversationFiles, conversationFiles } from "@local/vibe64-runtime/server/sessionConversationFiles";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { MOVED_TRANSCRIPT_NOTE, wholeTranscriptLogContents } from "@local/vibe64-runtime/server/sessionTranscriptLog";
 
@@ -218,4 +219,22 @@ test("the upgrade refuses an unreadable chat before changing anything, and a cha
   await assert.rejects(f.run(false), /still in an earlier layout/u);
   await assert.rejects(f.run(true), /still in an earlier layout/u);
   assert.equal(await readFile(good.file, "utf8"), good.contents);
+});
+
+// The upgrade's proof that a conversion lost nothing (checkConversationFiles) reads each file as this release does, and
+// this release opens a history file only under the generation the chat's current file and index name: one named under
+// any other generation is a file the chat could never read, so the proof refuses it.
+test("the conversion's proof refuses a history file named under another generation than the chat's", () => {
+  const record = wholeChat(200);
+  const files = [...conversationFiles(record)];
+  const proved = (rename) => {
+    const check = checkConversationFiles(record);
+    for (const [relative, contents] of files) check.file(rename(relative), contents);
+    check.finish();
+  };
+  proved((relative) => relative);
+  assert.ok(files.some(([relative]) => /^history\/segment-000001-1\.json$/u.test(relative)), files.map(([name]) => name).join(", "));
+  for (const renamed of [/^(history\/segment-000001-)\d+/u, /^(history\/index-)\d+/u]) {
+    assert.throws(() => proved((relative) => relative.replace(renamed, (_name, prefix) => `${prefix}7`)), /another generation/u, String(renamed));
+  }
 });

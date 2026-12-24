@@ -21,18 +21,22 @@ const { xs } = useDisplay();
 const runs = ref([]);
 const loading = ref(false);
 const error = ref("");
+// Only the latest read shows its answer: one for a page shown before, which answers later, is dropped.
+let reading = 0;
 
 async function load() {
-  if (!props.page) return;
-  loading.value = true;
+  const asked = ++reading;
   runs.value = [];
+  error.value = "";
+  loading.value = Boolean(props.page);
+  if (!props.page) return;
   try {
-    runs.value = (await readRefreshRuns(props.projectSlug, props.page.id)).runs || [];
-    error.value = "";
+    const answer = await readRefreshRuns(props.projectSlug, props.page.id);
+    if (asked === reading) runs.value = answer.runs || [];
   } catch (cause) {
-    error.value = cause?.message || "The refresh log could not load.";
+    if (asked === reading) error.value = cause?.message || "The refresh log could not load.";
   } finally {
-    loading.value = false;
+    if (asked === reading) loading.value = false;
   }
 }
 

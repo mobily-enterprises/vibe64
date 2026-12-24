@@ -12,8 +12,11 @@
  */
 
 // What the AI's plan texts say in place of the final check when the chat's "Run full test suite after plan" switch is
-// off (assistantRoutingPlanChecks.js then finishes the plan without one).
-const PLAN_NO_FULL_TEST_SUITE = "This chat runs no full test suite after the plan: once the plan's Review and Deslop completes it, the plan is Done.";
+// off: assistantRoutingPlanChecks.js then runs the host's quick check before Save where its runner has one, and
+// otherwise finishes the plan without a check.
+const PLAN_NO_FULL_TEST_SUITE = "This chat runs no full test suite after the plan: once the plan's Review and Deslop completes it, the plan is " +
+  "Done, or, where this host has a quick check (such as jskit check, seconds), Vibe64 runs only that before saving and the " +
+  "plan is Done once it passes; a failing quick check gets one automatic fix and runs once more, then waits for the person.";
 
 // How the person reads that turn's step.
 const WHOLE_CHECKS_LABEL = "The plan's final check";

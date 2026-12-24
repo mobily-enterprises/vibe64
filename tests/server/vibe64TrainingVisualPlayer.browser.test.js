@@ -91,7 +91,10 @@ async function fixture(t) {
     await page.waitForFunction(() => window.visualFixture?.state()?.phase === "ready");
   } catch (cause) {
     t.diagnostic(JSON.stringify(await page.evaluate(() => ({ state: window.visualFixture?.state(), body: document.body.innerText }))));
-    await page.screenshot({ path: "/tmp/vibe64-training-visual-player-startup.png", fullPage: true });
+    // Kept as the failure's evidence, in a folder of its own that a parallel run cannot overwrite.
+    const evidence = path.join(await mkdtemp(path.join(os.tmpdir(), "vibe64-training-visual-player-failed-")), "startup.png");
+    await page.screenshot({ path: evidence, fullPage: true });
+    t.diagnostic(`Startup screenshot: ${evidence}`);
     throw cause;
   }
   return { page, privateRequests: () => privateRequests, title: resource.visual.title };

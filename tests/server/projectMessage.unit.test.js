@@ -10,6 +10,7 @@ import { sessionClosingMetadata } from "@local/vibe64-runtime/server/sessionLife
 import { listProjectSessions, readProjectPreview, sendProjectMessage } from "../../packages/vibe64-terminals/src/server/projectMessage.js";
 import { createAgentSessionCommandService, prepareAgentSessionCommand } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
 import { prepareAgentHelperCommand } from "../../packages/vibe64-terminals/src/server/agentHelperCommand.js";
+import { createProjectServices } from "../../packages/vibe64-terminals/src/server/projectServices.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
 test("project messages use only the current selected Main session with fresh access and fire-and-forget delivery", { timeout: 15_000 }, async (t) => {
@@ -133,24 +134,29 @@ test("the installed helper sends through its bound socket and supplies server-ow
     sendProjectMessage: async input => { calls.push(input); return { ok: true, sessionId: "selected", messageId: input.messageId }; },
     stopOwnedExecutions: async () => ({ supported: true, ok: true })
   });
-  t.after(() => service.closeAllForSession("source"));
-  const prepared = await prepareAgentSessionCommand({ commandService: service, sessionId: "source", wrapperHostDir: root });
-  await prepareAgentHelperCommand({ env: process.env, wrapperHostDir: root });
-  const result = await promisify(execFile)(path.join(root, "vibe64-helper"),
-    ["session", "message-project", "jskit-ai", "Publish then ping online with the version.", "stable-id"],
-    { env: { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL } });
-  assert.equal(JSON.parse(result.stdout).sessionId, "selected");
-  assert.deepEqual(calls, [{ projectSlug: "jskit-ai", message: "Publish then ping online with the version.",
-    messageId: "stable-id", sourceProject: "online", sourceSession: "source", actor: { username: "owner" } }]);
-  await promisify(execFile)(path.join(root, "vibe64-helper"),
-    ["session", "message-project", "online", "--session", "other-session", "Please check this.", "exact-id"],
-    { env: { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL } });
-  assert.deepEqual(calls[1], { projectSlug: "online", destinationSessionId: "other-session", message: "Please check this.",
-    messageId: "exact-id", sourceProject: "online", sourceSession: "source", actor: { username: "owner" } });
-  await assert.rejects(promisify(execFile)(path.join(root, "vibe64-helper"),
-    ["session", "message-project", "online", "--session", "other-session"],
-    { env: { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL } }), /Usage:/);
-  assert.equal(calls.length, 2, "Malformed addressing never reaches the command service");
+  // The session's command service closes in the finally, before the after hooks remove the test's folder
+  // (node:test runs after hooks in the order they were added).
+  try {
+    const prepared = await prepareAgentSessionCommand({ commandService: service, sessionId: "source", wrapperHostDir: root });
+    await prepareAgentHelperCommand({ env: process.env, wrapperHostDir: root });
+    const result = await promisify(execFile)(path.join(root, "vibe64-helper"),
+      ["session", "message-project", "jskit-ai", "Publish then ping online with the version.", "stable-id"],
+      { env: { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL } });
+    assert.equal(JSON.parse(result.stdout).sessionId, "selected");
+    assert.deepEqual(calls, [{ projectSlug: "jskit-ai", message: "Publish then ping online with the version.",
+      messageId: "stable-id", sourceProject: "online", sourceSession: "source", actor: { username: "owner" } }]);
+    await promisify(execFile)(path.join(root, "vibe64-helper"),
+      ["session", "message-project", "online", "--session", "other-session", "Please check this.", "exact-id"],
+      { env: { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL } });
+    assert.deepEqual(calls[1], { projectSlug: "online", destinationSessionId: "other-session", message: "Please check this.",
+      messageId: "exact-id", sourceProject: "online", sourceSession: "source", actor: { username: "owner" } });
+    await assert.rejects(promisify(execFile)(path.join(root, "vibe64-helper"),
+      ["session", "message-project", "online", "--session", "other-session"],
+      { env: { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL } }), /Usage:/);
+    assert.equal(calls.length, 2, "Malformed addressing never reaches the command service");
+  } finally {
+    await service.closeAllForSession("source");
+  }
 });
 
 test("exact same-project messages and replies retain their recipients and reject self-delivery without side effects", async (t) => {
@@ -162,9 +168,9 @@ test("exact same-project messages and replies retain their recipients and reject
   let delivered;
   const sent = [], prepared = [], failures = [];
   const dependencies = {
-    authorize: async (actor, project) => { assert.equal(project, "compas-next"); return actor; },
+    authorize: async (actor, project) => { assert.equal(project, "books"); return actor; },
     project: {
-      runInProjectContext: async (project, operation) => { assert.equal(project, "compas-next"); return operation(); },
+      runInProjectContext: async (project, operation) => { assert.equal(project, "books"); return operation(); },
       readCurrentProject: async () => ({ runtime: { open: true } }),
       createRuntime: async () => ({
         listSessionSummaries: options => store.listSessionSummaries(options),
@@ -192,12 +198,12 @@ test("exact same-project messages and replies retain their recipients and reject
   };
   for (const [sourceSession, destinationSessionId] of [["a", "b"], ["b", "a"]]) {
     delivered = Promise.withResolvers();
-    const receipt = await sendProjectMessage({ sourceProject: "compas-next", projectSlug: "compas-next",
+    const receipt = await sendProjectMessage({ sourceProject: "books", projectSlug: "books",
       sourceSession, destinationSessionId, message: `From ${sourceSession}`, messageId: `from-${sourceSession}` }, dependencies);
     await delivered.promise;
     assert.equal(receipt.sessionId, destinationSessionId);
     assert.equal(sent.at(-1).sessionId, destinationSessionId);
-    assert.ok(sent.at(-1).message.message.includes(`message-project compas-next --session ${sourceSession};`));
+    assert.ok(sent.at(-1).message.message.includes(`message-project books --session ${sourceSession};`));
     const outbound = (await store.readConversationLog(sourceSession)).find(turn => turn.metadata?.projectMessage?.direction === "sent");
     const inbound = (await store.readConversationLog(destinationSessionId)).find(turn => turn.metadata?.projectMessage?.direction === "received");
     assert.equal(outbound.metadata.projectMessage.status, "delivered");
@@ -206,7 +212,7 @@ test("exact same-project messages and replies retain their recipients and reject
   }
   assert.equal((await store.readConversationLog("other")).length, 0, "The selected session never receives explicit messages");
   selected = "a";
-  const input = { sourceProject: "compas-next", projectSlug: "compas-next", sourceSession: "a", message: "Do not send", messageId: "refused" };
+  const input = { sourceProject: "books", projectSlug: "books", sourceSession: "a", message: "Do not send", messageId: "refused" };
   for (const target of [{}, { destinationSessionId: "a" }]) {
     await assert.rejects(sendProjectMessage({ ...input, ...target }, dependencies), { code: "vibe64_project_message_self_delivery" });
   }
@@ -241,19 +247,24 @@ test("project-preview returns the other project's current Preview URL through th
     readProjectPreview: async input => { calls.push(input); return { ok: true, url: "https://v64preview-abc.example.test/?vibe64_preview_token=t" }; },
     stopOwnedExecutions: async () => ({ supported: true, ok: true })
   });
-  t.after(() => service.closeAllForSession("source"));
-  const prepared = await prepareAgentSessionCommand({ commandService: service, sessionId: "source", wrapperHostDir: root });
-  await prepareAgentHelperCommand({ env: process.env, wrapperHostDir: root });
-  const env = { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL };
-  const result = await promisify(execFile)(path.join(root, "vibe64-helper"), ["session", "project-preview", "shop"], { env });
-  assert.equal(result.stdout, "https://v64preview-abc.example.test/?vibe64_preview_token=t\n");
-  await promisify(execFile)(path.join(root, "vibe64-helper"), ["session", "project-preview", "shop", "--session", "s-2"], { env });
-  assert.deepEqual(calls, [
-    { projectSlug: "shop", sourceProject: "inspector", sourceSession: "source", actor: { username: "owner" } },
-    { projectSlug: "shop", destinationSessionId: "s-2", sourceProject: "inspector", sourceSession: "source", actor: { username: "owner" } }
-  ]);
-  await assert.rejects(promisify(execFile)(path.join(root, "vibe64-helper"), ["session", "project-preview", "shop", "--session"], { env }), /Usage:/);
-  assert.equal(calls.length, 2, "Malformed addressing never reaches the command service");
+  // The session's command service closes in the finally, before the after hooks remove the test's folder
+  // (node:test runs after hooks in the order they were added).
+  try {
+    const prepared = await prepareAgentSessionCommand({ commandService: service, sessionId: "source", wrapperHostDir: root });
+    await prepareAgentHelperCommand({ env: process.env, wrapperHostDir: root });
+    const env = { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL };
+    const result = await promisify(execFile)(path.join(root, "vibe64-helper"), ["session", "project-preview", "shop"], { env });
+    assert.equal(result.stdout, "https://v64preview-abc.example.test/?vibe64_preview_token=t\n");
+    await promisify(execFile)(path.join(root, "vibe64-helper"), ["session", "project-preview", "shop", "--session", "s-2"], { env });
+    assert.deepEqual(calls, [
+      { projectSlug: "shop", sourceProject: "inspector", sourceSession: "source", actor: { username: "owner" } },
+      { projectSlug: "shop", destinationSessionId: "s-2", sourceProject: "inspector", sourceSession: "source", actor: { username: "owner" } }
+    ]);
+    await assert.rejects(promisify(execFile)(path.join(root, "vibe64-helper"), ["session", "project-preview", "shop", "--session"], { env }), /Usage:/);
+    assert.equal(calls.length, 2, "Malformed addressing never reaches the command service");
+  } finally {
+    await service.closeAllForSession("source");
+  }
 });
 
 test("readProjectPreview re-reads the Preview, never waits past its bound and refuses closed or own sessions", async () => {
@@ -307,11 +318,11 @@ const GEOFF = "2026-10-13_23-38-44";
 const JOBS = "2026-10-21_06-04-48";
 
 /**
- * A project "compas" whose selected session is Geoff, with one other active
+ * A project "books" whose selected session is Geoff, with one other active
  * session, "new owners jobs", and sessions no message may reach: a blocked
  * one, a closing one and a hidden renewal successor.
  */
-async function compasProject(t, extraSessions = []) {
+async function booksProject(t, extraSessions = []) {
   const root = await mkdtemp(path.join(os.tmpdir(), "project-message-names-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const store = createVibe64SessionStore({ projectContextRoot: root, projectRuntimeRoot: path.join(root, "runtime") });
@@ -338,7 +349,7 @@ async function compasProject(t, extraSessions = []) {
   const sent = [];
   const deliveredReceipts = [];
   const project = {
-    runInProjectContext: async (slug, operation) => { assert.equal(slug, "compas"); return operation(); },
+    runInProjectContext: async (slug, operation) => { assert.equal(slug, "books"); return operation(); },
     readCurrentProject: async () => ({ runtime: { open: true } }),
     createRuntimeWithoutSource: async () => ({
       listSessionSummaries: options => store.listSessionSummaries(options),
@@ -366,76 +377,81 @@ async function compasProject(t, extraSessions = []) {
 }
 
 test("an assistant finds the other session by listing, or by its name, without anyone giving an ID", async (t) => {
-  const compas = await compasProject(t);
+  const books = await booksProject(t);
   const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
     project: {
-      readCurrentProject: async () => ({ slug: "compas", projectRoot: compas.root }),
-      runInProjectContext: async (slug, operation) => { assert.equal(slug, "compas"); return operation(); },
+      readCurrentProject: async () => ({ slug: "books", projectRoot: books.root }),
+      runInProjectContext: async (slug, operation) => { assert.equal(slug, "books"); return operation(); },
       createSessionStore: async () => ({
-        readSessionSourceDescriptor: async () => ({ metadata: { source_path: path.join(compas.root, `sessions/active/${GEOFF}/source`), source_kind: "session_clone", source_path_authority: "managed_session_source" } }),
+        readSessionSourceDescriptor: async () => ({ metadata: { source_path: path.join(books.root, `sessions/active/${GEOFF}/source`), source_kind: "session_clone", source_path_authority: "managed_session_source" } }),
         readMetadataValue: async () => JSON.stringify({ submittedBy: { username: "owner" } })
       })
     },
-    listProjectSessions: input => listProjectSessions(input, compas.access),
-    sendProjectMessage: input => sendProjectMessage(input, compas.messaging),
+    listProjectSessions: input => listProjectSessions(input, books.access),
+    sendProjectMessage: input => sendProjectMessage(input, books.messaging),
     stopOwnedExecutions: async () => ({ supported: true, ok: true })
   });
-  t.after(() => service.closeAllForSession(GEOFF));
-  const prepared = await prepareAgentSessionCommand({ commandService: service, sessionId: GEOFF, wrapperHostDir: compas.root });
-  await prepareAgentHelperCommand({ env: process.env, wrapperHostDir: compas.root });
-  const helper = args => promisify(execFile)(path.join(compas.root, "vibe64-helper"), ["session", ...args],
-    { env: { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL } });
+  // The session's command service closes in the finally, before the after hooks remove the test's folder
+  // (node:test runs after hooks in the order they were added).
+  try {
+    const prepared = await prepareAgentSessionCommand({ commandService: service, sessionId: GEOFF, wrapperHostDir: books.root });
+    await prepareAgentHelperCommand({ env: process.env, wrapperHostDir: books.root });
+    const helper = args => promisify(execFile)(path.join(books.root, "vibe64-helper"), ["session", ...args],
+      { env: { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL } });
 
-  // "Send this to the other session": the selected session is the sender itself.
-  const refused = await helper(["message-project", "compas", "Please pick up the owners jobs."]).then(
-    () => assert.fail("Self-delivery was accepted"), error => error);
-  assert.match(refused.stderr, /selected session of compas receives the message, and that is your own session/);
-  assert.match(refused.stderr, /run `vibe64-helper session list-project compas`/);
-  assert.match(refused.stderr, /--session <id-or-name>/);
-  assert.match(refused.stderr, /If exactly one other active session is listed, send to it/);
-  assert.doesNotMatch(refused.stderr, /no other recipient exists/);
-  assert.equal(compas.sent.length, 0);
+    // "Send this to the other session": the selected session is the sender itself.
+    const refused = await helper(["message-project", "books", "Please pick up the owners jobs."]).then(
+      () => assert.fail("Self-delivery was accepted"), error => error);
+    assert.match(refused.stderr, /selected session of books receives the message, and that is your own session/);
+    assert.match(refused.stderr, /run `vibe64-helper session list-project books`/);
+    assert.match(refused.stderr, /--session <id-or-name>/);
+    assert.match(refused.stderr, /If exactly one other active session is listed, send to it/);
+    assert.doesNotMatch(refused.stderr, /no other recipient exists/);
+    assert.equal(books.sent.length, 0);
 
-  const listed = await helper(["list-project", "compas"]);
-  assert.equal(listed.stdout, `${GEOFF}  Geoff  (your session, selected)\n${JOBS}  new owners jobs\n`);
-  const { sessions } = JSON.parse((await helper(["list-project", "compas", "--json"])).stdout);
-  assert.deepEqual(sessions, [
-    { sessionId: GEOFF, sessionName: "Geoff", own: true, selected: true },
-    { sessionId: JOBS, sessionName: "new owners jobs", own: false, selected: false }
-  ]);
-  const others = sessions.filter(session => !session.own);
-  assert.equal(others.length, 1, "Exactly one other active session, so the assistant uses it");
-  const byId = JSON.parse((await helper(["message-project", "compas", "--session", others[0].sessionId, "Please pick up the owners jobs.", "jobs-1"])).stdout);
-  assert.equal(byId.sessionId, JOBS);
+    const listed = await helper(["list-project", "books"]);
+    assert.equal(listed.stdout, `${GEOFF}  Geoff  (your session, selected)\n${JOBS}  new owners jobs\n`);
+    const { sessions } = JSON.parse((await helper(["list-project", "books", "--json"])).stdout);
+    assert.deepEqual(sessions, [
+      { sessionId: GEOFF, sessionName: "Geoff", own: true, selected: true },
+      { sessionId: JOBS, sessionName: "new owners jobs", own: false, selected: false }
+    ]);
+    const others = sessions.filter(session => !session.own);
+    assert.equal(others.length, 1, "Exactly one other active session, so the assistant uses it");
+    const byId = JSON.parse((await helper(["message-project", "books", "--session", others[0].sessionId, "Please pick up the owners jobs.", "jobs-1"])).stdout);
+    assert.equal(byId.sessionId, JOBS);
 
-  // "Send this to new owners jobs": the name is enough.
-  const byName = JSON.parse((await helper(["message-project", "compas", "--session", "New Owners Jobs", "Here is the follow-up.", "jobs-2"])).stdout);
-  assert.equal(byName.sessionId, JOBS);
-  assert.deepEqual(compas.sent.map(delivery => delivery.sessionId), [JOBS, JOBS]);
-  await compas.waitForDeliveries(2);
+    // "Send this to new owners jobs": the name is enough.
+    const byName = JSON.parse((await helper(["message-project", "books", "--session", "New Owners Jobs", "Here is the follow-up.", "jobs-2"])).stdout);
+    assert.equal(byName.sessionId, JOBS);
+    assert.deepEqual(books.sent.map(delivery => delivery.sessionId), [JOBS, JOBS]);
+    await books.waitForDeliveries(2);
 
-  for (const malformed of [["list-project"], ["list-project", "compas", "--yaml"], ["list-project", "compas", "--json", "extra"]]) {
-    await assert.rejects(helper(malformed), /Usage:/);
+    for (const malformed of [["list-project"], ["list-project", "books", "--yaml"], ["list-project", "books", "--json", "extra"]]) {
+      await assert.rejects(helper(malformed), /Usage:/);
+    }
+    const usage = (await helper(["--help"])).stdout;
+    assert.match(usage, /list-project <project> \[--json\]/);
+    assert.match(usage, /--session <session-id-or-name>/);
+    assert.match(usage, /If exactly one other active session is listed, use it/);
+
+    await books.store.writeStatus(JOBS, "blocked");
+    assert.equal((await helper(["list-project", "books"])).stdout,
+      `${GEOFF}  Geoff  (your session, selected)\nNo other active session of books can receive a message.\n`);
+  } finally {
+    await service.closeAllForSession(GEOFF);
   }
-  const usage = (await helper(["--help"])).stdout;
-  assert.match(usage, /list-project <project> \[--json\]/);
-  assert.match(usage, /--session <session-id-or-name>/);
-  assert.match(usage, /If exactly one other active session is listed, use it/);
-
-  await compas.store.writeStatus(JOBS, "blocked");
-  assert.equal((await helper(["list-project", "compas"])).stdout,
-    `${GEOFF}  Geoff  (your session, selected)\nNo other active session of compas can receive a message.\n`);
 });
 
 test("--session resolves an exact ID first, then one active session by name, and never falls back to the selection", async (t) => {
-  const compas = await compasProject(t, [
+  const books = await booksProject(t, [
     ["2026-10-22_08-00-00", JOBS],
     ["2026-10-23_08-00-00", "Review"],
     ["2026-10-24_08-00-00", "REVIEW"]
   ]);
-  compas.selection.sessionId = JOBS;
-  const input = { sourceProject: "compas", projectSlug: "compas", sourceSession: GEOFF, message: "Hello", actor: { username: "owner" } };
-  const send = (destinationSessionId, messageId) => sendProjectMessage({ ...input, destinationSessionId, messageId }, compas.messaging);
+  books.selection.sessionId = JOBS;
+  const input = { sourceProject: "books", projectSlug: "books", sourceSession: GEOFF, message: "Hello", actor: { username: "owner" } };
+  const send = (destinationSessionId, messageId) => sendProjectMessage({ ...input, destinationSessionId, messageId }, books.messaging);
 
   assert.equal((await send("  new OWNERS jobs ", "name")).sessionId, JOBS, "Names ignore case and spaces; blocked namesakes do not count");
   assert.equal((await send(JOBS, "id")).sessionId, JOBS, "An exact ID wins over a session named like that ID");
@@ -443,12 +459,12 @@ test("--session resolves an exact ID first, then one active session by name, and
 
   const ambiguous = await send("review", "ambiguous").then(() => assert.fail("Ambiguous name was accepted"), error => error);
   assert.equal(ambiguous.code, "vibe64_project_session_ambiguous");
-  assert.match(ambiguous.message, /2 active sessions of compas are named "review": 2026-10-23_08-00-00 "Review"; 2026-10-24_08-00-00 "REVIEW"/);
+  assert.match(ambiguous.message, /2 active sessions of books are named "review": 2026-10-23_08-00-00 "Review"; 2026-10-24_08-00-00 "REVIEW"/);
   assert.deepEqual(ambiguous.details.candidates.map(candidate => candidate.sessionId), ["2026-10-23_08-00-00", "2026-10-24_08-00-00"]);
 
   const missing = await send("nobody", "missing").then(() => assert.fail("Unknown name was accepted"), error => error);
   assert.equal(missing.code, "vibe64_project_session_not_found");
-  assert.match(missing.message, /compas has no active session with the ID or name "nobody"/);
+  assert.match(missing.message, /books has no active session with the ID or name "nobody"/);
   assert.match(missing.message, new RegExp(`${GEOFF} "Geoff" \\(your session\\); ${JOBS} "new owners jobs"`));
   assert.equal(missing.details.candidates.length, 5);
 
@@ -459,18 +475,18 @@ test("--session resolves an exact ID first, then one active session by name, and
   const self = await send("geoff", "self").then(() => assert.fail("Self-delivery was accepted"), error => error);
   assert.equal(self.code, "vibe64_project_message_self_delivery");
   assert.match(self.message, /--session geoff names your own session/);
-  assert.equal(compas.sent.length, 3, "Refused addresses never reach the selected session");
-  await compas.waitForDeliveries(3);
+  assert.equal(books.sent.length, 3, "Refused addresses never reach the selected session");
+  await books.waitForDeliveries(3);
 
   const launched = [];
-  const preview = { ...compas.access, launchTarget: { launchStatus: async id => { launched.push(id); return { previewTarget: { href: "http://127.0.0.1:49300/" } }; } } };
-  const previewInput = { projectSlug: "compas", sourceProject: "compas", sourceSession: GEOFF, actor: input.actor };
+  const preview = { ...books.access, launchTarget: { launchStatus: async id => { launched.push(id); return { previewTarget: { href: "http://127.0.0.1:49300/" } }; } } };
+  const previewInput = { projectSlug: "books", sourceProject: "books", sourceSession: GEOFF, actor: input.actor };
   assert.equal((await readProjectPreview({ ...previewInput, destinationSessionId: "new owners jobs" }, preview)).sessionId, JOBS);
   await assert.rejects(readProjectPreview({ ...previewInput, destinationSessionId: "review" }, preview), { code: "vibe64_project_session_ambiguous" });
   await assert.rejects(readProjectPreview({ ...previewInput, destinationSessionId: "Geoff" }, preview), { code: "vibe64_project_preview_self" });
   assert.deepEqual(launched, [JOBS]);
 
-  const listing = await listProjectSessions({ projectSlug: "compas", sourceProject: "other", sourceSession: "x", actor: input.actor }, compas.access);
+  const listing = await listProjectSessions({ projectSlug: "books", sourceProject: "other", sourceSession: "x", actor: input.actor }, books.access);
   assert.deepEqual(listing.sessions.map(session => [session.sessionId, session.own, session.selected]), [
     [GEOFF, false, false], [JOBS, false, true], ["2026-10-22_08-00-00", false, false],
     ["2026-10-23_08-00-00", false, false], ["2026-10-24_08-00-00", false, false]
@@ -478,10 +494,34 @@ test("--session resolves an exact ID first, then one active session by name, and
 });
 
 test("list-project refuses a closed project and a malformed slug with their own codes", async (t) => {
-  const compas = await compasProject(t);
-  const closed = { ...compas.access, project: { ...compas.access.project, readCurrentProject: async () => ({ runtime: { open: false } }) } };
-  await assert.rejects(listProjectSessions({ projectSlug: "compas", sourceProject: "compas", sourceSession: GEOFF, actor: null }, closed),
+  const books = await booksProject(t);
+  const closed = { ...books.access, project: { ...books.access.project, readCurrentProject: async () => ({ runtime: { open: false } }) } };
+  await assert.rejects(listProjectSessions({ projectSlug: "books", sourceProject: "books", sourceSession: GEOFF, actor: null }, closed),
     { code: "vibe64_project_sessions_project_closed" });
-  await assert.rejects(listProjectSessions({ projectSlug: "Compas!", sourceProject: "compas", sourceSession: GEOFF, actor: null }, compas.access),
+  await assert.rejects(listProjectSessions({ projectSlug: "Books!", sourceProject: "books", sourceSession: GEOFF, actor: null }, books.access),
     { code: "vibe64_project_sessions_input_required" });
+});
+
+test("list-project and project-preview refuse a closing project as their own, never as a message's", async (t) => {
+  const books = await booksProject(t);
+  // The host's project services with the project's Close begun, wired as serviceCommandServices.js wires them.
+  const services = createProjectServices();
+  const context = { projectContextRoot: books.root };
+  services.beginClose(context);
+  const closing = { ...books.access, assertOpen: (_projectRecord, refusal) => services.assertOpen(context, refusal) };
+  const input = { projectSlug: "books", sourceProject: "other", sourceSession: "x", actor: null };
+  await assert.rejects(listProjectSessions(input, closing), {
+    code: "vibe64_project_sessions_project_closed",
+    message: "books is closing, so none of its sessions can receive messages. Ask the person to open it."
+  });
+  const launched = [];
+  const preview = { ...closing, launchTarget: { launchStatus: async (id) => { launched.push(id); return { previewTarget: {} }; } } };
+  await assert.rejects(readProjectPreview(input, preview), {
+    code: "vibe64_project_preview_project_closed",
+    message: "books is closing, so its Preview is unavailable. Ask the person to open it."
+  });
+  assert.deepEqual(launched, [], "no Preview of a closing project is read");
+  // A message keeps its own refusal.
+  await assert.rejects(sendProjectMessage({ ...input, message: "Hello", messageId: "m-1" }, { ...books.messaging, assertOpen: closing.assertOpen }),
+    { code: "vibe64_project_message_destination_closing" });
 });

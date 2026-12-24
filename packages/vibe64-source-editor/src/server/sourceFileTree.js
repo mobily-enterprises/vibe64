@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { isMissingPathError } from "@local/vibe64-core/server/core";
 import { readdirBeneath, statBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
 import { sourceEditorPathExcluded } from "./filePolicy.js";
@@ -85,16 +86,24 @@ async function sourceEditorDirectoryPage(context = {}, options = {}) {
     }
   }
 
-  const total = Math.min(visibleEntries.length, policy.maxTreeEntries);
-  const pageEntries = visibleEntries.slice(normalizedOffset, Math.min(total, normalizedOffset + normalizedLimit));
-  const children = await Promise.all(pageEntries.map(async ({ entry, relativePath: childRelativePath }) => {
+  const listedTotal = Math.min(visibleEntries.length, policy.maxTreeEntries);
+  const pageEntries = visibleEntries.slice(normalizedOffset, Math.min(listedTotal, normalizedOffset + normalizedLimit));
+  // A file removed between listing the folder and reading its size (a build or
+  // an agent writing the folder) is simply not on the page, nor in the folder
+  // the next page lists: the page counts only the entries it shows, so the next
+  // page starts at the first entry this one did not show.
+  const children = (await Promise.all(pageEntries.map(async ({ entry, relativePath: childRelativePath }) => {
     if (entry.isDirectory()) {
       return directoryNode(childRelativePath, [], {
         loaded: false
       });
     }
-    return sourceEditorFileNode(sourceRoot, childRelativePath);
-  }));
+    return sourceEditorFileNode(sourceRoot, childRelativePath).catch((error) => {
+      if (isMissingPathError(error)) return null;
+      throw error;
+    });
+  }))).filter(Boolean);
+  const total = listedTotal - (pageEntries.length - children.length);
   const nextOffset = Math.min(total, normalizedOffset + children.length);
   return directoryNode(relativePath, children, {
     hasMore: nextOffset < total,
@@ -103,7 +112,7 @@ async function sourceEditorDirectoryPage(context = {}, options = {}) {
     nextOffset,
     offset: normalizedOffset,
     total,
-    truncated: visibleEntries.length > total
+    truncated: visibleEntries.length > listedTotal
   });
 }
 

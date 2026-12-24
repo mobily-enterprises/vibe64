@@ -210,7 +210,11 @@ test("PR list scopes search to the project and separates closed from merged", as
   const payload = JSON.parse(f.calls[0].input);
   assert.match(payload.variables.search, /^repo:example\/project is:pr is:closed is:unmerged "repo:other\/private/u);
   assert.match(payload.query, /first:25/u);
-  await assert.rejects(githubPullRequests(project, { operation: "read", number: "../7" }, f.options));
+  // A signed-in person's path-like number is refused by the number check itself, before any GitHub request.
+  const before = f.calls.length;
+  await assert.rejects(githubPullRequests(project, { operation: "read", number: "../7", vibe64User: user }, f.options),
+    { code: "vibe64_pull_request_input_invalid" });
+  assert.equal(f.calls.length, before, "no GitHub request for an invalid number");
 });
 
 test("opening a PR uses its real head repository and rejects deleted, closed and unwritable heads", async () => {
@@ -279,6 +283,21 @@ test("PR details expose reviewed authority, checks and the repository's merge me
   assert.equal(result.pullRequest.actions.merge, "");
   assert.equal(result.pullRequest.actions["update-branch"], "");
   assert.equal(result.pullRequest.checksState, "SUCCESS");
+});
+
+test("a pull request GitHub cannot find is refused as unavailable, before any write", async () => {
+  // As GitHub answers it: null where the pull request would be, a NOT_FOUND error beside it, and gh's failed exit.
+  const message = "Could not resolve to a PullRequest with the number of 9.";
+  const missing = () => ({ ok: false, stderr: `gh: ${message}`, stdout: JSON.stringify({
+    data: { repository: { pullRequest: null } }, errors: [{ type: "NOT_FOUND", path: ["repository", "pullRequest"], message }]
+  }) });
+  for (const input of [{ operation: "read" }, { operation: "merge", mergeMethod: "merge", review: { ...review, number: 9 } }]) {
+    const f = fixture([missing()]);
+    await assert.rejects(githubPullRequests(project, { ...input, number: 9, vibe64User: user }, f.options), {
+      code: "vibe64_pull_request_not_found", message: "This pull request is unavailable or you no longer have access."
+    }, input.operation);
+    assert.equal(f.calls.length, 1);
+  }
 });
 
 test("PR updates compare live refs even when GitHub's summary and update suggestion lag", async () => {

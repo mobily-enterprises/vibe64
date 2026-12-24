@@ -183,13 +183,16 @@ test("after a sleep, the record says sleep, and the banner's status gives when t
 // The host gives its readiness as the terminals feature's optional capability, and the feature's service configures the
 // editor's one reader with it (service.js, servicePlannedRestart.js): the gate every crucial operation asks refuses a
 // Save while the host says its machine takes the sleep, and not while it says otherwise.
+// The feature's reader reads this machine's own boot id; a machine without one (not Linux) obeys no notice, so there
+// nothing is refused, ready or not.
 test("the host's readiness for a sleep reaches the editor's gate through the terminals feature", async () => {
   // The server configures the Studio project context before any feature reads it.
   configureStudioProjectContext({ env: process.env });
+  const bootId = readBootId();
   for (const ready of [true, false]) {
     await withNoticeFolder(async ({ noticeFile }) => {
       const sleepAtMs = Date.now() + 60_000;
-      await writeFile(noticeFile, JSON.stringify({ ...SLEEP_NOTICE, bootId: readBootId(),
+      await writeFile(noticeFile, JSON.stringify({ ...SLEEP_NOTICE, bootId,
         restartAt: new Date(sleepAtMs).toISOString(), expiresAt: new Date(sleepAtMs + 2 * 60_000).toISOString() }));
       const dependencies = {
         actionCatalogue: createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: false }) }),
@@ -214,8 +217,8 @@ test("the host's readiness for a sleep reaches the editor's gate through the ter
       const outputs = await Vibe64TerminalsFeature.setup(dependencies, { profile: "test" });
       try {
         await plannedRestart().start();
-        assert.equal(plannedRestart().current()?.id, SLEEP_NOTICE.id);
-        assert.equal(plannedRestart().refusal({ operation: "save" })?.code, ready ? PLANNED_RESTART_REFUSAL_CODE : undefined,
+        assert.equal(plannedRestart().current()?.id, bootId ? SLEEP_NOTICE.id : undefined, bootId || "no boot id: no notice");
+        assert.equal(plannedRestart().refusal({ operation: "save" })?.code, bootId && ready ? PLANNED_RESTART_REFUSAL_CODE : undefined,
           ready ? "the host is ready: a Save is refused" : "the host is not ready: nothing is refused");
       } finally {
         await Vibe64TerminalsFeature.shutdown(dependencies, { outputs, profile: "test" });
@@ -521,6 +524,25 @@ test("after the restart, the session that was working resumes with what the rest
   });
 });
 
+test("the stop's record stays on disk when a record write was already under way as the editor stopped", async () => {
+  await withNoticeFolder(async ({ noticeFile, recordsRoot }) => {
+    await writeFile(noticeFile, JSON.stringify(NOTICE));
+    const before = createPlannedRestart({ noticeFile, recordsRoot, now: () => RESTART_AT - 30_000, bootId: () => BOOT, pollMs: 0 });
+    await before.start();
+    await before.settled();
+    before.trackCommand("s-working", "npm run build");
+    before.noteTold({ sessionId: "s-working", sessionName: "Working", steered: true });
+    // The told chat's write has begun, with its copy of the record, when the editor stops; nothing is queued after it.
+    await new Promise(resolve => setImmediate(resolve));
+    before.recordStop();
+    await before.stop();
+    const saved = JSON.parse(await readFile(path.join(recordsRoot, `${NOTICE.id}.json`), "utf8"));
+    assert.equal(saved.stoppedAt, new Date(RESTART_AT - 30_000).toISOString(), "the stop's record, never the older copy");
+    assert.deepEqual(saved.atRestart?.commands, [{ sessionId: "s-working", command: "npm run build" }]);
+    assert.deepEqual(saved.chats.map(chat => chat.sessionId), ["s-working"]);
+  });
+});
+
 test("an editor that starts again well before the restart time, the notice gone, did not restart for it: the restart didn't happen", async () => {
   await withNoticeFolder(async ({ noticeFile, recordsRoot }) => {
     await writeFile(noticeFile, JSON.stringify(NOTICE));
@@ -584,7 +606,11 @@ test("every crucial operation the editor runs keeps its gate where it starts", a
     "git-write": ["packages/vibe64-terminals/src/server/codexGitCommand.js"]
   };
   assert.deepEqual(Object.keys(CRUCIAL_OPERATIONS).filter(operation => !hostOperations.has(operation)).sort(), Object.keys(sites).sort());
+  // The gate's own call, never the operation's name alone: sessionWork.js also names "save" and "update" in its work
+  // records and types, so a check of the bare name still passed with their gates removed (23 Dec 2026).
+  const gate = operation => new RegExp(
+    `(?:refuseDuringPlannedRestart|withCrucialOperation)\\(\\s*"${operation}"|\\.refusal\\(\\{\\s*operation:\\s*"${operation}"`, "u");
   for (const [operation, files] of Object.entries(sites)) {
-    for (const file of files) assert.match(await read(file), new RegExp(`"${operation}"`, "u"), `${operation} in ${file}`);
+    for (const file of files) assert.match(await read(file), gate(operation), `${operation}'s gate in ${file}`);
   }
 });

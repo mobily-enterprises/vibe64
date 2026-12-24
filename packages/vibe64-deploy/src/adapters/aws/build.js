@@ -3,7 +3,8 @@
 // declaration beside it (<tag>.json), and built by the deployment's CodeBuild project (base.js BUILDSPEC) into the
 // deployment's ECR as <images>/<app>:<tag>. The tag is the first 32 hexadecimal digits of the upload's SHA-256, so the
 // same upload is built once: an image already in ECR, or a build under way (its id kept at <tag>.build), is not
-// started again. Nothing of Vibe64's is in the build: the project's role is the account's, its source the bucket.
+// started again; one whose build succeeded but whose image is gone from ECR (removed by hand or by a lifecycle rule) is
+// built again. Nothing of Vibe64's is in the build: the project's role is the account's, its source the bucket.
 //
 // While a build runs, the calls that need its image answer a retryable refusal, so the engine's next step asks again.
 import { ensureBase, notOurs, unless } from "./base.js";
@@ -12,6 +13,8 @@ import { asList } from "./xml.js";
 
 const TAG_LENGTH = 32;
 const BUILD_ENDED_BADLY = new Set(["FAILED", "FAULT", "TIMED_OUT", "STOPPED"]);
+// CodeBuild's one state of a build that hasn't ended.
+const BUILDING = "IN_PROGRESS";
 
 /** The image tag of an upload: its SHA-256's first 32 hexadecimal digits. @param {{ sha256: string }} upload */
 const tagOfUpload = (upload) => String(upload.sha256).replace(/^sha256:/u, "").slice(0, TAG_LENGTH);
@@ -79,8 +82,8 @@ async function uploadRelease(ctx, app, upload) {
   const tag = tagOfUpload(upload);
   await ctx.client.s3("PUT", base.bucket, objectOf(app, tag, ".json"), { body: JSON.stringify(upload.declaration), headers: { "content-type": "application/json" } });
   if (await isBuilt(ctx, app, tag)) return { version: tag };
-  const build = await buildOf(ctx, app, tag);
-  if (build && !BUILD_ENDED_BADLY.has(build.buildStatus)) return { version: tag };
+  // Not in ECR (checked above), so only a build under way is waited for; one that ended, well or badly, is built again.
+  if ((await buildOf(ctx, app, tag))?.buildStatus === BUILDING) return { version: tag };
   await ctx.client.s3("PUT", base.bucket, `${sourceOf(app, tag)}release.tar.gz`, { body: upload.bytes, headers: { "content-type": "application/gzip" } });
   await startBuild(ctx, app, tag);
   return { version: tag };
@@ -94,14 +97,16 @@ async function builtImage(ctx, app, tag) {
   const uri = await repositoryOf(ctx, app);
   if (await isBuilt(ctx, app, tag)) return `${uri}:${tag}`;
   const build = await buildOf(ctx, app, tag);
-  if (!build) {
+  // None, or one that succeeded though its image is gone from ECR since: built again from the release kept.
+  if (!build || build.buildStatus === "SUCCEEDED") {
     const base = await ensureBase(ctx);
     const kept = await unless(["NoSuchKey", "NotFound"], () => ctx.client.s3("HEAD", base.bucket, `${sourceOf(app, tag)}release.tar.gz`));
     if (!kept) throw adapterError("aws_release_missing", `${app}'s release ${tag} isn't kept at AWS any more: deploy again.`);
     await startBuild(ctx, app, tag);
+    throw adapterError("aws_image_building", `Building ${app}'s image.`, true);
   }
-  if (!build || !BUILD_ENDED_BADLY.has(build.buildStatus)) {
-    throw adapterError("aws_image_building", `Building ${app}'s image${build?.currentPhase ? ` (${build.currentPhase.toLowerCase()})` : ""}.`, true);
+  if (!BUILD_ENDED_BADLY.has(build.buildStatus)) {
+    throw adapterError("aws_image_building", `Building ${app}'s image${build.currentPhase ? ` (${build.currentPhase.toLowerCase()})` : ""}.`, true);
   }
   const failed = asList(build.phases).find((phase) => BUILD_ENDED_BADLY.has(phase.phaseStatus));
   const why = asList(failed?.contexts).map((one) => one.message).filter(Boolean).join(" ") || `CodeBuild says ${build.buildStatus}.`;

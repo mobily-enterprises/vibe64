@@ -266,6 +266,14 @@ test("a start whose Workspace setup is still running records ready through the o
   const f = await fixture(t);
   const finished = Promise.withResolvers();
   f.owners.terminals.waitForWorkspaceSetup = id => { f.calls.push(["setup-wait", id]); return finished.promise; };
+  // The follow-up ends by recording ready, or a failure: the test waits for that, not for a time.
+  const recorded = Promise.withResolvers();
+  for (const name of ["recordPreparationReady", "recordPreparationFailure"]) {
+    const record = f.owners.learners[name];
+    f.owners.learners[name] = async input => {
+      try { return await record(input); } finally { recorded.resolve(name); }
+    };
+  }
   const service = createTrainingService(f.owners);
   const started = await service.startLesson({ actor, ...pin.course, lessonCode: pin.lesson.code, expectedRevision: 0, requestId: "start-1" });
   assert.equal(started.attempt.preparation.phase, "preparing", "a running setup is not reported ready");
@@ -278,7 +286,7 @@ test("a start whose Workspace setup is still running records ready through the o
   // The fixture session stands in for the setup runner's own saved result.
   f.setSession({ sessionId: `training-${attemptId}`, status: "open", workspaceSetup: { status: "succeeded" } });
   finished.resolve();
-  for (let i = 0; i < 50 && f.attempt.preparation.phase !== "ready"; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(await recorded.promise, "recordPreparationReady");
   assert.equal(f.attempt.preparation.phase, "ready");
   assert.equal(f.calls.filter(([name]) => name === "session-create").length, 1, "the follow-up reuses the exact prepared session");
   assert.equal(f.calls.filter(([name]) => name === "lock").length, 2, "the follow-up uses the original preparation barrier");
@@ -521,11 +529,32 @@ test("restart archives the attempt, then prepares a new attempt of the same less
   f.setProgress({ revision: 9, progress: { activeAttemptId: null, attempts: [{ ...old, ended: { reason: "archived" } }] } });
   f.calls.length = 0;
   await service.restartLesson({ actor, attemptId: otherId, requestId: "restart-1", expectedRevision: 5 });
-  assert.deepEqual(f.calls.slice(0, 2), [["close", { actor, attemptId: otherId, archive: true, reason: "archived" }],
-    ["reserve", { actor, requestId: "restart-1", expectedRevision: 9, pin }]]);
+  assert.deepEqual(f.calls.filter(([name]) => ["close", "reserve"].includes(name)).slice(0, 2),
+    [["close", { actor, attemptId: otherId, archive: true, reason: "archived" }],
+      ["reserve", { actor, requestId: "restart-1", expectedRevision: 9, pin }]]);
   f.setProgress({ revision: 9, progress: { activeAttemptId: null, attempts: [{ ...old, ended: { reason: "deleted" } }] } });
   await assert.rejects(service.restartLesson({ actor, attemptId: otherId, requestId: "restart-2", expectedRevision: 9 }),
     { code: "VIBE64_TRAINING_ATTEMPT_MISSING" }, "a deleted lesson is not restarted");
+});
+
+test("restart reopens no older archived lesson, and a stopped restart's retry still admits its lesson like a start", async t => {
+  const f = await fixture(t, { setup: "succeeded" });
+  const old = { attemptId: otherId, pin, projectSlug: "training-bbbbbbbbbbbb4bbb8bbbbbbbbbbbbbbb", requestIds: ["start-0"],
+    ended: { requestId: `close-${otherId}`, revision: 3, reason: "archived" } };
+  const later = { attemptId, pin: otherPin, requestIds: ["start-1"], ended: { requestId: `close-${attemptId}`, revision: 6, reason: "finished" } };
+  // A lesson archived long ago, with another lesson since and none in progress.
+  f.setProgress({ revision: 9, progress: { activeAttemptId: null, attempts: [old, later] } });
+  await assert.rejects(f.service.restartLesson({ actor, attemptId: otherId, requestId: "restart-9", expectedRevision: 9 }),
+    { code: "VIBE64_TRAINING_ATTEMPT_MISSING" });
+  assert.deepEqual(f.calls.filter(([name]) => ["close", "reserve"].includes(name)), [], "nothing was closed or reserved");
+
+  // The latest archived lesson with no new attempt yet is a stopped restart's retry: its new attempt is admitted like
+  // any start, so a lesson whose format retired since is refused before anything changes.
+  f.setProgress({ revision: 9, progress: { activeAttemptId: null, attempts: [old] } });
+  f.owners.content.readLesson = async () => ({ lesson: { schemaVersion: 2, exercise: { kind: "bundled" } }, steps: [] });
+  await assert.rejects(createTrainingService(f.owners).restartLesson({ actor, attemptId: otherId, requestId: "restart-9", expectedRevision: 9 }),
+    { code: "VIBE64_TRAINING_LESSON_RETIRED" });
+  assert.deepEqual(f.calls.filter(([name]) => ["close", "reserve"].includes(name)), [], "nothing was closed or reserved");
 });
 
 test("finish is refused until every required step passed, then archives the attempt as finished; delete keeps no archive", async t => {

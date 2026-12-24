@@ -71,7 +71,13 @@ function createServiceGoalLimitReset({
   readCanonicalAgentGoal,
   writeAgentGoal
 }) {
-  /** @type {Map<string, { projectSlug: string, sessionId: string, intentId: string, resetAt: number, at: number, attempt: number, continuedAt: number, timer: NodeJS.Timeout | null }>} */
+  /**
+   * Each session's scheduled continuation. continuedAt is when the last continuation was made, and continuedResetAt the
+   * reset it was made for. A request at that reset or an earlier one, or at a later one that had passed by then, is a
+   * retry: the continuation met the limit again. The reset it was made for decides from the record, never from the wall
+   * clock at the timer, which can read a little before the time the timer was due.
+   * @type {Map<string, { projectSlug: string, sessionId: string, intentId: string, resetAt: number, at: number, attempt: number, continuedAt: number, continuedResetAt: number | null, timer: NodeJS.Timeout | null }>}
+   */
   const sessions = new Map();
   const keyFor = (projectSlug, sessionId) => JSON.stringify([projectSlug, sessionId]);
   const currentProjectSlug = () => sessionAccess.projectRuntimeContext().projectSlug;
@@ -79,7 +85,8 @@ function createServiceGoalLimitReset({
   /**
    * Continues a goal at its usage limit's reset, once, as the person who set
    * it, when it is the same goal and still waiting; the person's Pause, Stop,
-   * Resume or Cancel meanwhile leaves it alone. A failure shows on the goal.
+   * Resume or Cancel meanwhile leaves it alone. A failure shows on the goal, saying
+   * that Vibe64 tries again, or, after the last try, to choose Continue.
    * @param {string} sessionId
    * @param {string} intentId the goal intent that was waiting
    * @param {{ retrying: boolean }} options whether another attempt follows a failure
@@ -111,7 +118,7 @@ function createServiceGoalLimitReset({
       await changeGoalIntent(sessionId, context, latest => latest?.active && (latest.id === intentId || latest.restartOf === intentId) ? {
         ...latest,
         error: `Goal continuation after the usage limit reset failed: ${String(error.message || "It could not be verified.").slice(0, 500)}` +
-          (retrying ? " Vibe64 tries again shortly." : "")
+          (retrying ? " Vibe64 tries again shortly." : " Choose Continue to try again.")
       } : null).catch(() => {});
       throw error;
     }
@@ -121,6 +128,7 @@ function createServiceGoalLimitReset({
     if (sessions.get(key) !== entry || state.lifecycle.closing) return;
     entry.timer = null;
     entry.continuedAt = Date.now();
+    entry.continuedResetAt = entry.resetAt;
     const retrying = entry.attempt < retryDelaysMs.length;
     const work = Promise.resolve()
       .then(() => project.runInProjectContext(entry.projectSlug, () => continueGoal(entry.sessionId, entry.intentId, { retrying })))
@@ -148,7 +156,7 @@ function createServiceGoalLimitReset({
     const previous = sessions.get(key);
     let at = resetAt + LIMIT_RESET_MARGIN_MS;
     let attempt = 0;
-    if (previous?.continuedAt >= at) {
+    if ((previous?.continuedResetAt != null && resetAt <= previous.continuedResetAt) || previous?.continuedAt >= at) {
       attempt = previous.attempt + 1;
       if (attempt > retryDelaysMs.length) {
         clearTimeout(previous.timer);
@@ -159,7 +167,17 @@ function createServiceGoalLimitReset({
     }
     if (previous?.timer && previous.intentId === intentId && previous.at === at) return at;
     clearTimeout(previous?.timer);
-    const entry = { projectSlug, sessionId, intentId, resetAt, at, attempt, continuedAt: previous?.continuedAt ?? 0, timer: null };
+    const entry = {
+      projectSlug,
+      sessionId,
+      intentId,
+      resetAt,
+      at,
+      attempt,
+      continuedAt: previous?.continuedAt ?? 0,
+      continuedResetAt: previous?.continuedResetAt ?? null,
+      timer: null
+    };
     sessions.set(key, entry);
     entry.timer = setTimeout(() => fire(key, entry), Math.max(0, at - Date.now()));
     entry.timer.unref();

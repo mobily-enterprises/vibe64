@@ -3,8 +3,8 @@ import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runSourceDevelopment, sourceDevelopmentSelected } from "./development/run.mjs";
+import { clientTestEnvironment } from "./run-client-tests.mjs";
 import { runWithDeadline } from "./run-server-tests.mjs";
-import { withHostPathGuard, withoutHostSession, withRunHome } from "./run-targeted-tests.mjs";
 import { loadTimeBudgets } from "./test-time-budgets.mjs";
 import { sessionTestsRefusal } from "./session-tests.mjs";
 
@@ -20,19 +20,33 @@ export function clientFileDeadline(target, budgets = loadTimeBudgets("client")) 
   };
 }
 
+// The environment the file runs in (clientTestEnvironment), or the reason no test runs here: APP_ENV is staging or
+// production.
+function testEnvironment() {
+  try {
+    return { env: clientTestEnvironment() };
+  } catch (error) {
+    return { refusal: error.message };
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [target, ...extra] = process.argv.slice(2);
+  const usage = "Pass exactly one client test file: npm run test:client:file -- tests/client/example.vitest.js";
   // In a session's own shell, the file runs through the session's check (session-tests.mjs).
   const refusal = sessionTestsRefusal(`npm run test:client:file -- ${target || "<test file>"}`);
-  if (refusal) {
-    console.error(refusal);
+  const { env, refusal: appEnvRefusal } = refusal ? {} : testEnvironment();
+  if (refusal || appEnvRefusal) {
+    console.error(refusal || appEnvRefusal);
     process.exitCode = 1;
-  } else if (extra.length || !/^tests\/client\/[a-zA-Z0-9_-]+\.vitest\.js$/u.test(target || "") || !statSync(target).isFile()) {
-    console.error("Pass exactly one client test file: npm run test:client:file -- tests/client/example.vitest.js");
+  } else if (extra.length || !/^tests\/client\/[a-zA-Z0-9_-]+\.vitest\.js$/u.test(target || "")) {
+    console.error(usage);
+    process.exitCode = 1;
+  } else if (!statSync(target, { throwIfNoEntry: false })?.isFile()) {
+    console.error(`${target} is not a file. ${usage}`);
     process.exitCode = 1;
   } else {
     const require = createRequire(import.meta.url);
-    const env = withHostPathGuard(withRunHome(withoutHostSession()));
     if (sourceDevelopmentSelected()) {
       process.exitCode = await runSourceDevelopment({
         publicRoot: dirname(dirname(fileURLToPath(import.meta.url))),

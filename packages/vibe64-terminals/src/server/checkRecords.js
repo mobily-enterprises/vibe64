@@ -412,7 +412,15 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
     return runProjectOperationExclusive(root, RECORDS_LOCK, async () => {
       const { filePath, records: kept, unreadable } = await readRecordsFile();
       if (unreadable !== null) await moveAside(filePath, unreadable);
-      const records = [record, ...kept].slice(0, RECORDS_KEPT);
+      // Only a part's newest record is compared with (consultWhole's `failed`): an older one drops its tree's contents.
+      const newest = new Set();
+      const records = [record, ...kept].slice(0, RECORDS_KEPT).map((entry) => {
+        const first = !newest.has(entry.rerun);
+        newest.add(entry.rerun);
+        if (first || !entry.contents) return entry;
+        const { contents: _contents, ...rest } = entry;
+        return rest;
+      });
       await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
       await writeFileAtomic(filePath, JSON.stringify({ schemaVersion: 1, records }) + "\n");
       return record;

@@ -10,6 +10,7 @@ import {
   vibe64CapacityRejectedResult
 } from "@local/vibe64-execution/server";
 import { archiveLimitMs } from "@local/vibe64-execution/server/archiveProgress";
+import { Vibe64SessionRuntime } from "../../packages/vibe64-runtime/src/server/runtime.js";
 import { createVibe64SessionStore } from "../../packages/vibe64-runtime/src/server/sessionStore.js";
 import { saveSessionSourceRecovery } from "../../packages/vibe64-runtime/src/server/sessionSourceRecovery.js";
 import { withTemporaryRoot } from "./vibe64TestHelpers.js";
@@ -32,7 +33,7 @@ async function archivedUnpublished(store, sessionId, { unreadable = false } = {}
   await store.writeStatus(sessionId, "archived");
 }
 
-test("one archived session that cannot be published hides neither the others nor itself from recovery", {
+test("one archived session that cannot be published hides neither the others nor itself from recovery, and History lists it as unavailable", {
   skip: process.getuid?.() === 0 ? "root reads every file" : false
 }, async () => {
   await withTemporaryRoot(async (root) => {
@@ -52,6 +53,48 @@ test("one archived session that cannot be published hides neither the others nor
     assert.deepEqual(recovery.failures.map(({ sessionId, code }) => ({ sessionId, code })),
       [{ sessionId: "a-broken", code: "vibe64_session_archive_write_failed" }]);
     assert.match(recovery.failures[0].error, /a-broken/u);
+
+    // History's list (the runtime's, with its unavailable entries) names it with why and where its files are kept, and
+    // tries to publish it again.
+    const history = await new Vibe64SessionRuntime({ store })
+      .listSessionSummaries({ statusGroup: "archived", includeUnavailable: true });
+    assert.deepEqual(history.map(({ sessionId, unavailable }) => [sessionId, unavailable?.code ?? ""]), [
+      ["a-broken", "vibe64_session_archive_write_failed"],
+      ["b-healthy", ""],
+      ["c-published", ""]
+    ]);
+    assert.equal(history[0].sessionRoot, path.join(store.paths().closingSessionsRoot, "a-broken"));
+    assert.match(history[0].unavailable.detail, /a-broken/u);
+    assert.match(history[0].unavailable.message, /could not pack it into History/u);
+    assert.deepEqual(await store.listSessionSummaries({ statusGroup: "open", includeUnavailable: true }), []);
+  });
+});
+
+// One archived session's record that cannot be read (damaged, or of another format) leaves every other archive listed
+// and is itself listed as unavailable, rather than History refusing the whole list.
+test("an unreadable archive record leaves the other archives listed and is itself listed as unavailable", async () => {
+  await withTemporaryRoot(async (root) => {
+    const store = createStore(root);
+    await store.createSession({ sessionId: "b-published", runtimeKind: "genesis" });
+    await store.writeStatus("b-published", "archived");
+    await store.publishSessionArchive("b-published");
+    const archived = store.paths().archivedSessionsRoot;
+    await writeFile(path.join(archived, "a-damaged.json"), "{ not json");
+    await writeFile(path.join(archived, "c-other-format.json"),
+      JSON.stringify({ kind: "another-kind", schemaVersion: 99, sessionId: "c-other-format" }));
+
+    assert.deepEqual((await store.listSessionSummaries({ statusGroup: "archived" })).map(({ sessionId }) => sessionId),
+      ["b-published"]);
+    const runtime = new Vibe64SessionRuntime({ store });
+    const history = await runtime.listSessionSummaries({ statusGroup: "archived", includeUnavailable: true });
+    assert.deepEqual(history.map(({ sessionId, unavailable }) => [sessionId, unavailable?.code ?? ""]), [
+      ["a-damaged", "vibe64_session_archive_record_unreadable"],
+      ["b-published", ""],
+      ["c-other-format", "vibe64_session_archive_record_unreadable"]
+    ]);
+    assert.equal(history[0].archivePath, path.join(archived, "a-damaged.tar.gz"));
+    assert.match(history[0].unavailable.detail, /Invalid Vibe64 session archive metadata/u);
+    assert.deepEqual(await runtime.listSessionSummaries({ statusGroup: "open", includeUnavailable: true }), []);
   });
 });
 

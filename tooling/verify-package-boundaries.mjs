@@ -132,6 +132,20 @@ function stripJavaScriptComments(source) {
   return output;
 }
 
+// A command without an extension (bin/genesis) is a module when it runs on Node.
+function isNodeScript(filePath) {
+  const descriptor = fs.openSync(filePath, "r");
+  try {
+    const head = Buffer.alloc(128);
+    const length = fs.readSync(descriptor, head, 0, head.length, 0);
+    return /^#![^\n]*\bnode\b/u.test(head.subarray(0, length).toString("utf8"));
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
+// Every module a package holds: src/, and its bin/ commands and folders such as runtime/, which it ships as release
+// entries too.
 function walkSourceFiles(directory, files = []) {
   if (!fs.existsSync(directory)) {
     return files;
@@ -148,7 +162,8 @@ function walkSourceFiles(directory, files = []) {
       continue;
     }
 
-    if (SOURCE_EXTENSIONS.has(path.extname(entry.name))) {
+    const extension = path.extname(entry.name);
+    if (SOURCE_EXTENSIONS.has(extension) || (entry.isFile() && !extension && isNodeScript(entryPath))) {
       files.push(entryPath);
     }
   }
@@ -169,9 +184,8 @@ function relativeImportLeavesPackage(specifier, filePath, packageDirectory) {
 function collectPackageImports(packageDirectory) {
   const imports = new Map();
   const escapingImports = [];
-  const sourceDirectory = path.join(packageDirectory, "src");
 
-  for (const filePath of walkSourceFiles(sourceDirectory)) {
+  for (const filePath of walkSourceFiles(packageDirectory)) {
     const source = stripJavaScriptComments(fs.readFileSync(filePath, "utf8"));
     for (const match of source.matchAll(IMPORT_SPECIFIER_PATTERN)) {
       const specifier = match[1] || match[2] || match[3] || match[4] || "";

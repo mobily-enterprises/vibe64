@@ -34,7 +34,8 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { recordChildProcessStarts } from "./childProcessStarts.js";
 import {
   __testables as outputTargetLaunchContextTestables,
-  listOutputTargets
+  listOutputTargets,
+  managedPreviewLaunchPlan
 } from "../../packages/vibe64-terminals/src/server/outputTargetLaunchContext.js";
 
 const { vibe64OutputCommand, vibe64OutputTargetView, vibe64WebOutputDescriptor } = vibe64OutputTargetsTestables;
@@ -363,9 +364,9 @@ test("a missing Stack resource says what to set and where, or that Vibe64 is sti
     details: { component: "project", resource: "database", ...details } }], stackHash: "sha256:unit" });
   const reason = (environment, options = {}) => vibe64OutputsInspection({ environment, section, ...options }).targets[0].disabledReason;
   assert.equal(reason(missing({ alternatives: ["DB_DATABASE"], missing: [["DB_DATABASE"]] })),
-    "This app needs its database before Preview can start: set DB_DATABASE in Env (in Dash, under Development), then press Check again.");
+    "This app needs its database before Preview can start: set DB_DATABASE in Dash → Dev Env, then press Check again.");
   assert.equal(reason(missing({ alternatives: ["DB_NAME + DB_HOST + DB_PASSWORD", "DATABASE_URL"], missing: [["DB_PASSWORD"], ["DATABASE_URL"]] })),
-    "This app needs its database before Preview can start: set DB_PASSWORD, or DATABASE_URL in Env (in Dash, under Development), then press Check again.");
+    "This app needs its database before Preview can start: set DB_PASSWORD, or DATABASE_URL in Dash → Dev Env, then press Check again.");
   assert.equal(reason(missing({ alternatives: ["DB_DATABASE"], missing: [["DB_DATABASE"]] }), { resourcesPreparing: true }),
     "Vibe64 is still setting up this app's database. Preview can start when workspace setup finishes; then press Check again.");
 });
@@ -399,7 +400,7 @@ test("a missing bucket leaves Outputs runnable in development, while a missing d
   assert.deepEqual(withoutBucket.resources, [files], "the bucket is still declared");
   assert.deepEqual(await listVibe64OutputTargets(context, { inspect: () => withoutBucket }), [outputTargetView()]);
 
-  const databaseDisabledReason = "This app needs its database before Preview can start: set DATABASE_URL in Env (in Dash, under Development), then press Check again.";
+  const databaseDisabledReason = "This app needs its database before Preview can start: set DATABASE_URL in Dash → Dev Env, then press Check again.";
   for (const resources of [[database], [database, files], [files, database]]) {
     const blocked = inspect(resources);
     assert.equal(blocked.status, "blocked");
@@ -564,6 +565,37 @@ test("a stop recorded before any recipe holds Preview back even when inspection 
   assert.equal(workspaceSetupLaunchDisabledReason({
     workspaceSetup: { currentLabel: "", diagnostic: "Run this session's declared setup steps after updating its source.", recipeHash: "", status: "required" }
   }, ready), "", "preparation required after a source change stays the launch's to run");
+});
+
+test("a Preview start names an available declared web target", () => {
+  const web = (id, overrides = {}) => ({ id, available: true, presentation: { kind: "web" }, ...overrides });
+  const unavailable = (outputTargetId, outputTargets) => managedPreviewLaunchPlan({ outputTargetId, outputTargets });
+  const refusal = (outputTargetId) => ({
+    code: "vibe64_preview_target_unavailable",
+    error: `Preview target ${outputTargetId} must be an available declared web target.`,
+    ready: false
+  });
+  assert.deepEqual(unavailable("missing", [web("app")]), refusal("missing"));
+  assert.deepEqual(unavailable("app", [web("app", { available: false, disabledReason: "Fix setup." })]), refusal("app"));
+  assert.deepEqual(unavailable("cli", [web("app"), { id: "cli", available: true, presentation: { kind: "terminal" } }]),
+    refusal("cli"));
+  assert.deepEqual(unavailable("app", [web("app")]), { forceRestart: false, outputTargetId: "app", ready: false });
+});
+
+test("a Preview restart needs its previous target still available, and says why it is not", () => {
+  const web = (id, overrides = {}) => ({ id, available: true, presentation: { kind: "web" }, ...overrides });
+  const restart = (outputTargets) => managedPreviewLaunchPlan({
+    outputTargets, previewStatus: { lastOutputTarget: { id: "app" } }, restart: true
+  });
+  assert.deepEqual(restart([web("admin")]), {
+    error: "The previous managed preview output target is no longer available.",
+    ready: false
+  }, "a restart never starts another target in place of one that is gone");
+  assert.deepEqual(restart([
+    web("app", { available: false, disabledReason: "Fix setup." }),
+    web("admin", { available: false, disabledReason: "Admin needs its database." })
+  ]), { error: "Fix setup.", ready: false }, "a restart says why its own target is unavailable");
+  assert.deepEqual(restart([web("app")]), { forceRestart: true, outputTargetId: "app", ready: false });
 });
 
 test("a pending workspace recipe remains runnable so the request can prepare it", async (t) => {

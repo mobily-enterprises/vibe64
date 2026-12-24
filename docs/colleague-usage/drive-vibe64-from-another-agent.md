@@ -66,8 +66,11 @@ same page, and you approve it.
   waits for you (with why, `waitsFor`), finishes
   (including any background commands it waits on, such as the plan's full test
   suite), fails or is saved, or when a watch source changes (such as a project's release
-  on its **Packages** page). Events arrive as MCP notifications on the agent's
-  open connection, as they happen; nothing polls. A watch only reports.
+  on its **Packages** page). A watch names its project, except on a studio
+  watch source (one `list_watch_sources` gives `scope: "studio"`). Events
+  arrive as MCP notifications on the agent's open connection, as they happen;
+  a source that announces no changes is read again every 30 seconds, as
+  Colleague reads it. A watch only reports.
 - **request_secret**: asks you for a secret value (an API key, a password) for
   the session's AI, the project's Development or Staging Env, or Production.
   The agent's client shows a one-time Vibe64 link (MCP's URL elicitation); you
@@ -129,5 +132,8 @@ an address. It acts with your access, and **Revoke** stops it at once.
   minutes or was already answered. Start the agent's sign-in again.
 - **A tool says you do not have access**: the agent has your access only; open
   the project yourself to check.
+- **"This browser would not copy"** under the command or a new token: the
+  browser refused the clipboard. Select the text and copy it yourself; a token
+  stays shown until you leave the page.
 - **A watch ended with a reason**: it could no longer read what it watched,
   usually because access changed. Set it again once access is back.

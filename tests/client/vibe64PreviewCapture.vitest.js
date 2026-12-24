@@ -142,9 +142,8 @@ function testRenderer() {
 }
 
 describe("Vibe64 visible preview capture", () => {
-  it("requires the active loaded preview and a non-zero viewport intersection", () => {
+  it("requires the active loaded preview, a browser that can share a tab and a non-zero viewport intersection", () => {
     const ready = {
-      canAttach: true,
       displayed: true,
       loaded: true,
       supported: true,
@@ -152,11 +151,43 @@ describe("Vibe64 visible preview capture", () => {
     };
 
     expect(previewCaptureAvailable(ready)).toBe(true);
-    for (const key of ["displayed", "loaded", "visible"]) {
+    for (const key of ["displayed", "loaded", "supported", "visible"]) {
       expect(previewCaptureAvailable({
         ...ready,
         [key]: false
       })).toBe(false);
+    }
+  });
+
+  it("hides the eye in a browser that cannot share a tab", async () => {
+    // Insecure pages and most phones offer no getDisplayMedia.
+    expect(createVibe64PreviewCaptureSession({ mediaDevices: {}, onEnded: vi.fn() }).supported()).toBe(false);
+    expect(createVibe64PreviewCaptureSession({ mediaDevices: { getDisplayMedia: vi.fn() }, onEnded: vi.fn() }).supported())
+      .toBe(true);
+    const captureSession = { capture: vi.fn(), stop: vi.fn(), supported: vi.fn(() => false) };
+    let previewCapture = null;
+    const app = testRenderer().createApp({
+      setup() {
+        previewCapture = useVibe64PreviewCapture({
+          captureSession,
+          prepareFile: vi.fn(),
+          previewDisplayed: ref(true),
+          previewFrame: ref({ getBoundingClientRect: () => ({ bottom: 550, left: 100, right: 900, top: 50 }) }),
+          previewLoaded: ref(true),
+          scopeKey: ref("session-1"),
+          windowObject: { IntersectionObserver: class { disconnect() {} observe() {} }, innerHeight: 600, innerWidth: 1000 }
+        });
+        return () => h("div");
+      }
+    });
+    app.mount({ children: [] });
+    await nextTick();
+    try {
+      // Displayed, loaded and on screen, yet nothing to capture it with.
+      expect(previewCapture.visible.value).toBe(true);
+      expect(previewCapture.buttonVisible.value).toBe(false);
+    } finally {
+      app.unmount();
     }
   });
 

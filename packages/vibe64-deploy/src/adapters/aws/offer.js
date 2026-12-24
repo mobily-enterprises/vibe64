@@ -3,11 +3,16 @@
 // Fargate, priced per vCPU-hour and GB-hour; a service with a sandbox allowance or reached at each instance runs on
 // whole machines (EC2), priced per instance-hour with their root disk (gp3, a month's GiB); every task and machine has
 // a public IPv4 address of its own, priced per hour (base.js: there is no NAT gateway). The public service is behind an
-// Application Load Balancer, priced per hour (its capacity units are billed as used). A PostgreSQL resource is RDS for
+// Application Load Balancer, priced per hour (its capacity units are billed as used) with its public IPv4 address in
+// each of its zones; the balancer's line carries the network every deployment has too, its interface endpoints for
+// ECR's API and registry in each of its two zones, priced per endpoint-hour (their data billed as used), as each
+// deployment has exactly one public service (needs.js). A PostgreSQL resource is RDS for
 // PostgreSQL, a MySQL one RDS for MariaDB (mobilynet's MySQL is MariaDB too), each in a single zone or with a standby
 // copy in another (Multi-AZ), priced with its first storage; a bucket is S3, billed as used. A month is 730 hours. A
 // price the Price List lacks refuses the offer, naming it, rather than pricing at a guess; a machine type or database
 // class the region lacks is left out. Redis waits for its reason.
+
+import { SUBNETS } from "./context.js";
 
 const HOURS_A_MONTH = 730n;
 const NANO = 1_000_000_000n;
@@ -25,6 +30,10 @@ const DATABASE_DEFAULT = "db.t4g.small";
 // A machine's root disk and a database's first storage, both gp3 (services.js, resources.js).
 const ROOT_DISK_GIB = 40;
 const DATABASE_STORAGE_GIB = 20;
+// The deployment's zones (context.js SUBNETS), in each of which the load balancer holds a public address and each
+// interface endpoint (base.js ensureNetwork: ECR's API and its registry) is billed.
+const ZONES = BigInt(SUBNETS.length);
+const INTERFACE_ENDPOINTS = 2n;
 // A size with a standby copy: the class and this suffix.
 const STANDBY = ".multi-az";
 const ENGINES = Object.freeze({
@@ -121,7 +130,7 @@ async function productsOf(client, serviceCode, terms, anyOf = {}) {
  */
 async function readOffer(client) {
   const region = client.region;
-  const [fargate, balancers, machines, disks, addresses, databases, storage] = await Promise.all([
+  const [fargate, balancers, machines, disks, addresses, endpoints, databases, storage] = await Promise.all([
     productsOf(client, "AmazonECS", { regionCode: region, productFamily: "Compute" }),
     productsOf(client, "AWSELB", { regionCode: region, productFamily: "Load Balancer-Application" }),
     productsOf(client, "AmazonEC2", {
@@ -129,6 +138,7 @@ async function readOffer(client) {
     }, { instanceType: MACHINE_TYPES.map(([type]) => type) }),
     productsOf(client, "AmazonEC2", { regionCode: region, productFamily: "Storage", volumeApiName: "gp3" }),
     productsOf(client, "AmazonVPC", { regionCode: region, productFamily: "VPC Public IPv4 Address" }),
+    productsOf(client, "AmazonVPC", { regionCode: region, productFamily: "VpcEndpoint" }),
     productsOf(client, "AmazonRDS", { regionCode: region, productFamily: "Database Instance" }, {
       instanceType: DATABASE_CLASSES, databaseEngine: Object.values(ENGINES).map((one) => one.priceEngine), deploymentOption: ["Single-AZ", "Multi-AZ"]
     }),
@@ -156,6 +166,8 @@ async function readOffer(client) {
   });
   const balancerHourly = hourlyNanoOf(balancers.find((entry) => /(^|-)LoadBalancerUsage$/u.test(usage(entry))));
   if (!balancerHourly) throw priceMissing("Application Load Balancer hourly price", region);
+  const endpointHourly = hourlyNanoOf(endpoints.find((entry) => /(^|-)VpcEndpoint-Hours$/u.test(usage(entry))));
+  if (!endpointHourly) throw priceMissing("VPC interface endpoint hourly price", region);
   const resources = { bucket: { title: "Amazon S3", defaultSize: "standard", sizes: [{ name: "standard", monthlyNano: "0" }] } };
   for (const [kind, engine] of Object.entries(ENGINES)) {
     const priced = DATABASE_CLASSES.flatMap((instanceClass) => ["Single-AZ", "Multi-AZ"].flatMap((option) => {
@@ -179,7 +191,7 @@ async function readOffer(client) {
     currency: "USD",
     sizes,
     machineSizes,
-    balancer: { monthlyNano: (balancerHourly * HOURS_A_MONTH).toString() },
+    balancer: { monthlyNano: ((balancerHourly + address * ZONES + endpointHourly * INTERFACE_ENDPOINTS * ZONES) * HOURS_A_MONTH).toString() },
     resources,
     unsupported: { ...UNSUPPORTED },
     // Service Quotas answers an account's limits, not what is used of them (CloudWatch's, metric by metric).

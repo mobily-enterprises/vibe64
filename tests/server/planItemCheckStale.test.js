@@ -233,6 +233,38 @@ test("a connected copy that starts from another commit runs red again: its earli
   assert.deepEqual([again.redReusedFrom, again.red.connected], [undefined, [{ name: "lib", commit: moved }]]);
 });
 
+// 23 Dec 2026: a connected copy's dependencies were given to the run before the change but never named when its
+// lockfile differed from its start's, and a change to what the copy has installed still reused that run.
+test("a connected copy's dependencies count as the source's do: a lockfile unlike its start's is named, and a changed install runs red again", async (t) => {
+  const { f, check, runner, source } = await world(t);
+  const copy = path.join(path.dirname(source), "connected", "lib");
+  await mkdir(path.join(copy, "node_modules"), { recursive: true });
+  const inCopy = async (...args) => (await promisify(execFile)("git", args, { cwd: copy })).stdout.trim();
+  await inCopy("init", "--quiet", "--initial-branch=main");
+  await inCopy("config", "user.name", "Vibe64 Test");
+  await inCopy("config", "user.email", "vibe64@example.test");
+  await writeFile(path.join(copy, "package.json"), '{ "name": "lib" }\n');
+  await writeFile(path.join(copy, "package-lock.json"), '{ "name": "lib", "lockfileVersion": 3 }\n');
+  await inCopy("add", "--", "package.json", "package-lock.json");
+  await inCopy("commit", "--quiet", "-m", "Before the plan");
+  const start = await inCopy("rev-parse", "HEAD");
+  f.metadata.connected_copies = JSON.stringify({ lib: { repository: "acme/lib", branch: "main", path: copy, baseCommit: start, canonicalCommit: start } });
+  await rememberAfterPlanBase(f.context.runtime.store, { sessionId: "session-1", metadata: f.metadata });
+  // The copy's lockfile has changed since its start, and it is installed.
+  await writeFile(path.join(copy, "package-lock.json"), '{ "name": "lib", "lockfileVersion": 3, "packages": {} }\n');
+  await writeFile(path.join(copy, "node_modules", ".package-lock.json"), '{ "name": "lib", "lockfileVersion": 3, "packages": {} }\n');
+  const first = (await check(1)).check;
+  assert.equal(first.passed, true, JSON.stringify(first));
+  assert.equal(first.red.dependencies, "base dependencies differ from the session's (connected/lib/package-lock.json)");
+
+  // What the copy has installed changes: the run before the change used the earlier install.
+  await writeFile(path.join(copy, "node_modules", ".package-lock.json"), '{ "name": "lib", "lockfileVersion": 3, "packages": { "": {} } }\n');
+  const again = (await check(1)).check;
+  assert.equal(again.passed, true, JSON.stringify(again));
+  assert.deepEqual(runner.runs.map((run) => run.red), [false, true, false, true], "green and red, both run");
+  assert.equal(again.redReusedFrom, undefined);
+});
+
 test("the plan guidance says a recorded pass and a by-hand line stay the item's proof, with no check again before the plan is reported finished", () => {
   const guidance = workPlanInstructions();
   assert.ok(guidance.includes("A recorded pass stays the item's proof after later changes, and a Checked line by hand is its proof whatever its records say: no item is checked again before reporting the plan finished or completing it."));

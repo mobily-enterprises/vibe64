@@ -33,7 +33,10 @@ does not send a message or change Main's preferences.
 
 A conversation's saved presentation is only its title and its unsent draft. Each
 temporary chat stores its number once, at creation: one more than the
-highest number among the session's open chats. Its saved title is an optional
+highest number among the session's open chats. An AI task's conversation, which
+the same store keeps, is no chat here: it counts toward no chat's number, so the
+number the browser shows a new tab first (from the chats it lists) is the one
+the server saves. A chat's saved title is an optional
 plain name (whitespace collapsed, at most 80 characters); the browser shows it,
 or "Temporary N" when it is empty. A title-only update, like a draft-only update,
 saves without the assistant's write lock and publishes a session-change notice
@@ -501,7 +504,8 @@ is coalesced into at most one update per five seconds, with no autonomous heartb
 or overlapping requests. Requests have a five-second deadline.
 The server takes the actor from authentication, reads only session status and
 checks the saved chat record. It never loads agent runs, background tasks, chat
-history or a provider for presence. State remains bounded and in memory. Main chat and other temporary chats ignore its typing events.
+history or a provider for presence. State remains bounded and in memory. Each update reaches only the pages viewing
+the session (its viewers' room, which their session watch joins), never every signed-in person. Main chat and other temporary chats ignore its typing events.
 The shared composer status displays the person's name, or a count for several
 people, without receiving draft text through presence. Blur, Send, switching
 chats, hiding the workspace and disposal cancel pending updates without requests.
@@ -904,7 +908,11 @@ send uses the existing native changeover and conversation handoff, leaving Main
 untouched. Active goals retain their orchestrator while accepting future-turn
 model settings.
 Custom never silently substitutes another model; a selection the person cannot
-access is refused.
+access is refused, whether it is applied to a chat or given when the chat is
+created, which then writes nothing. Creation takes no model settings of its own
+(the create action refuses `agentSettings`): a new chat's mode decides its
+model, and a model of the person's choosing is Custom, given as the chat's
+routing when it is created or applied later.
 
 Temporary conversation reads accept a stable message cursor and a bounded count
 (twelve when none is given), return messages in chronological order, and report

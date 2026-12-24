@@ -267,7 +267,8 @@ check](full-test-suite.md)). Where the host has none, the plan is
 **Done** at once and the chat notes **The full test suite is off for this
 chat: the plan is Done without it.** Each item's own tests still run while it
 is built, either way. The AI's plan instructions say the plan is Done once its
-Review and Deslop completes it, rather than promise a final check. Nothing
+Review and Deslop completes it, or, where the host has a quick check, once that
+passes, rather than promise a final check. Nothing
 records a passing suite, so the [Full test suite
 reminder](passes.md#the-full-test-suite-reminder) still comes due. A plan
 waiting at its final check when you turned it off finishes the same way once

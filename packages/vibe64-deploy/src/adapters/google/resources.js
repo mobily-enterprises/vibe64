@@ -24,30 +24,49 @@ function createGoogleResources(g) {
 
   // --- Resources and their credentials ------------------------------------------------------------------------------
 
+  const STATES = Object.freeze({ RUNNABLE: "running", PENDING_CREATE: "creating", MAINTENANCE: "updating", FAILED: "failed", SUSPENDED: "failed" });
+  /** A Cloud SQL instance as the inventory reads it. */
+  const databaseThing = (one) => ({
+    id: ids.database(one.name), name: one.name, kind: "resource", labels: engineLabels(one.settings?.userLabels), size: one.settings?.tier ?? null,
+    resourceKind: String(one.databaseVersion ?? "").startsWith("POSTGRES") ? "postgresql" : String(one.databaseVersion ?? "").startsWith("MYSQL") ? "mysql" : null,
+    state: STATES[one.state] ?? "updating", lastError: one.state === "FAILED" ? { message: `Cloud SQL reports ${one.name} failed.` } : null,
+    privateAddress: (one.ipAddresses ?? []).find((address) => address.type === "PRIVATE")?.ipAddress ?? null
+  });
+  /** A bucket as the inventory reads it. */
+  const bucketThing = (one) => ({
+    id: ids.bucket(one.name), name: one.name, kind: "resource", labels: engineLabels(one.labels), size: "standard", resourceKind: "bucket",
+    state: "running", lastError: null
+  });
+
   /** The project's Cloud SQL instances and buckets, as the inventory reads them, the build bucket left out. */
   async function resourcesNow() {
     const [databases, buckets] = await Promise.all([
       listAll("sqladmin", `v1/${P}/instances`, "items", {}, { pageSize: "maxResults" }),
       listAll("storage", "storage/v1/b", "items", { project }, { pageSize: "maxResults" })
     ]);
-    const state = { RUNNABLE: "running", PENDING_CREATE: "creating", MAINTENANCE: "updating", FAILED: "failed", SUSPENDED: "failed" };
-    return [
-      ...databases.map((one) => ({
-        id: ids.database(one.name), name: one.name, kind: "resource", labels: engineLabels(one.settings?.userLabels), size: one.settings?.tier ?? null,
-        resourceKind: String(one.databaseVersion ?? "").startsWith("POSTGRES") ? "postgresql" : String(one.databaseVersion ?? "").startsWith("MYSQL") ? "mysql" : null,
-        state: state[one.state] ?? "updating", lastError: one.state === "FAILED" ? { message: `Cloud SQL reports ${one.name} failed.` } : null,
-        privateAddress: (one.ipAddresses ?? []).find((address) => address.type === "PRIVATE")?.ipAddress ?? null
-      })),
-      ...buckets.filter((one) => !one.labels?.[SHARED_LABEL]).map((one) => ({
-        id: ids.bucket(one.name), name: one.name, kind: "resource", labels: engineLabels(one.labels), size: "standard", resourceKind: "bucket",
-        state: "running", lastError: null
-      }))
-    ];
+    return [...databases.map(databaseThing), ...buckets.filter((one) => !one.labels?.[SHARED_LABEL]).map(bucketThing)];
   }
 
-  /** The resource of a deployment labelled as an item, as resourcesNow reads it. */
-  async function resourceLabelled(deploymentId, resource) {
-    const found = (await resourcesNow()).find((one) => one.labels[LABEL.deployment] === deploymentId && one.labels[LABEL.item] === `resource.${resource}`);
+  /**
+   * One resource by its id, read alone as resourcesNow reads it, or null once it is gone (a bucket name another
+   * customer holds since, which answers 403, is gone too): what a step about that one resource reads, whatever else the
+   * project holds.
+   */
+  async function resourceOf(id) {
+    if (kindOf(id) === "database") {
+      const one = await orNull(() => sql("GET", `instances/${last(id)}`));
+      return one ? databaseThing(one) : null;
+    }
+    const one = await orNull(() => call("storage", "GET", `storage/v1/b/${last(id)}`)).catch((error) => {
+      if (error?.status === 403) return null;
+      throw error;
+    });
+    return one && !one.labels?.[SHARED_LABEL] ? bucketThing(one) : null;
+  }
+
+  /** The resource of a deployment labelled as an item, among those resourcesNow read. */
+  function resourceLabelled(things, deploymentId, resource) {
+    const found = things.find((one) => one.labels[LABEL.deployment] === deploymentId && one.labels[LABEL.item] === `resource.${resource}`);
     if (!found) throw failed(`${resource} isn't at Google Cloud yet, so a service can't be given its settings.`, "resource_missing");
     return found;
   }
@@ -66,8 +85,11 @@ function createGoogleResources(g) {
     const resourceLabels = googleLabels(thing.labels);
     if (thing.resourceKind === "bucket") {
       const id = `${thing.name}-${name}-key`.slice(0, 255);
-      let secret = await orNull(() => secrets("GET", `/${id}`));
-      if (!secret) {
+      const secret = await orNull(() => secrets("GET", `/${id}`));
+      let accessId = secret?.annotations?.["vibe64-access-id"];
+      // Google shows a key's secret once, so a key is whole only once its secret holds it: a step cut short before then
+      // makes the key again next time, its secret made first and the key last, and drops the key it made before.
+      if (!accessId || (await secretValue(id)) === null) {
         const policy = await call("storage", "GET", `storage/v1/b/${thing.name}/iam`);
         const role = "roles/storage.objectAdmin";
         const member = `serviceAccount:${email}`;
@@ -76,16 +98,21 @@ function createGoogleResources(g) {
         if (!members.has(member)) {
           await call("storage", "PUT", `storage/v1/b/${thing.name}/iam`, { body: { ...policy, bindings: [...bindings, { role, members: [...members, member].sort() }] } });
         }
+        const labels = { ...resourceLabels, [CONSUMER_LABEL]: name };
+        await orExisting(() => secrets("POST", "", { query: { secretId: id }, body: { replication: { automatic: {} }, labels } }));
+        await dropUnnamedKeys(email, labels, id);
         const key = await call("storage", "POST", `storage/v1/projects/${project}/hmacKeys`, { query: { serviceAccountEmail: email } });
-        await putSecret(id, key.secret, { ...resourceLabels, [CONSUMER_LABEL]: name }, email, { "vibe64-access-id": key.metadata.accessId });
-        secret = { annotations: { "vibe64-access-id": key.metadata.accessId } };
+        accessId = key.metadata.accessId;
+        await secrets("PATCH", `/${id}`, { query: { updateMask: "annotations" }, body: { annotations: { "vibe64-access-id": accessId } } });
+        await secrets("POST", `/${id}:addVersion`, { body: { payload: { data: Buffer.from(key.secret, "utf8").toString("base64") } } });
       }
+      await shareSecret(id, email);
       return [
         { name: field("bucket"), value: thing.name },
         { name: field("endpoint"), value: "https://storage.googleapis.com" },
         // Cloud Storage takes any region in a request's signature; S3 clients are given auto, as its guides do.
         { name: field("region"), value: "auto" },
-        { name: field("accessKeyId"), value: secret.annotations?.["vibe64-access-id"] ?? "" },
+        { name: field("accessKeyId"), value: accessId },
         { name: field("secretAccessKey"), valueSource: { secretKeyRef: { secret: id, version: "latest" } } }
       ];
     }
@@ -111,20 +138,39 @@ function createGoogleResources(g) {
     ];
   }
 
-  /** A bucket key's secret deleted, the HMAC key it names first made inactive (Google deletes only an inactive key). */
+  /** An HMAC key deleted, first made inactive (Google deletes only an inactive key); one already gone is fine. */
+  async function deleteKey(accessId) {
+    await orNull(() => call("storage", "PUT", `storage/v1/projects/${project}/hmacKeys/${accessId}`, { body: { state: "INACTIVE" } }));
+    await orNull(() => call("storage", "DELETE", `storage/v1/projects/${project}/hmacKeys/${accessId}`));
+  }
+
+  /**
+   * The keys of a service's account that none of its bucket key secrets names (each labelled with the service as its
+   * consumer), deleted: each made by a step cut short before its secret held it. `remaking`, the secret whose key is
+   * made again, names none: its key went with the value it lost.
+   */
+  async function dropUnnamedKeys(email, labels, remaking) {
+    const kept = await listAll("secretmanager", `v1/${P}/secrets`, "secrets", { filter: `labels.${CONSUMER_LABEL}=${labels[CONSUMER_LABEL]}` });
+    const named = new Set(kept.filter((one) => last(one.name) !== remaking).map((one) => one.annotations?.["vibe64-access-id"]).filter(Boolean));
+    const keys = await listAll("storage", `storage/v1/projects/${project}/hmacKeys`, "items", { serviceAccountEmail: email }, { pageSize: "maxResults" });
+    for (const key of keys.filter((one) => !named.has(one.accessId))) await deleteKey(key.accessId);
+  }
+
+  /** A bucket key's secret deleted, the HMAC key it names first. */
   async function deleteBucketKey(secret) {
     const accessId = secret?.annotations?.["vibe64-access-id"];
-    if (accessId) {
-      await orNull(() => call("storage", "PUT", `storage/v1/projects/${project}/hmacKeys/${accessId}`, { body: { state: "INACTIVE" } }));
-      await orNull(() => call("storage", "DELETE", `storage/v1/projects/${project}/hmacKeys/${accessId}`));
-    }
+    if (accessId) await deleteKey(accessId);
     await orNull(() => secrets("DELETE", `/${last(secret.name)}`));
   }
 
-  /** The settings every resource a release needs gives a service. */
+  /**
+   * The settings every resource a release needs gives a service. Its resources are found by their labels, which Cloud
+   * Storage's listing can't filter on: the project's resources are read once for all of them.
+   */
   async function linksEnv(needs, labels, name, email) {
     const env = [];
-    for (const need of needs) env.push(...await credentialEnv(need, await resourceLabelled(labels[LABEL.deployment], need.resource), name, email));
+    const things = needs.length > 0 ? await resourcesNow() : [];
+    for (const need of needs) env.push(...await credentialEnv(need, resourceLabelled(things, labels[LABEL.deployment], need.resource), name, email));
     return env;
   }
 
@@ -157,7 +203,7 @@ function createGoogleResources(g) {
       }
       return { id: ids.bucket(bucket), name: bucket, size: "standard" };
     }
-    const found = (await listAll("sqladmin", `v1/${P}/instances`, "items", {}, { pageSize: "maxResults" })).find((one) => one.name === name);
+    const found = await orNull(() => sql("GET", `instances/${name}`));
     if (found && found.settings?.userLabels?.[LABEL.deployment] !== written[LABEL.deployment]) throw taken();
     if (!found) {
       await peering();
@@ -177,11 +223,16 @@ function createGoogleResources(g) {
     return { id: ids.database(name), name, size };
   }
 
-  /** Deletes a resource and its data (the engine's deleteResource, never a Deploy): its credentials and keys with it. */
+  /**
+   * Deletes a resource and its data (the engine's deleteResource, never a Deploy): its credentials and keys with it,
+   * first, while the resource still names its deployment, so a delete tried again after a failure past them, the
+   * resource gone, finds none left.
+   */
   async function deleteResource(id) {
-    const thing = (await resourcesNow()).find((one) => one.id === id);
+    const thing = await resourceOf(id);
     if (!thing) return { removed: true };
     const keys = thing.labels[LABEL.deployment] ? await secretsOf(googleLabels(thing.labels)) : [];
+    for (const key of keys) await deleteBucketKey(key);
     if (thing.resourceKind === "bucket") {
       const objects = await call("storage", "GET", `storage/v1/b/${thing.name}/o`, { query: { maxResults: OBJECTS_PER_DELETE } });
       for (const object of objects.items ?? []) await orNull(() => call("storage", "DELETE", `storage/v1/b/${thing.name}/o/${encodeURIComponent(object.name)}`));
@@ -193,7 +244,6 @@ function createGoogleResources(g) {
       await sqlDone(await sql("PATCH", `instances/${thing.name}`, { body: { settings: { deletionProtectionEnabled: false } } }));
       await orNull(() => sql("DELETE", `instances/${thing.name}`));
     }
-    for (const key of keys) await deleteBucketKey(key);
     return { removed: true };
   }
 
@@ -205,7 +255,7 @@ function createGoogleResources(g) {
 
   /** Links a resource to a service: its credential, made when the service was made or released, answered. */
   async function linkResource(id, serviceId, need) {
-    const thing = (await resourcesNow()).find((one) => one.id === id);
+    const thing = await resourceOf(id);
     if (!thing) throw failed(`${last(id)} is gone at Google Cloud.`, "resource_missing");
     const service = last(serviceId);
     await credentialEnv({ resource: thing.labels[LABEL.item]?.slice("resource.".length) ?? last(id), as: need }, thing, service, emailOf(service));
@@ -215,7 +265,7 @@ function createGoogleResources(g) {
   /** Ends a link: the service's account no longer reads the credential; a bucket's key of that service is deleted. */
   async function unlinkResource(id, linkId) {
     const service = String(linkId).split("~")[1];
-    const thing = (await resourcesNow()).find((one) => one.id === id);
+    const thing = await resourceOf(id);
     if (!thing || !service) return { removed: true };
     const email = emailOf(service);
     if (thing.resourceKind === "bucket") {

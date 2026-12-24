@@ -119,6 +119,32 @@ test("large files and the diff budget list files without their text", async t =>
   assert.ok(!read.evidence.changes.diff.includes("b/big.txt"));
 });
 
+test("evidence over its byte budget drops the latest diff sections first, then the oldest messages", async t => {
+  // Each "€" is one character and three bytes, so text within the character budgets exceeds the byte budget: three
+  // files of 195 lines fit the diff's characters, while two of them are more bytes than the whole evidence may hold.
+  const text = `${Array.from({ length: 195 }, () => "€".repeat(99)).join("\n")}\n`;
+  const conversationLog = Array.from({ length: 6 }, (_, turn) => ({ turnId: String(turn),
+    messages: [{ role: turn % 2 ? "assistant" : "user", text: `${turn}${"€".repeat(EVIDENCE_LIMITS.messageCharacters - 1)}` }] }));
+  const f = await fixture(t, { conversationLog });
+  for (const name of ["a", "b", "c"]) await writeFile(path.join(f.source, `${name}.txt`), text);
+  const size = evidence => Buffer.byteLength(JSON.stringify(evidence));
+
+  const changes = (await f.evidence.read({ attempt: f.attempt })).evidence;
+  assert.ok(size(changes) <= EVIDENCE_LIMITS.evidenceBytes, `${size(changes)} bytes`);
+  assert.deepEqual(changes.changes.files.map(file => [file.path, file.omitted || "kept"]), [["a.txt", "kept"], ["b.txt", "budget"], ["c.txt", "budget"]]);
+  assert.match(changes.changes.diff, /^diff --git a\/a\.txt b\/a\.txt\n/u);
+  assert.equal(changes.changes.truncated, true);
+
+  const withConversation = (await f.evidence.read({ attempt: f.attempt, conversation: true })).evidence;
+  assert.ok(size(withConversation) <= EVIDENCE_LIMITS.evidenceBytes, `${size(withConversation)} bytes`);
+  assert.equal(withConversation.changes.diff, "");
+  assert.ok(withConversation.changes.files.every(file => file.omitted === "budget"), "the file list stays, every diff dropped");
+  assert.equal(withConversation.conversation.truncated, true);
+  const kept = withConversation.conversation.messages.map(message => message.text[0]);
+  assert.ok(kept.length > 0 && kept.length < 5, kept.join());
+  assert.deepEqual(kept, ["1", "2", "3", "4", "5"].slice(-kept.length), "the newest messages stay");
+});
+
 test("the conversation is the bounded end of the Main chat, learner and agent text only", async t => {
   const conversationLog = [
     { turnId: "1", messages: [{ role: "user", text: "Make the heading green" }, { role: "commentary", text: "thinking" },

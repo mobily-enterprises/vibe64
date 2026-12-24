@@ -80,7 +80,9 @@ once the mode read of the start's realtime change names the attempt; after the
 hand-over only another person or revoked access makes the outcome not current. No session
 or conversation is created or selected by the client. `courseProgress` marks the
 lesson whose saved progress is `open` as `current`: the course page offers
-**Start lesson** on every other offered lesson, and the picker allows a start
+**Start lesson** on every other offered lesson, and `next` (**Up next**, the
+card's **Start lesson**) is never the current lesson, also in another course
+that holds the same lesson; the picker allows a start
 while another lesson is in progress (the server refuses it once and the
 controller asks). `createCourse` posts the owner's custom-course name,
 ordered topics and displayed catalogue revision to `courses.create`, then
@@ -126,7 +128,8 @@ pins are unchanged.
 
 The Learning controller (`vibe64Learning.js`, its modes in
 `vibe64LearningModes.js`) reads the learner's mode from `GET learning-mode`
-(`{on, currentAttemptId, lessonCode, lessonTitle, practiceSlug}`, normalized by
+(`{on, currentAttemptId, lessonCode, lessonTitle, lessonStage, practiceSlug}`,
+normalized by
 `normalizeLearningMode`) once the overlay binds the viewer, again on every
 `learner.changed` except `steps` and `notes`, and on every realtime reconnect
 (a switch made elsewhere while the tab was offline sent it no notice); an

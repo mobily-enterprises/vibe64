@@ -10,7 +10,7 @@ test("callback suggestion uses the assigned app origin and declared callback pat
 });
 
 test("missing or unsafe origins and paths never produce guessed callback URLs", () => {
-  for (const origin of [undefined, "", "dogandgroom", "https://editor.example/app/project/dog", "https://app.example/?key=private",
+  for (const origin of [undefined, "", "shop", "https://editor.example/app/project/dog", "https://app.example/?key=private",
     "https://user:password@app.example", "http://remote.example", "javascript:alert(1)"]) {
     assert.equal(integrationCallbackUrl(origin, "/integrations/google/callback"), "");
   }

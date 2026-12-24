@@ -33,7 +33,7 @@ import { identityKey } from "./gitPushCheck.js";
 // saved in their Git config reaches the AI's next commits within it.
 const SESSION_GIT_IDENTITY_TTL_MS = 30_000;
 const SESSION_GIT_IDENTITIES_METADATA_NAME = "session_git_identities";
-// The most people one session remembers; the oldest go first.
+// The most people one session remembers; those its commits named longest ago go first.
 const SESSION_GIT_IDENTITIES_MAX = 100;
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 
@@ -55,14 +55,23 @@ async function readPeople(project, sessionId) {
   return parsePeople(await store.readMetadataValue(sessionId, SESSION_GIT_IDENTITIES_METADATA_NAME));
 }
 
+/**
+ * Records `people` as the session's newest: someone already recorded moves to the end, so the oldest to go is the one
+ * named longest ago. Nothing is written while they already are the newest.
+ */
 async function addPeople(project, sessionId, people) {
+  const named = [...new Map(people.map(({ email, name }) => [identityKey({ email, name }), { email, name }])).values()];
+  const namedKeys = new Set(named.map(identityKey));
+  const newest = (stored) => {
+    const tail = new Set(stored.slice(-named.length).map(identityKey));
+    return named.every((entry) => tail.has(identityKey(entry)));
+  };
   const store = await project.createSessionStore({ sessionId });
+  if (newest(await readPeople(project, sessionId))) return;
   await store.mutateSession(sessionId, async () => {
     const stored = parsePeople(await store.readMetadataValue(sessionId, SESSION_GIT_IDENTITIES_METADATA_NAME));
-    const keys = new Set(stored.map(identityKey));
-    const added = people.filter((entry) => !keys.has(identityKey(entry)) && keys.add(identityKey(entry)));
-    if (!added.length) return;
-    const next = [...stored, ...added.map(({ email, name }) => ({ email, name }))].slice(-SESSION_GIT_IDENTITIES_MAX);
+    if (newest(stored)) return;
+    const next = [...stored.filter((entry) => !namedKeys.has(identityKey(entry))), ...named].slice(-SESSION_GIT_IDENTITIES_MAX);
     await store.writeMetadataValue(sessionId, SESSION_GIT_IDENTITIES_METADATA_NAME, JSON.stringify(next));
   });
 }
@@ -78,7 +87,6 @@ async function addPeople(project, sessionId, people) {
  */
 function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.now, osUserResolver, project }) {
   const answers = new Map();
-  const remembered = new Set();
 
   /**
    * The options a command of the session's person takes: Save's (commitAuthorOptions), with their own Git name and
@@ -92,7 +100,7 @@ function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.n
         accountMode: actor.actorScope, env, osUserResolver, ownerUserKey: actor.actorUserKey
       });
     } catch (error) {
-      // A person with no account here (removed since they spoke) has no Git config of their own to read.
+      // An account lookup that failed reads no Git config of the person's.
       logOperationalEvent(logger, "warn", {
         code: normalizeText(error?.code) || "vibe64_session_git_identity_person_unavailable",
         component: "vibe64.session_git_identity",
@@ -100,6 +108,7 @@ function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.n
       });
       return {};
     }
+    // A person with no account here (removed since they spoke) has no Git config of their own to read.
     if (toolHome.ok === false) return {};
     // A read that fails (not one that finds no name) stops the command, as it stops Save.
     const author = await commitAuthorOptions({ actor, answeredAuthors, gatewayCommandRunner: runCommand, logger, session, toolHome });
@@ -149,13 +158,6 @@ function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.n
     };
   }
 
-  async function remember(sessionId, identity) {
-    const people = [identity.author, identity.committer].filter((entry) => !remembered.has(`${sessionId}\u0000${identityKey(entry)}`));
-    if (!people.length) return;
-    await addPeople(project, sessionId, people);
-    for (const entry of people) remembered.add(`${sessionId}\u0000${identityKey(entry)}`);
-  }
-
   /**
    * Who the session's commits name now: `{ author, committer, options }`, options being what a gateway command of
    * that person's takes.
@@ -172,8 +174,8 @@ function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.n
     if (cached) return cached.value;
     const value = await resolve(request);
     if (value.ok === false) return value;
-    // Recorded before the command runs, so a push reads it with its own.
-    await remember(session.sessionId, value);
+    // Recorded before the command runs, so a push reads it with its own; once per answer, as the newest.
+    await addPeople(project, session.sessionId, [value.author, value.committer]);
     answers.set(key, { expiresAt: now() + SESSION_GIT_IDENTITY_TTL_MS, value });
     return value;
   }

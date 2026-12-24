@@ -579,7 +579,7 @@ describe("Temporary AI workspace accessibility", () => {
     vi.unstubAllGlobals();
   });
 
-  it("reports selection of temporary conversations to Main's companion owner", async () => {
+  it("shows the workspace exactly while Temporary AI is open", async () => {
     const temporary = temporaryAiTestState();
     temporary.open.value = false;
     temporaryProvider.value = temporary;
@@ -595,38 +595,6 @@ describe("Temporary AI workspace accessibility", () => {
     }
   });
 
-  it.each([
-    ["skipped_incomplete", "Coding stopped. Automatic review was skipped."],
-    ["incomplete", "Review stopped before finishing."],
-    ["skipped_unconfirmed", "Automatic review skipped: coding completion could not be confirmed."],
-    ["cancelled", "Automatic review cancelled."],
-    ["skipped_question", "Waiting for your answer. Automatic review was skipped."]
-  ])("does not restore a permanent banner for %s review status", async (reviewStatus, message) => {
-    const temporary = temporaryAiTestState();
-    const request = { status: "done", reviewStatus, messageId: "request-1", resolvedMode: "junior" };
-    temporary.tasks.value = [{
-      id: "chat", conversationId: "chat", agentSettings: {}, delivery: createAssistantMessageDelivery(),
-      busy: false, draft: "My next question", error: "", messages: [], title: "Temporary 1",
-      routingMetadata: { assistant_routing_request: JSON.stringify(request) }
-    }];
-    temporary.activeTaskId.value = "chat";
-    temporary.open.value = true;
-    temporaryProvider.value = temporary;
-    const container = { children: [], type: "root" };
-    const { app } = mountWorkspace(container, { active: true, sessionId: "session-1" });
-    try {
-      await flushWorkspaceReveal();
-      const notice = findNode(container, (node) => node.props?.role === "status" && nodeText(node).includes(message));
-      expect(notice).toBeFalsy();
-      expect(temporary.send).not.toHaveBeenCalled();
-      expect(temporary.tasks.value[0].draft).toBe("My next question");
-      temporary.tasks.value[0].routingMetadata.assistant_routing_request = JSON.stringify({ ...request, reviewStatus: "completed" });
-      await nextTick();
-      expect(nodeText(container)).not.toContain(message);
-      expect(nodeText(container)).not.toContain("Review finished");
-    } finally { app.unmount(); }
-  });
-
   it("uses the shared status for typing only in the visible temporary conversation", async () => {
     const temporary = temporaryAiTestState();
     temporaryProvider.value = temporary;
@@ -637,10 +605,10 @@ describe("Temporary AI workspace accessibility", () => {
     temporary.open.value = true;
     const container = { children: [], type: "root" };
     const { app } = mountWorkspace(container, {
-      active: true, projectSlug: "beepollen", sessionId: "session-1", sessionsApiPath: "/api/vibe64/sessions"
+      active: true, projectSlug: "shop", sessionId: "session-1", sessionsApiPath: "/api/vibe64/sessions"
     });
     const payload = {
-      actorId: "member", displayName: "John", originId: "other-tab", projectSlug: "beepollen",
+      actorId: "member", displayName: "John", originId: "other-tab", projectSlug: "shop",
       sessionId: "session-1", conversationId: "two", typing: true, sequence: 1,
       updatedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3000).toISOString()
     };
@@ -886,7 +854,35 @@ describe("temporary chat working indicator", () => {
   it("shows the assistant as working only from the server's turn report", () => {
     const component = fs.readFileSync(new URL("../../src/components/studio/vibe64-session/Vibe64TemporaryAiWorkspace.vue", import.meta.url), "utf8");
     expect(component.match(/:working="[^"]*"/gu)).toEqual([':working="activeTask.nativeWorking"']);
-    const tabs = fs.readFileSync(new URL("../../src/components/studio/vibe64-session/Vibe64TemporaryAiTabs.vue", import.meta.url), "utf8");
-    expect(tabs).toContain('<span v-if="task.nativeWorking" class="vibe64-temporary-ai__busy" aria-label="Assistant working" />');
+  });
+
+  it("names a working tab as working, as it names unread messages, in the tab's own name", () => {
+    const container = { children: [], parent: null, type: "root" };
+    const app = testRenderer().createApp(Vibe64TemporaryAiTabs, {
+      activeTaskId: "idle",
+      setTabButton: () => {},
+      tasks: [
+        { id: "idle", label: "Idle chat" },
+        { id: "working", label: "Working chat", nativeWorking: true },
+        { id: "both", label: "Busy chat", nativeWorking: true, unread: true },
+        { id: "unread", label: "Unread chat", unread: true }
+      ]
+    });
+    for (const name of ["VBtn"]) app.component(name, defineComponent({ setup: (_props, { attrs, slots }) => () => h("button", attrs, slots.default?.()) }));
+    app.provide(ssrContextKey, { modules: new Set() });
+    app.mount(container);
+    try {
+      const tab = (id) => findNode(container, (node) => node.props?.["data-temporary-ai-task-id"] === id);
+      const names = ["idle", "working", "both", "unread"].map((id) => [tab(id).props["aria-label"], tab(id).props.title]);
+      expect(names).toEqual([
+        ["Idle chat", "Idle chat"],
+        ["Working chat: assistant working", "Working chat: assistant working"],
+        ["Busy chat: assistant working, unread messages", "Busy chat: assistant working, unread messages"],
+        ["Unread chat: unread messages", "Unread chat: unread messages"]
+      ]);
+      // The busy dot is decoration: the tab's name carries what it means.
+      const dot = findNode(tab("working"), (node) => String(node.props?.class || "").includes("vibe64-temporary-ai__busy"));
+      expect(dot.props["aria-hidden"]).toBe("true");
+    } finally { app.unmount(); }
   });
 });

@@ -272,7 +272,10 @@ const {
 
 const learningModeNote = VIBE64_LEARNING_MODE_NOTE;
 const displayError = computed(() => recoveryError.value || errorMessage.value || props.runtimeError);
-const selectedSlotVisible = computed(() => hasSelection.value && !props.forcePicker && !practiceDeleted.value && !teamAiBlocked.value);
+// A refusal (the practice project gone, the mode refusing it, team AI not set up) stands in place of the project the
+// selection read last showed, which it keeps when the read is refused.
+const selectedSlotVisible = computed(() => hasSelection.value && !props.forcePicker && !practiceDeleted.value &&
+  !learningModeBlocked.value && !teamAiBlocked.value);
 const pickerVisible = computed(() => !practiceDeleted.value && !learningModeBlocked.value && !teamAiBlocked.value &&
   selectionReady.value && (props.forcePicker || !hasSelection.value));
 // The host's project list, where it has one.

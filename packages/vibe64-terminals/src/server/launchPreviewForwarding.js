@@ -33,6 +33,7 @@ import {
   requestHeader,
   requestIsBrowserDocumentNavigation,
   requestIsPageLoad,
+  requestIsWaitingPageCheck,
   requestShouldCleanPreviewToken,
   targetRequestUrl
 } from "./launchPreviewHeaders.js";
@@ -300,6 +301,7 @@ async function proxyPreviewRequest(request, response, {
       holdCookie,
       previewAuth,
       proxyOrigin,
+      reportWidenedCookieDomain,
       token
     });
     return;
@@ -687,12 +689,14 @@ const SLEEPING_PREVIEW_MESSAGE = "This Preview is asleep. It opens again when so
  * current access cookie, so a browser let in by the access it held before a server restart holds the current one. A
  * page load (requestIsPageLoad) is someone opening the Preview: it wakes it (`waking.wake`, one wake at a time) and
  * gets the waking page, or, after a wake that failed, that page's failure state, told once, so the next load tries
- * again. The waking page's own checks of its address (a GET for HTML that is no page load) get that page as the wake
- * stands (`waking.check`): the first wakes a Preview no wake was tried for since it fell asleep (a page loaded before a
- * server restart, or one another host served, only checks), and none starts another once a wake ended, so a page left
- * open never starts a Preview again, even one whose app went down before it was ready. Anything else (an asset, an API
- * call, the bridge's beacon) gets 503 with Retry-After and wakes nothing, so a tab's background requests never start a
- * Preview nobody looks at.
+ * again. The waking page's own checks of its address (requestIsWaitingPageCheck: a GET for HTML that names itself, or
+ * asks for the address it was sent from) get that page as the wake stands (`waking.check`): the first wakes a Preview
+ * no wake was tried for since it fell asleep (a page loaded before a server restart, or one another host served, only
+ * checks), and none starts another once a wake ended, so a page left open never starts a Preview again, even one whose
+ * app went down before it was ready. Anything else (an asset, an API call, a page's own script asking for HTML from
+ * another address, the bridge's beacon) gets 503 with Retry-After and wakes nothing, so a tab's background requests
+ * never start a Preview nobody looks at, save one: a script polling the very address its page shows reads as such a
+ * check, and so wakes a Preview at most once per sleep.
  * @param {import("node:http").IncomingMessage} request
  * @param {import("node:http").ServerResponse} response
  * @param {{ access: { admits: (token: string) => boolean, token: string }, editorOrigin?: string, label?: string,
@@ -719,8 +723,9 @@ function answerSleepingPreviewRequest(request, response, { access, editorOrigin 
     return;
   }
   const tokenCookie = previewTokenCookie(access.token, { proxyOrigin });
-  if (method === "GET" && requestIsBrowserDocumentNavigation(request)) {
-    const failed = (requestIsPageLoad(request) ? waking.wake() : waking.check()) === "failed";
+  const pageLoad = requestIsPageLoad(request);
+  if (method === "GET" && (pageLoad || requestIsWaitingPageCheck(request, requestUrl))) {
+    const failed = (pageLoad ? waking.wake() : waking.check()) === "failed";
     response.writeHead(503, {
       "Cache-Control": "no-store",
       "Connection": "close",

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { computed, createApp, createRenderer, effectScope, nextTick, ref, ssrContextKey } from "vue";
+import { parse as parseSfc } from "vue/compiler-sfc";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CURATED_CODEX_PROVIDERS } from "@local/vibe64-core/shared/curatedCodexProviders";
 
@@ -32,6 +33,8 @@ import { aiIsSetUp, aiOnboardingConnections, aiSetUpState, aiOnboardingMainAi, a
 import AiOnboarding from "../../packages/vibe64-accounts/src/client/onboarding/AiOnboarding.vue";
 import AiOnboardingHost from "../../packages/vibe64-accounts/src/client/onboarding/AiOnboardingHost.vue";
 import AiSetup from "../../packages/vibe64-accounts/src/client/onboarding/AiSetup.vue";
+import AiOnboardingKeyConnect from "../../packages/vibe64-accounts/src/client/onboarding/AiOnboardingKeyConnect.vue";
+import { useStageTitleFocus } from "../../packages/vibe64-accounts/src/client/onboarding/useStageTitleFocus.js";
 
 const empty = { accounts: [], curated: [], openCode: [] };
 const FREE_GLM = { id: "zai", modelProviderId: "zai", connected: true };
@@ -109,6 +112,8 @@ beforeEach(() => {
   unregisterColleague = colleagueModels.register(mocks.colleague);
 });
 afterEach(() => {
+  // Module state a test sets goes back even when one of its assertions failed, so the next test starts unblocked.
+  aiOnboardingBlocked.value = false;
   unregisterColleague();
   app?.unmount();
   app = null;
@@ -341,13 +346,22 @@ describe("host auto-open", () => {
     expect(mocks.routing.options.enabled.value).toBe(false);
   });
 
+  it("stops reading the AI setup once the dialog closes, also after finishing in it read the setup", async () => {
+    mocks.accounts.status.value.accounts[2].connected = true;
+    const state = mount(AiOnboardingHost, { canConfigure: true });
+    requestVibe64AiOnboarding();
+    await state.onboarding.verify(AI_ONBOARDING_PROVIDERS.find(({ id }) => id === "codex"));
+    expect(mocks.routing.resource.reload).toHaveBeenCalled();
+    await state.close("dismiss");
+    expect(mocks.routing.options.enabled.value).toBe(false);
+  });
+
   it("does not open while a busy dialog blocks it", () => {
     mocks.accounts.status.value.accounts[2].connected = true;
     const state = mount(AiOnboardingHost, { canConfigure: true });
     aiOnboardingBlocked.value = true;
     expect(requestVibe64AiOnboarding()).toBe(false);
     expect(state.open).toBe(false);
-    aiOnboardingBlocked.value = false;
   });
 });
 
@@ -399,6 +413,87 @@ describe("shell", () => {
     mocks.accounts.status.value.accounts[2].connected = true;
     mocks.openCode.isInitialLoading.value = false;
     await vi.waitFor(() => expect(state.view).toBe("setup"));
+  });
+});
+
+// The screens of a stage as Vue's compiler reads its template: each branch of the v-if chain its Transition switches
+// between, by key, with how many titles it holds (an h2 with id ai-onboarding-title that takes focus, tabindex -1),
+// whatever the order or line breaks of their attributes. The screens render inside a dialog and need a browser to show
+// (these tests have none), so their branches are read rather than rendered.
+// Vue's compiler's node types (its NodeTypes): an element, a plain attribute and a directive.
+const NodeTypes = Object.freeze({ ELEMENT: 1, ATTRIBUTE: 6, DIRECTIVE: 7 });
+function stageScreenTitles(source) {
+  const children = (node) => node.children || [];
+  const attribute = (node, name) => node.props?.find((prop) => prop.type === NodeTypes.ATTRIBUTE && prop.name === name)?.value?.content;
+  const isBranch = (node) => node.type === NodeTypes.ELEMENT &&
+    node.props.some((prop) => prop.type === NodeTypes.DIRECTIVE && ["if", "else-if", "else"].includes(prop.name));
+  const isTitle = (node) => node.type === NodeTypes.ELEMENT && node.tag === "h2" &&
+    attribute(node, "id") === "ai-onboarding-title" && attribute(node, "tabindex") === "-1";
+  const titles = (node) => (isTitle(node) ? 1 : 0) + children(node).reduce((sum, child) => sum + titles(child), 0);
+  const transition = (node) => (node.tag === "Transition" ? node : children(node).map(transition).find(Boolean));
+  const stage = transition(parseSfc(source).descriptor.template.ast);
+  return Object.fromEntries(children(stage).filter(isBranch).map((node) => [`${attribute(node, "key")} (${node.tag})`, titles(node)]));
+}
+
+describe("stage title focus", () => {
+  it("moves focus onto each new screen's title, the heading every screen of the stage names as its title", async () => {
+    const read = (file) => readFile(new URL(`../../packages/vibe64-accounts/src/client/onboarding/${file}`, import.meta.url), "utf8");
+    const [shell, setup] = await Promise.all([read("AiOnboarding.vue"), read("AiSetup.vue")]);
+    // The shell's Why has one title, and its other screen is the setup stage, whose every screen has one.
+    expect(stageScreenTitles(shell)).toEqual({ "why (section)": 1, "setup (AiSetup)": 0 });
+    expect(stageScreenTitles(setup)).toEqual({
+      "choose (section)": 1, "connect (section)": 1, "routing (section)": 1, "success (section)": 1, "owner (section)": 1
+    });
+    // A stage as the browser holds it: the screen's title, then the screen's other headings.
+    const title = { tagName: "H2", id: "ai-onboarding-title", focus: vi.fn() };
+    const card = { tagName: "H2", id: "ai-team-card-title", focus: vi.fn() };
+    const { focusTitle, stage } = useStageTitleFocus();
+    stage.value = { querySelector: (selector) => [title, card].find(({ tagName, id }) =>
+      selector.toLowerCase() === tagName.toLowerCase() || selector === `#${id}`) || null };
+    focusTitle();
+    await nextTick();
+    expect(title.focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+    expect(card.focus).not.toHaveBeenCalled();
+  });
+});
+
+describe("free GLM key", () => {
+  const REVISION = `sha256:${"b".repeat(64)}`;
+  function keyConnect(catalogRead) {
+    Object.assign(mocks.openCode, { catalogProvider: ref(null), catalogLoadError: ref(""),
+      reloadCatalog: vi.fn(() => catalogRead), saveConnection: vi.fn(async () => ({ ok: true })) });
+    const onBusy = vi.fn();
+    const onConnected = vi.fn();
+    const state = mount(AiOnboardingKeyConnect, { modelProviderId: "zai", label: "Z.AI", onBusy, onConnected });
+    return { state, onBusy, onConnected };
+  }
+
+  it("saves one key per Connect, holding the flow busy while the provider details load", async () => {
+    const catalog = Promise.withResolvers();
+    const { state, onBusy, onConnected } = keyConnect(catalog.promise);
+    state.apiKey = "fixture-key";
+    const first = state.save();
+    const second = state.save();
+    expect([state.saving, onBusy.mock.calls]).toEqual([true, [[true]]]);
+    mocks.openCode.catalogProvider.value = { id: "zai", definitionRevision: REVISION };
+    catalog.resolve({});
+    await Promise.all([first, second]);
+    expect(mocks.openCode.saveConnection).toHaveBeenCalledExactlyOnceWith({ apiKey: "fixture-key", label: "Z.AI",
+      providerId: "zai", providerRevision: REVISION });
+    expect([onConnected.mock.calls.length, state.apiKey, state.saving, onBusy.mock.calls.at(-1)]).toEqual([1, "", false, [false]]);
+  });
+
+  it("says when the provider details could not be loaded, and shows the key's own refusal", async () => {
+    const { state, onBusy, onConnected } = keyConnect(Promise.resolve({}));
+    state.apiKey = "fixture-key";
+    await state.save();
+    expect([state.error, mocks.openCode.saveConnection.mock.calls.length, state.saving])
+      .toEqual(["The provider details could not be loaded. Try again.", 0, false]);
+    mocks.openCode.catalogProvider.value = { id: "zai", definitionRevision: REVISION };
+    mocks.openCode.saveConnection.mockResolvedValueOnce({ ok: false, error: "The key was not saved.", fieldErrors: { apiKey: "Z.AI refused this key." } });
+    await state.save();
+    expect([state.error, state.apiKey, onConnected.mock.calls.length, state.saving, onBusy.mock.calls.at(-1)])
+      .toEqual(["Z.AI refused this key.", "fixture-key", 0, false, [false]]);
   });
 });
 
@@ -484,10 +579,21 @@ describe("flow", () => {
     expect(onClose.mock.calls[0][0]).toBe("tour");
   });
 
-  it("makes no tour offer on a redo, in Learn mode or where no Learning controller can start one", async () => {
-    expect((await flow({ setUp: true, learning: { learnMode: false, openOrientation: vi.fn() } })).state.tourOffered).toBe(false);
-    expect((await flow({ learning: { learnMode: true, openOrientation: vi.fn() } })).state.tourOffered).toBe(false);
-    expect((await flow()).state.tourOffered).toBe(false);
+  // Each case is a page of its own: a redo's connected account would make every later case a redo too.
+  it("makes no tour offer on a redo", async () => {
+    const { state } = await flow({ setUp: true, learning: { learnMode: false, openOrientation: vi.fn() } });
+    expect([state.firstRun, state.tourOffered]).toEqual([false, false]);
+  });
+
+  it("makes no tour offer in Learn mode", async () => {
+    const { state } = await flow({ learning: { learnMode: true, openOrientation: vi.fn() } });
+    expect([state.firstRun, state.tourOffered]).toEqual([true, false]);
+  });
+
+  it("makes no tour offer where the host injects no Learning controller", async () => {
+    const { state } = await flow({ learning: null });
+    expect([state.firstRun, state.tourOffered]).toEqual([true, false]);
+    expect(() => state.takeTour()).not.toThrow();
   });
 
   it("shows Colleague's failed hello without the check until a retry succeeds", async () => {
@@ -874,6 +980,36 @@ describe("flow", () => {
     expect(state.screen).toBe("connect");
     state.close("done");
     expect([state.screen, state.chosen, onClose.mock.calls.length]).toEqual(["choose", null, 0]);
+  });
+
+  // Inline, Done stays open while Colleague's hello waits: the reply may come after the attempt that asked for it.
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  async function helloWaitingInline() {
+    const replies = [];
+    mocks.colleague.sayHello.mockImplementation(() => new Promise((resolve) => replies.push(resolve)));
+    const state = await inline();
+    state.connect(claude, "have");
+    connectClaude();
+    await state.finish();
+    await vi.waitFor(() => expect([state.screen, state.hello.state]).toEqual(["success", "waiting"]));
+    state.close("done");
+    expect([state.screen, state.chosen]).toEqual(["choose", null]);
+    return { state, reply: () => replies[0]({ ok: true, reply: "Hello there!" }) };
+  }
+
+  it("inline, a hello that answers after Done belongs to no attempt and says nothing", async () => {
+    const { state, reply } = await helloWaitingInline();
+    reply();
+    await settle();
+    expect([state.hello.state, state.announcement]).toEqual(["waiting", ""]);
+  });
+
+  it("inline, an earlier attempt's hello never proves the next provider", async () => {
+    const { state, reply } = await helloWaitingInline();
+    state.connect(deepseek, "have");
+    reply();
+    await settle();
+    expect([state.screen, state.chosen.id, state.hello.state, state.announcement]).toEqual(["connect", "deepseek", "", ""]);
   });
 
   it("lands each deep link on the card's Manage, its connect step, or the key editor", async () => {

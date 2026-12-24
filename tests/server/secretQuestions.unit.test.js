@@ -29,6 +29,7 @@ import { createProblemReportSessionReader } from "../../packages/vibe64-terminal
 import { createSecretQuestionsActions } from "../../packages/vibe64-terminals/src/server/secretQuestions/secretQuestionsActions.js";
 import { createSecretQuestionsService } from "../../packages/vibe64-terminals/src/server/secretQuestions/secretQuestionsService.js";
 import { registerSecretQuestionsRoutes } from "../../packages/vibe64-terminals/src/server/secretQuestions/registerSecretQuestionsRoutes.js";
+import { linuxAclToolsPresent } from "./linuxAclTestHelpers.js";
 import { testRouteApp } from "./vibe64RouteTestHelpers.js";
 
 // Secret questions end to end on real session records: the session's AI asks for a private value through the real
@@ -59,13 +60,20 @@ async function fixture(t, { noteMainChat } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-secret-"));
   const runtimeRoot = path.join(root, "runtime");
   const sourceOf = (id) => path.join(root, "sessions", "active", id, "source");
+  // What a test opens on these sessions (sessionHelper's command service) closes before their folders are removed
+  // (node:test runs after hooks in the order they were added, this one first).
+  const closers = [];
   t.after(async () => {
-    for (const id of [SESSION, OTHER]) await removeSessionTempFolder(sourceOf(id));
-    await rm(root, { recursive: true, force: true });
-    // The sessions' secrets folder beside the sessions' temporary folders, once this file's sessions' folders are gone.
-    await rmdir(path.dirname(sessionSecretsPath(sourceOf(SESSION)))).catch((error) => {
-      if (!["ENOENT", "ENOTEMPTY"].includes(error.code)) throw error;
-    });
+    try {
+      for (const close of closers) await close();
+    } finally {
+      for (const id of [SESSION, OTHER]) await removeSessionTempFolder(sourceOf(id));
+      await rm(root, { recursive: true, force: true });
+      // The sessions' secrets folder beside the sessions' temporary folders, once this file's sessions' folders are gone.
+      await rmdir(path.dirname(sessionSecretsPath(sourceOf(SESSION)))).catch((error) => {
+        if (!["ENOENT", "ENOTEMPTY"].includes(error.code)) throw error;
+      });
+    }
   });
   const store = createVibe64SessionStore({ projectContextRoot: root, projectRuntimeRoot: runtimeRoot });
   for (const id of [SESSION, OTHER]) {
@@ -80,11 +88,12 @@ async function fixture(t, { noteMainChat } = {}) {
     project: { createRuntimeWithoutSource: async () => ({ store }) },
     now: () => Date.parse(ASKED_AT),
     publishSessionChanged: async (...args) => { events.push(args); },
-    noteMainChat: noteMainChat ?? (async (...args) => { notes.push(args); return { ok: true }; })
+    // As the main chat's note answers when no turn runs: it waits for the next message.
+    noteMainChat: noteMainChat ?? (async (...args) => { notes.push(args); return { delivered: false, waiting: true }; })
   });
   const inProject = (operation) => runWithProjectRequestContext({ slug: SLUG, projectRuntimeRoot: runtimeRoot }, operation);
   return {
-    root, runtimeRoot, store, sourceOf, events, notes, secretQuestions, inProject,
+    closers, root, runtimeRoot, store, sourceOf, events, notes, secretQuestions, inProject,
     questions: async (id = SESSION) => readSecretQuestions(await store.readMetadataValue(id, SECRET_QUESTIONS_METADATA)),
     fileOf: (name, id = SESSION) => path.join(sessionSecretsPath(sourceOf(id)), name)
   };
@@ -105,7 +114,7 @@ function helper(wrapperHostDir, env, args, input = "") {
 }
 
 /** The session's AI's vibe64-helper, bound to SESSION, working on Ada's request. */
-async function sessionHelper(t, f) {
+async function sessionHelper(f) {
   await f.store.writeMetadataValue(SESSION, "assistant_routing_request", JSON.stringify({ submittedBy: ADA, status: "working", turnId: "turn-1" }));
   const wrapperHostDir = path.join(f.root, "wrappers");
   const commands = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
@@ -118,7 +127,7 @@ async function sessionHelper(t, f) {
     readProblemReports: () => null,
     readSecretQuestions: () => f.secretQuestions
   });
-  t.after(() => commands.closeAllForSession(SESSION));
+  f.closers.push(() => commands.closeAllForSession(SESSION));
   const prepared = await f.inProject(() => prepareAgentSessionCommand({ commandService: commands, sessionId: SESSION, wrapperHostDir }));
   await prepareAgentHelperCommand({ env: process.env, wrapperHostDir });
   const env = { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL };
@@ -164,7 +173,7 @@ const ask = (f, name, label = `The ${name} the tests need.`, id = SESSION) => f.
 
 test("the session's AI asks with vibe64-helper secret ask, lists names and states but never a value, and forgets a value", async (t) => {
   const f = await fixture(t);
-  const ai = await sessionHelper(t, f);
+  const ai = await sessionHelper(f);
 
   const asked = await ai.run(["secret", "ask", "STRIPE_TEST_KEY", "--label", "Stripe's test secret key, to run the payment tests"]);
   assert.equal(asked.code, 0, asked.stderr);
@@ -210,7 +219,7 @@ test("the session's AI asks with vibe64-helper secret ask, lists names and state
 
 test("vibe64-helper secret refuses each option, argument and stdin an operation doesn't read, a missing one, and a Production value, and changes nothing", async (t) => {
   const f = await fixture(t);
-  const ai = await sessionHelper(t, f);
+  const ai = await sessionHelper(f);
   const usage = /\n\nUsage: vibe64-helper secret ask <NAME> --label/u;
   const refusals = [
     [["secret", "ask", "API_TOKEN"], "secret ask needs --label: nothing changed. It takes <NAME>, --label."],
@@ -339,6 +348,22 @@ test("the person gives and declines on the session's routes as the signed-in per
   assert.equal(f.notes.length, 2, "only the give and the decline told the AI");
 });
 
+// noteMainChat never throws: it steers a running turn ({ delivered: true }), waits for the next message
+// ({ waiting: true }), or could not leave the note, or steered a turn that may not have had it ({ waiting: false }).
+test("the answer says the AI is told only when the note steered its turn or waits for its next message, else to tell the AI", async (t) => {
+  const outcomes = [{ delivered: true }, { delivered: false, waiting: true }, { delivered: false, waiting: false }, { delivered: false, waiting: false }];
+  const f = await fixture(t, { noteMainChat: async () => outcomes.shift() });
+  for (const name of ["STEERED_KEY", "WAITING_KEY", "UNTOLD_KEY", "UNTOLD_DECLINE"]) await ask(f, name);
+  const give = async (name) => (await f.inProject(() => f.secretQuestions.give(SESSION, { name, value: SENTINEL, actor: ADA }))).text;
+  assert.equal(await give("STEERED_KEY"), "STEERED_KEY is given to this session's AI as a private file; the AI is told where.");
+  assert.equal(await give("WAITING_KEY"),
+    "WAITING_KEY is given to this session's AI as a private file; the AI is told where with the next message sent to it.");
+  assert.equal(await give("UNTOLD_KEY"), "UNTOLD_KEY is given to this session's AI as a private file, but the AI may not have "
+    + "been told: tell it in its chat to run vibe64-helper secret list.");
+  const declined = await f.inProject(() => f.secretQuestions.decline(SESSION, { name: "UNTOLD_DECLINE", actor: ADA }));
+  assert.equal(declined.text, "UNTOLD_DECLINE is declined, but the AI may not have been told: tell it in its chat.");
+});
+
 test("a given value reaches only its file: never the metadata, the chat, the timeline, a log, a problem report, an answer or Git", async (t) => {
   const logs = [];
   const steered = [];
@@ -420,11 +445,13 @@ test("a given value reaches only its file: never the metadata, the chat, the tim
 
 test("under the managed creation rules the secrets folder stays 0700 and each file 0600, which preparing the folder again leaves alone, and a link or folder in their place is refused", async (t) => {
   const f = await fixture(t);
-  // The workspace's temporary folder, the editor's TMPDIR: setgid 2770 with the group's default ACL where setfacl exists.
+  // The workspace's temporary folder, the editor's TMPDIR: setgid 2770 with the group's default ACL on Linux, where a
+  // host without getfacl or setfacl fails here, naming the tool, instead of passing without the ACL case.
   const editorTemp = await shortEditorTemp(t);
   await chmod(editorTemp, 0o2770);
   const gid = process.getgid();
-  const acl = await execFileAsync("setfacl", ["-m", `g:${gid}:rwx,d:g:${gid}:rwx,d:m::rwx`, editorTemp]).then(() => true, () => false);
+  const acl = await linuxAclToolsPresent();
+  if (acl) await execFileAsync("setfacl", ["-m", `g:${gid}:rwx,d:g:${gid}:rwx,d:m::rwx`, editorTemp]);
   const previousTemp = process.env.TMPDIR;
   const previousUmask = process.umask(0o007);
   process.env.TMPDIR = editorTemp;
@@ -446,7 +473,7 @@ test("under the managed creation rules the secrets folder stays 0700 and each fi
     // The inherited group entry is masked to nothing: the group reaches neither the folder nor the file.
     for (const target of [folder, file]) assert.match((await execFileAsync("getfacl", ["-p", target])).stdout, /^mask::---$/mu, target);
   } else {
-    t.diagnostic("setfacl is unavailable here: the default ACL case is not exercised");
+    t.diagnostic("This system has no Linux ACLs: the default ACL case is not exercised");
   }
   // The AI's next command prepares the session's temporary folder again; nothing repairs what is inside it.
   assert.equal(await prepareSessionTempFolder(source), sessionTempPath(source));

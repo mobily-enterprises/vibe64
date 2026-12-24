@@ -176,7 +176,7 @@ test("GitHub attachment images render safely", async ({ page }, testInfo) => {
   }));
   const bodyHTML = `<p>Screenshot: <strong>Schedule</strong></p><p><a href="${imageUrl}"><img src="${imageUrl}" alt="Schedule" width="1637" height="892" onload="window.imageScriptRan=true" style="position:fixed;width:9999px"></a></p>
     <script>window.imageScriptRan=true</script><iframe src="https://example.com"></iframe>
-    <a href="javascript:window.imageScriptRan=true">Unsafe link</a><p><code>&lt;img src="example"&gt;</code></p>`;
+    <a href="javascript:window.imageScriptRan=true">Unsafe link</a><p><code>&lt;img src="example"&gt;</code></p><p><a href="/app">Editor link</a></p>`;
   await routeApiEndpoint(page, "/vibe64/issues/1001", route => fulfillJson(route, {
     ok: true, issue: { ...issue, body: rawBody, bodyHTML, viewerCanUpdate: true,
       comments: { ...issue.comments, totalCount: 1, nodes: [{
@@ -197,6 +197,12 @@ test("GitHub attachment images render safely", async ({ page }, testInfo) => {
   await expect(content.locator("script, iframe, [onload], [style], a[href^='javascript:']")).toHaveCount(0);
   expect(await page.evaluate(() => (window as Window & { imageScriptRan?: boolean }).imageScriptRan)).toBeUndefined();
   await expect(content.locator("code")).toHaveText('<img src="example">');
+  // A link to another site, the attachment's included, opens in a new tab like every other GitHub link here, so the
+  // open issue and an unsent comment stay; a link inside the editor (lesson text shares this renderer) stays in place.
+  const attachmentLink = content.locator(`a[href="${imageUrl}"]`);
+  await expect(attachmentLink).toHaveAttribute("target", "_blank");
+  await expect(attachmentLink).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(content.getByRole("link", { name: "Editor link", exact: true })).not.toHaveAttribute("target");
   await atEveryWidth(page, ".issues-panel", async (width) => {
     expect(await image.evaluate(element => element.getBoundingClientRect().width <= element.closest(".github-markdown")!.clientWidth)).toBe(true);
     await expectNoHorizontalOverflow(page);

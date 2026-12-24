@@ -62,7 +62,9 @@ status chip reads **Not installed** or **Didn't start** instead of **Not connect
   shows the official one-line install command with a **Copy** button and a link to
   **Other ways to install** it. Open a terminal on this computer, paste the command,
   press Enter, then choose **Check again**. You run the command yourself; Colleague
-  can explain it but cannot run it for you.
+  can explain it but cannot run it for you. When the browser will not copy (no
+  clipboard permission, or the page lost focus), the warning says so under the
+  command: select the command and copy it yourself.
   The same commands work on macOS, Linux and Windows inside WSL (Vibe64 runs on
   Windows only inside WSL, so install them in the Ubuntu terminal, not PowerShell):
   - Claude Code: `curl -fsSL https://claude.ai/install.sh | bash`
@@ -78,7 +80,9 @@ status chip reads **Not installed** or **Didn't start** instead of **Not connect
   with its login files shows the usual sign-in button and its message, so you can
   sign in again. Only a program that answers "signed out" counts as no AI: a check
   that gave no answer does not open AI onboarding or show **Set up AI**; use
-  **Refresh** to check again.
+  **Refresh** to check again. A Codex that is missing, didn't start or didn't
+  answer in time also keeps its sign-in: nothing is signed out, and running
+  chats keep their Codex, until Codex itself answers that it is signed out.
 
 Vibe64 looks for a program again every time it starts one, so a program installed
 while Vibe64 is running is used as soon as you choose **Check again**; no restart is
@@ -145,6 +149,8 @@ saved connected state, and use **Refresh** or **Check saved key** when offered.
 Do not reconnect or resend a key solely because a status request was interrupted.
 A sign-in whose progress cannot be read says so and keeps checking; **Start
 again** starts a new one even after Vibe64 restarted during the old one.
+Cancelling a sign-in ends it on every screen that shows it, in other tabs and
+on other devices too.
 If one account's status cannot be read, only that account shows the reason as
 not connected (a Codex account change that is still finishing stays
 **Reconnecting**); the other accounts show their usual status. Use **Refresh**
@@ -300,6 +306,12 @@ Wait for the choices to load before pressing **Apply**. If they changed while
 the dialog was open, **Apply** shows why it was refused and reloads them; review
 your selection and press **Apply** again. A loading error offers **Retry**.
 Neither action changes saved provider connections.
+When the chosen provider offers paid models, as the free Z.AI connection does,
+the dialog also shows its access switch. Turning paid models off while this chat
+uses one of them first moves the chat to the recommended model on the chat's
+own **Orchestrator**, whichever one the dialog shows. If the chat cannot run
+that model there, the dialog says so and paid models stay unlocked: **Apply**
+another free model, then turn paid models off.
 Claude Code uses its selected provider for background model calls as well.
 To start a new session on such a choice, select **Change** in **Start an AI
 session**: it opens the same **Custom AI** choice, and the new chat starts in

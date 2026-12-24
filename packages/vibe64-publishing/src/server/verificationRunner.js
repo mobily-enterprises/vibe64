@@ -74,46 +74,52 @@ function createVerificationRunner({
   }
 
   /**
-   * Runs the checks once per commit at a time; resolves with the result.
+   * The checks in a fresh checkout of the commit, with a throwaway home removed afterwards; the result, unrecorded.
+   */
+  async function check({ repositoryRoot, commit, startedAt }) {
+    const home = await mkdtemp(path.join(os.tmpdir(), "vibe64-checks-home-"));
+    try {
+      let current = "";
+      const onEvent = (event) => {
+        if (event?.code === "VERIFICATION_STARTED") current = String(event.details?.label || "");
+      };
+      const outcome = await repository.withCheckout(repositoryRoot, commit, (root) => verify({
+        projectRoot: root,
+        environment: checkEnvironment(home, baseEnvironment),
+        onEvent,
+        processRunner
+      }));
+      const result = outcome?.status === "passed" ? "passed" : outcome?.status === "unconfigured" ? "unconfigured" : "failed";
+      return {
+        commit,
+        status: result,
+        summary: String(outcome?.summary || "").slice(0, 2000),
+        commands: (outcome?.commands || []).map(({ label }) => label).slice(0, 50),
+        ...(result === "failed" ? { failedCommand: current.slice(0, 200), output: failureOutput(outcome, home) } : {}),
+        startedAt,
+        finishedAt: now()
+      };
+    } finally {
+      await removeTree(home);
+    }
+  }
+
+  /**
+   * Runs the checks once per commit at a time; resolves with the result and never rejects (Run checks starts it
+   * without waiting). The commit reads as running until its own result is recorded.
    */
   function run({ repositoryRoot, commit }) {
     if (running.has(commit)) return running.get(commit);
     const startedAt = now();
+    const failed = (summary) => ({ commit, status: "failed", summary: summary.slice(-2000), commands: [], startedAt, finishedAt: now() });
     const work = (async () => {
-      const home = await mkdtemp(path.join(os.tmpdir(), "vibe64-checks-home-"));
       try {
-        let current = "";
-        const onEvent = (event) => {
-          if (event?.code === "VERIFICATION_STARTED") current = String(event.details?.label || "");
-        };
-        const outcome = await repository.withCheckout(repositoryRoot, commit, (root) => verify({
-          projectRoot: root,
-          environment: checkEnvironment(home, baseEnvironment),
-          onEvent,
-          processRunner
-        }));
-        const result = outcome?.status === "passed" ? "passed" : outcome?.status === "unconfigured" ? "unconfigured" : "failed";
-        return await record({
-          commit,
-          status: result,
-          summary: String(outcome?.summary || "").slice(0, 2000),
-          commands: (outcome?.commands || []).map(({ label }) => label).slice(0, 50),
-          ...(result === "failed" ? { failedCommand: current.slice(0, 200), output: failureOutput(outcome, home) } : {}),
-          startedAt,
-          finishedAt: now()
-        });
-      } catch (error) {
-        return record({
-          commit,
-          status: "failed",
-          summary: String(error?.message || "The checks could not run.").slice(-2000),
-          commands: [],
-          startedAt,
-          finishedAt: now()
-        });
+        const result = await check({ repositoryRoot, commit, startedAt })
+          .catch((error) => failed(String(error?.message || "The checks could not run.")));
+        return await record(result)
+          .catch((error) => failed(`The checks' result could not be recorded: ${String(error?.message || error)}`));
       } finally {
         running.delete(commit);
-        await removeTree(home);
       }
     })();
     running.set(commit, work);

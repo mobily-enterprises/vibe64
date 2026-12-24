@@ -28,6 +28,21 @@ test("native Codex isolates GPT, DeepSeek and GLM keys, models, tools and persis
   process.env.VIBE64_RUNTIME_NAMESPACE = "curated-fixture";
   t.after(() => { if (previousNamespace === undefined) delete process.env.VIBE64_RUNTIME_NAMESPACE; else process.env.VIBE64_RUNTIME_NAMESPACE = previousNamespace; });
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-curated-"));
+  const children = [], providers = [], requests = [];
+  let api = null, controller = null, stderr = "";
+  // Registered before the first step that can fail, so a setup failure still closes what the test started and removes
+  // its folder.
+  t.after(async () => {
+    await controller?.invalidateAppServerRuntimes({ reason: "server-shutdown" });
+    for (const child of children) if (child.exitCode === null && child.signalCode === null) {
+      try { process.kill(-child.pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+    }
+    if (api?.listening) {
+      api.closeAllConnections();
+      await new Promise((resolve) => api.close(resolve));
+    }
+    await rm(root, { recursive: true, force: true });
+  });
   const home = path.join(root, "openai");
   const source = path.join(root, "managed", "sessions", "active", "test-session", "source");
   const systemRoot = path.join(root, "system");
@@ -35,9 +50,7 @@ test("native Codex isolates GPT, DeepSeek and GLM keys, models, tools and persis
   await mkdir(codexHome, { recursive: true });
   await mkdir(source, { recursive: true });
   assert.equal(spawnSync("git", ["init", "--quiet", source]).status, 0);
-  const children = [], providers = [], requests = [];
-  let stderr = "";
-  const api = createServer(async (request, response) => {
+  api = createServer(async (request, response) => {
     try {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -110,7 +123,7 @@ test("native Codex isolates GPT, DeepSeek and GLM keys, models, tools and persis
     child.stderr.on("data", (chunk) => { stderr = (stderr + chunk).slice(-16000); });
     return { ok: true, pid: child.pid, execution: { id: `curated-${child.pid}` } };
   }
-  const controller = createCodexTerminalController({ codexToolHomeSource: home,
+  controller = createCodexTerminalController({ codexToolHomeSource: home,
     codexAppServerProviderOptions: { systemRoot },
     env: { VIBE64_AGENT_RUNTIME_DIR: path.join(root, "agents"), VIBE64_RUNTIME_NAMESPACE: "curated-fixture" },
     project, codexAppServerProviderFactory(options) {
@@ -125,15 +138,6 @@ test("native Codex isolates GPT, DeepSeek and GLM keys, models, tools and persis
       });
       providers.push(provider); return provider;
     }
-  });
-  t.after(async () => {
-    await controller.invalidateAppServerRuntimes({ reason: "server-shutdown" });
-    for (const child of children) if (child.exitCode === null && child.signalCode === null) {
-      try { process.kill(-child.pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
-    }
-    api.closeAllConnections();
-    await new Promise((resolve) => api.close(resolve));
-    await rm(root, { recursive: true, force: true });
   });
   const connections = createCodexProviderConnectionStore({ systemRoot,
     fetchImpl: async () => new Response(JSON.stringify({ id: "checked", output: [], status: "completed" })),

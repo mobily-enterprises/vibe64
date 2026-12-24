@@ -51,7 +51,7 @@ async function recordOpenCodeSessionIdentity(context, nativeId) {
     toText(context.session?.metadata?.agent_transport_id) !== VIBE64_ASSISTANT_TRANSPORT_IDS.OPENCODE_SERVER
   ) {
     const capturedAt = new Date().toISOString();
-    await writeOpenCodeSessionMetadata(context, {
+    const identity = {
       opencode_conversation_id: nativeId,
       agent_identity_captured_at: capturedAt,
       agent_identity_conversation_id: nativeId,
@@ -62,8 +62,10 @@ async function recordOpenCodeSessionIdentity(context, nativeId) {
       agent_identity_workdir: context.workdir,
       agent_transport_id: VIBE64_ASSISTANT_TRANSPORT_IDS.OPENCODE_SERVER,
       agent_transport_kind: "loopback-http"
-    });
-    context.session.metadata.opencode_conversation_id = nativeId;
+    };
+    await writeOpenCodeSessionMetadata(context, identity);
+    // The context reads as what was written, so a later record on it finds the identity current.
+    Object.assign(context.session.metadata, identity);
   }
 }
 

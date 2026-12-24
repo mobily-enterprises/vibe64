@@ -11,13 +11,14 @@ import multipart from "@fastify/multipart";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { registerVibe64ActionContext, createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
 import { SESSION_SOURCE_PATH_AUTHORITY_MANAGED } from "@local/vibe64-core/server/sessionSourcePath";
-import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
+import { createVibe64SessionStore, VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server/sessionStore";
 import { BACKUP_RETENTION_MS, maintainProjectBackups, withProjectBackupsLock, withProjectDropZoneLock } from "@local/vibe64-runtime/server/projectBackups";
 import { runVibe64AgentWriteExclusive } from "@local/vibe64-runtime/server/agentWriteLock";
 import { currentProjectRequestContext, runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { createService } from "../../packages/vibe64-source-editor/src/server/service.js";
 import { registerRoutes } from "../../packages/vibe64-source-editor/src/server/registerRoutes.js";
 import { createSourceEditorActions } from "../../packages/vibe64-source-editor/src/server/sourceEditorActions.js";
+import { incomingItem, placeIncoming, withAreaFolder } from "../../packages/vibe64-source-editor/src/server/fileAreaIncoming.js";
 import { testRouteApp } from "./vibe64RouteTestHelpers.js";
 
 const AREA_METHODS = Object.freeze({
@@ -73,7 +74,7 @@ async function fixture(t, { sourcesBase } = {}) {
     return { store, getSession: store.readSession, getSessionWithoutSource: store.readSession };
   }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } } });
   t.after(async () => {
-    service.close();
+    await service.close();
     await rm(root, { recursive: true, force: true });
     await rm(sourcesRoot, { recursive: true, force: true });
   });
@@ -152,13 +153,34 @@ test("project areas need no session, keep project boundaries, and start empty wi
     assert.equal((await project("file", { area, path: "shared.txt" })).file.text, `${area} bytes`);
     // A session route reaches the same project folder, so it can be a destination.
     assert.equal((await call("file", { area, path: "shared.txt" })).file.text, `${area} bytes`);
-    assert.equal((await project("file", { area, path: "shared.txt" }, { slug: "two" })).ok, false);
+    // Each project's area is its own: the same name in another project holds other bytes, and neither sees the other's.
+    const two = { slug: "two" };
+    assert.equal((await project("file", { area, path: "shared.txt" }, two)).ok, false);
+    assert.equal((await project("upload", { area, path: "shared.txt" }, { ...two, options: upload(`${area} two`) })).ok, true);
+    assert.equal((await project("file", { area, path: "shared.txt" }, two)).file.text, `${area} two`);
+    assert.equal((await project("file", { area, path: "shared.txt" })).file.text, `${area} bytes`);
     assert.equal((await project("file", { area, path: "../one-state/sessions/active/session-1/private.txt" })).ok, false);
   }
   assert.equal((await project("tree", { area: "project-drop-zone" })).location, path.join(paths().stateRoot, "drop-zone"));
   for (const area of ["repo", "drop-zone", "session"]) {
     assert.equal((await project("tree", { area }, { role: "owner" })).statusCode, 400, area);
   }
+});
+
+// Every Files area answered a path gone from it as gone from the session's source, which Project Backups and the
+// Dropzones are not.
+test("an item gone from a Files area is a 404 that names that area, and one gone mid-transfer names none", async (t) => {
+  const { call, project } = await fixture(t);
+  for (const [run, area, label] of [[call, "drop-zone", "Session Dropzone"], [project, "project-drop-zone", "Project Dropzone"],
+    [project, "backups", "Project Backups"]]) {
+    assert.equal((await run("upload", { area, path: "gone.txt" }, { options: upload("bytes") })).ok, true, area);
+    assert.equal((await run("delete", { area, path: "gone.txt" })).ok, true, area);
+    const gone = await run("file", { area, path: "gone.txt" });
+    assert.deepEqual([gone.statusCode, gone.code, gone.error],
+      [404, "vibe64_source_editor_path_missing", `That file or folder is no longer in ${label}. Refresh and try again.`], area);
+  }
+  const moved = await call("transfer", { area: "drop-zone", path: "gone.txt", targetArea: "backups", targetPath: "", mode: "copy" });
+  assert.deepEqual([moved.statusCode, moved.error], [404, "That file or folder is no longer there. Refresh and try again."]);
 });
 
 test("new text files are created once in writable areas and never in Session or Repo through Files", async (t) => {
@@ -228,6 +250,69 @@ test("Repo uploads stage inside Git, where status never sees them, and publish a
   await assert.rejects(lstat(path.join(p.repo, "src/cancelled.bin")), { code: "ENOENT" });
   assert.deepEqual(await readdir(p.repoIncoming), []);
   assert.deepEqual(await leftovers(path.join(p.repo, "src")), []);
+});
+
+// Settles with what `pending` gives, or with "still waiting" when it has not settled once `upload` is fed to its end:
+// a session write held behind an open upload only finishes after that.
+async function beforeUploadEnds(pending, upload) {
+  const waiting = Symbol("still waiting");
+  const outcome = await Promise.race([pending, new Promise((resolve) => setTimeout(resolve, 2000, waiting))]);
+  if (outcome === waiting) {
+    upload.body.end();
+    await pending.catch(() => {});
+    return "still waiting";
+  }
+  return outcome;
+}
+
+test("Session Dropzone uploads stream in without the session's lock and publish under it, unless the session closes", async (t) => {
+  const { call, paths, stores } = await fixture(t);
+  const zone = paths().dropZoneRoot;
+  const store = stores.get("one");
+  const arriving = slowUpload();
+  const pending = call("upload", { path: "report.csv" }, { options: arriving.options });
+  arriving.body.write("a,b\n");
+  await waitFor(async () => (await readdir(path.join(zone, INCOMING)).catch(() => [])).length === 1);
+  // Every other writer of the session still runs while the upload streams in.
+  assert.deepEqual(await beforeUploadEnds(store.mutateSession("session-1", async () => "written"), arriving), "written");
+  arriving.body.end("1,2\n");
+  assert.deepEqual(await pending, { ok: true, path: "report.csv" });
+  assert.equal(await readFile(path.join(zone, "report.csv"), "utf8"), "a,b\n1,2\n");
+  assert.deepEqual(await leftovers(zone), []);
+  // A session that starts closing while an upload arrives gets nothing published.
+  const late = slowUpload();
+  const refused = call("upload", { path: "late.csv" }, { options: late.options });
+  late.body.write("late");
+  await waitFor(async () => (await readdir(path.join(zone, INCOMING))).length === 1);
+  const closing = await beforeUploadEnds(store.writeMetadataValue("session-1", "session_closing_reason", "closing"), late);
+  assert.equal(closing.sessionId, "session-1", String(closing));
+  late.body.end();
+  const result = await refused;
+  assert.equal(result.statusCode, 409);
+  assert.equal(result.code, "vibe64_files_drop_zone_closing");
+  await assert.rejects(lstat(path.join(zone, "late.csv")), { code: "ENOENT" });
+  assert.deepEqual(await leftovers(zone), []);
+});
+
+test("archiving a session while a Session Dropzone upload streams in completes, and the upload publishes nothing", async (t) => {
+  const { call, paths, stores } = await fixture(t);
+  const { dropZoneRoot: zone, sessionRoot } = paths();
+  const store = stores.get("one");
+  const arriving = slowUpload();
+  const pending = call("upload", { path: "report.csv" }, { options: arriving.options });
+  arriving.body.write("a,b\n");
+  await waitFor(async () => (await readdir(path.join(zone, INCOMING)).catch(() => [])).length === 1);
+  // The upload holds no session lock, so archive runs to its end while the upload is still open.
+  await store.writeStatus("session-1", VIBE64_SESSION_STATUS.ARCHIVED);
+  const archived = await store.publishSessionArchive("session-1");
+  assert.equal((await lstat(archived.archivePath)).isFile(), true);
+  arriving.body.end("1,2\n");
+  const result = await pending;
+  assert.equal(result.statusCode, 409, JSON.stringify(result));
+  assert.equal(result.code, "vibe64_files_drop_zone_closing");
+  // Neither the live nor the closing tree keeps the Drop Zone or the upload's staged item.
+  await assert.rejects(lstat(sessionRoot), { code: "ENOENT" });
+  assert.deepEqual(await readdir(store.paths().closingSessionsRoot).catch(() => []), []);
 });
 
 test("Repo uploads refuse protected paths, a held exclusive write and a Git folder outside the checkout", async (t) => {
@@ -354,8 +439,43 @@ test("Session is a copy source for the owner only, never a move source or destin
   assert.equal(await readFile(path.join(paths().sessionRoot, "private.txt"), "utf8"), "one private");
 });
 
+test("Session never shows, serves or carries the Session Dropzone's unfinished uploads", async (t) => {
+  const { call, paths } = await fixture(t);
+  const p = paths();
+  await mkdir(path.join(p.dropZoneRoot, INCOMING), { recursive: true });
+  await writeFile(path.join(p.dropZoneRoot, INCOMING, "partial"), "half an upload");
+  const owner = (operation, input) => call(operation, { area: "session", ...input }, { role: "owner" });
+  const listed = await owner("tree", { path: "drop-zone" });
+  assert.deepEqual(listed.tree.children.map((entry) => entry.name), ["notes.txt"]);
+  for (const [operation, input] of [
+    ["tree", { path: `drop-zone/${INCOMING}` }],
+    ["file", { path: `drop-zone/${INCOMING}/partial` }],
+    ["download", { path: `drop-zone/${INCOMING}/partial` }],
+    ["transfer", { path: `drop-zone/${INCOMING}/partial`, mode: "copy", targetArea: "project-drop-zone", targetPath: "" }]
+  ]) {
+    assert.equal((await owner(operation, input)).statusCode, 403, operation);
+  }
+  // A copy of the whole Session Dropzone carries what Files shows of it, and none of what is still arriving.
+  const copied = await owner("transfer", { path: "drop-zone", mode: "copy", targetArea: "project-drop-zone", targetPath: "" });
+  assert.equal(copied.ok, true, JSON.stringify(copied));
+  assert.deepEqual(await readdir(path.join(p.stateRoot, "drop-zone", "drop-zone")), ["notes.txt"]);
+});
+
+// public/AGENTS.md, Deployment Terminology: folders that only hold work in progress are `incoming`, never `staging`,
+// which is the Staging environment's word. Files' own unfinished-item folders, and the area policy field that lists
+// them (`policy.incomingFolders`), are named so in every module that holds them.
+test("Files names its unfinished-item folders incoming in code, never staging", async () => {
+  const server = path.join(import.meta.dirname, "../../packages/vibe64-source-editor/src/server");
+  for (const file of ["fileAreas.js", "fileAreaTransfer.js", "fileAreaIncoming.js"]) {
+    const text = await readFile(path.join(server, file), "utf8");
+    assert.doesNotMatch(text, /\bstaging\b/iu, `${file} names Files' incoming folders with the Staging environment's word`);
+  }
+  const areas = await readFile(path.join(server, "fileAreas.js"), "utf8");
+  assert.match(areas, /^\s+incomingFolders,$/mu, "the area policy lists its incoming folders under `incomingFolders`");
+});
+
 test("transfers refuse links, traversal, protected Repo paths, other projects and busy locks, leaving nothing partial", async (t) => {
-  const { call, project, paths } = await fixture(t);
+  const { call, project, paths, stores } = await fixture(t);
   const p = paths();
   await mkdir(path.join(p.dropZoneRoot, "linked"));
   await symlink(p.sessionRoot, path.join(p.dropZoneRoot, "linked", "escape"));
@@ -374,8 +494,19 @@ test("transfers refuse links, traversal, protected Repo paths, other projects an
   }
   assert.deepEqual((await readdir(p.repo)).sort(), [".git", "src"]);
   assert.equal((await call("transfer", { area: "repo", path: ".git", mode: "copy", targetArea: "drop-zone", targetPath: "" })).statusCode, 403);
-  // A session from another project never resolves.
-  assert.equal((await project("transfer", { area: "backups", path: "x", mode: "copy", targetArea: "drop-zone", targetSessionId: "session-1", targetPath: "" }, { slug: "two" })).ok, false);
+  // A session from another project never resolves: project two's item reaches its own session, never one that only
+  // project one has.
+  await stores.get("one").createSession({ sessionId: "session-2", runtimeKind: "genesis" });
+  const two = { slug: "two" };
+  assert.equal((await project("upload", { area: "backups", path: "x" }, { ...two, options: upload("two x") })).ok, true);
+  const send = (targetSessionId) => project("transfer", {
+    area: "backups", path: "x", mode: "copy", targetArea: "drop-zone", targetSessionId, targetPath: ""
+  }, two);
+  assert.equal((await send("session-2")).ok, false);
+  assert.deepEqual(await readdir(stores.get("one").paths("session-2").dropZoneRoot).catch(() => []), []);
+  assert.equal((await send("session-1")).ok, true);
+  assert.equal(await readFile(path.join(paths("two").dropZoneRoot, "x"), "utf8"), "two x");
+  assert.deepEqual((await visible(p.dropZoneRoot)).sort(), ["linked", "notes.txt", "to-session"]);
   assert.equal((await call("transfer", { path: "notes.txt", mode: "copy", targetArea: "drop-zone", targetSessionId: "../two-state", targetPath: "" })).ok, false);
   // Project Backups maintenance holds its lock: the transfer reports busy and changes nothing.
   await withProjectBackupsLock(p.stateRoot, async () => {
@@ -539,6 +670,31 @@ test("Replace refuses to delete the item's own source or a folder holding it", a
   assert.equal(await readFile(path.join(p.repo, "src", "app.js"), "utf8"), "one app");
 });
 
+test("an item Replace has published is never reported failed when the replaced item cannot be cleared away", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-place-incoming-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "incoming"));
+  await mkdir(path.join(root, "docs"));
+  await writeFile(path.join(root, "docs", "old.txt"), "old");
+  // The replaced item is set aside through the held incoming folder, but clearing it away goes by a path through a
+  // link, which removal refuses as it refuses a folder another identity keeps (what agents running as the session
+  // leave in a Drop Zone).
+  await symlink("incoming", path.join(root, "linked"));
+  const context = { sourceRoot: root, incoming: "linked" };
+  await withAreaFolder({ sourceRoot: root }, "incoming", async (incoming) => {
+    const staged = incomingItem(incoming);
+    await mkdir(staged);
+    await writeFile(path.join(staged, "new.txt"), "new");
+    await withAreaFolder({ sourceRoot: root }, "", (destination) => placeIncoming(
+      context, incoming, staged, destination.at("docs"), { replace: true, directory: true }
+    ));
+  });
+  assert.deepEqual(await readdir(path.join(root, "docs")), ["new.txt"]);
+  const waiting = await readdir(path.join(root, "incoming"));
+  assert.equal(waiting.length, 1, "the replaced item waits in the incoming folder for its sweep");
+  assert.deepEqual(await readdir(path.join(root, "incoming", waiting[0])), ["old.txt"]);
+});
+
 test("Replace into Repo never deletes a folder holding protected content", async (t) => {
   const { call, paths } = await fixture(t);
   const p = paths();
@@ -642,6 +798,31 @@ test("each area stages in its own hidden folder; its next write clears only item
     assert.equal((await call(operation, input, options)).statusCode, 403, operation);
   }
   assert.deepEqual(await readdir(path.join(p.dropZoneRoot, INCOMING)), ["recent"]);
+});
+
+test("an abandoned item the sweep cannot remove never stops the area's writes", {
+  skip: typeof process.getuid === "function" && process.getuid() === 0 && "root removes an unreadable folder anyway"
+}, async (t) => {
+  const { root, call, paths } = await fixture(t);
+  const incoming = path.join(paths().dropZoneRoot, INCOMING);
+  // What Replace leaves for the sweep when another identity's files keep it: a folder this account cannot open,
+  // beside an ordinary abandoned item.
+  await mkdir(path.join(incoming, "kept"), { recursive: true });
+  await mkdir(path.join(incoming, "abandoned"));
+  await chmod(path.join(incoming, "kept"), 0o000);
+  try {
+    // A week later, by a moment that leaves what this test's writes stage too recent to sweep.
+    const abandonedAt = Math.max(...await Promise.all(["kept", "abandoned"].map(async (name) => (await lstat(path.join(incoming, name))).ctimeMs)));
+    await waitForFileClock(root, abandonedAt, 50);
+    t.mock.timers.enable({ apis: ["Date"], now: Math.round(abandonedAt + 25) + 7 * 24 * 60 * 60 * 1000 });
+    assert.equal((await call("mkdir", { path: "fresh" })).ok, true);
+    assert.equal((await call("upload", { path: "fresh.txt" }, { options: upload("fresh") })).ok, true);
+    t.mock.timers.reset();
+    assert.deepEqual(await readdir(incoming), ["kept"]);
+    assert.deepEqual((await visible(paths().dropZoneRoot)).sort(), ["fresh", "fresh.txt", "notes.txt"]);
+  } finally {
+    await chmod(path.join(incoming, "kept"), 0o700);
+  }
 });
 
 test("a incoming folder that is not a folder of the area is never written through", async (t) => {

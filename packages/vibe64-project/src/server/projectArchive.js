@@ -2,7 +2,6 @@ import {
   chmod,
   mkdir,
   readdir,
-  rm,
   rmdir
 } from "node:fs/promises";
 import path from "node:path";
@@ -21,6 +20,7 @@ import { deletionFailure } from "@local/vibe64-core/server/projectDeletion";
 import { PRACTICE_SLUG_PATTERN } from "@local/vibe64-core/server/learningSpace";
 import { PROJECT_SETUP_CACHE_FOLDER } from "@local/vibe64-core/server/sessionSourcePath";
 import { runVibe64Command } from "@local/vibe64-execution/server";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import {
   createBundleManifest,
   createTarArchive,
@@ -93,7 +93,8 @@ async function assumeArchiveHeadroom() {}
  * as hostResources:
  *   archive(ctx) -> artifacts written inside ctx.bundlePath,
  *   remove(ctx) after the bundle is validated (ctx.manifest is null for removeProject),
- *   forget(ctx) after the project's runtime state is gone,
+ *   forget(ctx) after the project's runtime state is gone, and again on each replay that finds it gone (ctx.metadata
+ *     is then {}), so it must be a no-op once done,
  *   artifactKinds[kind] = { evidence(artifact, file), validate(artifact, file) }.
  * @param {object} dependencies
  * @param {(request: { archiveRoot: string, projectContextRoot: string, projectRuntimeRoot: string, slug: string }) => Promise<unknown>} [dependencies.assertArchiveHeadroom]
@@ -103,7 +104,9 @@ async function assumeArchiveHeadroom() {}
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} [dependencies.logger]
  *   hears a deletion failure whose reason could not be kept with the project
  * @param {StudioProjectContext} dependencies.projectContext
- * @param {typeof rm} [dependencies.removePath]
+ * @param {typeof removeTree} [dependencies.removePath]
+ *   removes the namespace, which holds every session's source, and the runtime state: trees a tool may have left
+ *   read-only, which a plain recursive rm stops half way in
  * @param {typeof runVibe64Command} [dependencies.runCommand]
  * @param {{ now: () => number, setInterval: typeof setInterval, clearInterval: typeof clearInterval }} [dependencies.timers]
  *   what watches a pack's archive grow (runWhileGrowing); real timers unless a test drives them
@@ -115,7 +118,7 @@ function createProjectArchiveService({
   hostResources = NO_HOST_RESOURCES,
   logger = silentLogger,
   projectContext,
-  removePath = rm,
+  removePath = removeTree,
   runCommand = runVibe64Command,
   timers = { now: Date.now, setInterval, clearInterval }
 }) {
@@ -255,11 +258,20 @@ function createProjectArchiveService({
       error.code = "vibe64_project_state_delete_failed";
       throw error;
     }
-    // Its private state (its Development Env values) goes with it; an archive kept it in its bundle.
+    await removeStateRemains({ metadata, namespace, projectRuntimeRoot, slug });
+  }
+
+  /**
+   * What goes once the project's runtime state, and with it its record, is gone: its private state (its Development
+   * Env values; an archive kept them in its bundle), the practice namespace's empty parent, and the host's resources'
+   * memory of it. A replay that finds the record gone runs it again, since a stop inside it leaves no record to resume
+   * from; each part is a no-op once done.
+   */
+  async function removeStateRemains({ metadata = {}, namespace, projectRuntimeRoot, slug }) {
     await removePath(privateProjectRoot(projectRuntimeRoot), { force: true, recursive: true });
     await removeEmptyPracticeParent(namespace);
     // readable-check: allow optional-call - optional operation: host resources without forget() keep nothing to forget
-    await resources.forget?.({ metadata, projectContextRoot, projectRuntimeRoot, slug });
+    await resources.forget?.({ metadata, projectContextRoot: namespace.projectContextRoot, projectRuntimeRoot, slug });
   }
 
   async function projectStorageRemains({ projectContextRoot, expectedProjectRuntimeRoot }) {
@@ -287,6 +299,7 @@ function createProjectArchiveService({
           slug
         });
         if (completed) {
+          await removeStateRemains({ namespace, projectRuntimeRoot: projectContext.projectRuntimeRootForSlug(slug), slug });
           return completed;
         }
         const error = new Error(`Project state is missing for ${slug}.`);
@@ -534,14 +547,16 @@ function createProjectArchiveService({
     });
     const expectedProjectRuntimeRoot = projectContext.projectRuntimeRootForSlug(slug);
     if (!Object.keys(existingState.metadata || {}).length) {
-      // The record is removed last, so a missing record with no remaining
-      // storage is a completed removal; anything else needs inspection.
+      // The record goes with the runtime state, and only its remains follow it
+      // (removeStateRemains, which removeProject runs again), so a missing
+      // record with no project or runtime folder left is a removal done up to
+      // those; anything else needs inspection.
       if (await projectStorageRemains({ projectContextRoot, expectedProjectRuntimeRoot })) {
         const error = new Error(`Project state is missing for ${slug}.`);
         error.code = "vibe64_project_state_missing";
         throw error;
       }
-      return { ok: true, slug, removed: false };
+      return { ok: true, slug, removed: false, namespace, projectRuntimeRoot: expectedProjectRuntimeRoot };
     }
     if (!existingState.metadata.training) {
       throw notPractice();
@@ -599,7 +614,11 @@ function createProjectArchiveService({
     const slug = normalizeProjectSlug(input.slug || input.projectSlug || "");
     return withCrucialOperation("project-archive", { label: "Removing a project" }, () => withProjectDeletionLock(`${systemRoot}\0${slug}`, async () => {
       const checked = await removalPreflight({ slug });
-      if (checked.removed === false) return { ok: true, slug, removed: false };
+      if (checked.removed === false) {
+        // A removal stopped once its record was gone finishes here.
+        await removeStateRemains({ namespace: checked.namespace, projectRuntimeRoot: checked.projectRuntimeRoot, slug });
+        return { ok: true, slug, removed: false };
+      }
       // readable-check: allow method-probe - input validation: a caller's optional step before removal
       if (typeof input.beforeRemove === "function") await input.beforeRemove({ slug });
       const { namespace, existingState, projectRuntimeRoot } = checked;

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
+import { readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { io } from "socket.io-client";
@@ -18,6 +17,7 @@ import {
 } from "@local/vibe64-execution/server/terminalSessions";
 import { __testables as browserLifecycleTestables } from "../../server/lib/browserLifecycle.js";
 import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
+import { serverTemporaryRoot } from "../fixtures/serverTemporaryRoot.js";
 
 const { BROWSER_LIFECYCLE_WEBSOCKET_PATH } = browserLifecycleTestables;
 
@@ -292,10 +292,7 @@ test("the drain SIGKILLs the runtime terminals and ends the commands that ran be
 });
 
 test("signal shutdown closes a real upgraded Socket.IO connection through capability shutdown", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-signal-socket-"));
-  // Work the closed server left running can recreate its state folder after the
-  // removal below; the finished process removes the root once more.
-  process.once("exit", () => rmSync(temporaryRoot, { force: true, recursive: true }));
+  const temporaryRoot = await serverTemporaryRoot("vibe64-signal-socket-");
   const previousRuntimeNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = `signal-socket-${process.pid}`;
   let app = null;
@@ -479,7 +476,7 @@ test("a failed shutdown logs each failed operation with its provider and cause",
 });
 
 test("signal shutdown is not held by another route's open WebSocket", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-signal-held-socket-"));
+  const temporaryRoot = await serverTemporaryRoot("vibe64-signal-held-socket-");
   const previousRuntimeNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
   process.env.VIBE64_RUNTIME_NAMESPACE = `signal-held-socket-${process.pid}`;
   let app = null;

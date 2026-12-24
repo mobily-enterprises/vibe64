@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -16,7 +16,7 @@ import {
 } from "../../packages/vibe64-terminals/src/server/agentEnvCommand.js";
 import { NO_STAGING_ENVIRONMENT } from "../../packages/vibe64-terminals/src/server/stagingEnvironment.js";
 import { NO_SAVED_ENV_VALUE_LINKS } from "../../packages/vibe64-terminals/src/server/savedEnvValueLinks.js";
-import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
+import { currentProjectRequestContext, runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { endChildInput } from "./childInputTestHelpers.js";
 import { AGENT_ENV_CONTROL_TIMEOUT_MS, agentEnvWrapperSource } from "../../packages/vibe64-execution/src/server/runtime/agentEnvWrapperSource.js";
@@ -885,12 +885,82 @@ test("agent Env wrapper forwards stdin over its authenticated session socket", a
     assert.equal(printed.code, 0, printed.stderr);
     assert.equal(project.state.saves[2].values.ECHOED_VALUE.value, "piped-value-with-trailing-space ");
     assert.equal(project.state.saves[3].values.PRINTED_VALUE.value, "piped-value-with-trailing-space ");
+
+    // The editor reads the command in any case, so the wrapper reads the piped value for SET as for set: once it sent
+    // none, and the key was saved empty.
+    const upper = await runWithInput(prepared.hostWrapperPath, ["SET", "development", "UPPER_VALUE"], {
+      env: { ...process.env, ...prepared.env },
+      input: "upper-value"
+    });
+    assert.equal(upper.code, 0, upper.stderr);
+    assert.equal(project.state.saves[4].values.UPPER_VALUE.value, "upper-value");
   } finally {
     await command.closeAllForSession(sessionId);
     await rm(root, {
       force: true,
       recursive: true
     });
+  }
+});
+
+test("two projects' sessions of one id each reach only their own project's Env through their own control, and closing one leaves the other's working", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-env-command-projects-"));
+  const inProject = (slug, operation) => runWithProjectRequestContext({ slug }, operation);
+  const ranIn = [];
+  // Each project's Env holds one value named after it; the project service answers for the project its request runs in.
+  const project = {
+    async readCurrentProject() {
+      const slug = currentProjectRequestContext()?.slug;
+      return { projectRoot: `/srv/projects/${slug}`, slug };
+    },
+    async readEnv() {
+      const slug = currentProjectRequestContext()?.slug;
+      return {
+        env: {
+          records: [{
+            editable: true, key: `${slug.toUpperCase()}_ONLY`, owner: "user", requiredFor: [], scope: "dev",
+            secret: false, source: "user", value: slug, valuePresent: true
+          }]
+        },
+        ok: true
+      };
+    },
+    runInProjectContext(slug, operation) {
+      ranIn.push(slug);
+      return inProject(slug, operation);
+    }
+  };
+  const command = createAgentEnvCommandService({ logger: silentLogger,
+    stagingEnvironmentProvider: NO_STAGING_ENVIRONMENT, savedEnvValueLinks: NO_SAVED_ENV_VALUE_LINKS,
+    project
+  });
+  // Two projects' sessions started in the same second share an id.
+  const sessionId = "same-second-session";
+  const prepare = (slug) => inProject(slug, async () => {
+    const wrapperHostDir = path.join(root, slug);
+    await mkdir(wrapperHostDir);
+    return prepareAgentEnvCommand({ commandService: command, sessionId, wrapperHostDir });
+  });
+  const developmentKeys = async (prepared) => {
+    const result = await runWithInput(prepared.hostWrapperPath, ["status", "development", "--json"], {
+      env: { ...process.env, ...prepared.env }
+    });
+    assert.equal(result.code, 0, result.stderr);
+    return JSON.parse(result.stdout).scopes.development.records.map((record) => record.key);
+  };
+  try {
+    const shop = await prepare("shop");
+    const blog = await prepare("blog");
+
+    assert.deepEqual(await developmentKeys(shop), ["SHOP_ONLY"]);
+    assert.deepEqual(await developmentKeys(blog), ["BLOG_ONLY"]);
+    await inProject("shop", () => command.closeAllForSession(sessionId));
+    assert.deepEqual(await developmentKeys(blog), ["BLOG_ONLY"]);
+    assert.deepEqual(ranIn, ["shop", "blog", "blog"]);
+  } finally {
+    await inProject("shop", () => command.closeAllForSession(sessionId));
+    await inProject("blog", () => command.closeAllForSession(sessionId));
+    await rm(root, { force: true, recursive: true });
   }
 });
 
@@ -1006,7 +1076,7 @@ test("agent staging status shows the bound project's staging and never a value",
   assert.match(human.stdout, /Staging page\.$/mu);
   for (const output of [human.stdout, json.stdout]) {
     for (const leaked of ["host-secret-value", "plain-host-value", "host-build-output", "host-failure-detail",
-      "staging-value", "rm -rf"]) {
+      "production-value", "rm -rf"]) {
       assert.equal(output.includes(leaked), false, `${leaked} never reaches the agent`);
     }
   }
@@ -1018,6 +1088,8 @@ test("agent staging status shows the bound project's staging and never a value",
   assert.deepEqual(payload.records.map((record) => Object.keys(record).sort())[0],
     ["configured", "generated", "key", "requiredFor", "secret", "source", "sourceLabel"]);
   assert.deepEqual(payload.release.steps.map((step) => step.role), ["prepare", "serve"]);
+  assert.deepEqual(Object.keys(payload.release).sort(), ["commit", "id", "serveEnvironment", "stagingPublishedAt", "steps"]);
+  assert.deepEqual(payload.release.serveEnvironment.map((entry) => Object.keys(entry).sort()), [["effect", "key"]]);
   // Only the session's bound project is asked for.
   assert.deepEqual(staging.state.stagingStatusReads,
     [{ actor: null, projectSlug: "demo" }, { actor: null, projectSlug: "demo" }]);

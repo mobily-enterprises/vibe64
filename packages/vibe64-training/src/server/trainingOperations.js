@@ -35,17 +35,24 @@ function toCourseCreationError(cause) {
   return toTrainingOperationError(cause);
 }
 
+// Lesson refusals whose own message says what to do next: a preview or
+// disabled course, another lesson in progress with its details, an incomplete
+// lesson, the archive limit, a pinned session, a practice project, session or
+// setup that no longer matches its attempt, or a request already used for
+// another lesson.
+const LESSON_REFUSAL = new RegExp(
+  "^(VIBE64_TRAINING_(COURSE_(PREVIEW|UNAVAILABLE)|LESSON_|PRACTICE_|ATTEMPT_MISSING|STATE_REVISION|SETUP_CHANGED|" +
+    "SESSION_(MISSING|CONFLICT)|PROJECT_MISSING|EXERCISE_|REQUEST_)|vibe64_project_pinned)",
+  "u"
+);
+
 /**
- * Lesson refusals (a preview course, another lesson in progress with its
- * details, an incomplete lesson, the archive limit or a pinned session) report
- * their own message; nothing was changed.
+ * A lesson refusal reports its own message; nothing was changed. Any other
+ * failure reports the attempt-preserving operation error.
  * @param {Error & { code?: string, statusCode?: number }} cause
  */
 function toLessonError(cause) {
-  if (cause.statusCode < 500 &&
-      /^(VIBE64_TRAINING_(COURSE_PREVIEW|LESSON_|PRACTICE_|ATTEMPT_MISSING|STATE_REVISION)|vibe64_project_pinned)/u.test(
-        cause.code || ""
-      )) return cause;
+  if (cause.statusCode < 500 && LESSON_REFUSAL.test(cause.code || "")) return cause;
   return toTrainingOperationError(cause);
 }
 

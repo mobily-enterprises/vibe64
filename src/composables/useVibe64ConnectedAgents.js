@@ -57,6 +57,8 @@ function useVibe64ConnectedAgents({ requestId = () => "" } = {}) {
       // The agent's own callback: Back from it must not answer the request again.
       leaveApp(result.redirectTo, { replace: true });
     } catch (error) {
+      // The card shows the error in place of the buttons: the sign-in starts again from the agent.
+      pending.value = null;
       pendingError.value = messageOf(error, "Your answer was not recorded. Start the agent's sign-in again.");
     } finally {
       busy.value = "";
@@ -75,14 +77,17 @@ function useVibe64ConnectedAgents({ requestId = () => "" } = {}) {
     }
   }
 
+  /** @returns {Promise<boolean>} whether the token was created */
   async function createToken(name) {
     busy.value = "token";
     created.value = null;
     try {
       created.value = await http.request(`${CONNECTED_AGENTS_API_PATH}/tokens`, { method: "POST", body: { name } });
       await load();
+      return true;
     } catch (error) {
       loadError.value = messageOf(error, "The token was not created. Try again.");
+      return false;
     } finally {
       busy.value = "";
     }

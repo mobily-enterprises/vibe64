@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { managedExecutionSliceName } from "../../packages/vibe64-execution/src/host/executionIdentity.js";
 import { managedWorkflowCounters, managedWorkflowIdentity } from "../../packages/vibe64-execution/src/host/managedWorkflows.js";
 import {
   finishVibe64Workflow, installVibe64ManagedExecutionProvider,
@@ -38,6 +39,16 @@ test("invalid workflow keys, UUIDs and non-workspace owners cannot select system
     { sessionKey: "0".repeat(65) }, { sessionKey: "system.slice" }, { sessionKey: null }
   ]) assert.throws(() => managedWorkflowIdentity({ ...workflowInput(), ...changed }, owner));
   assert.throws(() => managedWorkflowIdentity(workflowInput(), { username: "root" }));
+});
+
+// In a slice's name a "-" is a level of systemd's hierarchy: workspace a-work's work slice, vibe64-a-work-work.slice,
+// sat inside workspace a's vibe64-a-work.slice and counted against its limits. The helper takes a workspace name by
+// one rule, the people's and the applications' own: a letter, then letters and digits.
+test("a hyphenated workspace has no work slice or workflow, as it has no people or applications", () => {
+  const hyphenated = { username: "v64d_a-work" };
+  assert.throws(() => managedWorkflowIdentity(workflowInput(), hyphenated), /invalid workspace name/u);
+  assert.throws(() => managedExecutionSliceName(hyphenated), /invalid workspace name/u);
+  assert.equal(managedExecutionSliceName(owner), "vibe64-test-work.slice");
 });
 
 test("workflow counters distinguish lifetime peaks, quality and descendant emptiness", async (t) => {

@@ -5,6 +5,10 @@ layout: doc
 aside: false
 ---
 
+<script setup>
+import { withBase } from "vitepress";
+</script>
+
 <main class="vibe-marketing vibe-home">
 <section class="vibe-hero">
 <div class="vibe-hero__inner">
@@ -23,7 +27,7 @@ what the product is, how the code is organised, and which technology rules apply
 <div class="vibe-prompt-box__footer">
 <span>+</span>
 <strong>Start safely</strong>
-<a href="/start-building" aria-label="Start building">↑</a>
+<a :href="withBase('/start-building')" aria-label="Start building">↑</a>
 </div>
 </div>
 </div>
@@ -38,7 +42,7 @@ what the product is, how the code is organised, and which technology rules apply
 Try the change, inspect the diff, run checks, and keep it only when it is ready.
 Unrelated work in the main checkout stays outside the session.
 </p>
-<a class="vibe-button vibe-button--primary" href="/start-building">Start building</a>
+<a class="vibe-button vibe-button--primary" :href="withBase('/start-building')">Start building</a>
 </div>
 <div class="vibe-showcase-visual vibe-showcase-visual--worktree" aria-hidden="true">
 <div class="vibe-browser-mock">
@@ -62,7 +66,7 @@ The Blueprint records product intent. Program explains public operations by
 subsystem. Stack selects relevant guidance, skills, resources, indexers, and
 verification commands without forcing every project into a Vibe64 project type.
 </p>
-<a class="vibe-button vibe-button--primary" href="/supported-tech">Technology support</a>
+<a class="vibe-button vibe-button--primary" :href="withBase('/supported-tech')">Technology support</a>
 </div>
 <div class="vibe-showcase-visual vibe-showcase-visual--prompt" aria-hidden="true">
 <div class="vibe-terminal-mock">
@@ -83,7 +87,7 @@ Machine City maps files and functions. Program City shows the smaller conceptual
 view of subsystems and public operations. Both are derived navigation aids, not
 claims that an AI proved the whole application correct.
 </p>
-<a class="vibe-button vibe-button--primary" href="/start-building">Start building</a>
+<a class="vibe-button vibe-button--primary" :href="withBase('/start-building')">Start building</a>
 </div>
 <div class="vibe-showcase-visual vibe-showcase-visual--review" aria-hidden="true">
 <div class="vibe-pr-mock">
@@ -107,7 +111,7 @@ Vibe64 owns Git credentials, session processes, ports, previews, proxying, and
 its exact managed browser runtime. Genesis describes project requirements;
 Vibe64 decides whether this host can run them safely.
 </p>
-<a class="vibe-button vibe-button--primary" href="/start-building">Start building</a>
+<a class="vibe-button vibe-button--primary" :href="withBase('/start-building')">Start building</a>
 </div>
 <div class="vibe-showcase-visual vibe-showcase-visual--runtime" aria-hidden="true">
 <div class="vibe-runtime-mock">

@@ -11,8 +11,9 @@
 // double fork without setsid) is not found; a kernel that lists no children (/proc/<pid>/task/<tid>/children) is read
 // whole, as before. A process is a database server by the name of its executable (/proc/<pid>/exe): never by the
 // command's text, and never by its environment, which holds secrets. A process whose executable cannot be read, another
-// user's, is not one. The runner is named by the pid its start answered, this host's: on a managed host each command
-// runs in a process space of its own, where the pid its runner reads of itself names another process here, or none.
+// user's, is not one. The command is named by the pid its start answered, this host's: its runner's without a provider;
+// on a managed host, where each command runs in a process space of its own (in which the pid its runner reads of itself
+// names another process here, or none), the runner's command, in the same unit (managedDetachedCommandPid), or none.
 
 import { readdir, readFile, readlink } from "node:fs/promises";
 import path from "node:path";
@@ -117,7 +118,8 @@ async function commandDatabaseServer(runnerPid, roots = {}) {
 
 /**
  * Reads a running command's processes every `intervalMs` until it reports a database server among them, once, or is
- * stopped. `runnerPid` is the runner's pid its start answered; a start that answered none is not read.
+ * stopped. `runnerPid` is the pid its start answered (the runner's, or on a managed host its command's, in the runner's
+ * unit); a start that answered none is not read.
  * @param {{ runnerPid: number, onFound: (server: { executable: string, pid: number }) => Promise<unknown> | unknown,
  *   intervalMs?: number, roots?: { procRoot?: string, cgroupRoot?: string } }} options
  * @returns {() => void} stops the reading

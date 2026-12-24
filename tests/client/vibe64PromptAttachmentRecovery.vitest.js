@@ -72,6 +72,9 @@ it("counts saved attachments towards the upload limit", async () => {
   expect(mocks.upload).toHaveBeenCalledTimes(1);
   expect(files.value).toHaveLength(10);
   expect(child.value.attachmentState.atCapacity).toBe(true);
+  // The file left over is refused out loud, never dropped in silence.
+  expect(mocks.error).toHaveBeenCalledTimes(1);
+  expect(mocks.error).toHaveBeenCalledWith("A message can keep at most 10 attachments.");
 });
 
 it("removes a restored file and renumbers the surviving upload in the draft", async () => {
@@ -122,12 +125,20 @@ it("marks a restored draft file the server no longer has, so Send cannot carry i
   const { child } = mount();
   await vi.waitFor(() => expect(child.value.queueItems[0].phase).toBe("failed"));
   expect(mocks.renew).toHaveBeenCalledWith("session-1", ["saved"]);
-  expect(child.value.queueItems[0].error).toBe("This screenshot is no longer available: remove it and attach it again.");
+  // The queue holds files and images alike: a text file is called a file.
+  expect(child.value.queueItems[0].error).toBe("This file is no longer available: remove it and attach it again.");
   expect(child.value.attachmentsCanSubmit()).toBe(false);
   expect(child.value.attachmentState.canSubmit).toBe(false);
   child.value.$.setupState.removeUploadedAttachment(child.value.queueItems[0]);
   await nextTick();
   expect(child.value.attachmentsCanSubmit()).toBe(true);
+});
+
+it("calls a restored image the server no longer has an image", async () => {
+  mocks.renew.mockResolvedValue({ ok: true, renewed: [], missing: ["shot"] });
+  const { child } = mount([{ attachmentId: "shot", fileName: "preview.png", sessionId: "session-1", size: 512, reference: "[Image #1]" }]);
+  await vi.waitFor(() => expect(child.value.queueItems[0].phase).toBe("failed"));
+  expect(child.value.queueItems[0].error).toBe("This image is no longer available: remove it and attach it again.");
 });
 
 it("renews a held upload every ten minutes and stops once none are held", async () => {

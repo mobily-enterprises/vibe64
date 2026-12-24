@@ -323,6 +323,31 @@ test("selected conflict paths are literal filenames, never Git pathspecs", async
   }
 });
 
+test("the disk budget sizes only the selected paths, read literally as the tree adds them", async () => {
+  const root = await createRepository();
+  try {
+    const selected = ["file[1].txt", ":(glob)*"];
+    for (const name of selected) await writeFile(path.join(root, name), "original\n");
+    await git(root, ["add", "."]);
+    await git(root, ["commit", "-m", "Literal path fixtures"]);
+    for (const name of selected) await writeFile(path.join(root, name), "resolved\n");
+    // Large unselected work that the same names, read as pathspecs, would match.
+    await writeFile(path.join(root, "file1.txt"), "u".repeat(4096));
+    await writeFile(path.join(root, "tracked.txt"), "t".repeat(4096));
+    const tree = await writeGitWorktreeTree({
+      paths: selected,
+      runCommand: runVibe64Command,
+      temporaryDiskBudgetBytes: 1024,
+      temporaryDiskReserveBytes: 0,
+      worktreePath: root
+    });
+    for (const name of selected) assert.equal(await git(root, ["show", tree + ":" + name]), "resolved");
+    assert.equal(await git(root, ["ls-tree", "--name-only", tree, "--", "file1.txt"]), "");
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test("a worktree tree hashes the files that changed, not every tracked file, and is the tree an empty index gives", async () => {
   // Each /work read, update check and turn checkpoint writes the worktree's tree. Started from an empty index,
   // `git add -A` re-read and re-stored every tracked file each time; Git freshens each object it stores, counted here.
@@ -565,14 +590,35 @@ test("a job the host refused, killed or could not drain fails the checkpoint wit
     { code: "vibe64_capacity_rejected", error: "Vibe64 is too busy to start this work now." },
     { code: "vibe64_execution_oom_killed", stderr: "An out-of-memory kill stopped the managed command.", stdout: finished },
     { code: "vibe64_execution_cleanup_required", stderr: "The execution failed and its resource scope could not be proven empty." },
-    { code: "vibe64_execution_drain_failed", error: "The managed execution could not be stopped and drained.", stdout: finished },
-    { code: "vibe64_command_capture_timed_out", error: "Command timed out after 120000 milliseconds" }
+    { code: "vibe64_execution_drain_failed", error: "The managed execution could not be stopped and drained.", stdout: finished }
   ];
   for (const failure of hostFailures) {
     await assert.rejects(createGitTurnCheckpointAsOneJob({ ...input, runCommand: async () => ({ ok: false, ...failure }) }), {
       code: failure.code,
       message: failure.stderr || failure.error
     });
+  }
+});
+
+// 23 Dec 2026 review: a checkpoint's job or Git stopped by its time limit was reported with only what it had printed by
+// then, which read as Git's own reason. A timed-out capture is what runVibe64Command returns (engines/capture.js): the
+// host's code and `timedOut` together, and the checkpoint keeps that code.
+test("a checkpoint job or Git stopped by its time limit or a signal says so before what it printed", async () => {
+  const input = { outerTurnId: "turn-1", sessionId: "session-1", timestamp: "2026-08-18T09:00:00.000Z", worktreePath: "/tmp" };
+  const timedOut = { ok: false, code: "vibe64_command_capture_timed_out", exitCode: 1, signal: "SIGTERM", timedOut: true,
+    stdout: "", stderr: "warning: slow disk\n", error: "Command timed out after 120000 milliseconds: node gitTurnCheckpointCommand.js" };
+  const timedOutFailure = { code: "vibe64_command_capture_timed_out", message: "Git checkpoint command failed (timed out): warning: slow disk" };
+  await assert.rejects(createGitTurnCheckpointAsOneJob({ ...input, runCommand: async () => timedOut }), timedOutFailure);
+  await assert.rejects(createGitTurnCheckpointAsOneJob({ ...input, runCommand: async () => ({ ok: false, exitCode: 1, signal: "SIGKILL", stderr: "" }) }),
+    { message: "Git checkpoint command failed (ended by SIGKILL)." });
+
+  const root = await createRepository();
+  try {
+    await assert.rejects(createGitTurnCheckpoint({ ...input, worktreePath: root, runCommand: async (request) => (
+      request.args[0] === "update-ref" ? timedOut : runVibe64Command(request)
+    ) }), timedOutFailure);
+  } finally {
+    await rm(root, { force: true, recursive: true });
   }
 });
 

@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { pathInsideOrEqual } from "@local/vibe64-core/server/core";
 import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
+import { commandFailureStatus } from "@local/vibe64-core/server/commandFailureDetail";
 import { createStreamingLogSanitizer, sanitizeOperationText } from "@local/vibe64-core/server/logging";
 import { workspaceSetupTranscript } from "@local/vibe64-runtime/server/workspaceSetupState";
 
@@ -110,10 +111,14 @@ function safeSetupLabel(value = "", secrets = []) {
 
 function capturedCommandOutput(result = {}, secrets = []) {
   const combined = String(result.output ?? "");
-  const raw = combined || [result.stdout, result.stderr, result.error]
+  // A step stopped from outside ends its output with the runner's own line for it, which what it printed lacks.
+  const stoppedLine = result.timedOut === true || toText(result.signal) ? toText(result.error) : "";
+  const separate = () => [result.stdout, result.stderr, result.error]
     .map((value) => String(value ?? ""))
     .filter(Boolean)
     .join("\n");
+  const raw = !combined ? separate()
+    : stoppedLine && !combined.includes(stoppedLine) ? `${combined.trimEnd()}\n${stoppedLine}` : combined;
   if (!raw) {
     return "";
   }
@@ -170,6 +175,16 @@ function sharedDatabaseMigrationsDiagnostic(files) {
     + "for each session in Project settings, then retry.";
 }
 
+/**
+ * How a step was stopped from outside, its time limit or a signal, as a sentence; "" for a step that exited.
+ * @param {object} result
+ * @param {string} safeLabel
+ */
+function stoppedStep(result, safeLabel) {
+  if (result.timedOut === true) return `${safeLabel} timed out after ${WORKSPACE_SETUP_COMMAND_TIMEOUT_MS / 60_000} minutes.`;
+  return toText(result.signal) ? `${safeLabel} ${commandFailureStatus(result)}.` : "";
+}
+
 function commandDiagnostic(result = {}, label = "", secrets = []) {
   const output = toText(sanitizeOperationText(
     result.stderr || result.error || result.output,
@@ -180,12 +195,14 @@ function commandDiagnostic(result = {}, label = "", secrets = []) {
   if (absent) {
     return `Vibe64 couldn't find ${absent.split("/").pop()} on this computer, so this step couldn't run.`;
   }
+  const safeLabel = safeSetupLabel(label, secrets) || "Workspace preparation";
+  // A step stopped from outside says so first: what it printed before (a warning, say) is not why it ended.
+  const stopped = stoppedStep(result, safeLabel);
+  if (stopped) {
+    return output ? boundedDiagnostic(`${stopped}\n${output}`) : stopped;
+  }
   if (output) {
     return boundedDiagnostic(output);
-  }
-  const safeLabel = safeSetupLabel(label, secrets) || "Workspace preparation";
-  if (result.timedOut === true) {
-    return `${safeLabel} timed out after 15 minutes.`;
   }
   return `${safeLabel} exited with code ${Number(result.exitCode) || 1}.`;
 }

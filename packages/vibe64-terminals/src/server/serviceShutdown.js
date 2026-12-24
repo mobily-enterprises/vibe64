@@ -11,7 +11,7 @@ import { NO_SERVER_RUN } from "./turnInterruptions.js";
 /** @typedef {import("./types.js").ConversationRuntime} ConversationRuntime */
 
 // A service without a planned restart reader (as in tests) records no planned restart's stop.
-const NO_PLANNED_RESTART = Object.freeze({ recordStop() {}, close() {} });
+const NO_PLANNED_RESTART = Object.freeze({ recordStop() {}, async close() {} });
 
 function normalizeAgentProviderId(value = "") {
   return String(value || "").trim().toLowerCase();
@@ -32,8 +32,8 @@ function normalizeAgentProviderId(value = "") {
  * @param {SessionAgentManager} dependencies.sessionAgent
  * @param {SessionConversations} dependencies.sessionConversations
  * @param {SessionNaming} dependencies.sessionNaming
- * @param {{ recordStop: () => void, close: () => void }} [dependencies.plannedRestart] the host's planned restart,
- *   whose record names what this stop cuts
+ * @param {{ recordStop: () => void, close: () => Promise<void> }} [dependencies.plannedRestart] the host's planned
+ *   restart, whose record names what this stop cuts; its close resolves once that record is written
  */
 function createServiceShutdown({
   state,
@@ -84,7 +84,8 @@ function createServiceShutdown({
    */
   async function close() {
     beginShutdown();
-    plannedRestart.close();
+    // The stop's record may be written again after a write that was under way; the close below waits for it.
+    const plannedRestartClosed = plannedRestart.close();
     state.lifecycle.closing = true;
     if (state.lifecycle.goalLimitReset) state.lifecycle.goalLimitReset.close();
     // Work that only keeps things up (Git's upkeep) stops here, so the wait below waits only for its stop.
@@ -118,8 +119,9 @@ function createServiceShutdown({
     } catch (error) {
       failures.push(error);
     }
-    // What the stop recorded reaches the session timelines, and its planned stop this run's record, before it exits.
-    await Promise.all([flushSessionTimeline(), plannedStop]);
+    // What the stop recorded reaches the session timelines, its planned stop this run's record, and the planned
+    // restart's notice its record, before it exits.
+    await Promise.all([flushSessionTimeline(), plannedStop, plannedRestartClosed]);
     if (failures.length > 0) {
       throw new AggregateError(failures, "Vibe64 terminal shutdown did not complete successfully.");
     }
@@ -140,7 +142,10 @@ function createServiceShutdown({
         const [native] = await Promise.allSettled([sessionAgent.invalidateRuntimes(input, {
           providerId: normalizeAgentProviderId(input.provider)
         })]);
-        const failures = [...routing, native].filter((result) => result.status === "rejected").map((result) => result.reason);
+        // The main conversations close whatever failed before them: a failed stop still stops every runtime.
+        const [conversations] = await Promise.allSettled([mainConversations.close()]);
+        const failures = [...routing, native, conversations].filter((result) => result.status === "rejected")
+          .map((result) => result.reason);
         if (begun.ok === false) {
           failures.unshift(Object.assign(new Error("Assistant runtime shutdown could not begin."), {
             code: "vibe64_agent_runtime_shutdown_begin_failed",
@@ -148,7 +153,6 @@ function createServiceShutdown({
           }));
         }
         if (failures.length) throw new AggregateError(failures, "Assistant runtime shutdown did not complete successfully.");
-        await mainConversations.close();
         return native.value;
       })();
       return shutdownStop;

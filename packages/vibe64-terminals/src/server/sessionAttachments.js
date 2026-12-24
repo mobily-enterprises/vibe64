@@ -146,16 +146,16 @@ function createSessionAttachments({ project, env, logger = null }) {
         attachmentDirectory(paths, id);
         // The copy is made and published in the session's artifacts through folders held open, never through a
         // link the session put in a folder's place (SAVED_ATTACHMENT_FILES).
-        const staging = `attachments/${id}.preparing-${randomUUID()}`;
+        const incoming = `attachments/${id}.preparing-${randomUUID()}`;
         const keeping = { ...SAVED_ATTACHMENT_FILES, createDirectory: false, createMode: vibe64SharedModes().file, durable: false };
-        await mkdirBeneath(paths.artifactsRoot, staging, {
+        await mkdirBeneath(paths.artifactsRoot, incoming, {
           ...SAVED_ATTACHMENT_FILES, recursive: true, mode: vibe64SharedModes().directory
         });
         try {
           // The upload is copied from the file itself, never through a link the session put in its place.
           const source = await upload.open();
           try {
-            await writeFileBeneath(paths.artifactsRoot, `${staging}/file`, source.createReadStream({ autoClose: false }), {
+            await writeFileBeneath(paths.artifactsRoot, `${incoming}/file`, source.createReadStream({ autoClose: false }), {
               ...keeping,
               exclusive: true
             });
@@ -163,13 +163,13 @@ function createSessionAttachments({ project, env, logger = null }) {
             await source.close();
           }
           const [record] = normalizeVibe64ConversationAttachments([plainUpload(upload)]);
-          await writeFileBeneath(paths.artifactsRoot, `${staging}/attachment.json`, JSON.stringify({
+          await writeFileBeneath(paths.artifactsRoot, `${incoming}/attachment.json`, JSON.stringify({
             ...record,
             conversationId
           }), keeping);
-          await renameBeneath(paths.artifactsRoot, staging, `attachments/${id}`, SAVED_ATTACHMENT_FILES);
+          await renameBeneath(paths.artifactsRoot, incoming, `attachments/${id}`, SAVED_ATTACHMENT_FILES);
         } finally {
-          await rmBeneath(paths.artifactsRoot, staging, { ...SAVED_ATTACHMENT_FILES, force: true, recursive: true });
+          await rmBeneath(paths.artifactsRoot, incoming, { ...SAVED_ATTACHMENT_FILES, force: true, recursive: true });
         }
         return readSavedAttachment(paths, id);
       }, { env });
@@ -295,8 +295,18 @@ function createSessionAttachments({ project, env, logger = null }) {
         throw error;
       }
       for (const entry of entries) {
-        if (!entry.isDirectory() || entry.name.includes(".")) continue;
-        const saved = await readSavedAttachment(paths, entry.name);
+        if (!entry.isDirectory() || !ATTACHMENT_ID_PATTERN.test(entry.name)) continue;
+        // The session can write this folder: a record the editor cannot read is no conversation's it can tell, and
+        // stays where it is rather than stopping this close.
+        const saved = await readSavedAttachment(paths, entry.name).catch((error) => {
+          log("warn", {
+            event: "vibe64.agent-attachment.unreadable",
+            sessionId,
+            attachmentId: entry.name,
+            code: String(error?.code || "")
+          }, "A saved attachment record could not be read; it was left in place.");
+          return null;
+        });
         if (saved?.conversationId !== conversationId) continue;
         // Retain the ownership record until uploaded-file cleanup also succeeds.
         await cleanupCodexAttachments(executionRoot, sessionId, entry.name, { env });

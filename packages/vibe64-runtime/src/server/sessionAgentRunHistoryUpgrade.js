@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { isPlainObject } from "@local/vibe64-core/server/core";
 import { stagedUpgradeFile } from "@local/vibe64-core/server/stateUpgradeFiles";
-import { AGENT_RUN_HISTORY_SUFFIX, splitAgentRunHistory } from "./agentRunHistory.js";
+import { AGENT_RUN_HISTORY_SUFFIX, agentRunRetiredEventCount, splitAgentRunHistory } from "./agentRunHistory.js";
 import { isSafeAgentRunId } from "./sessionRecordRules.js";
 
 /** @typedef {import("./sessionTemporaryConversationRemoval.js").PrepareSessionStateUpgrade} PrepareSessionStateUpgrade */
@@ -49,7 +49,8 @@ function createSessionAgentRunHistoryUpgrade({ prepareSessionStateUpgrade }) {
           } catch {
             throw new Error(`Agent run ${runPath} is not valid JSON. Inspect it, or restore it from a backup, before upgrading.`);
           }
-          if (!isPlainObject(record) || !Array.isArray(record.events)) continue;
+          // A run of two turns or fewer, as every split run is, is left without reading its history.
+          if (!isPlainObject(record) || !Array.isArray(record.events) || !agentRunRetiredEventCount(record.events)) continue;
           const historyPath = path.join(sessionPaths.agentRunsRoot, `${runId}${AGENT_RUN_HISTORY_SUFFIX}`);
           // Bytes, so the publisher's before-copy check sees exactly what the file holds.
           const history = await checkedPath(historyPath) ? await readFile(historyPath) : null;

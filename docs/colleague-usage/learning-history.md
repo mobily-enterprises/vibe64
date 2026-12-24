@@ -24,7 +24,10 @@ and archives the current lesson only on your request.
 - **Finished**: when every required step has passed, finishing the lesson
   archives the attempt. A lesson that is not complete cannot be finished.
 - **Restart**: archives this attempt and starts a new one of the same lesson
-  content, with a fresh practice project, teacher and step results.
+  content, with a fresh practice project, teacher and step results. It is for
+  the lesson in progress: an attempt archived earlier is not restarted (start
+  its lesson again from Courses), and the new attempt is admitted like any
+  start, so a lesson whose course needs an update first says so.
 - **Delete**: removes the attempt's practice project and conversation without
   archiving them.
 
@@ -37,8 +40,9 @@ not be reached, retry the same button: the lesson is not changed twice.
 Archiving the current lesson to start another one ends it like **Restart**,
 without finishing it. Once an attempt has ended, its step results and the code
 it recorded for code steps are removed; the archived bundle keeps what you
-built. Lessons written in the retired first format (quiz questions instead of
-steps) cannot be started.
+built. Lessons written in either retired format, the first (quiz questions
+instead of steps) or the second (steps without a stage), still show in your
+history but cannot be started.
 
 ## Step results
 

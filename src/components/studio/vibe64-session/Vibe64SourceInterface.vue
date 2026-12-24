@@ -3,7 +3,7 @@
     <header class="source-interface__heading"><h3>{{ filePath?.split('/').pop() }}</h3><div class="source-interface__modes"><v-btn size="small" variant="text" @click="$emit('whole-file-code')">Code · whole file</v-btn></div><p>{{ filePath }}</p></header>
     <v-alert v-if="analysisError" type="error" variant="tonal" class="mb-3">{{ analysisError }}</v-alert>
     <v-alert v-if="dirty" type="info" variant="tonal" class="mb-3">This file has unsaved edits. Save before generating an explanation or using indexed symbol ranges.</v-alert>
-    <v-alert v-else-if="!current" type="info" variant="tonal" class="mb-3">{{ indexed ? 'Index out of date.' : 'Symbols not indexed.' }} Open whole-file Code. Update the index from Architecture → ⋯.</v-alert>
+    <v-alert v-else-if="!current" type="info" variant="tonal" class="mb-3">{{ indexed ? 'Index out of date.' : 'Symbols not indexed.' }} Open whole-file Code, or rebuild the index with Architecture → ⋯ → Re-scan project.</v-alert>
     <section class="source-interface__overview" aria-label="File explanation">
       <header class="source-interface__field-heading">
         <h4>Explanation</h4>

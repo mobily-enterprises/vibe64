@@ -115,7 +115,9 @@ message; uncertain delivery is checked before any resend.
 Select **Main chat** or another temporary tab to continue elsewhere. The hidden
 chat keeps receiving progress, and a new assistant reply marks it unread: a dot
 on its tab, and on the **Temporary AI** icon (or on **Session actions** when the
-header is narrow). Open that chat to clear its unread indicator; opening the
+header is narrow). While a chat's assistant is working, its tab shows a working
+dot, and a screen reader hears **assistant working** in the tab's name, as it
+hears **unread messages**. Open that chat to clear its unread indicator; opening the
 **Session actions** menu alone does not. Returning to the view or reloading
 restores saved chats and their history; it does not send the request again, and
 showing a finished chat's history does not start its AI. After a reload Main chat

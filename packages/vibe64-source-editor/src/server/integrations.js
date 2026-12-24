@@ -262,6 +262,20 @@ function createIntegrationOperations({
   searchIndex,
   sourceEditorContext
 }) {
+  /**
+   * Creates integrations.json (baseHash null) or saves it, and marks the file
+   * and content indexes stale like every other source write, so Open file and
+   * Find in files see it at once.
+   */
+  async function writeIntegrationsFile(context, change) {
+    const file = change.baseHash === null
+      ? await createSourceEditorFile(context, change)
+      : await saveSourceEditorFile(context, change);
+    if (change.baseHash === null) fileIndex.invalidate(context.sourceRoot);
+    searchIndex.invalidate(context.sourceRoot);
+    return file;
+  }
+
   async function inspectIntegrationSetupRequest(context, input) {
     const request = input.setupRequest;
     if (request === undefined) return;
@@ -457,9 +471,7 @@ function createIntegrationOperations({
             };
           }
           const change = { ...input, path: "integrations.json", text: `${JSON.stringify(configuration, null, 2)}\n` };
-          const file = input.baseHash === null
-            ? await createSourceEditorFile(context, change)
-            : await saveSourceEditorFile(context, change);
+          const file = await writeIntegrationsFile(context, change);
           return {
             ok: true,
             configuration,
@@ -541,11 +553,7 @@ function createIntegrationOperations({
         const configuration = validateIntegrationConfiguration(candidate, { providers, allowUnknownProviders: true });
         if (configuration.extensions?.payments) validatePaymentConfiguration(configuration);
         const change = { ...input, path: "integrations.json", text: `${JSON.stringify(configuration, null, 2)}\n` };
-        const file = input.baseHash === null
-          ? await createSourceEditorFile(context, change)
-          : await saveSourceEditorFile(context, change);
-        if (input.baseHash === null) fileIndex.invalidate(context.sourceRoot);
-        searchIndex.invalidate(context.sourceRoot);
+        const file = await writeIntegrationsFile(context, change);
         return { ok: true, configuration, baseHash: file.hash, fileChange: sourceEditorFileChange(context, change, file) };
       });
     });

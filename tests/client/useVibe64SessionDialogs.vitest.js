@@ -57,20 +57,39 @@ describe("useVibe64SessionDialogs", () => {
 
   it("switches away before awaiting archival and refreshes after completion", async () => {
     const selectedSessionId = ref("session-1");
+    const archiveScope = { project: "example" };
     const beginArchive = vi.fn(() => {
       selectedSessionId.value = "";
+      return archiveScope;
     });
+    const finishArchive = vi.fn();
     const refreshSessionData = vi.fn(async () => null);
+    let answer;
+    commandMocks.save.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
     const dialogs = useVibe64SessionDialogs(dialogOptions({
       beginArchive,
+      finishArchive,
       refreshSessionData,
       selectedSessionId
     }));
 
     dialogs.request();
-    await dialogs.confirm();
+    const archiving = dialogs.confirm();
 
+    // The selection has already moved off the session while its archive request is still on its way.
+    expect(commandMocks.save).toHaveBeenCalledOnce();
     expect(beginArchive).toHaveBeenCalledOnce();
+    expect(beginArchive).toHaveBeenCalledWith("session-1");
+    expect(selectedSessionId.value).toBe("");
+    expect(finishArchive).not.toHaveBeenCalled();
+    expect(refreshSessionData).not.toHaveBeenCalled();
+    expect(dialogs.archiving.value).toBe(true);
+
+    answer({ ok: true });
+    await archiving;
+
+    expect(finishArchive).toHaveBeenCalledOnce();
+    expect(finishArchive).toHaveBeenCalledWith("session-1", true, archiveScope);
     expect(refreshSessionData).toHaveBeenCalledWith({
       reason: "archive-session"
     });
@@ -79,12 +98,17 @@ describe("useVibe64SessionDialogs", () => {
 
   it("restores availability when archiving fails", async () => {
     commandMocks.save.mockRejectedValueOnce(new Error("Archive failed."));
-    const beginArchive = vi.fn();
-    const dialogs = useVibe64SessionDialogs(dialogOptions({ beginArchive }));
+    const archiveScope = { project: "example" };
+    const beginArchive = vi.fn(() => archiveScope);
+    const finishArchive = vi.fn();
+    const dialogs = useVibe64SessionDialogs(dialogOptions({ beginArchive, finishArchive }));
 
     dialogs.request();
     expect(await dialogs.confirm()).toBe(false);
     expect(beginArchive).toHaveBeenCalledOnce();
+    // The failed archive gives the session back (its gray tab restored) in the scope it began in.
+    expect(finishArchive).toHaveBeenCalledOnce();
+    expect(finishArchive).toHaveBeenCalledWith("session-1", false, archiveScope);
     expect(dialogs.archiving.value).toBe(false);
   });
 
@@ -93,16 +117,21 @@ describe("useVibe64SessionDialogs", () => {
       errors: [{ message: "The failed session could not be archived." }],
       ok: false
     });
-    const beginArchive = vi.fn();
+    const archiveScope = { project: "example" };
+    const beginArchive = vi.fn(() => archiveScope);
+    const finishArchive = vi.fn();
     const refreshSessionData = vi.fn(async () => null);
     const dialogs = useVibe64SessionDialogs(dialogOptions({
       beginArchive,
+      finishArchive,
       refreshSessionData
     }));
 
     dialogs.request();
     expect(await dialogs.confirm()).toBe(false);
     expect(beginArchive).toHaveBeenCalledOnce();
+    expect(finishArchive).toHaveBeenCalledWith("session-1", false, archiveScope);
+    expect(commandMocks.success).not.toHaveBeenCalled();
     expect(refreshSessionData).toHaveBeenCalledOnce();
   });
 

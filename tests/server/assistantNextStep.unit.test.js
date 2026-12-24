@@ -143,7 +143,7 @@ test("decisions come first: questions and Implement plan; a finished plan asks n
     assert.deepEqual([card.state, card.supporting, card.primary?.kind, card.primary?.enabled], ["plan-ready",
       "Implement plan starts Replies join their thread.", "implement", true], label);
   }
-  // Not while that answer runs, nor in a Custom chat (whose model only reads a plan), nor once the plan is finished.
+  // Not while that answer runs, nor in a Custom chat (where Vibe64 starts no building turn), nor once the plan is finished.
   assert.notEqual(next({ request: { ...awaiting, status: "working" }, step: unstarted, mode: "auto", busy: "turn" })?.state, "plan-ready");
   assert.equal(next({ request: awaiting, step: unstarted, mode: "custom", planControls: true })?.primary ?? null, null);
   // 21 Dec 2026, mobilynet: a plan saved in a Senior chat read "Plan ready: approve it to start …" with no Implement
@@ -512,9 +512,60 @@ test("the bar while the engine runs is the plan's alone, and no line of it says 
 // "Needs you" card offers Stop, which ends it without a reply (the plan's review, second round, 23 Dec 2026).
 test("a Master pass waiting for the person offers Stop beside the question", () => {
   const waiting = { messageId: "master-1", task: "master-pass", status: "working", delivery: "accepted", awaitingAnswer: true };
-  const card = next({ request: waiting });
+  const card = next({ request: waiting, questions: 1 });
   assert.deepEqual([card.state, card.secondary], ["needs-you", STOP]);
   assert.equal(next({ request: { ...waiting, task: "review" } }).secondary, null, "another request's question has no Stop");
+});
+
+// A running Master pass asks the person (waitInMasterPass: awaitingAnswer, its outcome and error cleared) whatever it
+// waits for, so with no pass plan waiting for something else the card can't tell its AI's question from its AI's own
+// wait: only an error the wait carries (2 turns without progress, a refused next pass or step) tells it apart. The
+// catch-up reviews, 23 Dec 2026: one card read "It asked you something" and hid the stall's error; its fix then read
+// "Waiting for you: the Master pass" for real questions the card's count can't see (answer choices, a question only in
+// the turn's commentary, numbered questions the person dismissed). A wait with no error is a question, with Stop; one
+// with an error says the Master pass waits, the error in Details with Report a problem, and Stop.
+test("a Master pass waiting for the person says it asked, unless its wait carries an error", () => {
+  const waiting = { messageId: "master-1", task: "master-pass", status: "working", stage: "implementation", delivery: "accepted",
+    awaitingAnswer: true };
+  const asked = "It asked you something. Reply below; your reply goes back to it.";
+  // The card's `questions` counts only the numbered questions the chat offers, so each of these reaches it as 0.
+  const questionsCases = {
+    "answer choices offered, no plan": null,
+    "a question only in the turn's commentary, no plan": null,
+    "numbered questions the person dismissed, its pass plan completed": { step: "completed" },
+    "the AI's own wait, no plan": null
+  };
+  for (const [name, step] of Object.entries(questionsCases)) {
+    const card = next({ request: waiting, step, planControls: true });
+    assert.deepEqual([card.state, card.supporting, card.primary, card.secondary], ["needs-you", asked, null, STOP], name);
+  }
+  for (const step of [null, { step: "completed" }]) {
+    const numbered = next({ request: waiting, step, questions: 2 });
+    assert.deepEqual([numbered.state, numbered.supporting, numbered.secondary],
+      ["needs-you", "It asked 2 questions. Answer below; your reply goes back to it.", STOP]);
+  }
+  const stalled = "Two turns reported no progress. Send a message to go on.";
+  const errorCases = {
+    "2 turns without progress, no plan": [stalled, null],
+    "a next pass refused": ["The AI is offline.", null],
+    "a next pass refused after its pass plan completed": ["The AI is offline.", { step: "completed" }],
+    "a refused step while its plan works": ["The AI is offline.", { ...implementing, planState: record() }]
+  };
+  for (const [name, [error, step]] of Object.entries(errorCases)) {
+    const card = next({ request: { ...waiting, error }, step, planControls: true });
+    assert.equal(card.state, "waiting", name);
+    assert.match(card.headline, /^Waiting for you: /u, name);
+    assert.doesNotMatch(`${card.headline} ${card.supporting}`, /asked/u, name);
+    assert.equal(card.supporting, "Your next message carries the Master pass on.", name);
+    assert.deepEqual([card.details, card.report], [error, true], `${name}: the error in Details, with Report a problem`);
+    assert.deepEqual([card.primary, card.secondary], [null, STOP], `${name}: Stop ends the Master pass`);
+  }
+  // The error came back after the wait, so it is the latest word: numbered questions still in the chat never hide it.
+  for (const step of [null, { step: "completed" }]) {
+    const card = next({ request: { ...waiting, error: stalled }, step, questions: 2 });
+    assert.deepEqual([card.state, card.supporting, card.details, card.secondary],
+      ["waiting", "Your next message carries the Master pass on.", stalled, STOP], `an error beats numbered questions, ${step?.step || "no plan"}`);
+  }
 });
 
 // The Master pass's review (23 Dec 2026): with its pass plan on and waiting for the person, the card is the plan's
@@ -527,4 +578,34 @@ test("a Master pass waiting with its pass plan waiting offers Stop, not Pause", 
   assert.match(card.supporting, /your reply carries the plan on/u);
   assert.deepEqual(next({ request: { ...waiting, task: "review" }, step, planControls: true }).secondary, PAUSE,
     "another request's waiting plan keeps Pause");
+});
+
+// A running Master pass waits asking the person (waitInMasterPass sets awaitingAnswer) whatever its plan waits for, but
+// only a question is the AI's: a final check that was stopped or ran on stale code, a plan turn that couldn't start, or
+// 2 turns without progress is the plan's own wait (the catch-up review, 23 Dec 2026: such a card read "It asked you
+// something", and nothing had). Its card is the plan's waiting card, with its reason, its Details and Retry as anywhere
+// else, and Stop, which ends the Master pass, in Pause's place.
+test("a Master pass whose plan waits for something other than a question shows the plan's wait, with Retry and Stop", () => {
+  const waiting = { messageId: "master-1", task: "master-pass", status: "working", delivery: "accepted", awaitingAnswer: true };
+  const waits_ = {
+    "check-stopped": { kind: "check-stopped", message: "The plan's final check was stopped before it finished." },
+    "check-stale": { kind: "check-stale", message: "The code changed while the final check ran." },
+    ended: { kind: "ended", why: "the plan's next turn couldn't start", message: "Implement plan was refused: the AI is offline." },
+    stalled: { kind: "stalled", message: "Two turns made no progress on item 3." },
+    outside: { kind: "outside", why: "the staging database to come back" }
+  };
+  for (const [name, wait] of Object.entries(waits_)) {
+    const planWait = planWaiting(wait);
+    const step = { ...implementing, planState: record({ waiting: planWait }) };
+    const card = next({ request: waiting, step, planControls: true });
+    const line = name === "outside" ? `Waiting for: ${planWait.why}` : `Waiting for you: ${planWait.why}`;
+    assert.deepEqual([card.state, card.headline], ["waiting", line], name);
+    assert.doesNotMatch(card.supporting, /asked you something/u, name);
+    assert.deepEqual([card.primary, card.secondary], [RETRY, STOP], `${name}: Retry, and Stop in Pause's place`);
+    const why = ["check-stopped", "check-stale", "outside"].includes(name) ? "" : planWait.message;
+    assert.equal(card.details, why, `${name}: the wait's own message where no AI explains it`);
+  }
+  // The question the Master pass asked keeps its "needs-you" card.
+  const asked = next({ request: waiting, step: { ...implementing, planState: waits({ kind: "question" }) }, planControls: true });
+  assert.deepEqual([asked.state, asked.secondary], ["needs-you", STOP]);
 });

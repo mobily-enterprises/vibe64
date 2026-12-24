@@ -19,7 +19,11 @@ const props = defineProps({
 
 const feedback = useShellWebErrorRuntime();
 const loan = computed(() => props.browserLoan.loan.value);
-const until = computed(() => (props.browserLoan.endsAt.value ? `until ${props.browserLoan.endsAt.value}` : "until you stop it"));
+// A loan without an end lasts until it is stopped: "you" only for someone who can stop it here.
+const until = computed(() => {
+  if (props.browserLoan.endsAt.value) return `until ${props.browserLoan.endsAt.value}`;
+  return props.browserLoan.canLend.value ? "until you stop it" : `until ${loan.value?.lentByName} stops it`;
+});
 // A first read that failed says so: the banner is how everyone in the session learns the browser is lent.
 const unchecked = computed(() => !props.browserLoan.status.value && props.browserLoan.loadError.value);
 const stopping = computed(() => props.browserLoan.busy.value === "stop");

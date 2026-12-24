@@ -40,6 +40,8 @@ function useVibe64FileAreaBrowser({
   const fileEntry = computed(() => file.value && { name: fileName.value, path: file.value.path, type: "file" });
   let generation = 0;
   let pendingRefresh = false;
+  // The folder's listing may be out of date: it is listed again once the open file closes.
+  let listingStale = false;
 
   const breadcrumbs = computed(() => [
     { title: areaInfo.value.label, path: "" },
@@ -136,7 +138,7 @@ function useVibe64FileAreaBrowser({
   async function closeFile() {
     const path = file.value?.path || "";
     file.value = null;
-    if (pendingRefresh) await refresh();
+    if (pendingRefresh || listingStale) await refresh();
     await nextTick();
     focus.rowElement(path)?.focus();
   }
@@ -153,13 +155,18 @@ function useVibe64FileAreaBrowser({
       return;
     }
     pendingRefresh = false;
-    if (file.value && !file.value.image) return openEntry({ type: "file", path: file.value.path, name: fileName.value }, { focus: false });
+    // An open text file is read again now, and its folder listed once it closes.
+    if (file.value && !file.value.image) {
+      listingStale = true;
+      return openEntry({ type: "file", path: file.value.path, name: fileName.value }, { focus: false });
+    }
+    listingStale = false;
     return loadDirectory(directory.value, false, { quiet: Boolean(file.value) });
   }
 
   // Reloads the folder's listing now, or once the open file closes.
   function reloadListing() {
-    if (file.value) pendingRefresh = true;
+    if (file.value) listingStale = true;
     else void loadDirectory(directory.value, false, { quiet: true });
   }
 
@@ -174,8 +181,9 @@ function useVibe64FileAreaBrowser({
     if (!wasWorking || working) return;
     if (props.active) void refresh(); else pendingRefresh = true;
   });
-  watch([() => props.active, dirty], ([active, changed]) => {
-    if (active && !changed && pendingRefresh) void refresh();
+  // A refresh held back runs once the area shows, its edits are saved or discarded and no operation runs.
+  watch([() => props.active, dirty, busy], ([active, changed, working]) => {
+    if (active && !changed && !working && pendingRefresh) void refresh();
   });
   onScopeDispose(() => {
     generation += 1;

@@ -80,16 +80,11 @@ describe("Vibe64 terminal consumers", () => {
     expect(launchSurfaceState).toMatch(
       /function showLaunchLog\(\) \{\s+collapsePreviewToolbar\(\);\s+previewLogVisible\.value = true;/u
     );
+    // When the long-running and temporary action terminals show, open, collapse and dismiss is rendered in
+    // vibe64TerminalLifecycleComponents.vitest.js.
     expect(longRunning).toContain("mobile-takeover");
-    expect(longRunning).toContain('v-if="open"');
     expect(longRunning).toContain("props.terminal.closeTerminalSocket()");
-
-    expect(temporaryAction).toContain('props.active || props.error || props.status === "required" ||');
-    expect(temporaryAction).toContain("(detailsViewed.value && Boolean(props.status || props.stage || props.output))");
-    expect(temporaryAction).toContain('v-if="visible"');
-    expect(temporaryAction).toContain(':expanded="detailsOpen"');
-    expect(temporaryAction).toContain(":show-close=\"canDismiss\"");
-    expect(temporaryAction).toContain("if (active && !previousActive)");
+    expect(temporaryAction).toContain('props.status === "required"');
 
     expect(runtimeHost).toContain("selectedAssistantTerminal === 'codex'");
     expect(runtimeHost).toContain("selectedAssistantTerminal === 'native'");

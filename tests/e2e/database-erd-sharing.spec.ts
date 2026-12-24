@@ -28,6 +28,9 @@ function at(width: number) {
   return { name: `${width}px`, width, height: 1000 };
 }
 
+// The headers each hop sets for itself, and the body's encoding and length, which fetch has already decoded.
+const PROXY_DROPPED_HEADERS = new Set(["connection", "content-encoding", "content-length", "host", "keep-alive", "transfer-encoding", "upgrade"]);
+
 // Real database service, shared artifact operations, event provider and sockets.
 // Only the schema/SQL data and unrelated Studio shell are controlled fixtures.
 async function sharedDiagramServer(frontend: string, { largeTable = false, schemaOverride = null, savedLayout = null, overviewDefinition = null, provider = "codex" } = {}) {
@@ -103,8 +106,18 @@ async function sharedDiagramServer(frontend: string, { largeTable = false, schem
         response.end(JSON.stringify(result));
         return;
       }
-      const upstream = await fetch(url);
-      response.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") || "text/plain" });
+      // Whatever the page's mocks leave goes to the app server as the page sent it, its method, headers and body, and
+      // comes back as the app server answered it, so a write is never answered as a read.
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const upstream = await fetch(url, {
+        method: request.method, redirect: "manual", body: chunks.length ? Buffer.concat(chunks) : undefined,
+        headers: Object.entries(request.headers).filter(([name]) => !PROXY_DROPPED_HEADERS.has(name))
+          .flatMap(([name, value]) => [value ?? []].flat().map((item) => [name, item] as [string, string]))
+      });
+      const answer: Record<string, string | string[]> = Object.fromEntries([...upstream.headers].filter(([name]) => !PROXY_DROPPED_HEADERS.has(name)));
+      if (upstream.headers.getSetCookie().length) answer["set-cookie"] = upstream.headers.getSetCookie();
+      response.writeHead(upstream.status, answer);
       response.end(Buffer.from(await upstream.arrayBuffer()));
     } catch (error) {
       response.writeHead(500, { "content-type": "application/json" });
@@ -161,7 +174,7 @@ async function sharedDiagramServer(frontend: string, { largeTable = false, schem
     readOverview: () => service.readOverview({ sessionId: directChatSessionId }),
     readOverviewFile: () => readFile(path.join(sourceRoot(directChatSessionId), "data-overview.json"), "utf8"),
     schema,
-    close: async () => { await runtime.shutdown(); sourceEditor.close(); await rm(temporaryRoot, { force: true, recursive: true }); }
+    close: async () => { await runtime.shutdown(); await sourceEditor.close(); await rm(temporaryRoot, { force: true, recursive: true }); }
   };
 }
 
@@ -618,12 +631,32 @@ for (const provider of ["codex", "opencode"]) {
   });
 }
 
-test("@data-overview actual local database schema and authored grouping remain completely explorable", async ({ browser, baseURL }, testInfo) => {
-  // Visit every actor, including the 31-actor WHS2 acceptance fixture.
+/**
+ * A large schema and its authored overview: the read-only local ones VIBE64_OVERVIEW_SCHEMA and VIBE64_OVERVIEW_DEFINITION
+ * name, when a person gives both, else the dense 130-table fixture grouped as a real project's overview was, its largest
+ * actor 64 tables, six more of 10 and the last 6 tables left under Other tables. Every run reads one, so the tests below
+ * guard each run, and a person can still try them on a schema of their own.
+ */
+async function largeOverview() {
+  if (process.env.VIBE64_OVERVIEW_SCHEMA && process.env.VIBE64_OVERVIEW_DEFINITION) {
+    return {
+      schema: JSON.parse(await readFile(process.env.VIBE64_OVERVIEW_SCHEMA, "utf8")),
+      definition: JSON.parse(await readFile(process.env.VIBE64_OVERVIEW_DEFINITION, "utf8"))
+    };
+  }
+  const schema = denseErdSchema();
+  const names = schema.tables.map((table) => table.qualifiedName);
+  const groups = [names.slice(0, 64), ...Array.from({ length: 6 }, (_, index) => names.slice(64 + index * 10, 74 + index * 10))];
+  return {
+    schema,
+    definition: { version: 1, actors: groups.map((tables, index) => ({ name: `Actor ${index}`, table: tables[0], description: "Supporting tables", tables })) }
+  };
+}
+
+test("@data-overview a large schema and its authored grouping remain completely explorable", async ({ browser, baseURL }, testInfo) => {
+  // Visit every actor: the fixture's seven and Other tables, or every one of a local schema (31 in the largest tried).
   test.setTimeout(300_000);
-  test.skip(!process.env.VIBE64_OVERVIEW_SCHEMA || !process.env.VIBE64_OVERVIEW_DEFINITION, "Provide read-only local schema and authored overview JSON paths for acceptance.");
-  const schema = JSON.parse(await readFile(process.env.VIBE64_OVERVIEW_SCHEMA!, "utf8"));
-  const definition = JSON.parse(await readFile(process.env.VIBE64_OVERVIEW_DEFINITION!, "utf8"));
+  const { schema, definition } = await largeOverview();
   const server = await sharedDiagramServer(baseURL!, { schemaOverride: schema, overviewDefinition: definition });
   const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
   try {
@@ -672,14 +705,12 @@ test("@data-overview actual local database schema and authored grouping remain c
 // and connections they change: a hover emphasizes one relationship's connections and the tables they join, and a zoom
 // moves only the camera. Each input is read in the cards and connections Vue draws again, which a host's load cannot
 // move: an input that replaces every table and connection, as a hover did before 9957a962d, draws all of them again. A
-// coarse bound on each input's longest main-thread task also catches script work that draws nothing. They read a real
-// schema, which VIBE64_OVERVIEW_SCHEMA and VIBE64_OVERVIEW_DEFINITION name, and skip without it.
+// coarse bound on each input's longest main-thread task also catches script work that draws nothing. They read
+// largeOverview's schema: the dense fixture on every run, or a local schema a person names.
 for (const view of ["Overview", "ERD"] as const) {
-  for (const interaction of ["crossing relationships", "zooming"]) test(`@erd-performance ${view} draws again only what ${interaction} changes in the actual local schema`, async ({ browser, baseURL }, testInfo) => {
+  for (const interaction of ["crossing relationships", "zooming"]) test(`@erd-performance ${view} draws again only what ${interaction} changes in a large schema`, async ({ browser, baseURL }, testInfo) => {
     test.setTimeout(180_000);
-    test.skip(!process.env.VIBE64_OVERVIEW_SCHEMA || !process.env.VIBE64_OVERVIEW_DEFINITION, "Provide the read-only local schema and overview fixtures.");
-    const schema = JSON.parse(await readFile(process.env.VIBE64_OVERVIEW_SCHEMA!, "utf8"));
-    const definition = JSON.parse(await readFile(process.env.VIBE64_OVERVIEW_DEFINITION!, "utf8"));
+    const { schema, definition } = await largeOverview();
     const actor = [...definition.actors].sort((a, b) => b.tables.length - a.tables.length)[0];
     const server = await sharedDiagramServer(baseURL!, { schemaOverride: schema, overviewDefinition: definition });
     const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
@@ -792,8 +823,9 @@ for (const view of ["Overview", "ERD"] as const) {
         let previous = await camera.getAttribute("style");
         // Real wheel input must change the diagram, not scroll the page, and moves only the camera: no card or
         // connection is drawn again. Each tick out is followed by one in, so a small actor that Fit already shows at
-        // the largest zoom still moves.
-        for (const [index, delta] of Array.from({ length: 36 }, (_, tick) => tick % 2 ? -70 : 70).entries()) {
+        // the largest zoom still moves. Each tick is its own input, so 12 prove what more would: 36 of them took 17.8 s of
+        // a 40.7 s run on the full 130-table ERD (each about half a second drawing 130 cards and 479 connections).
+        for (const [index, delta] of Array.from({ length: 12 }, (_, tick) => tick % 2 ? -70 : 70).entries()) {
           const drawnAgain = await drawnAgainBy(() => page.mouse.wheel(0, delta));
           expect(drawnAgain, `cards and connections zoom tick ${index + 1} drew again`).toEqual([]);
           const current = await camera.getAttribute("style");
@@ -893,6 +925,26 @@ for (const pendingAction of ["remote move", "local column change"]) {
     }
   });
 }
+
+// What the pages' mocks leave reaches the app server as the page sent it and comes back as the app server answered: a
+// write is never answered as a read, and the app server's headers are kept.
+test("the diagram test server passes what the mocks leave to the app server as it was sent", async ({ baseURL }) => {
+  const server = await sharedDiagramServer(baseURL!);
+  try {
+    const answer = async (origin: string, method: string) => {
+      const response = await fetch(`${origin}/app/crashes`, {
+        method, redirect: "manual", ...(method === "POST" ? { headers: { "content-type": "application/json" }, body: "{}" } : {})
+      });
+      return { status: response.status, type: response.headers.get("content-type"), cache: response.headers.get("cache-control"), body: await response.text() };
+    };
+    for (const method of ["GET", "POST"]) {
+      expect(await answer(server.url, method), `${method} through the test server`).toEqual(await answer(baseURL!, method));
+    }
+    // The app server answers the page with it and refuses a write to it, so a write sent on as a read fails above.
+    expect((await answer(baseURL!, "GET")).status).toBe(200);
+    expect((await answer(baseURL!, "POST")).status).toBe(404);
+  } finally { await server.close(); }
+});
 
 test("shared ERD moves reach another browser without reloads or echo saves", async ({ browser, baseURL }) => {
   const server = await sharedDiagramServer(baseURL!);

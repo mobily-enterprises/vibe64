@@ -11,7 +11,9 @@
 //
 // Everything the adapter makes carries Vibe64's tags (record.js LABEL), and is named v64-<the deployment id's last
 // eight>-<part>, so no two deployments' things meet. The inventory reads only what carries this deployment's tags, and
-// every call that changes a thing first reads it and refuses one that doesn't (`aws_not_ours`).
+// every call that changes a thing first reads it and refuses one that doesn't (`aws_not_ours`); what it finds by name
+// inside the deployment's own VPC or namespace is its own, and the databases' subnet group is taken by name (RDS
+// refuses one whose subnets aren't the deployment's).
 //
 // The credential is the client's: the person's own keys, signed here, or a gateway that signs for a short-lived token.
 // AWS has no leases: an adapter takes none, safe while one editor deploys an environment.
@@ -25,9 +27,10 @@ import { createResource, deleteResource, resizeResource, resourcesNow } from "./
 import { secretsOf } from "./secrets.js";
 import { changeService, createService, deleteService, linkResource, narrowSecretReads, putSettings, readRefresh, releaseService, servicesNow, unlinkResource } from "./services.js";
 
-// Settings: a service's travel in its spec in the releases bucket (services.js keepSpec), not in its task definition or
-// its machines' user data, so neither ECS's nor EC2's size limits bound them. No limit on their count or their names is
-// known here, and the adapter checks none.
+// Settings: a service's travel in its spec in the releases bucket (services.js keepSpec), which its machines' user data
+// only names, so EC2's 16 KB doesn't bound them; a Fargate service's plain ones are also in its task definition's
+// environment (its secrets as references), within ECS's 64 KB of task definition, which ECS checks as the revision is
+// registered. No limit on their count or their names is checked before a Deploy.
 // AWS's list prices change rarely: the offer is read again after this long.
 const OFFER_MS = 15 * 60_000;
 

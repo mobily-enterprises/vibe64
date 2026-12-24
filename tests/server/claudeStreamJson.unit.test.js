@@ -410,6 +410,29 @@ test("Claude's native terminal gets its project's Env as the project's, apart fr
   assert.equal(request.baseEnv.MANAGED_COMMAND, "ready");
 });
 
+// Review, 23 Dec 2026: the terminal prepared its managed commands with no project, so VIBE64_PROJECT, which a host's
+// tools name their sign-ins by, was missing in Claude's terminal alone, and its Preview command was prepared for none.
+test("Claude's native terminal prepares its managed commands for its project, as Claude's chat processes do", async (t) => {
+  const f = await fixture(t);
+  const prepared = [];
+  const terminalProvider = createClaudeSessionAgentProvider({
+    ...f.providerOptions,
+    codexGitCommand: {},
+    commandRunner: async () => ({ ok: true }),
+    project: {
+      ...f.providerOptions.project,
+      readCurrentProject: async () => ({ ...await f.providerOptions.project.readCurrentProject(), slug: "demo-project" }),
+      projectInspectionEnvironment: async () => ({})
+    },
+    prepareCommandEnvironment: async (input) => {
+      prepared.push(input.project);
+      return { ok: true, env: {}, shimDirs: [] };
+    }
+  });
+  await terminalProvider.startTerminal(f.context);
+  assert.deepEqual(prepared.map((project) => project?.slug), ["demo-project"]);
+});
+
 test("Claude conversations run the Claude Code found when each process starts", async (t) => {
   const f = await fixture(t);
   const env = { ...f.providerOptions.env, VIBE64_CLAUDE_COMMAND: "/before/claude" };
@@ -692,14 +715,16 @@ test("Claude compaction status is scoped to the active conversation and clears a
 // 16 Dec 2026: a compaction dropped an Auto turn's outcome instructions, and the turn ended without reporting.
 test("Claude steers Main chat's afterCompaction text into the same running turn as a host note, and nothing when empty", async (t) => {
   const asked = [];
-  const answers = ["Auto workflow stage: implementation. Report the outcome with vibe64-helper plan outcome.", ""];
+  const answers = ["Auto workflow stage: implementation. Report the outcome with vibe64-helper plan outcome.", "",
+    "Auto workflow stage: review. Report the outcome with vibe64-helper plan outcome."];
   const f = await fixture(t, { afterCompaction: async details => { asked.push(details); return answers.shift(); } });
-  const sent = [];
-  f.behavior.afterSend = (_native, message) => { sent.push(message); };
+  // The host notes Claude was sent. The turn's own message is left out: its send is recorded only once its admission
+  // has been written, which can come after the notes.
+  const notes = [];
+  f.behavior.afterSend = (_native, message) => { if (message.startsWith("[Note from the application")) notes.push(message); };
   await f.provider.sendMessage(f.context, { message: "Work", messageId: "compact-note-work" });
   const { id: turnId } = (await f.provider.sessionState(f.context)).turn;
   const event = f.processes[0].options.onEvent;
-  const before = sent.length;
   const until = async (done, what) => {
     for (const deadline = Date.now() + 5000; !done();) {
       if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
@@ -707,16 +732,22 @@ test("Claude steers Main chat's afterCompaction text into the same running turn 
     }
   };
   await event({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto" } });
-  await until(() => sent.length > before, "the host note");
+  await until(() => notes.length > 0, "the host note");
   assert.deepEqual(asked, [{ sessionId: "test" }], "Main chat is asked by its session alone");
-  assert.deepEqual(sent.slice(before), ["[Note from the application, not from the person]\n"
+  assert.deepEqual(notes, ["[Note from the application, not from the person]\n"
     + "Auto workflow stage: implementation. Report the outcome with vibe64-helper plan outcome."]);
   const turn = (await f.provider.sessionState(f.context)).turn;
   assert.deepEqual([turn.active, turn.id, f.processes.length], [true, turnId, 1], "the note joined the same running turn");
   await event({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto" } });
   await until(() => asked.length === 2, "the second afterCompaction");
-  for (let tick = 0; tick < 20; tick++) await new Promise(resolve => setImmediate(resolve));
-  assert.equal(sent.length, before + 1, "an empty answer steers nothing");
+  // A third compaction's note goes the same way as any note the empty answer could have made, after it: once the third
+  // has arrived, a note of the empty answer would have too.
+  await event({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto" } });
+  await until(() => notes.length > 1, "the third host note");
+  assert.deepEqual(notes, [
+    "[Note from the application, not from the person]\nAuto workflow stage: implementation. Report the outcome with vibe64-helper plan outcome.",
+    "[Note from the application, not from the person]\nAuto workflow stage: review. Report the outcome with vibe64-helper plan outcome."
+  ], "an empty answer steers nothing");
 });
 
 // A Stop keeps the process when Claude ends the turn on its interrupt. When Claude does not (here it
@@ -2166,7 +2197,7 @@ test("a steer during work keeps the running instructions and the next idle turn 
   await f.provider.stopConversation(context, { conversationId });
 });
 
-// The sas incident: a "Fix project setup" repair edits the project's Genesis
+// A workspace's incident: a "Fix project setup" repair edits the project's Genesis
 // files during its own turn, which changes the guidance Vibe64 composes for
 // its chat. A message typed then must reach the running Claude, as in Main.
 test("a temporary Claude repair chat accepts a mid-turn message after its repair changed the project guidance", async (t) => {
@@ -3052,8 +3083,12 @@ createInterface({ input: process.stdin }).on('line', async line => {
   const actions = createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: false }) });
   const actor = { username: "service-owner", uid: 73, role: "owner" };
   let recoveredActorReads = 0;
+  // Main turns whose follow-up work has ended, as the service announces each.
+  let mainTurnsSettled = 0;
+  const conversationTurns = { admitted: async () => null, starting: async () => null,
+    settled: async (_sessionId, conversationId) => { if (!conversationId) mainTurnsSettled++; } };
   const createService = () => {
-    const value = createTerminalService(terminalsServiceCollaborators({ project, actions,
+    const value = createTerminalService(terminalsServiceCollaborators({ project, actions, conversationTurns,
     logger: { info: recordDeliveryDiagnostic, warn: recordDeliveryDiagnostic, error: recordDeliveryDiagnostic },
     env: { ...f.providerOptions.env, VIBE64_CLAUDE_COMMAND: command, JSKIT_REALTIME_DEBUG: "1",
       VIBE64_SYSTEM_ROOT: path.join(f.root, "system"), VIBE64_RUNTIME_NAMESPACE: "test", VIBE64_WORKSPACE: "test" },
@@ -3564,7 +3599,13 @@ createInterface({ input: process.stdin }).on('line', async line => {
       await preparing;
       await service.close();
       service = createService();
-      runtime.listSessions = async () => [{ sessionId: "removed-during-recovery" }, await store.readSession("test")];
+      // A session listed with an active goal, then removed before recovery reads it: recovery rules out from the
+      // listing only a session whose listed goal is not active.
+      runtime.listSessions = async () => {
+        const session = await store.readSession("test");
+        return [{ sessionId: "removed-during-recovery", metadata: { assistant_goal_intent: session.metadata.assistant_goal_intent } },
+          session];
+      };
     }
     const prepareEntered = Promise.withResolvers();
     const prepareReleased = Promise.withResolvers();
@@ -3753,7 +3794,18 @@ createInterface({ input: process.stdin }).on('line', async line => {
           await new Promise(resolve => setTimeout(resolve, 10));
         }
       };
+      // What follows a Main turn's end runs after it: the turn's own follow-up work, which ends with
+      // conversationTurns.settled, and the goal continuations that work started, which run beside it and log their
+      // start and end. Once both have ended, a second continuation would already be in the trace: a goal command's
+      // Resume returns only after the stand-in Claude process has read the command.
+      const chatResumes = stage => deliveryDiagnostics.filter(event => event.event === `vibe64.agent_goal.chat_resume_${stage}`).length;
+      const followUpsEnded = async (settledBefore, what) => {
+        await eventually(() => mainTurnsSettled > settledBefore, `${what}: the turn's follow-up work ends`);
+        await eventually(() => chatResumes("finished") === chatResumes("started"), `${what}: the goal continuations it started end`);
+      };
       const commandsBeforeChatResume = await resumedGoalCommands();
+      const settledBeforeChatResume = mainTurnsSettled;
+      const resumesBeforeChatResume = chatResumes("started");
       const resumeReceipt = await sendFollowed(goalFacade, { messageId: "service-self-resume", text: "Resume through the admitted application tool.", steer: true });
       assert.equal(resumeReceipt.delivered, true);
       const resumeCall = await finishedToolCall("self-resume-execute");
@@ -3771,21 +3823,23 @@ createInterface({ input: process.stdin }).on('line', async line => {
       assert.equal(chatResumedIntent.active, true, "a restart continues the goal resumed in chat");
       assert.ok(!chatResumedIntent.resumeRequested, JSON.stringify(chatResumedIntent));
       await eventually(async () => await resumedGoalCommands() > commandsBeforeChatResume, "the goal resumed in chat continues");
-      // jskit-test: fixed-wait - the window in which the goal resumed in chat must send no second continuation: after each Main turn, resumeGoalAfterTurn (serviceTurnPublication.js) runs resumeAfterTurn (serviceGoalChatContinuation.js), whose Resume goes to state.trackShutdownWork with no event for its end (only a failure is logged), and a goal command shows in the trace only once the stand-in Claude process has read it; only an event for the end of each turn's follow-up work would let a test wait for it
-      await new Promise(resolve => setTimeout(resolve, 200));
+      await followUpsEnded(settledBeforeChatResume, "the goal resumed in chat");
+      assert.equal(chatResumes("started"), resumesBeforeChatResume + 1, "the turn that asked for Resume continues the goal once");
       assert.equal(await resumedGoalCommands(), commandsBeforeChatResume + 1, "the goal resumed in chat continues once");
       assert.match(nativeInputs[0].frame.message.content,
         /goal is paused, not cleared[\s\S]*assistant_action_execute with \{"actionId":"vibe64\.terminals\.main-goal\.resume","input":\{\}\}/u,
         "Claude, whose own goal checker was cleared, was told the goal is paused and how to resume it");
       // With nothing to resume, Claude's Resume is refused and sends nothing.
       // The turn that asked for the Resume has ended, so these are new messages.
+      const settledBeforeAgain = mainTurnsSettled;
+      const resumesBeforeAgain = chatResumes("started");
       const againReceipt = await sendFollowed(goalFacade, { messageId: "service-self-resume-again", text: "Resume again through the admitted application tool." });
       assert.equal(againReceipt.delivered, true);
       const againCall = await finishedToolCall("self-resume-again-execute");
       assert.notEqual(againCall.result.ok, true, JSON.stringify(againCall.result));
       assert.match(JSON.stringify(againCall.result), /vibe64_main_goal_nothing_to_resume|no paused, blocked or waiting goal to resume/u);
-      // jskit-test: fixed-wait - the window in which a refused Resume must send no goal command and leave the goal active: the turn that asked for it ends with the same follow-up work, resumeGoalAfterTurn (serviceTurnPublication.js), whose Resume goes to state.trackShutdownWork with no event for its end, and a goal command shows in the trace only once the stand-in Claude process has read it; only an event for the end of each turn's follow-up work would let a test wait for it
-      await new Promise(resolve => setTimeout(resolve, 200));
+      await followUpsEnded(settledBeforeAgain, "the refused Resume");
+      assert.equal(chatResumes("started"), resumesBeforeAgain, "a refused Resume continues nothing");
       assert.equal((await service.readAgentGoal("test", options)).goal.status, "active");
       assert.equal(await resumedGoalCommands(), commandsBeforeChatResume + 1, "a refused Resume sends nothing");
       // The goal resumed in chat is the active goal Claude reports a blocker on.

@@ -90,6 +90,24 @@ it("lists the person's requests from one asker, reads them again on each change,
   expect(state.requests.map(({ id }) => id)).toEqual(["req-2"]);
 });
 
+it("shows the newest read of the list when two reads answer out of order", async () => {
+  const reads = [];
+  const send = () => new Promise((resolve) => { reads.push(resolve); });
+  const state = mount(SecureRequests, { asker: "colleague", send });
+  await nextTick();
+  reads[0]({ ok: true, requests: [] });
+  await settle();
+  mocks.realtime[0].onEvent();
+  mocks.realtime[0].onEvent();
+  expect(reads).toHaveLength(3);
+  // The newer read (the request was answered) arrives first; the older one, still listing it, arrives last.
+  reads[2]({ ok: true, requests: [] });
+  await settle();
+  reads[1]({ ok: true, requests: [secretRequest()] });
+  await settle();
+  expect(state.requests).toEqual([]);
+});
+
 it("the page shows the card while it waits, then its outcome, and a refusal in its own words", async () => {
   const replies = [{ ok: true, request: secretRequest({ state: "set", outcome: "STRIPE_SECRET_KEY is set in Staging Env." }) }];
   const calls = [];

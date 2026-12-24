@@ -15,7 +15,9 @@ import {
 } from "../../src/composables/useVibe64SessionRuntimeHost.js";
 
 describe("Vibe64 direct session runtime host", () => {
-  it("keeps browser route selection local instead of hydrating or broadcasting it", () => {
+  // A rule test, not a behaviour test: the shared view sync that hydrated and broadcast each browser's route selection
+  // was removed with its server route (Aug 2026), and nothing of it may come back into the host.
+  it("never brings back the removed shared view sync of browser route selection", () => {
     const source = readFileSync(new URL(
       "../../src/composables/useVibe64SessionRuntimeHost.js",
       import.meta.url
@@ -23,28 +25,6 @@ describe("Vibe64 direct session runtime host", () => {
 
     expect(source).not.toContain("useVibe64SessionViewSync");
     expect(source).not.toContain("uiSync");
-  });
-
-  it("settles message acceptance before background session reconciliation", () => {
-    const source = readFileSync(new URL(
-      "../../src/composables/useVibe64SessionRuntimeHost.js",
-      import.meta.url
-    ), "utf8");
-
-    const conversationSource = readFileSync(new URL(
-      "../../src/composables/useVibe64ConversationRuntime.js",
-      import.meta.url
-    ), "utf8");
-
-    expect(source).toContain(
-      "return conversationRuntime.value?.sendAgentMessage(input) ?? false;"
-    );
-    expect(conversationSource).toContain(
-      'void mounted.refresh({ reason: "agent-message-accepted" }).catch(() => {});'
-    );
-    expect(conversationSource).not.toContain(
-      'await mounted.refresh({ reason: "agent-message-accepted" })'
-    );
   });
 
   it("places focus in the newly selected renewed session after it mounts", async () => {
@@ -204,21 +184,6 @@ describe("Vibe64 direct session runtime host", () => {
     }).map((session) => Boolean(session.agentThinking))).toEqual([false, true, false]);
   });
 
-  it("forwards only real agent work, not a send or a Save, into the toolbar thinking state", () => {
-    const runtimeHostSource = readFileSync(new URL(
-      "../../src/composables/useVibe64SessionRuntimeHost.js",
-      import.meta.url
-    ), "utf8");
-    const autopilotSource = readFileSync(new URL(
-      "../../src/composables/useVibe64AutopilotView.js",
-      import.meta.url
-    ), "utf8");
-
-    expect(runtimeHostSource).toContain("setAutopilotBusy,");
-    expect(runtimeHostSource).toContain("transientAgentThinking: autopilotAgentThinking.value");
-    expect(autopilotSource).toMatch(/watch\(\(\) => agentWorking\.value, \(busy\) => \{\s*emit\("busy-change", busy\);/u);
-  });
-
   it("keeps other sessions' live activity when updating the selected toolbar session", () => {
     expect(runtimeHostToolbarSessions({
       activeAgentThinking: true,
@@ -362,7 +327,7 @@ const mountedHostRenderer = createRenderer({
   setElementText() {}, setText() {}, insert() {}, remove() {}, patchProp() {},
   parentNode() {}, nextSibling() {}
 });
-function mountedHostFixture() {
+function mountedHostFixture(sessionData = {}) {
   const session = { sessionId: "working-one", agentSession: { turn: {} } };
   const state = reactive({ sessions: [session], apiPath: "/api/projects/one/vibe64/sessions" });
   const props = reactive({ active: true, sessionId: session.sessionId, projectContext: { slug: "one" } });
@@ -374,7 +339,8 @@ function mountedHostFixture() {
       sessionList: reactive({ loadError: "" }),
       shortSessionId: id => id, refreshSessionData: vi.fn(async () => {}),
       canCreateSession: true, createSessionVisible: true,
-      archive: { command: { isRunning: false }, request: vi.fn() }
+      archive: { command: { isRunning: false }, request: vi.fn() },
+      ...sessionData
     } };
   mountedHostMocks.conversation.mockClear(); mountedHostMocks.renewal.mockClear();
   mountedHostMocks.request.mockClear(); mountedHostMocks.events.mockClear();
@@ -387,6 +353,7 @@ function mountedHostFixture() {
   mountedHostMocks.renewal.mockImplementation(() => ({ sourceOperationsSuspended: ref(false) }));
   mountedHostMocks.request.mockResolvedValue({ ok: true, unsaved: false });
   let host;
+  const emit = vi.fn();
   const app = mountedHostRenderer.createApp({ setup() {
     // The session panel's repository status registry inspects this session's work.
     hostProps.sessionWorkInspector = useVibe64SessionRepositoryStatusRegistry({
@@ -394,10 +361,10 @@ function mountedHostFixture() {
       sessions: computed(() => state.sessions),
       sessionsApiPath: computed(() => state.apiPath)
     }).sessionWork;
-    host = useVibe64SessionRuntimeHost(hostProps, vi.fn()); return () => h("div");
+    host = useVibe64SessionRuntimeHost(hostProps, emit); return () => h("div");
   } });
   app.mount({});
-  return { app, host, mountedSession, props, hostProps, state, send };
+  return { app, emit, host, mountedSession, props, hostProps, state, send };
 }
 
 describe("mounted Main host", () => {
@@ -411,6 +378,21 @@ describe("mounted Main host", () => {
       expect(save[1].body).toMatchObject({ destinationReview });
       expect(save[1].body).not.toHaveProperty("connectedReview");
       expect(save[1].method).toBe("POST");
+    } finally { f.app.unmount(); }
+  });
+
+  // The session header's New session and its pending state read the server's answer through this toolbar.
+  it("passes the server's New session visibility and pending state to the session toolbar as they change", () => {
+    const createSessionVisible = ref(false);
+    const createSessionRunning = ref(true);
+    const f = mountedHostFixture({ createSessionRunning, createSessionVisible });
+    try {
+      expect(f.host.autopilotSessionToolbar.createSessionVisible).toBe(false);
+      expect(f.host.autopilotSessionToolbar.createSessionRunning).toBe(true);
+      createSessionVisible.value = true;
+      createSessionRunning.value = false;
+      expect(f.host.autopilotSessionToolbar.createSessionVisible).toBe(true);
+      expect(f.host.autopilotSessionToolbar.createSessionRunning).toBe(false);
     } finally { f.app.unmount(); }
   });
 
@@ -428,6 +410,53 @@ describe("mounted Main host", () => {
       expect(f.host.codexTerminalCanStart.value).toBe(true);
       await f.host.refreshWorkState();
       expect(mountedHostMocks.request.mock.calls.some(([path]) => path === "/api/projects/two/vibe64/sessions/working-one/work")).toBe(true);
+    } finally { f.app.unmount(); }
+  });
+
+  it("hands a sent message to the conversation runtime and answers with the runtime's own answer", async () => {
+    const f = mountedHostFixture();
+    try {
+      const input = { message: "Rename the page", messageId: "message-1" };
+      f.send.mockResolvedValueOnce({ ok: true, status: "accepted", messageId: "message-1" });
+      await expect(f.host.sendAgentMessage(input)).resolves.toEqual({ ok: true, status: "accepted", messageId: "message-1" });
+      expect(f.send).toHaveBeenCalledOnce();
+      expect(f.send).toHaveBeenCalledWith(input);
+    } finally { f.app.unmount(); }
+  });
+
+  // The session toolbar pulses while the agent works; a message on its way, a page load or a Save is not the agent
+  // working.
+  it("reports the agent thinking only for real agent work, never for a send, a page load or a Save", async () => {
+    const f = mountedHostFixture();
+    const lastBusy = () => f.emit.mock.calls.filter(([name]) => name === "busy-change").at(-1)?.[1];
+    try {
+      await nextTick();
+      expect(lastBusy()).toEqual({ agentThinking: false, busy: false, sessionId: "working-one" });
+      const detailState = mountedHostMocks.conversation.mock.results[0].value.value.mounted.detailState;
+      detailState.value = { loading: true };
+      await nextTick();
+      expect(lastBusy()).toEqual({ agentThinking: false, busy: true, sessionId: "working-one" });
+      detailState.value = {};
+      f.send.mockReturnValueOnce(new Promise(() => {}));
+      void f.host.sendAgentMessage({ message: "Rename the page", messageId: "message-2" });
+      mountedHostMocks.request.mockImplementation(async (path) => (
+        path.endsWith("/save") ? new Promise(() => {}) : { ok: true, unsaved: false }
+      ));
+      void f.host.saveSessionWork().catch(() => {});
+      await nextTick();
+      expect(lastBusy()).toEqual({ agentThinking: false, busy: false, sessionId: "working-one" });
+
+      // The Autopilot view's report of its working turn (its busy-change, handled by setAutopilotBusy).
+      f.host.setAutopilotBusy(true);
+      await nextTick();
+      expect(lastBusy()).toMatchObject({ agentThinking: true });
+      f.host.setAutopilotBusy(false);
+      await nextTick();
+      expect(lastBusy()).toMatchObject({ agentThinking: false });
+      // The provider's own turn.
+      f.mountedSession.value = { ...f.mountedSession.value, agentSession: { turn: { active: true } } };
+      await nextTick();
+      expect(lastBusy()).toMatchObject({ agentThinking: true });
     } finally { f.app.unmount(); }
   });
 });
@@ -483,6 +512,35 @@ describe("host list errors", () => {
       f.hostProps.sessionData.sessionList.loadError = "Sessions unavailable";
       expect(f.host.guardedPage.value.error).toBe("Sessions unavailable");
     } finally { f.app.unmount(); }
+  });
+});
+
+// Session info copies through the guarded page's copyText: it answers true once the text is on the clipboard, and
+// refuses where the page cannot copy (no clipboard API outside https or localhost, and no page to copy from), so the
+// page never says Copied for text it did not copy.
+describe("host copy", () => {
+  it("answers true once the text is on the clipboard", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const f = mountedHostFixture();
+    try {
+      await expect(f.host.guardedPage.value.copyText("Session: one")).resolves.toBe(true);
+      expect(writeText).toHaveBeenCalledWith("Session: one");
+    } finally {
+      f.app.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("refuses where the page has no clipboard to copy to", async () => {
+    vi.stubGlobal("navigator", {});
+    const f = mountedHostFixture();
+    try {
+      await expect(f.host.guardedPage.value.copyText("Session: one")).rejects.toThrow("Clipboard API is unavailable.");
+    } finally {
+      f.app.unmount();
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -649,6 +707,23 @@ describe("host Save and Update answered once they start", () => {
       await expect(save.result).rejects.toMatchObject({
         code: "vibe64_session_save_update_required", message: "Update this session first."
       });
+    } finally { f.app.unmount(); }
+  });
+
+  it("reads the session and its work again after a refused Save, as it does after an Update", async () => {
+    const f = mountedHostFixture();
+    const refusal = Object.assign(new Error("There is nothing to save."), { code: "vibe64_session_save_nothing", status: 409 });
+    const server = hostWorkServer(f, {
+      "/save": async () => { throw refusal; }
+    });
+    try {
+      await settle();
+      const workReads = server.requests("/work").length;
+      const mountedRefresh = mountedHostMocks.conversation.mock.results[0].value.value.mounted.refresh;
+      mountedRefresh.mockClear();
+      await expect(f.host.saveSessionWork()).rejects.toBe(refusal);
+      expect(mountedRefresh).toHaveBeenCalledWith({ reason: "session-work-save" });
+      expect(server.requests("/work").length).toBeGreaterThan(workReads);
     } finally { f.app.unmount(); }
   });
 

@@ -261,20 +261,9 @@ function handleManagedExecutionOperation(payload = {}) {
   const receipts = stagingAccount
     ? openStagingExecutionReceipts(owner, { create: true })
     : openWorkspaceExecutionReceipts(owner, { create: true, gid: groupId });
-  const receiptRoot = receipts.create(executionId, targetUser, {
-    ...(stagingAccount ? { stagingAccount: true } : {}),
-    args,
-    command,
-    controllerLeaseName,
-    cwd,
-    env,
-    inputBase64: String(payload.inputBase64 || ""),
-    inputPresent: payload.inputPresent === true,
-    ...(stagingEnvironmentFile ? { stagingEnvironmentFile } : {}),
-    // An interactive execution's command runs on its unit's terminal (`--pty` below).
-    ...(mode === "pty" ? { terminal: true } : {}),
-    executionId
-  }, { privateDirectory: mode === "detached" });
+  // The receipt is made last, just before systemd-run: everything before it that can refuse (the folders made and
+  // checked, the unit's lines) leaves no receipt, whose command.json holds the command's whole environment.
+  const receiptRoot = receipts.pathOf(executionId);
   // The runner reads its command as the target user, with no privilege to lend.
   const runnerPayloadPath = path.join(receiptRoot, "command.json");
   // The session whose temporary folder is the command's TMPDIR, as helperChildEnv checked it: root makes its folder of
@@ -343,17 +332,54 @@ function handleManagedExecutionOperation(payload = {}) {
     "run-managed",
     runnerPayloadPath
   ];
-  const started = spawnSync("systemd-run", systemdArgs, {
-    stdio: "inherit"
+  const started = startManagedExecutionUnit(receipts, {
+    detached: mode === "detached",
+    executionId,
+    runnerCommand: {
+      ...(stagingAccount ? { stagingAccount: true } : {}),
+      args,
+      command,
+      controllerLeaseName,
+      cwd,
+      env,
+      inputBase64: String(payload.inputBase64 || ""),
+      inputPresent: payload.inputPresent === true,
+      ...(stagingEnvironmentFile ? { stagingEnvironmentFile } : {}),
+      // An interactive execution's command runs on its unit's terminal (`--pty` below).
+      ...(mode === "pty" ? { terminal: true } : {}),
+      executionId
+    },
+    systemdArgs,
+    targetUser
   });
-  if (mode !== "detached" || started.error || started.status !== 0) {
-    receipts.remove(executionId);
-  }
   receipts.close();
   if (started.error) {
     throw started.error;
   }
   process.exit(typeof started.status === "number" ? started.status : 1);
+}
+
+/**
+ * Makes an execution's receipt and starts its unit at once, the start's last step: nothing runs between them. The
+ * receipt stays only for a detached execution systemd-run started; a finite one's, and one whose start failed or threw,
+ * is removed with the command and environment it holds.
+ * @param {{ create: Function, remove: Function }} receipts
+ * @param {{ detached: boolean, executionId: string, runnerCommand: object, systemdArgs: string[], targetUser: object }} start
+ * @param {{ run?: typeof spawnSync }} [options]
+ */
+function startManagedExecutionUnit(receipts, { detached, executionId, runnerCommand, systemdArgs, targetUser }, {
+  run = spawnSync
+} = {}) {
+  receipts.create(executionId, targetUser, runnerCommand, { privateDirectory: detached });
+  let started = null;
+  try {
+    started = run("systemd-run", systemdArgs, { stdio: "inherit" });
+  } finally {
+    if (!detached || !started || started.error || started.status !== 0) {
+      receipts.remove(executionId);
+    }
+  }
+  return started;
 }
 
 /**
@@ -700,5 +726,6 @@ export {
   managedExecutionDescription,
   managedExecutionExitType,
   runManagedExecutionPayload,
-  sessionTempUnitLines
+  sessionTempUnitLines,
+  startManagedExecutionUnit
 };

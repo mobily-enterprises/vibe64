@@ -88,8 +88,12 @@ function useVibe64UsageEntryReads({ props, usage, mode, compact, pickerOpen, upd
     kind.value = "";
     search.value = String(entry.title || "").slice(0, 80);
   }, { immediate: true });
+  // The answer shown is the one to what is asked now: its entry, mode,
+  // certainty, zoomed subsystem and node limit, which each answer names.
   const webFresh = computed(() => Boolean(webData.value && webData.value.entry.id === props.state.entry && webData.value.mode === mode.value
-    && (mode.value !== "calls" || webData.value.certainty === (exactOnly.value ? "exact" : "all"))));
+    && (mode.value !== "calls" || webData.value.certainty === (exactOnly.value ? "exact" : "all"))
+    && (webData.value.subsystemId || "") === (props.state.subsystem || "")
+    && webData.value.limits?.maxNodes === maxNodes.value));
 
   onBeforeUnmount(() => clearTimeout(searchTimer));
 

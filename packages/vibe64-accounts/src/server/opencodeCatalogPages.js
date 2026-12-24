@@ -38,8 +38,10 @@ async function readAllOpenCodeCapabilityRows(readCapabilities, options = {}) {
     first ||= { result, engine, provider };
     const pageRows = modelProviderId ? provider.models : engine.modelProviders;
     rows.push(...(Array.isArray(pageRows) ? pageRows : []));
-    cursor = engine.page?.hasMore === true ? String(engine.page.nextCursor || "").trim() : "";
-    if (cursor && seenCursors.has(cursor)) {
+    const hasMore = engine.page?.hasMore === true;
+    cursor = hasMore ? String(engine.page.nextCursor || "").trim() : "";
+    // A page that says more follow, but under a cursor already read or none at all, can't be finished.
+    if (hasMore && (!cursor || seenCursors.has(cursor))) {
       throw aiConnectionError(
         "vibe64_ai_catalog_cursor_stalled",
         "OpenCode could not finish reading its provider catalog.",

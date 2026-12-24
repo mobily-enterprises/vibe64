@@ -20,7 +20,9 @@ import {
   phpUsageScanDirectory
 } from "../../packages/vibe64-usage-recording/runtime/php/module.js";
 import { RECORDED_PATH_CASES, SECRET_SEGMENTS } from "./usageRecordedPathCases.js";
+import { joinRecorded } from "./usageRecordedJoin.js";
 import { portBelowEphemeralRange } from "../fixtures/portBelowEphemeralRange.js";
+import { stopProcessGroup } from "../fixtures/processGroupMembers.js";
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.resolve(TEST_DIR, "../fixtures/usage-recording/php-http");
@@ -97,7 +99,7 @@ function readTrace(directory) {
       if (line.type === "file") files.set(line.fileIndex, line);
       if (line.type === "function") {
         assert.ok(files.has(line.fileIndex), "a file is declared before its functions");
-        functions.set(line.functionIndex, { ...line, path: files.get(line.fileIndex).path });
+        functions.set(line.functionIndex, { ...line, path: files.get(line.fileIndex).path, hash: files.get(line.fileIndex).hash });
       }
       if (line.type === "scope") {
         assert.equal(usageScopeKind(line.scope), line.kind);
@@ -127,14 +129,7 @@ async function startServer(args, { env, cwd = FIXTURE, port }) {
   const child = spawn("php", args, { cwd, env, detached: true, stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
   child.stderr.on("data", (chunk) => { stderr += chunk; });
-  const stop = async () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    const exited = new Promise((resolve) => child.once("exit", resolve));
-    try { process.kill(-child.pid, "SIGTERM"); } catch { /* already gone */ }
-    const timer = setTimeout(() => { try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ } }, 3000);
-    await exited;
-    clearTimeout(timer);
-  };
+  const stop = () => stopProcessGroup(child, { graceMs: 3000 });
   const deadline = Date.now() + 15000;
   for (;;) {
     const connected = await new Promise((resolve) => {
@@ -352,22 +347,23 @@ test("the PHP module opens no socket", () => {
   }
 });
 
-// Genesis's own function records for the fixture files (start positions as the
-// call web reports them), and the usage map's join rules 1, 2 and 4.
-const GENESIS_FUNCTIONS = {
-  "bin/run.php": [{ name: "", line: 1, column: 1 }],
-  "prepend.php": [{ name: "", line: 1, column: 1 }, { name: "fixture_prepended", line: 4, column: 1 }],
-  "public/index.php": [{ name: "", line: 1, column: 1 }],
-  "src/helpers.php": [{ name: "", line: 1, column: 1 }, { name: "remember", line: 4, column: 1 }],
+// Genesis's own function records for the fixture files, as its call web reports
+// them (methods and closures at their own column), which the usage map's join
+// rule (tests/server/usageRecordedJoin.js) matches recorded functions against.
+const GENESIS_FUNCTIONS = Object.entries({
+  "bin/run.php": [{ kind: "module", name: "", line: 1, column: 1 }],
+  "prepend.php": [{ kind: "module", name: "", line: 1, column: 1 }, { kind: "function", name: "fixture_prepended", line: 4, column: 1 }],
+  "public/index.php": [{ kind: "module", name: "", line: 1, column: 1 }],
+  "src/helpers.php": [{ kind: "module", name: "", line: 1, column: 1 }, { kind: "function", name: "remember", line: 4, column: 1 }],
   "src/AlphaService.php": [
-    { name: "", line: 1, column: 1 }, { name: "run", line: 6, column: 5 },
-    { name: "alphaOnly", line: 11, column: 5 }, { name: "", line: 13, column: 36 }
+    { kind: "module", name: "", line: 1, column: 1 }, { kind: "method", name: "run", line: 6, column: 5 },
+    { kind: "method", name: "alphaOnly", line: 11, column: 5 }, { kind: "arrow", name: "", line: 13, column: 36 }
   ],
   "src/BetaService.php": [
-    { name: "", line: 1, column: 1 }, { name: "run", line: 6, column: 5 },
-    { name: "betaOnly", line: 11, column: 5 }, { name: "", line: 13, column: 19 }
+    { kind: "module", name: "", line: 1, column: 1 }, { kind: "method", name: "run", line: 6, column: 5 },
+    { kind: "method", name: "betaOnly", line: 11, column: 5 }, { kind: "closure", name: "", line: 13, column: 19 }
   ]
-};
+}).flatMap(([filePath, records]) => records.map((record) => ({ path: filePath, ...record })));
 
 // A terminal run of bin/run.php: its own file, the service file it includes,
 // and the service's methods and arrow function called three times.
@@ -378,13 +374,6 @@ const RUN_COUNTS = {
   "src/AlphaService.php#alphaOnly@11": 3,
   "src/AlphaService.php#-@13": 9
 };
-
-function joinStatus(fn) {
-  const records = GENESIS_FUNCTIONS[fn.path] || [];
-  if (records.some((record) => record.line === fn.start.line && record.column === fn.start.column)) return "exact";
-  const named = fn.name ? records.filter((record) => record.name === fn.name && Math.abs(record.line - fn.start.line) <= 3) : [];
-  return named.length === 1 ? "name-line" : "none";
-}
 
 describe("with the module built for this computer's PHP", { skip: BUILD_SKIP }, () => {
   let serverTrace = [];
@@ -654,13 +643,19 @@ describe("with the module built for this computer's PHP", { skip: BUILD_SKIP }, 
   });
 
   test("the usage map joins modules exactly, named functions by name and line, and leaves closures unjoined", () => {
-    const statuses = {};
-    for (const trace of serverTrace) {
-      for (const fn of trace.functions.values()) {
-        statuses[`${fn.path}#${fn.name || "-"}@${fn.start.line}`] = joinStatus(fn);
-      }
+    const recorded = serverTrace.flatMap((trace) => [...trace.functions.values()]);
+    const key = (fn) => `${fn.path}#${fn.name || "-"}@${fn.start.line}`;
+    const statuses = (joined) => Object.fromEntries(recorded.map((fn, position) => [key(fn), joined[position].join]));
+    const joined = joinRecorded(FIXTURE, GENESIS_FUNCTIONS, recorded);
+    // Each recorded function joins the record of its own file and name, which also proves its fingerprint is the
+    // file's own hash, as Genesis takes it.
+    for (const [position, { record }] of joined.entries()) {
+      if (record) assert.deepEqual([record.path, record.name], [recorded[position].path, recorded[position].name], key(recorded[position]));
     }
-    assert.deepEqual(statuses, {
+    // A file changed since the scan joins as stale.
+    assert.deepEqual(Object.entries(statuses(joinRecorded(FIXTURE, GENESIS_FUNCTIONS, recorded, { changed: ["src/AlphaService.php"] })))
+      .filter(([name]) => name.startsWith("src/AlphaService.php#")).map(([, join]) => join), ["stale", "stale", "stale", "stale"]);
+    assert.deepEqual(statuses(joined), {
       "prepend.php#-@1": "exact",
       "prepend.php#fixture_prepended@4": "exact",
       "public/index.php#-@1": "exact",

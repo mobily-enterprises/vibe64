@@ -44,7 +44,8 @@ const idle = computed(() => rows.value.length > 0 && !paused.value && !props.cur
 const queueState = computed(() => {
   if (paused.value) {
     return { testId: "vibe64-plan-queue-paused", type: "warning", icon: "$pause", title: "The queue is paused",
-      text: props.queue.reason || "Nothing queued starts until you resume the queue." };
+      text: props.queue.reason ||
+        `Nothing queued starts until ${props.canChange ? "you resume" : "the owner resumes"} the queue.` };
   }
   const first = rows.value[0]?.name;
   return { testId: "vibe64-plan-queue-idle", type: "info", icon: "$schedule", title: "Nothing is building",

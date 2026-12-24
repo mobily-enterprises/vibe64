@@ -40,8 +40,8 @@ export { defaultRunsIn, routeKey, routingSelectionText, TOOL_MARKS, toolLabel };
 <script setup>
 import { computed, ref } from "vue";
 import { defineVibe64AssistantSelection } from "@local/vibe64-runtime/shared";
-import { assistantModeLabel } from "@local/vibe64-runtime/shared/assistantRouting";
-import { routingRunsInChoices } from "@local/vibe64-runtime/shared/assistantRoutingAssignments";
+import { ASSISTANT_ROLE_PURPOSES, assistantModeLabel } from "@local/vibe64-runtime/shared/assistantRouting";
+import { PURPOSES_THAT_CODE, routingRunsInChoices } from "@local/vibe64-runtime/shared/assistantRoutingAssignments";
 import AiPersonalUse from "./AiPersonalUse.vue";
 
 // One role of an AI setup: its model and thinking, a quiet "Same as" line for a
@@ -66,10 +66,13 @@ const emit = defineEmits(["update", "change", "connect-provider"]);
 const advanced = ref(false);
 const rowId = computed(() => `routing-role-${props.role.id}`);
 
+// A role whose requests code (Senior, Junior, Fix it with AI) takes only a model that calls tools, as the server refuses
+// any other for it (PURPOSES_THAT_CODE).
+const roleCodes = computed(() => PURPOSES_THAT_CODE.includes(ASSISTANT_ROLE_PURPOSES[props.role.id]));
 function choiceStatus(choice) {
   if (choice.compatibilityError) return "Compatibility pending";
   if (!choice.available) return "Unavailable";
-  return ["junior", "fix"].includes(props.role.id) && choice.capabilities?.toolcall === false ? "Tools unavailable" : "";
+  return roleCodes.value && choice.capabilities?.toolcall === false ? "Tools unavailable" : "";
 }
 // One picker entry per model and billing; its tools are the "Runs in" options.
 const groups = computed(() => routingRunsInChoices(props.choices).map((group) => {

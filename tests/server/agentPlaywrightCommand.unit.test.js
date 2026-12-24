@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -573,15 +573,20 @@ test("managed Playwright target selection crosses the real wrapper/socket bounda
       "Both test setup and the suite need Git for repository fixtures");
   }
 
-  for (const args of [
-    ["--target", "test-app", "--target", "app", "test"],
-    ["--target", "../app", "test"],
-    ["--target", "test"],
-    ["--target", "test-app", "status"],
-    ["--target", "test-app", "install"],
-    ["--target", "test-app", "npm-run", "missing"]
+  // Each refused form is refused for its own reason, not by whatever fails first.
+  for (const [args, code, message] of [
+    [["--target", "test-app", "--target", "app", "test"], 64, /^Specify --target only once\.$/mu],
+    [["--target", "../app", "test"], 64, /^--target requires an exact declared Preview target id\.$/mu],
+    [["--target", "test"], 64, /^Specify test, npm-run or suite after --target, --identity and --workers options\.$/mu],
+    [["--target", "test-app", "status"], 64, /^--identity, --target and --workers apply only to test and npm-run commands\.$/mu],
+    [["--target", "test-app", "install"], 64, /^Unsupported managed Playwright command: install\. Browser installation is never permitted\.$/mu],
+    [["--target", "test-app", "npm-run", "missing"], 1, /The requested package script is not a declared Playwright test script\./u]
   ]) {
-    await assert.rejects(execFileAsync(fixture.prepared.hostPlaywrightWrapperPath, args, options));
+    await assert.rejects(execFileAsync(fixture.prepared.hostPlaywrightWrapperPath, args, options), (error) => {
+      assert.equal(error.code, code, args.join(" "));
+      assert.match(error.stderr, message, args.join(" "));
+      return true;
+    });
   }
   await assert.rejects(execFileAsync(fixture.prepared.hostPlaywrightWrapperPath, ["--target", "test-app", "test"], {
     ...options, env: { ...options.env, PLAYWRIGHT_BASE_URL: "https://production.example" }
@@ -876,7 +881,7 @@ test("managed Playwright test command uses the exact versioned browser runtime w
     await assert.rejects(
       execFileAsync(fixture.prepared.hostPlaywrightWrapperPath, [
         "--identity",
-        "compas-owner@example.com",
+        "books-owner@example.com",
         "test"
       ], {
         cwd: fixture.projectRoot,
@@ -1018,6 +1023,10 @@ test("a target run with several app servers signs each worker in on its own and 
       return true;
     }, version);
   }
+  // Every name Playwright loads a config by is judged, a playwright.config.mts too.
+  await rename(path.join(fixture.projectRoot, "playwright.config.mjs"), path.join(fixture.projectRoot, "playwright.config.mts"));
+  await assert.rejects(harnessRun("0.2.112"), /refused to run this suite on 3 app servers: this app's JSKIT/u, "playwright.config.mts");
+  await rename(path.join(fixture.projectRoot, "playwright.config.mts"), path.join(fixture.projectRoot, "playwright.config.mjs"));
   for (const version of ["0.2.113", "0.3.0", "1.0.0"]) {
     const current = await harnessRun(version);
     assert.match(current.stderr, /runs this suite on 3 app servers, one per Playwright worker/u, version);

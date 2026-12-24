@@ -60,7 +60,7 @@ async function resolveTarget(context, destination, folder, name, conflict = "fai
  * listed. `itemAt` names the item through its open folder, and each folder is
  * listed through itself held open, so a folder swapped for a link is refused.
  * Links, special files and paths the area protects are refused, so move and
- * copy behave alike.
+ * copy behave alike; the area's incoming folders (policy.incomingFolders) are left out.
  */
 async function transferPlan(itemAt, itemPath, stats, policy, action = "moved or copied") {
   if (stats.isFile()) return [{ relative: "", directory: false, stats }];
@@ -77,6 +77,8 @@ async function transferPlan(itemAt, itemPath, stats, policy, action = "moved or 
     for (const name of await readdir(folder.at())) {
       const child = joinRelative(relative, name);
       const label = `${itemPath}/${child}`;
+      // Files' own unfinished items are never carried, as Files never shows them.
+      if (policy.incomingFolders?.includes(label)) continue;
       if (sourceEditorPathExcluded(policy, label)) {
         throw sourceEditorError(`“${label}” is protected and cannot be ${action}.`, "vibe64_files_protected_transfer", { path: label }, 403, {
           params: {

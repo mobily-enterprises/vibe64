@@ -182,6 +182,26 @@ test("a record that can't be read is shown as unreadable, not counted, and not l
   assert.equal(crashMessage(records[0]), "its crash record could not be read");
 });
 
+// The cap counts what it removes exactly as the reader counts what it shows: an unreadable record (half written, or
+// larger than any record of ours) is never waiting for an acknowledgement, before or after the cap removes it.
+test("the cap removes an unreadable record without counting it as unacknowledged", async (t) => {
+  const root = await systemRoot(t);
+  await mkdir(path.join(crashes(root), "records"), { recursive: true });
+  await writeFile(path.join(crashes(root), "records", `${crashRecordId(minute(0), 7)}.json`), "{ half a record");
+  const oversized = fatalRecord(new Date(Date.UTC(2026, 10, 24, 4, 0, 6)).toISOString(), { padding: "x".repeat(300 * 1024) });
+  await writeFile(path.join(crashes(root), "records", `${oversized.id}.json`), JSON.stringify(oversized));
+  assert.equal((await readVibe64CrashRecords({ systemRoot: root })).unacknowledged, 0, "the reader counts neither");
+
+  const acknowledged = { at: minute(30), by: { username: "ana", displayName: "Ana" } };
+  for (let index = 0; index < CRASH_RECORDS_LIMIT; index += 1) {
+    writeCrashRecordSync({ systemRoot: root, record: fatalRecord(new Date(Date.UTC(2026, 10, 24, 5, 0, index)).toISOString(), { acknowledged }) });
+  }
+  const read = await readVibe64CrashRecords({ systemRoot: root });
+  assert.equal(read.removed.count, 2);
+  assert.equal(read.removed.unacknowledged, 0);
+  assert.equal(read.unacknowledged, 0);
+});
+
 test("a crash keeps the error's name, message, code and causes, with secrets redacted as the log redacts them", () => {
   const cause = Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:5432"), { code: "ECONNREFUSED" });
   const error = Object.assign(new TypeError("request failed with Authorization: Bearer abc.def.ghi", { cause }), { code: "E_FETCH" });

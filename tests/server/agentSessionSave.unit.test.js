@@ -129,6 +129,35 @@ test("session save --json names each saved commit, the files and whether the ses
   });
 });
 
+// 21 Dec 2026: a commit message the AI recorded is never dropped silently. When Save named the commit itself, because
+// that message was older than the work or was refused, the AI hears why in the command's answer.
+test("session save tells the AI when its recorded commit message was older than the work, in its line and its JSON", async (t) => {
+  const older = "The commit message you recorded was older than the work, so Save named the commit itself: record it after your last edit.";
+  const result = { ok: true, status: "saved", reconciled: true, saveCommit: OWN_COMMIT, changedPaths: ["a.txt"], recordedMessageOlder: true };
+  const plain = await (await scriptedSave(t, { results: [result] })).helper(["save"]);
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.equal(plain.stdout.split("\n")[0], `Saved: this session saved at ${OWN_COMMIT.slice(0, 12)}. 1 file saved: a.txt. ${older}`);
+
+  const answer = JSON.parse((await (await scriptedSave(t, { results: [result] })).helper(["save", "--json"])).stdout);
+  assert.equal(answer.recordedMessageOlder, true);
+  assert.equal(answer.recordedMessageRefused, undefined);
+  assert.ok(answer.message.endsWith(older), answer.message);
+});
+
+test("session save tells the AI why its recorded commit message was refused, in its line and its JSON", async (t) => {
+  const why = "its subject is 81 characters; at most 72";
+  const refusedLine = `Saved with a generated name: your commit message was refused: ${why}. Record a valid one before the next Save.`;
+  const result = { ok: true, status: "saved", reconciled: true, saveCommit: OWN_COMMIT, changedPaths: ["a.txt"], recordedMessageRefused: why };
+  const plain = await (await scriptedSave(t, { results: [result] })).helper(["save"]);
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.equal(plain.stdout.split("\n")[0], `Saved: this session saved at ${OWN_COMMIT.slice(0, 12)}. 1 file saved: a.txt. ${refusedLine}`);
+
+  const answer = JSON.parse((await (await scriptedSave(t, { results: [result] })).helper(["save", "--json"])).stdout);
+  assert.equal(answer.recordedMessageRefused, why);
+  assert.equal(answer.recordedMessageOlder, undefined);
+  assert.ok(answer.message.endsWith(refusedLine), answer.message);
+});
+
 test("session save refuses outside the main chat's own turn with automatic save on, naming why, and never runs Save", async (t) => {
   const cases = [
     {
@@ -359,7 +388,9 @@ test("session save while a Master pass runs prints Save's own reason and says to
     "rewrite, so Save and Update wait until it ends; Vibe64 saves its work then.";
   const held = { ok: false, code: "vibe64_master_pass_running", error: message };
   const f = await scriptedSave(t, { results: [held, held] });
-  const next = "Don't run vibe64-helper session save again while the Master pass runs: Vibe64 saves its work when it ends.";
+  // Save's own reason says whether the Master pass's end saves (it does not with Automatically save changes off), so the
+  // next step promises no save of its own (the catch-up review, 23 Dec 2026).
+  const next = "Don't run vibe64-helper session save again while the Master pass runs.";
 
   const json = await f.helper(["save", "--json"]);
   assert.equal(json.code, 1);

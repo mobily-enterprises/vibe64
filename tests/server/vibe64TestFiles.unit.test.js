@@ -86,6 +86,16 @@ test("expandShards makes a sharded part n checks, labelled and given its shard, 
     ["npm", "run", "test:e2e", "--", "--x", "--shard=2/2"]);
   assert.deepEqual(testFileRunners.expandShards({ ...browser, argv: ["npx", "playwright", "test"] }, 2)[0].argv,
     ["npx", "playwright", "test", "--shard=1/2"]);
+  // npm takes every option before a `--` as its own, whatever stands before `run`: `npm --prefix app run e2e
+  // --shard=1/2` would run the script unsharded.
+  assert.deepEqual(testFileRunners.expandShards({ ...browser, argv: ["npm", "--prefix", "app", "run", "test:e2e"] }, 2)[0].argv,
+    ["npm", "--prefix", "app", "run", "test:e2e", "--", "--shard=1/2"]);
+});
+
+test("a runner of the project's own behind npm's own options still gets its listing options after a --", () => {
+  const own = namedFilesPlan({ argv: ["npm", "--prefix", "app", "run", "test:full"], files: ["tests/a.test.js"], listWith: ["--list"] });
+  assert.deepEqual(own.listArgv, ["npm", "--prefix", "app", "run", "test:full", "--", "--list", "tests/a.test.js"]);
+  assert.deepEqual(own.runArgv, ["npm", "--prefix", "app", "run", "test:full", "--", "tests/a.test.js"]);
 });
 
 test("pytest takes the files after its own options and lists them with --collect-only -q", () => {

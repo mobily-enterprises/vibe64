@@ -67,8 +67,9 @@ export async function upgradeClaudeRejectedInput(context) {
       const changes = await store.prepareAssistantRoutingStateUpgrade({
         temporaryRoot,
         async transform({ sessionId, metadata }) {
-          // This correction targets retained Main chat requests. Restorable
-          // archives are inventoried by their owner but remain unchanged.
+          // This correction targets retained Main chat requests. An archived
+          // session's is read in an extraction below the sessions folder, so it
+          // is repaired too, and its owner republishes the archive (released so).
           const routePath = await store.withReadableSessionPaths(
             sessionId,
             paths => path.join(paths.metadataRoot, "assistant_routing_request")

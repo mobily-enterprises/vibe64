@@ -10,6 +10,7 @@ import {
   createPreviewIdentityCommandRunner,
   previewIdentityCommandRequest
 } from "../../packages/vibe64-terminals/src/server/previewIdentityCommand.js";
+import { previewHeldSessionCookie, previewTokenCookie } from "../../packages/vibe64-terminals/src/server/launchPreviewHeaders.js";
 
 const { normalizePreviewIdentityCommandResponse } = __testables;
 
@@ -115,10 +116,22 @@ test("preview identity command runner invokes the app directly with bounded mana
   ]);
 });
 
-test("preview identity command response rejects cross-origin and preview-token cookies", () => {
+// 23 Dec 2026: only `vibe64_preview_token` and `vibe64_preview_token_*` were refused, so an HTTPS Preview's own access
+// cookie (`__Host-vibe64_preview_token_443`) and the held session cookie under any name reached the browser.
+test("preview identity command response rejects cross-origin cookies and every cookie the Preview keeps for itself", () => {
+  const ownCookies = ["http://127.0.0.1:5173", "https://shop.example.test"].flatMap((proxyOrigin) => [
+    previewTokenCookie("forged", { proxyOrigin }),
+    previewHeldSessionCookie("x".repeat(43), { proxyOrigin })
+  ]);
   for (const cookie of [
     "app_session=value; Domain=example.com; Path=/",
     "vibe64_preview_token_443=forged; Path=/",
+    "__Host-vibe64_preview_token_443=forged; Secure; Path=/",
+    "vibe64_preview_session=x; Path=/",
+    "vibe64_preview_session_80=x; Path=/",
+    "__Host-vibe64_preview_session_443=x; Secure; Path=/",
+    "__Secure-vibe64_preview_token_443=forged; Secure; Path=/",
+    ...ownCookies,
     "missing_value"
   ]) {
     assert.throws(() => normalizePreviewIdentityCommandResponse({

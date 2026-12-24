@@ -5,6 +5,7 @@ import {
   acknowledgeVibe64Crashes,
   readVibe64CrashRecords
 } from "@local/vibe64-core/server/crashRecords";
+import { crashWaitsForAcknowledgement } from "@local/vibe64-core/shared/crashText";
 
 // The editor's view of its crash records (@local/vibe64-core/server/crashRecords): the banner's summary for every
 // person, the whole records and their acknowledgement only for those who can act on them. The workspace owner can,
@@ -19,8 +20,6 @@ function canActOnCrashes(user) {
 function ownerRequired() {
   return new AppError(403, "Only the workspace owner can see and acknowledge crashes.", { code: "vibe64_owner_required" });
 }
-
-const counted = (record) => record.kind !== "unreadable" && !record.acknowledged;
 
 /**
  * What the banner shows of the newest crash: the whole record (its Copy for a bug report copies it) for those who
@@ -58,7 +57,7 @@ function createCrashService({ systemRoot }) {
   /** The banner's crashes not yet acknowledged, for every person. */
   async function summary({ vibe64User = null } = {}) {
     const { records, unacknowledged } = await readVibe64CrashRecords({ systemRoot });
-    const latest = records.find(counted);
+    const latest = records.find(crashWaitsForAcknowledgement);
     const full = canActOnCrashes(vibe64User);
     return {
       ok: true,

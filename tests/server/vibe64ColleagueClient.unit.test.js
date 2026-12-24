@@ -7,8 +7,9 @@ import * as vue from "vue";
 import { createColleagueNavigation, navigateColleagueBrowser } from "../../packages/vibe64-colleague/src/client/colleagueNavigation.js";
 import { trainingGuideCommand, trainingGuideRequest } from "../../packages/vibe64-training/src/shared/learningVocabulary.js";
 import { routeLocationKey } from "vue-router";
-import { compileScript, parse } from "@vue/compiler-sfc";
-import { transform } from "esbuild";
+import { compileScript, compileTemplate, parse } from "@vue/compiler-sfc";
+import { renderToString } from "vue/server-renderer";
+import { transform, transformSync } from "esbuild";
 import { conversationTurnsFromMessages } from "@jskit-ai/assistant-core/shared/conversation";
 import * as realtimeComposables from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { createColleagueFocusBinding } from "../../packages/vibe64-colleague/src/client/colleagueFocusBinding.js";
@@ -27,6 +28,7 @@ import { createColleagueActions } from "../../packages/vibe64-colleague/src/serv
 import { createColleagueUsageKnowledge } from "../../packages/vibe64-colleague/src/server/usageKnowledge.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import * as assistantHostKeys from "../../src/lib/vibe64AssistantHost.js";
+import { pageRandomUUID } from "../../packages/vibe64-core/src/shared/pageRandomUUID.js";
 
 // This source-evaluating renderer compiles the exercised SFCs below. Package
 // barrels need only presentation placeholders; all JavaScript stays installed.
@@ -230,6 +232,28 @@ test("Teach me without a usable AI model opens Colleague, says so and sends noth
   const commands = nonFocusPosts(view.requests);
   assert.equal(commands.length, 1);
   assert.equal(commands[0].options.body.text, "Teach me this step.");
+});
+
+// The conversation runtime refuses a send as false (a local refusal) or as
+// { ok: false, error } (the server's, a cancelled retry, attachments no longer accepted).
+test("AI onboarding's hello reports either refusal at once, with the refusal's own reason", async () => {
+  const target = { turns: vue.ref([]), error: vue.ref("Colleague is offline."), snapshot: vue.ref({ status: "ready" }) };
+  let refusal = false;
+  const model = createColleagueModel({ product: vue.ref({ conversationId: "conversation" }), productError: vue.ref(""),
+    refresh: async () => {}, requestColleague: async () => ({}), saveSelection: async () => ({}),
+    waitForConversation: async () => target, sendMessage: async () => refusal,
+    reopenConversation() {}, focusConversationComposer: async () => {}, readFocus: () => ({}) });
+  const settled = hello => Promise.race([hello, flush().then(() => "still waiting for a reply")]);
+  assert.deepEqual(await settled(model.sayHello("Hello")), { ok: false, error: "Colleague is offline." });
+  refusal = { ok: false, error: "This AI account has no credit left." };
+  assert.deepEqual(await settled(model.sayHello("Hello")), { ok: false, error: "This AI account has no credit left." });
+});
+
+test("a Colleague that is not connected yet says so without naming Teach me, which its other callers never pressed", async t => {
+  // The product read never answers, so the conversation never becomes available and no connection error is known.
+  const view = mount(t, () => new Promise(() => {}));
+  await flush();
+  await assert.rejects(view.state.waitForConversation(1), { message: "Colleague is not connected yet. Try again." });
 });
 
 test("on a phone, the learner's own L hiding Learning opened from Colleague returns to Colleague's dialog", async t => {
@@ -1004,6 +1028,13 @@ function conversationSnapshot(response = {}, streamRevision = response.streamRev
   };
 }
 
+// node:test runs a test's after hooks first in, first out. A test that mounts twice therefore gets one teardown:
+// it unmounts every app while the stand-in window is still there, then puts back the globals this file found. One
+// hook per mount would take the window away before the second app unmounts, and leave the first mount's stand-ins.
+const originalWindow = globalThis.window;
+const originalConfig = globalThis.__JSKIT_CLIENT_APP_CONFIG__;
+const mountedApps = new WeakMap();
+
 function mount(t, request, props = vue.reactive({ name: "Colleague" }), viewer = null, sessionStorage = null, voiceHost = null, { learning = null, companionView = null } = {}) {
   const notices = [];
   const events = [];
@@ -1105,6 +1136,7 @@ function mount(t, request, props = vue.reactive({ name: "Colleague" }), viewer =
     "./colleagueFocusBinding.js": { createColleagueFocusBinding },
     "./colleagueLearningRequests.js": { watchColleagueLearningRequests },
     "@local/vibe64-training/shared/learner-events": { VIBE64_TRAINING_LEARNER_CHANGED_EVENT: "vibe64.training.learner.changed" },
+    "@local/vibe64-core/shared/pageRandomUUID": { pageRandomUUID },
     "/src/lib/vibe64ColleagueModelBridge.js": { useVibe64ColleagueModel: () => ({ register: () => () => {} }) },
     "./colleagueModel.js": { createColleagueModel },
     "./useColleagueConversation.js": { isColleagueBinding, useColleagueConversation },
@@ -1138,8 +1170,6 @@ function mount(t, request, props = vue.reactive({ name: "Colleague" }), viewer =
     assert.ok(Object.hasOwn(imports, name), name);
     return imports[name];
   }, module, module.exports);
-  const previousWindow = globalThis.window;
-  const previousConfig = globalThis.__JSKIT_CLIENT_APP_CONFIG__;
   const windowEvents = new EventTarget();
   globalThis.window = {
     addEventListener: windowEvents.addEventListener.bind(windowEvents),
@@ -1180,11 +1210,15 @@ function mount(t, request, props = vue.reactive({ name: "Colleague" }), viewer =
   app.provide(routeLocationKey, vue.reactive({ path: "/" }));
   app.provide("jskit.realtime.runtime.client.socket", socket);
   app.mount({});
-  t.after(() => {
-    app.unmount();
-    if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow;
-    if (previousConfig === undefined) delete globalThis.__JSKIT_CLIENT_APP_CONFIG__; else globalThis.__JSKIT_CLIENT_APP_CONFIG__ = previousConfig;
-  });
+  if (!mountedApps.has(t)) {
+    mountedApps.set(t, []);
+    t.after(() => {
+      for (const mounted of mountedApps.get(t).reverse()) mounted.unmount();
+      if (originalWindow === undefined) delete globalThis.window; else globalThis.window = originalWindow;
+      if (originalConfig === undefined) delete globalThis.__JSKIT_CLIENT_APP_CONFIG__; else globalThis.__JSKIT_CLIENT_APP_CONFIG__ = originalConfig;
+    });
+  }
+  mountedApps.get(t).push(app);
   return { state, notices, events, requests, focusUpdates, socket, subscriptions, publish, setConversation, dispatch, display: element.conversation, voice,
     reconnect() {
       socket.connected = false;
@@ -2355,9 +2389,11 @@ async function mountLocalColleagueHost(t, { route, push = async target => { Obje
   host.provide(hostKeys.VIBE64_BROWSER_NAVIGATION_KEY, navigation);
   host.provide(hostKeys.VIBE64_ASSISTANT_VIEWER_KEY, { actorKey: "local" });
   provide(host, hostKeys);
-  host.mount({}); t.after(() => host.unmount());
+  let mounted = true;
+  const unmount = () => { if (mounted) { mounted = false; host.unmount(); } };
+  host.mount({}); t.after(unmount);
   await flush();
-  return { navigation, received: () => received };
+  return { navigation, received: () => received, unmount };
 }
 
 test("the local Colleague host hands Colleague its own browser navigator", async t => {
@@ -2405,12 +2441,12 @@ test("the local Colleague host opens a session's Main chat itself, without carry
   assert.equal(focus.sessionId, "s1");
 });
 
-test("the local Colleague host opens every project view that navigation.open offers", async t => {
+test("the local Colleague host opens every project view that navigation.open offers, and unmounting it releases the last one at once", async t => {
   const offered = createColleagueActions({ colleague: {}, usage: createColleagueUsageKnowledge(), navigationPanes: navigationPanes.NO_HOST_PANES }).find(({ id }) => id === "vibe64.colleague.navigation.open").input.schema.structure.pane.enum;
   assert.deepEqual(offered, [...navigationPanes.VIBE64_COLLEAGUE_PANES]);
   const route = vue.reactive({ path: "/app/project/demo", query: {} });
   const pushed = [];
-  const { navigation } = await mountLocalColleagueHost(t, { route, push: async target => { pushed.push(target); } });
+  const { navigation, unmount } = await mountLocalColleagueHost(t, { route, push: async target => { pushed.push(target); } });
   const openings = [];
   for (const pane of offered) {
     const sessionId = navigationPanes.VIBE64_COLLEAGUE_SESSION_PANES.includes(pane) ? { sessionId: "s1" } : {};
@@ -2418,7 +2454,13 @@ test("the local Colleague host opens every project view that navigation.open off
     await flush();
     assert.equal(pushed.at(-1)?.path, pane === "preview" ? "/app/project/demo" : `/app/project/demo/dashboard/${pane}`, pane);
   }
-  for (const result of await Promise.all(openings.slice(0, -1))) assert.match(result.message, /changed before it opened/u);
+  // The views never show (push moves no route), so each opening waits until a newer one supersedes it; the last
+  // one has none, and the host's unmount must release it, its watcher and its 15 s limit, without waiting.
+  unmount();
+  const stillWaiting = Symbol("still waiting");
+  const results = await Promise.race([Promise.all(openings), flush().then(() => stillWaiting)]);
+  assert.notEqual(results, stillWaiting, "unmounting the host must end its pending navigation at once");
+  for (const result of results) assert.match(result.message, /changed before it opened/u);
 });
 
 test("the local Colleague host refuses views it has no page for, and invalid combinations before routing", async t => {
@@ -2463,4 +2505,58 @@ test("the local Colleague host reports the shared Learning state, opens Courses 
     [false, "lesson", attemptId, "two"], "the step shows in the Lesson pane, with Courses closed");
   const minimised = await navigation.value({ id: "minimise", status: "pending", learning: { open: false } });
   assert.equal(minimised.learningOpen, false);
+});
+
+test("a test that mounts the Colleague twice puts back the window and client config it found", async t => {
+  const found = [globalThis.window, globalThis.__JSKIT_CLIENT_APP_CONFIG__];
+  await t.test("two mounts, as a reload does", async mounts => {
+    mount(mounts, async () => ({ ok: true, messages: [], status: "ready" }));
+    mount(mounts, async () => ({ ok: true, messages: [], status: "ready" }));
+    await flush();
+  });
+  assert.equal(globalThis.window, found[0]);
+  assert.equal(globalThis.__JSKIT_CLIENT_APP_CONFIG__, found[1]);
+});
+
+// The launcher as its template draws it, from the mounted Colleague's own state: Vuetify's button is a plain button
+// carrying its attributes.
+const launcherRender = (() => {
+  const source = descriptor.template.content.match(/<v-btn\s+ref="launcher"[\s\S]*?<\/v-btn>/u)[0];
+  const compiled = compileTemplate({ source, filename: String(filename), id: "colleague-launcher" });
+  assert.deepEqual(compiled.errors, []);
+  const loaded = { exports: {} };
+  new Function("require", "module", "exports", transformSync(compiled.code, { format: "cjs" }).code)(() => vue, loaded, loaded.exports);
+  return loaded.exports.render;
+})();
+function renderLauncher(state) {
+  const app = vue.createSSRApp({ setup: () => ({ ...state, name: "Colleague" }), render: launcherRender });
+  app.component("VBtn", { inheritAttrs: false, setup: (_props, { attrs, slots }) => () => vue.h("button", attrs, slots.default?.()) });
+  app.component("VIcon", { render: () => null });
+  return renderToString(app);
+}
+
+// A screen reader reads the launcher's name, never what is inside it, so the working dot's own label was never heard.
+// The launcher says it in its description, keeping its name (Open Colleague, Minimize Colleague) for the people and
+// voice commands that use it by name.
+test("Colleague's launcher tells a screen reader it is working, in its description, and keeps its name", async t => {
+  const response = { conversationId: "conversation", status: "working", capabilities: { steering: false },
+    messages: [{ id: "question", role: "user", text: "Remember this reply." }] };
+  const view = mount(t, async () => structuredClone(response));
+  await flush();
+  assert.equal(view.state.working.value, true);
+  const working = await renderLauncher(view.state);
+  const button = working.match(/<button[^>]*>/u)[0];
+  const describedBy = button.match(/aria-describedby="([^"]+)"/u)?.[1];
+  assert.ok(describedBy, button);
+  assert.match(working, new RegExp(`id="${describedBy}"[^>]*>(?:<[^>]*>)*Colleague is working<`, "u"));
+  assert.doesNotMatch(button.match(/aria-label="([^"]*)"/u)[1], /working/u, "its name stays as it was");
+  assert.match(working, /class="vibe64-colleague__working"[^>]*aria-hidden="true"|aria-hidden="true"[^>]*class="vibe64-colleague__working"/u);
+
+  response.status = "ready";
+  view.setConversation(response);
+  view.publish({ type: "application", interimReply: null });
+  await flush();
+  assert.equal(view.state.working.value, false);
+  const idle = await renderLauncher(view.state);
+  assert.doesNotMatch(idle, /aria-describedby|is working/u);
 });
