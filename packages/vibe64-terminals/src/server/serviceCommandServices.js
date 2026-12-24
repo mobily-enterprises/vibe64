@@ -5,7 +5,7 @@ import { listProjectSessions, readProjectPreview, sendProjectMessage } from "./p
 import { queueProjectPlan } from "./projectPlanQueue.js";
 import { createAgentEnvCommandService } from "./agentEnvCommand.js";
 import { createAgentDatabaseCommandService } from "./agentDatabaseCommand.js";
-import { inspectGenesisPassRun } from "@local/vibe64-genesis/server";
+import { inspectGenesisPassRun, listGenesisPasses } from "@local/vibe64-genesis/server";
 import { createAgentPagesCommandService, pageAuthor } from "./agentPagesCommand.js";
 import { createPassesCommandGroup, createPassRunPages } from "./passRunPage.js";
 import { createAgentPreviewCommandService } from "./agentPreviewCommand.js";
@@ -227,6 +227,7 @@ function createServiceCommandServices({
   const passRunPages = createPassRunPages({
     readPages: () => state.slots.pagesProvider,
     inspectRun: inspectGenesisPassRun,
+    listPasses: listGenesisPasses,
     storeFor: (sessionId) => project.createSessionStore({ sessionId }),
     pageAuthor,
     logger

@@ -219,50 +219,25 @@ why.
 A Master pass has a live page from the start, without asking: as soon as its
 first pass writes its plan, Vibe64 publishes **Passes: Master pass**, a page
 everyone on the project can open, and the chat shows **Master pass started**
-with its link. The page leads with what is happening now: **Right now:** and
-the step in words, as the Master pass's own notes say it, then the pass
-running, or **Re-checking what <pass> changed** during a catch-up round, with
-each catch-up's own checklist. How far the work is comes from the session's
-plan, the same count the plan bar shows: **Plan: 52 of 157 built · 33%**, say,
-but only while the pass the session started last is the run going on now (that
-pass's run, over the same scope: its first run, or its run since the same
-commit); between passes, or with another pass's run open, the page shows no plan
-count. The running pass's files follow, from its file list (its ledger):
-**Files: 120 of 143 read**, with how many are unread and left out; open **Left
-out, by reason** to see why files were left out (lockfiles, binary files, or the
-reason you gave), and **Unread** for the first 20 files still to read.
-When the notes list the running pass's steps, the page also shows which step it
-is on (**Step 1 of 5: Read every part · 10 of 149 parts**, say), with each step
-ticked or not; a step with nothing to do (0 of 0) counts as done. While the
-session has a plan, the bar follows the plan's count, never the steps, so it
-can't disagree with the plan bar; during a catch-up round the plan is the
-catch-up's, and the pass the round follows keeps its steps' own bar. The pass's
-checklist follows in one line (**Checklist: 1 of 157 items
-ticked**: an item is ticked once its fixes are measured and its tests pass).
-Then **N of M passes done**, a step for each pass, or **Every pass is done** at
-the end.
+with its link. The page shows only where the run stands:
 
-Under the page's title, after when the page was last updated, it says when each
-of its sources was last written: **plan: 23 Dec, 08:31 · ledger: written 22 Dec,
-18:34**, say. The plan's time is when the AI last updated the plan; the
-ledger's is when it last wrote the Master pass's notes, where **Right now:** and
-the steps come from. A ledger time that stays put while the plan's moves on
-means the AI stopped keeping its notes: those words and steps are that old,
-and the plan's count is the current one.
-
-Below that it shows:
-- **Needs you**, when the run needs you: an open question, something the run
-  lists for you, or the whole test suite waiting for your OK.
-- Each pass with its state, its own checklist, items ticked or not, and its
-  catch-up runs folded inside it. The pass running now is highlighted, with a
-  **now** pill, its step in words and, when the notes list its steps, a small
-  bar with the step it is on and the plan's count. A pass with a file list
-  shows its latest one: **Files: N of M read**, unread, left out, and the
-  folded lists. A pass's commits read **N fixes in all** when they count its
-  catch-ups' fixes too.
-- Passes undoing each other's changes.
-- The newest 15 changes, with a count of the rest.
-- The whole test suite's answer.
+- Which pass runs, by name: **Pass 2 of 5: Security pass**. With no pass
+  running it says **2 of 5 passes done**, or **All 5 passes done** at the end.
+- Summary tiles: passes done, the share of the running pass's files read, and,
+  when the run records them, its **Findings found** and **Fixed**.
+- **Running now**: one bar of the running pass's files read of those to read,
+  **1,234 of 2,000 files read** (files left out don't count). A pass run again
+  since its last completed run reads only the pieces of files that changed, so
+  its bar counts those pieces instead: **12 of 30 changed ranges read** (a file
+  new since then counts as one). Under the bar, when its last file was read:
+  **Last file read 12 min ago**. When 3 hours pass with no file read while
+  files are still unread, a red pill says so in words: **No file read for 3 h
+  12 min**: the pass may be stuck, so ask the AI what it is doing. The time
+  moves on while the page is open.
+- **Passes**: each pass with a pill, **Done**, **Running** or **Not started**;
+  a done pass shows the commit it was recorded at and when (**abc1234 · 24 Dec,
+  09:40**). In a Master pass run again, a pass shows **Not started** until it
+  runs again in this run.
 
 Vibe64 updates it as the run's plans change and as files are ticked read,
 added or left out, at most every 30 seconds (a change made sooner shows once the 30 seconds pass);
@@ -281,15 +256,15 @@ If you ask the AI for an overview of the run, it gives you this page's link
 rather than building a page of its own. To watch a single pass this way, ask
 the AI to run `vibe64-helper passes page --run <pass>`, which gives that pass a
 page of its own; `vibe64-helper passes page` prints the Master pass page's link
-again. A pass run on its own, outside a Master pass, logs no steps, so its page
-shows its file list alone: **Reading every file** (or **Every file read**), the
-pass, **Files: N of M read** with the unread and left-out counts, and the
-folded lists.
+again. A pass's own page shows the same for that pass alone: its name, its bar
+and when its last file was read, or **Security pass is done** with its commit
+and date. A pass run on its own, outside a Master pass, records no findings,
+so its page shows no findings tiles.
 
 To see where a pass stands, ask the AI: `vibe64-helper pass status` gives the
 ledger's counts (read, unread, left out) and the first unread files, and each
-plan read the AI makes carries the same counts. The pass's page shows them too
-(above). The plan itself shows no file counts: since 24 Dec 2026 a plan has no
+plan read the AI makes carries the same counts. The pass's page shows how many
+files are read of those to read (above). The plan itself shows no file counts: since 24 Dec 2026 a plan has no
 parts, so its view has no **Deep run** panel, and Vibe64 never recounts a
 pass's reads when the plan is opened, read or changed. The pass's plan can't
 complete while its ledger has an unread file: the AI is told which (up to 20,
@@ -301,7 +276,8 @@ A pass has no parts, so nothing is accepted "as it is": its files are on its
 ledger. A file you don't want read (a huge data file, say) is left out there
 at your word: tell the AI, in your own words and with your reason, and it runs
 `vibe64-helper pass leave-out --person --reason <why> <file>`, which records
-the reason as yours; the pass's page lists it under **Left out, by reason**.
+the reason as yours, and `vibe64-helper pass status` lists it; the pass's page
+no longer counts it.
 The AI asks no question for it, and Vibe64 reads nothing special into your
 message: it goes to the AI as you wrote it. A file the AI leaves out without
 your word is recorded as the AI's, with its reason, and a pass's plan can't

@@ -6,7 +6,9 @@ import vm from "node:vm";
 // The pass-run page's layout (passRunPage/index.html): its inline script draws what view.js makes of data.json. It runs
 // here in a sandbox with a minimal DOM stand-in whose append and replaceChildren turn anything that isn't a node into
 // text, as the browser's DOM does (a null child becomes the text "null"), so a part the view leaves out must never
-// reach the page as a word.
+// reach the page as a word. The page draws only what the owner asked for (24 Dec 2026): which pass runs, each pass's
+// state, the running pass's bar, findings and time since its last tick, and it colours only with the stylesheet's
+// variables, so the reader's light or dark mode carries through.
 const FOLDER = new URL("../../packages/vibe64-terminals/src/server/passRunPage/", import.meta.url);
 const VIEW = readFileSync(new URL("view.js", FOLDER), "utf8");
 const LAYOUT = readFileSync(new URL("index.html", FOLDER), "utf8");
@@ -52,6 +54,18 @@ class Element extends Node {
 
 const textsOf = (node) => (node.data !== null ? [node.data] : node.childNodes.flatMap(textsOf));
 
+// The reader's clock: an hour after the page was sent.
+const NOW = Date.parse("2026-12-24T13:00:00.000Z");
+class fixedDate extends Date {
+  constructor(...input) {
+    super(...(input.length ? input : [NOW]));
+  }
+
+  static now() {
+    return NOW;
+  }
+}
+
 /** Draws data.json as the page does, and answers the page's elements by selector once it has drawn. */
 async function drawPage(data) {
   const elements = new Map();
@@ -63,86 +77,89 @@ async function drawPage(data) {
       return elements.get(selector);
     }
   };
-  const sandbox = { document, Node, fetch: async () => ({ json: async () => data }) };
+  // The page reads its data again each minute, so the time since the last tick moves on while it is open.
+  const timers = [];
+  const sandbox = { document, Node, fetch: async () => ({ json: async () => data }), Date: fixedDate, setInterval: (run, ms) => timers.push(ms) };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(VIEW, sandbox);
   vm.runInContext(INLINE_SCRIPT, sandbox);
   await new Promise((resolve) => setImmediate(resolve));
+  elements.timers = timers;
   return elements;
 }
 
-const PASS_RUNNING = {
-  schema: "genesis.pass-run.v1",
+// The data passRunPage.js sends (passRunPageData): a Master pass of three passes, its second running.
+const RUNNING = {
   run: "master-pass",
-  state: "running",
-  startedAt: "2026-12-20T00:00:00Z",
-  step: { pass: "speed-pass", kind: "full", round: null },
+  title: "Master pass",
   passes: [
-    { id: "review", title: "Review", state: "settled", questions: [], runs: [{ kind: "full", fixes: 2, endedAt: "2026-12-20T01:00:00Z" }] },
-    { id: "speed-pass", title: "Speed pass", state: "running", questions: [], runs: [{ kind: "full", fixes: 0 }] }
+    { id: "review", title: "Review", state: "done", commit: "abc1234", doneAt: "2026-12-24T09:40:00Z" },
+    { id: "security-pass", title: "Security pass", state: "running", commit: null, doneAt: null },
+    { id: "speed-pass", title: "Speed pass", state: "not-started", commit: null, doneAt: null }
   ],
-  catchUps: [],
-  changes: [],
-  generatedAt: "2026-12-20T03:40:00Z"
+  running: { id: "security-pass", title: "Security pass", number: 2, of: 3, unit: "files", ticked: 1234, total: 2000,
+    findings: 5, fixes: 3, start: "2026-12-24T08:00:00.000Z", lastTickAt: "2026-12-24T12:48:00.000Z" },
+  generatedAt: "2026-12-24T12:00:00.000Z"
 };
 
-test("a view without the step in words, a why or a checklist draws no \"null\" or \"undefined\" text", async () => {
-  const elements = await drawPage(PASS_RUNNING);
-  assert.equal(elements.get("#problem")?.hidden ?? true, true, elements.get("#problem-text")?.textContent);
-  const now = elements.get("#now");
-  assert.match(now.textContent, /Speed pass/u);
+const noNullText = (elements) => {
   for (const [selector, element] of elements) {
     for (const text of textsOf(element)) assert.equal(["null", "undefined"].includes(text), false, `${selector} reads ${text}`);
   }
-  assert.equal(/null|undefined/u.test(now.textContent), false, now.textContent);
-});
+};
+const classOf = (node) => node.attributes?.class || "";
+const nodesOf = (node) => [node, ...node.childNodes.flatMap(nodesOf)];
 
-test("the running pass's step bar is drawn where the view puts it: in what happens now, in full, and on its card", async () => {
-  const passSteps = { pass: "speed-pass", steps: [{ name: "Read every part", done: 3, total: 3, unit: "parts" }, { name: "Fix and prove", done: 1, total: 4, unit: "findings" }] };
-  const elements = await drawPage({ ...PASS_RUNNING, nowStep: "fixing the second finding", passSteps, fixCounts: { review: 5 } });
-  const [now, passes] = [elements.get("#now").textContent, elements.get("#passes").textContent];
-  assert.match(now, /^Right now: fixing the second finding/u);
-  assert.match(now, /Step 2 of 2: Fix and prove · 1 of 4 findings.*Read every part3 of 3 parts/u);
-  assert.match(passes, /▶ Now: fixing the second findingStep 2 of 2: Fix and prove · 1 of 4 findings63% of this pass/u);
-  assert.match(passes, /5 fixes in all/u);
-});
-
-test("the page draws when the plan and the ledger were last written under its subtitle, and the plan's bar first", async () => {
-  const plan = { built: 2, items: 3, updatedAt: "2026-12-23T08:31:00.000Z" };
-  const elements = await drawPage({ ...PASS_RUNNING, plan, ledgerWrittenAt: "2026-12-22T18:34:00.000Z" });
-  const sources = elements.get("#sources");
-  assert.equal(sources.hidden, false);
-  assert.match(sources.textContent, /^plan: .+ · ledger: written .+$/u);
-  assert.match(elements.get("#now").textContent, /^Now · pass 2 of 2Speed passPlan: 2 of 3 built67%/u);
-  const without = (await drawPage(PASS_RUNNING)).get("#sources");
-  assert.deepEqual([without.hidden, without.textContent], [true, ""]);
-});
-
-// Each pass's ledger (view.js's ledgerOf, from the session's passLedgers): files read of those to read, with the files
-// left out by reason and the first unread files folded, in what happens now and on the pass's card, and on a single
-// pass's page with no run logged, where the ledger is all it has.
-const speedLedger = { request: "Speed pass the whole app.", run: "first", since: null, start: "2026-12-24T08:00:00.000Z", goingOn: true,
-  read: 120, unread: 23, leftOut: 7, leftOutReasons: [{ reason: "lockfiles", count: 4 }, { reason: "binary files", count: 3 }],
-  unreadPaths: ["src/a.js", "src/b.js"] };
-
-test("a pass's ledger is drawn in what happens now and on its card, with no \"null\" or \"undefined\" text", async () => {
-  const elements = await drawPage({ ...PASS_RUNNING, passLedgers: { "speed-pass": speedLedger, review: { ...speedLedger, goingOn: false,
-    read: 9, unread: 0, leftOut: 0, leftOutReasons: [], unreadPaths: [] } } });
+test("the page draws which pass runs, the tiles, the running pass's bar and each pass's state with its commit", async () => {
+  const elements = await drawPage(RUNNING);
   assert.equal(elements.get("#problem")?.hidden ?? true, true, elements.get("#problem-text")?.textContent);
-  const [now, passes] = [elements.get("#now").textContent, elements.get("#passes").textContent];
-  const drawn = /Files: 120 of 143 read23 unread · 7 left outLeft out, by reasonlockfiles: 4binary files: 3Unread: the first 2src\/a\.jssrc\/b\.jsand 21 more/u;
-  assert.match(now, drawn);
-  assert.match(passes, drawn);
-  assert.match(passes, /ReviewdoneFiles: 9 of 9 read0 unread/u, "a pass all read draws no folded lists");
-  for (const [selector, element] of elements) {
-    for (const text of textsOf(element)) assert.equal(["null", "undefined"].includes(text), false, `${selector} reads ${text}`);
+  assert.equal(elements.get("#headline").textContent, "Pass 2 of 3: Security pass");
+  assert.equal(elements.get("#tiles").textContent, "1 / 3Passes done62%Files read5Findings found3Fixed");
+  assert.equal(elements.get("#running").hidden, false);
+  const running = elements.get("#running-card");
+  assert.match(running.textContent, /^Security passRunning1,234 of 2,000 files read62%Last file read 12 min ago$/u);
+  const bar = nodesOf(running).find((node) => classOf(node).includes("v64-progress"));
+  assert.match(classOf(bar), /v64-progress--running/u);
+  assert.deepEqual([bar.attributes.role, bar.attributes["aria-valuenow"]], ["progressbar", "62"]);
+  assert.equal(bar.childNodes[0].attributes.style, "width: 62%");
+  // The done date is the reader's own local time.
+  assert.match(elements.get("#passes").textContent, /^1\. ReviewDoneabc1234 · .*\d\d:\d\d.*2\. Security passRunning3\. Speed passNot started$/u);
+  assert.deepEqual(elements.timers, [60_000]);
+  noNullText(elements);
+});
+
+test("three hours with no tick draw an error chip with words; a page with nothing running draws no bar", async () => {
+  const stalled = await drawPage({ ...RUNNING, running: { ...RUNNING.running, lastTickAt: "2026-12-24T09:48:00.000Z" } });
+  const chip = nodesOf(stalled.get("#running-card")).find((node) => classOf(node).includes("v64-pill--error"));
+  assert.equal(chip.textContent, "No file read for 3 h 12 min");
+  noNullText(stalled);
+  const between = await drawPage({ ...RUNNING, running: null, passes: RUNNING.passes.map((pass, index) => index ? { ...pass, state: "not-started" } : pass) });
+  assert.equal(between.get("#headline").textContent, "1 of 3 passes done");
+  assert.equal(between.get("#running").hidden, true);
+  assert.equal(between.get("#tiles").textContent, "1 / 3Passes done");
+  noNullText(between);
+  const empty = await drawPage({ run: "master-pass", title: "Master pass", empty: true, generatedAt: "2026-12-24T12:00:00.000Z" });
+  assert.equal(empty.get("#empty").hidden, false);
+  noNullText(empty);
+});
+
+// Vibe64 Pages' rule: colour only with the stylesheet's tokens (or color-mix() of them), never a fixed colour, so the
+// reader's light or dark mode carries through.
+const NAMED_COLOURS = ["black", "white", "red", "green", "blue", "yellow", "orange", "purple", "pink", "gray", "grey", "silver", "maroon",
+  "navy", "teal", "olive", "lime", "aqua", "fuchsia", "brown", "gold", "cyan", "magenta", "indigo", "violet", "crimson", "coral", "salmon",
+  "tomato", "beige", "ivory", "khaki", "lavender", "tan", "wheat", "snow", "azure", "linen", "plum", "orchid"];
+
+test("index.html colours nothing by hand: no hex, rgb(), hsl() or named colour outside the stylesheet's variables", () => {
+  const styles = [...LAYOUT.matchAll(/<style>([\s\S]*?)<\/style>/gu)].map((match) => match[1]);
+  const inline = [...LAYOUT.matchAll(/style(?:=|: )["'`]([^"'`]*)["'`]/gu)].map((match) => match[1]);
+  const values = [...styles, ...inline].join("\n").replace(/\/\*[\s\S]*?\*\//gu, "")
+    .split(/[;{}\n]/u).map((declaration) => declaration.split(":").slice(1).join(":")).filter(Boolean)
+    .map((value) => value.replace(/var\(--[a-z0-9-]+\)/giu, ""));
+  assert.ok(styles.length, "the layout has its own style");
+  for (const value of values) {
+    assert.equal(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/iu.test(value), false, value);
+    for (const name of NAMED_COLOURS) assert.equal(new RegExp(`\\b${name}\\b`, "iu").test(value), false, `${name} in ${value}`);
   }
-  const single = await drawPage({ schema: "genesis.pass-run.v1", run: "speed-pass", state: "none", generatedAt: "2026-12-24T09:00:00.000Z",
-    passLedgers: { "speed-pass": speedLedger } });
-  assert.equal(single.has("#empty"), false, "a single pass's page with its ledger is not the empty page");
-  assert.match(single.get("#now").textContent, /^Reading every filespeed-passFiles: 120 of 143 read/u);
-  for (const [selector, element] of single) {
-    for (const text of textsOf(element)) assert.equal(["null", "undefined"].includes(text), false, `${selector} reads ${text}`);
-  }
+  assert.equal(/#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/iu.test(LAYOUT.replace(/&#\d+;/gu, "")), false, "no colour anywhere in the file");
 });

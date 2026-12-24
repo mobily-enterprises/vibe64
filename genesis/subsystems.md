@@ -972,11 +972,12 @@ record commit, only from a run log that names that request (`masterPassRecord.js
 chat's note and its Retry, then, when its chat's Automatically save changes is on, saves the Master pass's work once
 (`masterPassEnded` in `assistantRoutingPlanFinish.js`), also after a refused record; a failed record saves nothing, and Retry records, then
 saves. It serves
-`vibe64-helper passes page`, a Vibe64 page per run of Genesis's run status that the session publishes and keeps up to
-date as a pass's plan changes and its ledger takes a start, tick, added file or file left out (`passRunPage.js`), and
-publishes itself, with its link in the chat, when a running Master pass's first plan is written; a Master pass's page also reads the Master pass ledger and run log in the
-session's Git directory (`genesis/passes/master-pass.md`, `master-pass.events.jsonl`) for the step in words, the running
-pass's steps and each pass's fix count; the pages themselves stay the Pages subsystem's.
+`vibe64-helper passes page`, a Vibe64 page per run that the session publishes and keeps up to date as a pass's plan
+changes and its ledger takes a start, tick, added file or file left out (`passRunPage.js`), and publishes itself, with
+its link in the chat, when a running Master pass's first plan is written; it shows only which pass runs (N of M), each
+pass's state with its done commit and date (Genesis's run status and pass record), and the running pass's files read
+from its ledger, its findings and fixes, and the time since its last tick; the pages themselves stay the Pages
+subsystem's.
 
 ### Source
 - Directory `packages/vibe64-terminals`

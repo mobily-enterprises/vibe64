@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
+import { appendPassTicks, createPassLedger, readPassLedger } from "../../packages/vibe64-terminals/src/server/passLedger.js";
+import { passRunPageData } from "../../packages/vibe64-terminals/src/server/passRunPage.js";
 
-// The pass-run page's view (passRunPage/view.js, which the page loads beside index.html): what it shows from Genesis's run
-// status, in the design one project's Master pass page showed (21 Dec 2026, version 66): what happens now first, with the
-// step running now in words, its pass marked in the list and that pass's own steps, each pass with its own
-// checklist and its catch-up runs inside it, what needs the person, the newest changes only, and, from Vibe64's first
-// page, passes undoing each other and the whole-suite question. It runs here as the page runs it, in a sandbox.
+// The Master pass page, simple (the owner's request, 24 Dec 2026): which pass runs (N of M, by name), each pass's state
+// (done with its done commit and date, running, not started), and for the running pass one bar of files ticked of
+// total (ranges for a run since a commit), its findings found and fixed, and the time since its last tick, flagged after
+// 3 hours with none; nothing else. The data comes straight from a real ledger beside the plan (passLedger.js), Genesis's
+// pass record (its listing's last completed run and done commit) and Genesis's run status (the passes and the running
+// run's finding and fix counts); the view (passRunPage/view.js) runs here as the page runs it, in a sandbox.
 const SOURCE = readFileSync(new URL("../../packages/vibe64-terminals/src/server/passRunPage/view.js", import.meta.url), "utf8");
 const passRunView = (() => {
   const sandbox = {};
@@ -16,336 +22,163 @@ const passRunView = (() => {
   return (...input) => JSON.parse(JSON.stringify(sandbox.passRunView(...input)));
 })();
 
-// A checklist item as Genesis gives it (genesis 1.10.57): its text, its mark (to-do, built or done) and whether it is done.
-const item = (text, done, mark = done ? "done" : "to-do") => ({ text, mark, done });
-const pass = (id, title, state, runs = [], fields = {}) => ({ id, title, state, runs, questions: [], ...fields });
-const full = (fields = {}) => ({ kind: "full", from: { short: "aaa1111" }, to: { short: "bbb2222" }, itemsDone: 2, itemsTotal: 3, fixes: 4,
-  startedAt: "2026-12-20T01:00:00Z", endedAt: "2026-12-20T02:00:00Z", ...fields });
-const catchUp = (round, fields = {}) => ({ kind: "catch-up", round, from: { short: "bbb2222" }, to: null, itemsDone: 1, itemsTotal: 0, fixes: 0,
-  startedAt: "2026-12-20T03:00:00Z", ...fields });
+const RUN_START = "2026-12-24T08:00:00.000Z";
+const SECURITY_START = "2026-12-24T10:00:00.000Z";
+const GENERATED = "2026-12-24T12:00:00.000Z";
+const MINUTE = 60_000;
+const at = (iso, minutes) => new Date(Date.parse(iso) + minutes * MINUTE).toISOString();
 
-// A Master pass re-checking what the Test pass changed: Review's catch-up runs, Test is done, Security is next. Genesis
-// gives each pass its checklist (`checklist.items`); the run says what needs the person.
-const RECHECKING = {
+// Genesis's run status of a Master pass of three passes, with what the page must never show: a catch-up round, the
+// request, a plan check's words, and a run's own finding and fix counts for the Security pass running now.
+const STATUS = {
   schema: "genesis.pass-run.v1",
   run: "master-pass",
-  request: "Master pass the whole app.",
+  request: "Master pass the whole app (plan check 39123e75).",
   state: "running",
-  startedAt: "2026-12-20T00:00:00Z",
-  startCommit: { short: "abc1234" },
-  step: { pass: "review", kind: "catch-up", round: 1 },
+  startedAt: RUN_START,
+  startCommit: { id: "1".repeat(40), short: "1111111" },
+  step: { pass: "security-pass", kind: "full", round: null },
   passes: [
-    pass("review", "Review", "catching-up", [full(), catchUp(1)],
-      { checklist: { items: [item("Part 1: config", true), item("Part 2: server", false)] } }),
-    pass("test-pass", "Test pass", "settled", [full({ itemsDone: 3, itemsTotal: 3 })],
-      { checklist: { items: [item("Part 1", true), item("Part 2", true), item("Part 3", true)] } }),
-    pass("security-pass", "Security pass", "to-do")
+    { id: "review", title: "Review", state: "settled", runs: [{ kind: "full", endedAt: at(RUN_START, 90), findings: 2, fixes: 2 }], questions: [] },
+    { id: "security-pass", title: "Security pass", state: "running",
+      runs: [{ kind: "full", endedAt: null, findings: 5, fixes: 3, itemsDone: 1, itemsTotal: 4 }], questions: [] },
+    { id: "speed-pass", title: "Speed pass", state: "to-do", runs: [], questions: [] }
   ],
-  catchUps: [{ after: "test-pass", round: 1, passes: ["review"], changed: true, startedAt: "2026-12-20T03:00:00Z" }],
-  bounces: [{ passes: ["review", "test-pass"], files: [{ path: "src/a.js" }], question: "Keep the guard?", at: "2026-12-20T03:30:00Z" }],
-  changes: Array.from({ length: 20 }, (_, index) => ({ commit: { short: `c${index}` }, subject: `Change ${index}`, pass: "review" })),
-  needsYou: ["Before the next Production deploy: 7 checks."],
-  wholeSuite: { asked: true },
-  generatedAt: "2026-12-20T03:40:00Z"
+  catchUps: [{ after: "review", round: 1, passes: ["review"], startedAt: at(RUN_START, 95), endedAt: null }],
+  changes: [{ commit: { short: "c0ffee1" }, subject: "Catch-up round 1 fix", pass: "review" }]
 };
 
-test("it leads with what happens now: a catch-up round, its runs with their checklists, and the Master pass's progress", () => {
-  const view = passRunView(RECHECKING);
-  assert.equal(view.title, "Master pass");
-  assert.deepEqual([view.now.eyebrow, view.now.headline], ["Now · catch-up round 1", "Re-checking what Test pass changed"]);
-  assert.match(view.now.why, /before Security pass\.$/u);
-  assert.deepEqual(view.now.progress, { done: 0, total: 1, status: "running", label: "0 of 1 catch-ups finished in this round", right: "Next: Security pass" });
-  assert.deepEqual(view.now.rows.map((row) => [row.title, row.pill.label, row.progress.label]), [["Review catch-up", "running", "1 of 2 checks"]]);
-  assert.deepEqual(view.now.rows[0].items, [item("Part 1: config", true), item("Part 2: server", false)]);
-  assert.deepEqual(view.now.stepper.map((entry) => [entry.label, entry.mark, entry.state]),
-    [["Review", "1", "recheck"], ["Test pass", "✓", "done"], ["Security pass", "3", ""]]);
-  assert.deepEqual(view.now.overall, { done: 1, total: 3, label: "1 of 3 passes done", right: "33%" });
+// Genesis's pass listing: Review done in this run at its done commit, Speed done in an earlier run only.
+const LISTING = {
+  passes: [
+    { id: "review", title: "Review", lastRun: "2026-12-24T09:40:00Z",
+      runs: [{ id: "whole", request: "Review the whole app." }, { id: "since-last", request: "Review since", commit: "abc1234def5678".padEnd(40, "0") }] },
+    { id: "security-pass", title: "Security pass", lastRun: null, runs: [{ id: "whole", request: "Security pass the whole app." }] },
+    { id: "speed-pass", title: "Speed pass", lastRun: "2026-12-20T09:00:00Z",
+      runs: [{ id: "whole" }, { id: "since-last", commit: "9".repeat(40) }] }
+  ]
+};
+
+const FIRST_RUN = { pass: "security-pass", request: "Security pass the whole app.", run: "first", base: "b".repeat(40), start: SECURITY_START };
+const FIRST_LINES = [{ path: "src/a.js" }, { path: "src/b.js" }, { path: "src/c.js" }, { path: "src/d.js" },
+  { path: "package-lock.json", state: "left-out", info: "lockfile" }];
+// Ticks carry the reading agent and its transcript, which the page never shows.
+const tick = (file, minutes) => ({ path: file, at: at(SECURITY_START, minutes), agent: "agent-7f3a", transcript: "transcript-9e1.jsonl" });
+
+/** A plan folder of its own with the run's ledger and ticks, removed after the test; answers the ledger as read now. */
+async function ledgerOf(t, run, lines, ticks = []) {
+  const planFolder = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-run-view-"));
+  t.after(() => rm(planFolder, { recursive: true, force: true }));
+  await createPassLedger(planFolder, run, lines);
+  if (ticks.length) await appendPassTicks(planFolder, run.pass, ticks);
+  return readPassLedger(planFolder, run.pass);
+}
+
+const dataOf = (ledger, fields = {}) => passRunPageData({ run: "master-pass", status: STATUS, listing: LISTING, ledger, now: new Date(GENERATED), ...fields });
+const view = (data, minutesAfterGenerated = 0) => passRunView(data, { now: Date.parse(GENERATED) + minutesAfterGenerated * MINUTE });
+
+test("a Master pass's data: pass N of M by name, each pass's state with its done commit and date, and the running pass's counts", async (t) => {
+  const ledger = await ledgerOf(t, FIRST_RUN, FIRST_LINES, [tick("src/a.js", 10), tick("src/c.js", 70)]);
+  const data = dataOf(ledger);
+  assert.deepEqual(data, {
+    run: "master-pass",
+    title: "Master pass",
+    passes: [
+      { id: "review", title: "Review", state: "done", commit: "abc1234", doneAt: "2026-12-24T09:40:00Z" },
+      { id: "security-pass", title: "Security pass", state: "running", commit: null, doneAt: null },
+      // Done in an earlier run only: this run hasn't started it.
+      { id: "speed-pass", title: "Speed pass", state: "not-started", commit: null, doneAt: null }
+    ],
+    running: { id: "security-pass", title: "Security pass", number: 2, of: 3, unit: "files", ticked: 2, total: 4,
+      findings: 5, fixes: 3, start: SECURITY_START, lastTickAt: at(SECURITY_START, 70) },
+    generatedAt: GENERATED
+  });
+  const shown = view(data);
+  assert.equal(shown.headline, "Pass 2 of 3: Security pass");
+  assert.deepEqual(shown.passes.map((pass) => [pass.title, pass.pill.label, pass.pill.status, pass.meta]), [
+    ["1. Review", "Done", "done", "abc1234 · 2026-12-24T09:40:00Z"],
+    ["2. Security pass", "Running", "running", ""],
+    ["3. Speed pass", "Not started", "neutral", ""]
+  ]);
+  assert.deepEqual(shown.progress, { percent: 50, label: "2 of 4 files read" });
+  assert.deepEqual(shown.tiles, [
+    { status: "done", value: "1 / 3", label: "Passes done" },
+    { status: "running", value: "50%", label: "Files read" },
+    { status: "neutral", value: "5", label: "Findings found" },
+    { status: "done", value: "3", label: "Fixed" }
+  ]);
 });
 
-test("each pass shows its own checklist, ticked or not, with its catch-up runs folded inside it", () => {
-  const [review, testPass, security] = passRunView(RECHECKING).passes;
-  assert.deepEqual([review.title, review.pill], ["1. Review", { status: "running", label: "re-checking" }]);
-  assert.equal(review.checklist.summary, "Checklist: 1 of 2");
-  assert.deepEqual(review.checklist.items, [item("Part 1: config", true), item("Part 2: server", false)]);
-  assert.deepEqual(review.catchUps, [{ done: false, text: "Round 1: bbb2222 → — · 1 items · 0 fixes · running" }]);
-  assert.match(review.meta, /^1 of 2 checklist items · 4 fixes · finished /u);
-  assert.deepEqual([testPass.pill.label, testPass.checklist.summary, testPass.catchUps], ["done", "Checklist: 3 of 3", []]);
-  assert.deepEqual([security.meta, security.checklist, security.pill.label], ["Not started", null, "to do"]);
+test("a run since a commit counts changed ranges: a ranged line's ranges tick with it, a new file is one range", async (t) => {
+  const since = { ...FIRST_RUN, run: "since", since: "abc1234def5678".padEnd(40, "0") };
+  const lines = [{ path: "src/a.js", info: "3-9,20-25" }, { path: "src/b.js", info: "1-4" }, { path: "src/new.js" },
+    { path: "logo.png", state: "left-out", info: "binary" }];
+  const data = dataOf(await ledgerOf(t, since, lines, [tick("src/a.js", 5)]));
+  assert.deepEqual([data.running.unit, data.running.ticked, data.running.total], ["ranges", 2, 4]);
+  assert.deepEqual(view(data).progress, { percent: 50, label: "2 of 4 changed ranges read" });
+  assert.equal(view(data).tiles[1].label, "Ranges read");
+  // A run since a commit that fell back to the whole app (no line has ranges) counts files.
+  const whole = dataOf(await ledgerOf(t, since, [{ path: "src/a.js" }, { path: "src/b.js" }]));
+  assert.deepEqual([whole.running.unit, whole.running.total], ["files", 2]);
 });
 
-test("needs you, the newest changes with a count of the rest, passes undoing each other and the whole-suite question", () => {
-  const view = passRunView(RECHECKING);
-  assert.deepEqual(view.needs, ["Before the next Production deploy: 7 checks.", "The whole test suite waits for your OK."]);
-  assert.deepEqual(view.tiles.at(-1), { status: "attention", value: "2", label: "Need you" });
-  assert.equal(view.changes.summary, "newest 15 of 20");
-  assert.deepEqual(view.changes.rows[0], ["c19", "Review", "Change 19"]);
-  assert.equal(view.changes.rows.length, 15);
-  assert.deepEqual(view.bounces, [["review ↔ test-pass", "src/a.js", "Keep the guard?", "2026-12-20T03:30:00Z"]]);
-  assert.equal(view.wholeSuite, "Asked, waiting for your OK.");
+test("the time since the last tick is flagged with words, in an error chip, once 3 hours pass with none", async (t) => {
+  const data = dataOf(await ledgerOf(t, FIRST_RUN, FIRST_LINES, [tick("src/a.js", 10), tick("src/c.js", 70)]));
+  // The last tick was at 11:10; the page was sent at 12:00, and the reader's clock moves on without a new send.
+  const sinceTick = (minutes) => view(data, minutes - 50).lastRead;
+  assert.deepEqual(sinceTick(179), { stalled: false, text: "Last file read 2 h 59 min ago" });
+  assert.deepEqual(sinceTick(181), { stalled: true, text: "No file read for 3 h 1 min" });
+  assert.deepEqual(sinceTick(12), { stalled: false, text: "Last file read 12 min ago" });
+  // With no tick yet the time counts from the pass's start; with every file read nothing is flagged.
+  const unread = dataOf(await ledgerOf(t, FIRST_RUN, FIRST_LINES));
+  assert.deepEqual(view(unread, 72).lastRead, { stalled: true, text: "No file read for 3 h 12 min" });
+  assert.deepEqual(view(unread, 0).lastRead, { stalled: false, text: "No file read yet, 2 h 0 min since the pass started" });
+  const all = dataOf(await ledgerOf(t, FIRST_RUN, FIRST_LINES.slice(0, 2), [tick("src/a.js", 1), tick("src/b.js", 2)]));
+  assert.deepEqual(view(all, 600).lastRead, { stalled: false, text: "Every file read" });
 });
 
-test("a pass running its own checklist, a single pass's page, a finished run, and the run's map of checklists", () => {
-  const running = passRunView({ ...RECHECKING, step: { pass: "security-pass", kind: "full" }, catchUps: [],
-    passes: [...RECHECKING.passes.slice(0, 2), pass("security-pass", "Security pass", "running", [full({ endedAt: null, itemsDone: 0, itemsTotal: 0 })])],
-    checklists: { "security-pass": { items: [item("Every way in", false)] } } });
-  assert.deepEqual([running.now.eyebrow, running.now.headline, running.now.progress.label], ["Now · pass 3 of 3", "Security pass", "0 of 1 checklist items"]);
-  assert.deepEqual(running.now.items, [item("Every way in", false)]);
-  const single = passRunView({ ...RECHECKING, run: "review", step: { pass: "review", kind: "full" }, passes: [RECHECKING.passes[0]] });
-  assert.deepEqual([single.title, single.now.eyebrow, single.now.stepper, single.now.overall], ["Pass: review", "Now", [], null]);
-  const done = passRunView({ ...RECHECKING, state: "finished", step: null });
-  assert.deepEqual([done.now.eyebrow, done.now.headline], ["Finished", "Every pass is done"]);
-  // A question Genesis left open needs the person too, and leads when nothing runs.
-  const asked = passRunView({ ...RECHECKING, step: null, needsYou: [], wholeSuite: null,
-    passes: [pass("review", "Review", "questions", [full()], { questions: [{ text: "Which owner keeps the cache?" }] })] });
-  assert.deepEqual([asked.now.eyebrow, asked.needs], ["Needs you", ["Review: Which owner keeps the cache?"]]);
+test("the data holds no round, catch-up, plan-check, request, transcript or agent text", async (t) => {
+  const data = dataOf(await ledgerOf(t, FIRST_RUN, FIRST_LINES, [tick("src/a.js", 10)]));
+  const text = JSON.stringify([data, view(data)]);
+  for (const word of [/round/iu, /catch-up/iu, /plan check/iu, /39123e75/u, /request/iu, /transcript/iu, /agent/iu, /7f3a/u, /c0ffee1/u, /src\/a\.js/u]) {
+    assert.equal(word.test(text), false, `${word} in ${text}`);
+  }
 });
 
-test("missing or empty data never fails: no run yet, or a run with none of its lists", () => {
-  assert.deepEqual(passRunView({ run: "master-pass", state: "none", generatedAt: "2026-12-20T03:40:00Z" }),
-    { empty: true, title: "Master pass", subtitle: "Updated 2026-12-20T03:40:00Z" });
+test("a single pass's page shows the same for that pass alone; a run with no finding counts shows none", async (t) => {
+  const ledger = await ledgerOf(t, FIRST_RUN, FIRST_LINES, [tick("src/a.js", 10)]);
+  // A pass run on its own logs no run with Genesis: its status says none, so no finding or fix count is recorded.
+  const data = passRunPageData({ run: "security-pass", status: { run: "security-pass", state: "none" }, listing: LISTING, ledger,
+    now: new Date(GENERATED) });
+  assert.deepEqual(data.passes, [{ id: "security-pass", title: "Security pass", state: "running", commit: null, doneAt: null }]);
+  assert.deepEqual([data.title, data.running.number, data.running.findings, data.running.fixes], ["Security pass", 1, null, null]);
+  const shown = view(data);
+  assert.equal(shown.headline, "Security pass");
+  assert.deepEqual(shown.tiles.map((tile) => tile.label), ["Files read"]);
+  // Once Genesis records it done after its ledger started, it is done with its commit and date, and nothing runs.
+  const doneListing = { passes: [{ ...LISTING.passes[1], lastRun: "2026-12-24T11:30:00Z", runs: [{ id: "since-last", commit: "d".repeat(40) }] }] };
+  const done = passRunPageData({ run: "security-pass", status: { state: "none" }, listing: doneListing, ledger, now: new Date(GENERATED) });
+  assert.deepEqual([done.passes[0].state, done.passes[0].commit, done.running], ["done", "ddddddd", null]);
+  assert.equal(view(done).headline, "Security pass is done");
+});
+
+test("between passes, after the last pass and with no Master pass run logged", async (t) => {
+  // The running pass's ledger is an earlier run's: started before this Master pass did, so nothing runs now.
+  const earlier = await ledgerOf(t, { ...FIRST_RUN, start: "2026-12-23T08:00:00.000Z" }, FIRST_LINES);
+  const between = dataOf(earlier);
+  assert.equal(between.running, null);
+  assert.deepEqual(between.passes.map((pass) => pass.state), ["done", "not-started", "not-started"]);
+  assert.equal(view(between).headline, "1 of 3 passes done");
+  assert.equal(view(between).lastRead, null);
+  const allDone = { passes: LISTING.passes.map((pass) => ({ ...pass, lastRun: "2026-12-24T11:00:00Z", runs: [] })) };
+  const finished = dataOf(earlier, { status: { ...STATUS, state: "finished" }, listing: allDone });
+  assert.deepEqual(finished.passes.map((pass) => [pass.state, pass.commit]), [["done", null], ["done", null], ["done", null]]);
+  assert.equal(view(finished).headline, "All 3 passes done");
+  assert.equal(view(finished).passes[0].meta, "2026-12-24T11:00:00Z", "a done record with no commit shows its date");
+  // No Master pass logged: nothing to show yet, and a listing Genesis can't give leaves every pass not done.
+  const none = passRunPageData({ run: "master-pass", status: { state: "none" }, listing: null, ledger: null, now: new Date(GENERATED) });
+  assert.deepEqual(none, { run: "master-pass", title: "Master pass", empty: true, generatedAt: GENERATED });
+  assert.deepEqual(view(none), { empty: true, title: "Master pass", subtitle: `Updated ${GENERATED}` });
   assert.equal(passRunView(null).empty, true);
-  const bare = passRunView({ run: "master-pass", state: "running" });
-  assert.deepEqual([bare.passes, bare.needs, bare.bounces, bare.changes.rows, bare.wholeSuite], [[], [], [], [], "Not asked yet."]);
-  assert.equal(bare.now.headline, "0 of 0 passes done");
-});
-
-test("a single pass's run reads its own checklist at the top level, and a built item is not yet done", () => {
-  const view = passRunView({ run: "security-pass", state: "running", step: { pass: "security-pass", kind: "full" },
-    passes: [pass("security-pass", "Security pass", "running", [full({ endedAt: null })], { checklist: null })],
-    checklist: { items: [item("Every way in", true), item("Every lock", false, "built"), item("Cross-subsystem", false)], done: 1, total: 3 } });
-  assert.deepEqual([view.now.progress.label, view.now.items.map((entry) => entry.mark)], ["1 of 3 checklist items", ["done", "built", "to-do"]]);
-  assert.deepEqual(view.passes[0].checklist.summary, "Checklist: 1 of 3");
-});
-
-test("the step running now leads in words, and exactly the pass running now is marked, with its own pill", () => {
-  const step = "Speed (pass 6 of 9), fixing: all 23 parts read";
-  const passes = [...RECHECKING.passes, pass("speed-pass", "Speed pass", "running", [full({ endedAt: null })])];
-  const running = { ...RECHECKING, step: { pass: "speed-pass", kind: "full" }, catchUps: [], passes };
-  const view = passRunView({ ...running, nowStep: step });
-  assert.equal(view.now.step, step);
-  assert.deepEqual(view.passes.map((row) => row.isNow), [false, false, false, true]);
-  assert.deepEqual(view.passes[3].pill, { status: "running", label: "now" });
-  assert.deepEqual(view.passes[1].pill, { status: "done", label: "done" });
-  // Without the ledger's words the pass is still the one running now, with no step to show.
-  const unknown = passRunView(running);
-  assert.equal("step" in unknown.now, false);
-  assert.deepEqual(unknown.passes.map((row) => row.isNow), [false, false, false, true]);
-  // A catch-up step marks no pass, as the stepper marks none current; a finished run marks none and shows no step.
-  assert.deepEqual(passRunView({ ...RECHECKING, nowStep: step }).passes.map((row) => row.isNow), [false, false, false]);
-  const finished = passRunView({ ...running, state: "finished", nowStep: step });
-  assert.deepEqual(finished.passes.map((row) => row.isNow), [false, false, false, false]);
-  assert.equal("step" in finished.now, false);
-});
-
-// The running pass's own steps, from the Master pass ledger's `## Steps` (the five fixed steps agreed with Genesis), and
-// each pass's commits from the run log's fix events (version 66).
-const genesisStep = (name, done, total, unit) => ({ name, done, total, unit });
-const STEPS = { pass: "speed-pass", steps: [genesisStep("Read every part", 23, 23, "parts"), genesisStep("Fix and prove", 7, 9, "findings"),
-  genesisStep("Checkpoint", 0, 1, "run"), genesisStep("Catch-ups", 0, 5, "catch-ups"), genesisStep("Record", 0, 1, "step")] };
-const SPEED_RUNNING = { ...RECHECKING, step: { pass: "speed-pass", kind: "full" }, catchUps: [],
-  passes: [...RECHECKING.passes, pass("speed-pass", "Speed pass", "running", [full({ endedAt: null })])],
-  checklists: { "speed-pass": { items: [item("Part 1", true), item("Part 2", false)] } } };
-const withSteps = (...counts) => ({ pass: "speed-pass", steps: STEPS.steps.map((entry, index) => ({ ...entry, done: counts[index][0], total: counts[index][1] })) });
-
-test("the running pass's steps say which step of five it is on and how far through the pass, in place of the checklist bar", () => {
-  const { now } = passRunView({ ...SPEED_RUNNING, passSteps: STEPS });
-  assert.deepEqual([now.stepBar.head, now.stepBar.percent, now.stepBar.donePercent, now.stepBar.label],
-    ["Step 2 of 5: Fix and prove · 7 of 9 findings", Math.round((100 * (1 + 7 / 9)) / 5), 20, "36% of this pass"]);
-  assert.equal(now.stepBar.percent, 36);
-  assert.deepEqual(now.stepBar.steps.map((entry) => [entry.mark, entry.state, entry.name, entry.amount]), [
-    ["✓", "done", "Read every part", "23 of 23 parts"], ["2", "current", "Fix and prove", "7 of 9 findings"], ["3", "", "Checkpoint", "0 of 1 run"],
-    ["4", "", "Catch-ups", "0 of 5 catch-ups"], ["5", "", "Record", "0 of 1 step"]]);
-  assert.equal("progress" in now, false);
-  assert.equal(now.checklistLine, "Checklist: 1 of 2 items ticked (an item is ticked once its fixes are measured and its tests pass)");
-  assert.deepEqual(now.items, [item("Part 1", true), item("Part 2", false)]);
-});
-
-test("a running pass whose checklist isn't known yet shows its steps without a checklist line, never \"0 of ?\"", () => {
-  // The run status gives no checklist and a run with no items yet, as a project's Speed pass had (21 Dec 2026).
-  const unknown = { ...SPEED_RUNNING, checklists: {},
-    passes: [...RECHECKING.passes, pass("speed-pass", "Speed pass", "running", [full({ endedAt: null, itemsDone: 0, itemsTotal: 0 })])] };
-  const { now } = passRunView({ ...unknown, passSteps: STEPS });
-  assert.equal(now.stepBar.head, "Step 2 of 5: Fix and prove · 7 of 9 findings");
-  assert.equal("checklistLine" in now, false);
-});
-
-test("0 of 0 counts as done and is never the current step; with every step done the pass is all done", () => {
-  const skipped = passRunView({ ...SPEED_RUNNING, passSteps: withSteps([23, 23], [9, 9], [1, 1], [0, 0], [0, 1]) }).now.stepBar;
-  assert.deepEqual([skipped.head, skipped.percent, skipped.steps[3].state, skipped.steps[3].mark], ["Step 5 of 5: Record · 0 of 1 step", 80, "done", "✓"]);
-  const done = passRunView({ ...SPEED_RUNNING, passSteps: withSteps([23, 23], [9, 9], [1, 1], [0, 0], [1, 1]) }).now.stepBar;
-  assert.deepEqual([done.head, done.percent, done.donePercent, done.label], ["All 5 steps done", 100, 100, "100% of this pass"]);
-  assert.deepEqual(done.steps.map((entry) => entry.mark), ["✓", "✓", "✓", "✓", "✓"]);
-});
-
-test("steps are shown only for the pass running now, or the pass a catch-up round follows", () => {
-  const other = passRunView({ ...SPEED_RUNNING, passSteps: { ...STEPS, pass: "review" } });
-  assert.equal("stepBar" in other.now, false);
-  assert.equal(other.now.progress.label, "1 of 2 checklist items");
-  assert.equal(other.passes.some((row) => "stepBar" in row), false);
-  assert.equal("stepBar" in passRunView({ ...SPEED_RUNNING, state: "finished", passSteps: STEPS }).now, false);
-  // A catch-up round after the Test pass shows the Test pass's steps in full, step by step; another pass's none.
-  const after = passRunView({ ...RECHECKING, passSteps: { ...STEPS, pass: "test-pass" } }).now.stepByStep;
-  assert.deepEqual([after.title, after.stepBar.head, after.stepBar.steps.length], ["Test pass, step by step", "Step 2 of 5: Fix and prove · 7 of 9 findings", 5]);
-  assert.equal("stepByStep" in passRunView({ ...RECHECKING, passSteps: { ...STEPS, pass: "review" } }).now, false);
-});
-
-test("the running pass's card carries the compact steps and drops its meta line; other cards keep theirs", () => {
-  const rows = passRunView({ ...SPEED_RUNNING, passSteps: STEPS }).passes;
-  assert.deepEqual(rows[3].stepBar, { head: "Step 2 of 5: Fix and prove · 7 of 9 findings", donePercent: 20, percent: 36, label: "36% of this pass" });
-  assert.equal(rows[3].meta, "");
-  assert.match(passRunView(SPEED_RUNNING).passes[3].meta, /checklist items · 4 fixes · running$/u);
-  assert.match(rows[0].meta, /^1 of 2 checklist items · 4 fixes · finished /u);
-  assert.equal("stepBar" in rows[0], false);
-});
-
-test("the run log's fix count replaces a pass's commit count, and without it the run's own count stays", () => {
-  const rows = passRunView({ ...RECHECKING, fixCounts: { review: 9 } }).passes;
-  assert.match(rows[0].meta, /^1 of 2 checklist items · 9 fixes in all · finished /u);
-  assert.match(rows[1].meta, /^3 of 3 checklist items · 4 fixes · finished /u);
-});
-
-// Genesis counts every fix event to the pass's latest run, even an ended one (pass-run-log.js), so the run log's count
-// is the full run's fixes and its catch-ups' together: the card says so, beside catch-up lines that show their own.
-test("the run log's count is every fix of the pass, its catch-ups' included, and says so", () => {
-  const endedAt = "2026-12-20T04:00:00Z";
-  const review = pass("review", "Review", "settled", [full({ fixes: 4 }), catchUp(1, { fixes: 2, endedAt })]);
-  const [row] = passRunView({ ...RECHECKING, step: null, catchUps: [], passes: [review], fixCounts: { review: 6 } }).passes;
-  assert.match(row.meta, /^\d+ of \d+ checklist items · 6 fixes in all · finished /u);
-  assert.deepEqual(row.catchUps.map((entry) => entry.text), ["Round 1: bbb2222 → — · 1 items · 2 fixes"]);
-});
-
-// 21 Dec 2026, a project: Security's catch-up hadn't started, yet its row and card read "11 of 11", the round before's
-// ticks still in its checklist file. A catch-up not started yet shows no checklist and says so.
-test("a catch-up not started yet shows no checklist: its pass's file still holds the round before's ticks", () => {
-  const stale = { checklist: { items: [item("Every way in", true), item("Every lock", true)] } };
-  const view = passRunView({ ...RECHECKING, catchUps: [{ after: "test-pass", round: 2, passes: ["review", "security-pass"], startedAt: "2026-12-20T03:00:00Z" }],
-    step: { pass: "review", kind: "catch-up", round: 2 },
-    passes: [pass("review", "Review", "catching-up", [full(), catchUp(2)], { checklist: RECHECKING.passes[0].checklist }),
-      RECHECKING.passes[1], pass("security-pass", "Security pass", "settled", [full({ itemsDone: 2, itemsTotal: 2 }), catchUp(1, { endedAt: "2026-12-20T02:30:00Z" })], stale)] });
-  const waitingRow = view.now.rows.find((row) => row.title === "Security pass catch-up");
-  assert.deepEqual([waitingRow.pill.label, waitingRow.progress.label, waitingRow.items], ["to do", "Not started yet", []]);
-  const card = view.passes.find((entry) => entry.title.endsWith("Security pass"));
-  assert.deepEqual([card.checklist, card.catchUpWaiting], [null, "Catch-up round 2: not started yet"]);
-  assert.equal(view.now.rows[0].items.length, 2, "the running catch-up keeps its checklist");
-});
-
-// Genesis 1.10.64 names each checklist's run (`checklist.request`): ticks count only for the run they name.
-test("a checklist naming another run than the one going on shows no ticks; one naming it does", () => {
-  const view = (request) => passRunView({ ...RECHECKING, passes: [pass("review", "Review", "catching-up", [full(), catchUp(1, { from: { id: "bbb2222ffff", short: "bbb2222" } })],
-    { checklist: { request, items: [item("Part 1: config", true), item("Part 2: server", true)] } }), ...RECHECKING.passes.slice(1)] });
-  const rowItems = (request) => view(request).now.rows[0].items.length;
-  assert.equal(rowItems("Review: the changes since commit bbb2222, judged against the whole app."), 2);
-  assert.equal(rowItems("Review deeply: the changes since base commit bbb2222, judged against the whole app."), 2, "the wording before 1.10.63");
-  assert.equal(rowItems("Review: the changes since commit 9999999, judged against the whole app."), 0, "an earlier round's ticks");
-  assert.equal(rowItems("Review the whole app."), 0, "the full run's ticks");
-  assert.equal(rowItems(null), 2, "a checklist with no request is taken as it is");
-});
-
-// 23 Dec 2026: a project's page led with the ledger's "Review: 65 of 149 parts read in full ... 9% of this pass" all night
-// while the plan bar said 156 of 157 built, and its five steps weigh the same, so a pass still reading showed about 4%
-// with a third of its checklist proven. The plan's count (the plan bar's) is the headline, and the step bar follows it.
-const PLAN = { built: 52, items: 157, updatedAt: "2026-12-23T08:31:00.000Z" };
-const READING = withSteps([10, 149], [0, 0], [0, 1], [0, 0], [0, 1]);
-
-test("the plan's count is what runs now's headline: the step bar's bar and label follow it, the ledger's steps stay words", () => {
-  const ledgerOnly = passRunView({ ...SPEED_RUNNING, passSteps: READING }).now.stepBar;
-  assert.deepEqual([ledgerOnly.percent, ledgerOnly.label], [1, "1% of this pass"], "the ledger alone weighs its five steps the same");
-  const view = passRunView({ ...SPEED_RUNNING, passSteps: READING, plan: PLAN });
-  const { stepBar } = view.now;
-  assert.deepEqual([stepBar.head, stepBar.donePercent, stepBar.percent, stepBar.label],
-    ["Step 1 of 5: Read every part · 10 of 149 parts", 0, 33, "Plan: 52 of 157 built · 33%"]);
-  assert.deepEqual(stepBar.steps.map((entry) => [entry.mark, entry.state, entry.amount]),
-    [["1", "current", "10 of 149 parts"], ["2", "", "0 of 0 findings"], ["3", "", "0 of 1 run"], ["4", "", "0 of 0 catch-ups"], ["5", "", "0 of 1 step"]]);
-  assert.equal("plan" in view.now, false, "one bar: the step bar carries the plan's count");
-  assert.equal(view.now.checklistLine, "Checklist: 1 of 2 items ticked (an item is ticked once its fixes are measured and its tests pass)");
-  assert.deepEqual(view.passes[3].stepBar, { head: "Step 1 of 5: Read every part · 10 of 149 parts", donePercent: 0, percent: 33, label: "Plan: 52 of 157 built · 33%" });
-});
-
-test("without the ledger's steps the plan's bar leads; a catch-up round leads with it too; a finished run shows none", () => {
-  const plain = passRunView({ ...SPEED_RUNNING, plan: PLAN }).now;
-  assert.deepEqual(plain.plan, { done: 52, total: 157, status: "running", label: "Plan: 52 of 157 built", right: "33%" });
-  assert.deepEqual(["progress" in plain, plain.checklistLine], [false, "Checklist: 1 of 2 items ticked (an item is ticked once its fixes are measured and its tests pass)"]);
-  const recheck = passRunView({ ...RECHECKING, plan: PLAN, passSteps: { ...STEPS, pass: "test-pass" } }).now;
-  assert.deepEqual([recheck.plan.label, recheck.progress.label], ["Plan: 52 of 157 built", "0 of 1 catch-ups finished in this round"]);
-  assert.equal(recheck.stepByStep.stepBar.label, "36% of this pass", "the pass a round follows keeps its own steps' bar: the plan is the catch-up's");
-  assert.equal("plan" in passRunView({ ...SPEED_RUNNING, state: "finished", plan: PLAN }).now, false);
-  // A count that isn't one (none, more built than items, no items) is no plan: the page leads as it did.
-  for (const plan of [null, { built: 3, items: 2 }, { built: 0, items: 0 }, { built: "52", items: 157 }]) {
-    const { now } = passRunView({ ...SPEED_RUNNING, passSteps: STEPS, plan });
-    assert.deepEqual([now.stepBar.label, "plan" in now], ["36% of this pass", false], JSON.stringify(plan));
-  }
-});
-
-// The page sends a count only for the plan of the run going on now (passRunPage.js): without one the page says no count.
-test("without the plan's count the page has no count line", () => {
-  for (const fields of [{}, { passSteps: STEPS }, { passSteps: READING }]) {
-    const view = passRunView({ ...SPEED_RUNNING, ...fields });
-    assert.equal(JSON.stringify(view).includes("Plan:"), false, JSON.stringify(fields));
-    assert.equal("plan" in view.now, false);
-  }
-  assert.equal(JSON.stringify(passRunView(RECHECKING)).includes("Plan:"), false, "a catch-up round");
-});
-
-test("the page says when each source was last written: the plan, and the ledger", () => {
-  const sources = (fields) => passRunView({ ...SPEED_RUNNING, ...fields }).sources;
-  assert.equal(sources({ plan: PLAN, ledgerWrittenAt: "2026-12-22T18:34:00.000Z" }), "plan: 2026-12-23T08:31:00.000Z · ledger: written 2026-12-22T18:34:00.000Z");
-  assert.equal(sources({ ledgerWrittenAt: "2026-12-22T18:34:00.000Z" }), "ledger: written 2026-12-22T18:34:00.000Z");
-  assert.equal(sources({ plan: PLAN }), "plan: 2026-12-23T08:31:00.000Z");
-  assert.equal(sources({}), "");
-  assert.equal(sources({ state: "finished", plan: PLAN }), "plan: 2026-12-23T08:31:00.000Z", "a finished run still says how old its plan is");
-});
-
-// 24 Dec 2026 (the owner's design): each pass keeps its files in a ledger beside the plan, which the session sends as
-// passLedgers (passRunPage.js): each pass's card shows its latest ledger, and what happens now the running pass's, only
-// while its run is the one going on: files read of those to read, unread and left out, left out by reason, and the first
-// unread files with how many more.
-const speedLedger = (fields = {}) => ({ request: "Speed pass the whole app.", run: "first", since: null, start: "2026-12-24T08:00:00.000Z",
-  goingOn: true, read: 120, unread: 23, leftOut: 7, leftOutReasons: [{ reason: "lockfiles", count: 4 }, { reason: "binary files", count: 3 }],
-  unreadPaths: ["src/a.js", "src/b.js"], ...fields });
-
-test("a pass's ledger shows on its card, and in what happens now while its run is the one going on", () => {
-  const view = passRunView({ ...SPEED_RUNNING, passLedgers: { "speed-pass": speedLedger(), review: speedLedger({ goingOn: false, read: 9, unread: 0,
-    leftOut: 0, leftOutReasons: [], unreadPaths: [] }) } });
-  const ledger = { done: 120, total: 143, status: "running", label: "Files: 120 of 143 read", right: "23 unread · 7 left out",
-    leftOut: ["lockfiles: 4", "binary files: 3"], unread: ["src/a.js", "src/b.js"], unreadMore: 21 };
-  assert.deepEqual(view.now.ledger, ledger);
-  assert.deepEqual(view.passes[3].ledger, ledger);
-  assert.deepEqual(view.passes[0].ledger, { done: 9, total: 9, status: "done", label: "Files: 9 of 9 read", right: "0 unread", leftOut: [], unread: [],
-    unreadMore: 0 }, "a finished pass's card shows its ledger all read");
-  assert.equal("ledger" in view.passes[1], false, "a pass without a ledger shows none");
-  // A ledger of another run than the one going on stays on its card only; counts that aren't counts are no ledger.
-  const other = passRunView({ ...SPEED_RUNNING, passLedgers: { "speed-pass": speedLedger({ goingOn: false }) } });
-  assert.deepEqual(["ledger" in other.now, other.passes[3].ledger.label], [false, "Files: 120 of 143 read"]);
-  for (const broken of [speedLedger({ read: "120" }), speedLedger({ unread: -1 }), null]) {
-    const view2 = passRunView({ ...SPEED_RUNNING, passLedgers: { "speed-pass": broken } });
-    assert.deepEqual(["ledger" in view2.now, "ledger" in view2.passes[3]], [false, false], JSON.stringify(broken));
-  }
-  // A catch-up's row shows its pass's ledger of that catch-up.
-  const recheck = passRunView({ ...RECHECKING, passLedgers: { review: speedLedger() } });
-  assert.equal(recheck.now.rows[0].ledger.label, "Files: 120 of 143 read");
-});
-
-// A single pass run on its own logs no run with Genesis (only a Master pass logs its steps), so its run status says
-// none for as long as it runs; its page still shows the pass's ledger, the one source it has. A Master pass's page with
-// no run logged shows nothing: its ledgers are those of runs before.
-test("a single pass's page with no run logged shows its ledger; a Master pass's page with none stays empty", () => {
-  const generatedAt = "2026-12-24T09:00:00.000Z";
-  const view = passRunView({ schema: "genesis.pass-run.v1", run: "speed-pass", state: "none", generatedAt,
-    passLedgers: { "speed-pass": speedLedger({ goingOn: false }) } });
-  assert.equal(view.empty, false);
-  assert.equal(view.title, "Pass: speed-pass");
-  assert.equal(view.subtitle, "Speed pass the whole app. · started 2026-12-24T08:00:00.000Z · updated 2026-12-24T09:00:00.000Z");
-  assert.deepEqual([view.now.tone, view.now.eyebrow, view.now.headline], ["running", "Reading every file", "speed-pass"]);
-  assert.deepEqual(view.now.ledger, { done: 120, total: 143, status: "running", label: "Files: 120 of 143 read", right: "23 unread · 7 left out",
-    leftOut: ["lockfiles: 4", "binary files: 3"], unread: ["src/a.js", "src/b.js"], unreadMore: 21 });
-  assert.deepEqual([view.now.stepper, view.passes, view.needs, view.tiles, view.bounces, view.changes.rows], [[], [], [], [], [], []]);
-  const read = passRunView({ run: "speed-pass", state: "none", generatedAt,
-    passLedgers: { "speed-pass": speedLedger({ read: 143, unread: 0, unreadPaths: [] }) } });
-  assert.deepEqual([read.now.tone, read.now.eyebrow], ["done", "Every file read"]);
-  // Another pass's ledger, a broken one, or a Master pass's page: nothing to show yet.
-  for (const data of [{ run: "speed-pass", state: "none", passLedgers: { review: speedLedger() } },
-    { run: "speed-pass", state: "none", passLedgers: { "speed-pass": speedLedger({ read: "120" }) } },
-    { run: "master-pass", state: "none", passLedgers: { "speed-pass": speedLedger() } }]) {
-    assert.equal(passRunView({ ...data, generatedAt }).empty, true, JSON.stringify(data));
-  }
+  assert.deepEqual(dataOf(null, { listing: null }).passes.map((pass) => pass.state), ["not-started", "not-started", "not-started"]);
 });

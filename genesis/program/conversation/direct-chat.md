@@ -3193,77 +3193,48 @@ Item coverage line names the ledger's ticks.
 
 The pass-run page (`passRunPage.js`, `vibe64-helper passes page [--run <id>]`,
 a group the session command serves) shows a pass or Master pass as it runs,
-from Genesis's run status (`inspect run`, `inspectGenesisPassRun`, schema
-`genesis.pass-run.v1`): it publishes a Vibe64 page once for each run (the Master
-pass's, or the pass `--run` names). The page's layout is `passRunPage/index.html`,
-which draws what `passRunPage/view.js` makes of the status, sent as `data.json`.
-- **Layout:** what runs now (a catch-up round's runs, or the pass running, with
-  their checklists), the passes done, Needs you, each pass with its checklist
-  and catch-up runs, passes undoing each other, the newest 15 changes and the
-  whole-suite question. Each pass's checklist is its `checklist.items` (text,
-  done), else the run's `checklists` map by pass id. Every field may be missing.
-- **The plan's count:** every run's page also carries the session's current
-  plan as the plan bar reads it (`readWorkPlanPage`'s summary, the plan view's
-  `/work-plan?summary=true`: the plan's step with its `plans/state.json`
-  record), as `plan`: `{ built, items, updatedAt }`, its items built of all
-  (every item once past building) and when the AI last brought it up to date,
-  else when it was saved; no current plan with items, or one that can't be
-  read, gives none and the page is still sent. It is sent only while the
-  session's current pass ledger (`startedPasses`' first, the one started last)
-  is the run going on now (`isRunGoingOn`, from its `pass.json`, never the
-  plan's text): the status's current step is the ledger's pass, that pass still
-  has an open run, and the run matches (a full run for a first run; a since run
-  or catch-up from the same commit for a run since a commit); a finished or
-  stopped run, or one between passes, gives none. While the run is not finished,
-  it is the headline of what runs now (**Plan: N of M built**): the running
-  pass's step bar takes its bar and label from it (`passSteps` then gives only
-  the step's words and the steps), or, without steps, its own bar takes the
-  checklist bar's place, the checklist in one line; a catch-up round leads with
-  it above the round's count, and the pass the round follows keeps its steps'
-  own bar (23 Dec 2026: a project's page read the ledger's "9% of this pass" all
-  night, unwritten since 18:34, while the plan bar said 156 of 157 built).
-- **Pass ledgers:** each run's page carries `passLedgers`, by pass id, from
-  the ledgers beside the session's plan (`passLedger.js`; a Master pass's page
-  every pass's, a single pass's page its own): `{ request, run, since, start,
-  goingOn, read, unread, leftOut, leftOutReasons, unreadPaths }`, the files
-  left out grouped by reason (a first run's reasons in the person's words,
-  `LEFT_OUT_REASONS`, the most first) and the first 20 unread files. The view
-  draws each pass's on its card (**Files: N of M read**, unread, left out, and
-  the folded lists) and, while `goingOn`, in what runs now and in a catch-up
-  round's row (24 Dec 2026: plans hold no `Deep run:` or Files: lines any more,
-  so the page parses no plan). A pass run on its own logs no run with Genesis
-  (only a Master pass logs its steps), so its status says none for as long as
-  it runs: its own page then shows its ledger alone (**Reading every file**, or
-  **Every file read**, with the pass and its ledger's bar and lists), and a
-  Master pass's page with no run logged stays empty.
-- **Sources' ages:** under the subtitle (whose **updated** time is when the
-  page was sent), `sources` says when the plan (`plan.updatedAt`) and the
-  ledger (`ledgerWrittenAt`) were last written: **plan: … · ledger: written …**.
-- **Master pass ledger and run log:** a Master pass's page also reads, from the
-  session's Git directory (`git rev-parse --absolute-git-dir`), bounded and
-  through no link, the ledger `genesis/passes/master-pass.md` (64 KiB) and the
-  run log `genesis/passes/master-pass.events.jsonl` (4 MiB); anything missing,
-  unreadable or malformed gives none of it, never an error. A ledger section
-  runs from its `## <heading>` line to the next heading of any level. Its
-  `## Running now` section's first `- Now:` line (one line, at most 600
-  characters) is `nowStep`: the page leads with **Right now:** and that step,
-  highlights the running pass's card (`is-now`) with a `now` pill and a
-  **▶ Now:** line, and never ticks it. Its `## Steps` section (the format
-  agreed for genesis-compiler 1.10.63's genesis-master-pass skill, so a ledger
-  written by an earlier Genesis has none: `Pass: <id>`, then one
-  `- [<mark>] <name>: <done> of <total> <unit>` line for each of the five
-  steps, the mark informational; at most 20 steps, names and units 80
-  characters, a line that doesn't match or whose done is above its total
-  skipped) is `passSteps`: for the pass running now, or the pass an open
-  catch-up round follows, the page shows which step it is on and how far
-  through the pass it is, in place of the checklist bar (the checklist then in
-  one line), and a compact bar on its card in place of its meta line. The first
-  step whose done is below its total is current; `0 of 0` counts as done. The
-  run log's `fix` events by pass are `fixCounts`: a pass's card then reads
-  **N fixes in all**, since Genesis counts every fix to the pass's latest run,
-  its catch-ups' included; without it the card keeps the full run's **N fixes**.
-  The ledger's modification time, when the page read the ledger, is
-  `ledgerWrittenAt`.
+simply (the owner's request, 24 Dec 2026): it publishes a Vibe64 page once for
+each run (the Master pass's, or the pass `--run` names). The page's layout is
+`passRunPage/index.html`, which draws what `passRunPage/view.js` makes of the
+data `passRunPageData` sends as `data.json`, and nothing else: no catch-up
+rounds, plan count, steps, run log, changes, file lists, requests or ids.
+- **Data:** `{ run, title, passes, running, generatedAt }`, or
+  `{ run, title, empty: true, generatedAt }` for a Master pass with no run
+  logged. Each pass is `{ id, title, state, commit, doneAt }`, its state
+  `done`, `running` or `not-started`. `running` is null, or the running pass's
+  `{ id, title, number, of, unit, ticked, total, findings, fixes, start,
+  lastTickAt }`.
+- **Sources, one each:** a Master pass's passes, in order and with their
+  titles, come from Genesis's run status (`inspect run`,
+  `inspectGenesisPassRun`, schema `genesis.pass-run.v1`). A pass is `done` when
+  Genesis's pass record (`listGenesisPasses`: its `lastRun` time and its
+  `since-last` run's commit, the done commit, shown short) was written since
+  this run started: the run status's `startedAt`, or a single pass's ledger
+  start. The running pass is the session's pass started last
+  (`startedPasses`), when this run started its ledger and Genesis has not
+  recorded it done; none while a Master pass is finished or stopped. Its
+  ledger (`readPassLedger`) gives `ticked` of `total`, left-out lines not
+  counted, and its latest tick's `at`. A run since a commit counts changed
+  ranges (`ledgerLineRanges`: a ranged line's ranges tick with it, a file new
+  since the commit is one, a damaged line one) and says `ranges` while any line
+  has some; otherwise `files`. `findings` and `fixes` are the running pass's
+  open run's own counts in the run status (its `finding` and `fix` events); a
+  pass run alone logs no run, so its page has none (null) and shows none. A
+  listing, ledger or plan folder that can't be read leaves the page without it,
+  never unsent.
+- **View:** the header, then **Pass N of M: <name>** (a single pass's page: its
+  name; with none running, **N of M passes done**, **All M passes done**, or
+  the pass done or not started), summary tiles (passes done, the share read,
+  findings found and fixed where recorded), a **Running now** card with one
+  progress bar of **X of Y files read** (or **changed ranges**; never 100%
+  while one is unread) and when its last file was read, then each pass in one
+  list with a status pill and, when done, its short commit and date. Three
+  hours with no file read while files are unread show an error pill in words,
+  **No file read for 3 h 12 min**, counted from the pass's start before its
+  first tick, on the reader's own clock: the page reads its data again and
+  redraws each minute, so the time moves on without a new send. Colours come
+  only from the stylesheet's variables; the tiles, bar and line have fixed
+  heights so a refresh moves nothing.
 - **Session metadata:** each run's page is kept in `pass_run_pages` as
   `{ id, version, layout, handMade }`, where `layout` is the two files' hash;
   an earlier editor kept the id alone.
