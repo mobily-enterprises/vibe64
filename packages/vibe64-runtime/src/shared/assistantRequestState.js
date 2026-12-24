@@ -7,7 +7,10 @@
 // A turn's end is no act: the engine may start the same turn again by itself (Claude Code reading a background task's
 // notice), a planned restart may cut it, a person's message may reach it. A request whose turn reports where it got
 // (requestReports: one that works the plan) and ended without saying so stays open, and reads "unreported", with one
-// Continue: nothing retries it by itself, and if the engine wakes again it is simply working again.
+// Continue: nothing retries it by itself, and if the engine wakes again it is simply working again. A turn that an
+// interruption ended and Vibe64 did not resume (its engine stopped it, a usage limit, a crash) is no such end: a plan is
+// never left working with no turn running and nothing on its way, so its plan waits for the person, as their Stop
+// leaves it (planEnd; the owner, 24 Dec 2026, after a reported continue sat unacted on with no Continue).
 // A change that needs another state or move changes this table, or goes to the owner as a decision:
 // tests/server/assistantRequestState.unit.test.js walks every row and refuses a state written anywhere else.
 
@@ -41,7 +44,8 @@ const REQUEST_MOVES = Object.freeze({
   planEnd: {
     by: "vibe64",
     to: REQUEST_ENDED,
-    when: "the plan it works ended, or waits for the person: the AI's question, their Stop, a refused step, a failed check"
+    when: "the plan it works ended, or waits for the person: the AI's question, their Stop, a refused step, a failed " +
+      "check, its turn's interruption that Vibe64 did not resume"
   },
   refuse: { by: "vibe64", to: REQUEST_ENDED, when: "its delivery was refused or failed, saying why" },
   stop: { by: "person", to: REQUEST_ENDED, when: "Stop or Cancel, or a new message that replaces it" }

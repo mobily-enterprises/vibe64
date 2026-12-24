@@ -2,9 +2,9 @@ import { assistantGoalIsActive } from "@local/vibe64-runtime/shared/assistantRou
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { trimSentenceEnd as trimEnd } from "../shared/turnInterruptionText.js";
-import { CONVERSATION_BUSY, read, activeMessage, endWithPlan, worksPlan } from "./assistantRoutingRequests.js";
+import { CONVERSATION_BUSY, read, activeMessage, endWithPlan, waitInMasterPass, worksPlan } from "./assistantRoutingRequests.js";
 import { planWaiting } from "../shared/planState.js";
-import { REQUEST_ENDED, moveRequest, requestReports } from "@local/vibe64-runtime/shared/assistantRequestState";
+import { REQUEST_ENDED, moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
 import {
   INTERRUPTION_CAUSE,
   helpersRunningLine,
@@ -27,12 +27,11 @@ const notResumed = (error) => `Vibe64 could not resume this turn after the resta
  * What follows a chat turn that an interruption ended (turnInterruptions.js): what ended it, its red entry in the
  * chat's history, and then one of two things. After an orderly restart or an update, which keeps the state, the turn is
  * resumed once in the same conversation, with Vibe64's note leading its message; a resume that can't be sent stops it.
- * Every other end (a crash, the AI engine, a lost connection, an overloaded service, a sign-out, a usage limit, the
- * AI's error) is the engine's, not an act of the request's: a request that reports where it got (requestReports: a
- * plan's turn) stays open, its plan as it is, and reads that the AI stopped without saying where it got, with
- * Continue; one that asks only for a reply ends with that reason in one plain message. Either way the red entry says
- * what ended it, nothing waits to resume it, and nothing starts it by itself (7 Dec 2026). A request an earlier server
- * left before its message reached the AI follows the same rule.
+ * Every other end (a crash, the AI engine, a lost connection, an overloaded service, a sign-out, an account change, a
+ * usage limit, the AI's error) is not resumed: a plan's turn leaves the plan waiting for the person, still on, as their
+ * Stop does, and one that asks only for a reply ends with that reason in one plain message. Either way the red entry
+ * says what ended it, nothing waits to resume it, and nothing starts it by itself (7 Dec 2026); the person's next message
+ * goes on. A request an earlier server left before its message reached the AI follows the same rule.
  * @param {object} dependencies
  * @param {AssistantRoutingRecords} dependencies.records
  * @param {AssistantRoutingDelivery} dependencies.delivery
@@ -45,16 +44,17 @@ const notResumed = (error) => `Vibe64 could not resume this turn after the resta
  */
 function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger }) {
   /**
-   * The plan side of a turn Vibe64 could not resume (its resume refused, or recovery unable to settle it): a request that
-   * works the plan (worksPlan) leaves the plan waiting for the person, still on (records.waitForPerson,
-   * shared/planState.js), and ends, with nothing prepared, in the phase it was in. Returns whether it did; a request not
-   * on a running plan ends as a chat request.
+   * The plan side of a turn Vibe64 did not resume (its engine stopped it, its resume was refused, or recovery could not
+   * settle it): a request that works the plan (worksPlan) leaves the plan waiting for the person, still on
+   * (records.waitForPerson, shared/planState.js), and ends, with nothing prepared, in the phase it was in; a running
+   * Master pass waits with its plan instead, as the plan checks' waitWithRequest leaves it, and the person's reply carries
+   * both on. Returns whether it did; a request not on a running plan ends as a chat request.
    * @param {{ summary: string, message: string }} ended the wait's short words (its `why`) and its message
    */
   async function planWaits(context, state, { summary, message }) {
     const waiting = planWaiting({ kind: "interrupted", why: summary, message });
     if (!await worksPlan(context, state) || !await records.waitForPerson(context, waiting)) return false;
-    endWithPlan(state);
+    if (!waitInMasterPass(state)) endWithPlan(state);
     return true;
   }
 
@@ -97,14 +97,20 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
   }
 
   /**
-   * The request's interrupted turn, not resumed: its red entry says what ended it and that it was not resumed. A request
-   * that reports stays open for Continue, its plan as it is; any other ends, its error saying the same in one plain
-   * message, and the person's next message goes on. Nothing is scheduled.
+   * The request's interrupted turn, not resumed: its red entry says what ended it and that it was not resumed. A plan's
+   * turn leaves the plan waiting for the person, still on, with what stopped it (planWaits), as their Stop does; a
+   * running Master pass waits with it (waitInMasterPass). Any other request ends, its error saying the same in one plain
+   * message. Either way the person's next message goes on, and nothing is scheduled.
+   * Item 17 (live, 24 Dec 2026, the owner: a plan is never left working with no turn running and nothing on its way):
+   * a plan's turn that had reported continue, then stopped by its engine ("The signed-in Claude account changed"), left
+   * its request open with a reported step no turn's end would act on. The plan sat between its turns: no next turn, the
+   * person's messages joined a turn that never came or were refused (_message_plan_between_turns), no Continue, Pause
+   * or Stop, and recovery found nothing to do.
    */
   async function stopTurn(sessionId, context, state, interruption) {
-    const { outcome, error } = interruptionStop(interruption);
+    const { outcome, error, summary } = interruptionStop(interruption);
     state.interruptions = recordInterruption(state.interruptions, interruption, false).history;
-    if (!requestReports(state, await worksPlan(context, state))) {
+    if (!await planWaits(context, state, { summary, message: error })) {
       moveRequest(state, "reply");
       state.error = error;
     }

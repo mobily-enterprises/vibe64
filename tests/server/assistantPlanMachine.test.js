@@ -1109,23 +1109,25 @@ test("where the AI that needs the person had completed the plan, the reply is an
   assert.equal(await readWorkPlan(f.context), null, "the check's pass made the plan Done");
 });
 
-// An interruption is the engine's, never an act of the request's (the owner, 22 Dec 2026): the plan builds on, waiting for
-// no one, and its request stays open, read as the AI having stopped without saying where it got, with Continue
-// (assistantRequestState.js requestView). The chat's red entry says what ended the turn; nothing goes on by itself
-// (7 Dec 2026).
-test("a plan turn the AI's error or a lost connection ends leaves the plan building and its request open for Continue; its red entry says why", async (t) => {
-  for (const [error, headline] of [
-    ["", /^The AI stopped with an error at \d\d:\d\d UTC\.\n/u],
-    ["The connection to Codex was lost.", /^The connection to the AI was lost at \d\d:\d\d UTC: The connection to Codex was lost\.\n/u],
-    ["Not logged in · Please run /login", /^The AI account needs signing in again at \d\d:\d\d UTC: Not logged in · Please run \/login\.\n/u]
+// A plan is never left working with no turn running and nothing on its way (the owner, 24 Dec 2026, item 17, superseding
+// 22 Dec's open request with Continue): a plan's turn the AI's error, a lost connection or a sign-out ended, not resumed,
+// leaves the plan waiting for the person, still on, saying what ended it, and its request ends with that wait. The
+// chat's red entry says what ended the turn; nothing goes on by itself (7 Dec 2026).
+test("a plan turn the AI's error or a lost connection ends leaves the plan waiting for the person, its request ended; its red entry says why", async (t) => {
+  for (const [error, headline, why] of [
+    ["", /^The AI stopped with an error at \d\d:\d\d UTC\.\n/u, "the AI stopped with an error"],
+    ["The connection to Codex was lost.", /^The connection to the AI was lost at \d\d:\d\d UTC: The connection to Codex was lost\.\n/u,
+      "the connection to the AI was lost"],
+    ["Not logged in · Please run /login", /^The AI account needs signing in again at \d\d:\d\d UTC: Not logged in · Please run \/login\.\n/u,
+      "the AI account is signed out"]
   ]) {
     const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
     await implement(f);
     const sends = f.sends.length;
     await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "failed", error, providerTurnId: f.state().turnId } } }, f.context);
     const { on, phase, waiting } = await readPlanState(f.context);
-    assert.deepEqual([on, phase, waiting], [true, "building", undefined], error);
-    assert.deepEqual([f.state().status, f.state().error, requestView(f.state())], ["working", undefined, "unreported"], error);
+    assert.deepEqual([on, phase, waiting?.kind, waiting?.why], [true, "building", "interrupted", why], error);
+    assert.deepEqual([f.state().status, f.state().error, requestView(f.state())], ["complete", undefined, "ended"], error);
     assert.ok(noticeTexts(f).some((text) => headline.test(text)), noticeTexts(f).join("\n---\n"));
     assert.equal(f.sends.length, sends, "nothing goes on by itself");
   }

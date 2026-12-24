@@ -74,7 +74,9 @@ list of passes, and no pass runs after it: run passes from
 - **Waiting for you**: the plan is still on, but can't go on by itself: the AI
   asked you something (until it says more: once the AI goes on past its
   question by itself, the question no longer counts), two turns
-  made no progress, you pressed **Stop**, its next turn couldn't start, or
+  made no progress, you pressed **Stop**, its AI's turn was stopped and not
+  resumed (a usage limit, a sign-out, the AI account changing, the AI engine
+  or Vibe64 stopping unexpectedly), its next turn couldn't start, or
   the final check failed again after its one automatic fix, couldn't run, was
   stopped or ran while the code changed. Your next message carries the plan
   on: its next turn answers you first, then goes on with the plan. Anything
@@ -154,7 +156,8 @@ box does.
 
 - The headline says why, in a few plain words after **Waiting for you:**, such
   as **the AI asked you something**, **2 turns without progress**, **you
-  stopped the AI's turn**, **the final check still fails after one fix**,
+  stopped the AI's turn**, **the AI engine stopped**, **the AI account
+  reached its usage limit**, **the final check still fails after one fix**,
   **the final check couldn't run**, **the final check was stopped** or **the
   code changed while the final check ran**: never a part's internal name. A
   wait for something outside the chat reads **Waiting for: …** in the AI's

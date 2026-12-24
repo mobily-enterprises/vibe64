@@ -63,12 +63,13 @@ resumed: sign in to the AI account again in AI Accounts.** after a sign-out;
 entry stays after a reload and every member of the session sees it. A request
 that asked only for a reply ended: in Main chat the next step above the message
 box says **Stopped before it finished.** with the same reason in one plain
-sentence, ending **Send a message to go on.**, and no button. An Auto request,
-or a plan's turn, stays where it was: the interruption is not an act of yours
-or the AI's, so nothing moves and nothing waits for you. Its card reads **The
-AI stopped without saying where it got**, with one **Continue**, which sends
-its step again; your next message goes on too (see [Auto
-workflow](auto-workflow.md)).
+sentence, ending **Send a message to go on.**, and no button. A plan's turn
+leaves the plan waiting for you, still on, as **Stop** does: its card reads
+**Waiting for you:** with what stopped the turn (such as **the AI engine
+stopped** when the signed-in AI account changed), with **Retry** and
+**Pause**, and your next message carries the plan on. A plan is never left
+working with nothing running and nothing on its way (see [Plan
+steps](plan-steps.md)).
 
 Going on is always yours: your next message goes on (a waiting plan's next
 turn answers it first, then carries the plan on), and the AI reads the conversation, the red entry included. Setting an

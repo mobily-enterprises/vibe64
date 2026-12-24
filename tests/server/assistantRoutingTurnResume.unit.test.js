@@ -407,10 +407,11 @@ for (const [cause, run, outcome, error] of [
   });
 }
 
-// An interruption is the engine's, never an act of the request's (the owner, 22 Dec 2026): the plan builds on, waiting for
-// no one, its request open and read as the AI having stopped without saying where it got (Continue); the red entry says
-// why. Nothing runs by itself.
-test("a plan's turn an interruption ends leaves the plan building and its request open for Continue, its red entry saying why: nothing runs by itself", async t => {
+// A plan is never left working with no turn running and nothing on its way (the owner, 24 Dec 2026, item 17, superseding
+// 22 Dec's open request with Continue, which a turn that had reported its outcome left with no Continue at all): a plan's
+// turn an interruption ended, not resumed, leaves the plan waiting for the person, still on, as their Stop does, and its
+// request ends with that wait; the red entry says why. Nothing runs by itself; the person's next message carries it on.
+test("a plan's turn an interruption ends leaves the plan waiting for the person and its request ended, its red entry saying why: nothing runs by itself", async t => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await publishPlanFixture(f.context, planDocument());
   await resumeReview(f);
@@ -421,8 +422,8 @@ test("a plan's turn an interruption ends leaves the plan building and its reques
   assert.deepEqual(timers, []);
   assert.equal(f.sends.length, sent, "nothing is sent");
   const { on, phase, waiting } = await readPlanState(f.context);
-  assert.deepEqual([on, phase, waiting], [true, "building", undefined]);
-  assert.deepEqual([f.state().status, f.state().error, requestView(f.state())], ["working", undefined, "unreported"]);
+  assert.deepEqual([on, phase, waiting?.kind, waiting?.why], [true, "building", "interrupted", "the connection to the AI was lost"]);
+  assert.deepEqual([f.state().status, f.state().error, requestView(f.state())], ["complete", undefined, "ended"]);
   assert.deepEqual(outcomes(f), ["not-resumed"], "its red entry says what ended the turn");
   await f.service.reconcile("session-1", f.context);
   assert.equal(f.sends.length, sent);
@@ -581,10 +582,10 @@ test("the person's message's turn that carries the plan on after a restart is th
   f.agent.sessionState = async () => ({ turn: { active: false } });
   await routing.afterTurn("session-1", end("turn-2", "failed", { error: "Codex stopped.", observationError: "The connection to Codex was lost." }), f.context);
   assert.equal(f.sends.length, 2, "nothing is resumed");
-  // The engine's failure moves nothing (the owner, 22 Dec 2026): the plan waits for no one, the request reads as the AI
-  // having stopped without saying where it got, and its red entry says what ended it.
+  // The engine's failure, not resumed, leaves the plan waiting for the person (the owner, 24 Dec 2026, item 17), its
+  // request ended with that wait, and its red entry says what ended it.
   const { waiting } = await readPlanState(f.context);
-  assert.deepEqual([waiting, requestView(f.state()), outcomes(f).at(-1)], [undefined, "unreported", "not-resumed"]);
+  assert.deepEqual([waiting?.why, requestView(f.state()), outcomes(f).at(-1)], ["the connection to the AI was lost", "ended", "not-resumed"]);
 });
 
 // The same incident's second half. A resume that can't be sent stops the plan, and its request ends keeping the delivery

@@ -174,12 +174,14 @@ for (const stage of ["implementation", "review"]) test(`wait at ${stage} leaves 
 });
 
 // A turn's end is no act (the owner, 22 Dec 2026): without a report nothing moves, and the person reads that the AI stopped
-// without saying where it got, with Continue; nothing retries it.
-for (const state of ["completed", "failed", "interrupted"]) test(`native ${state} without an outcome cannot complete or advance review: nothing moves, and it reads as stopped for Continue`, async t => {
+// without saying where it got, with Continue; nothing retries it. A turn that failed is an interruption Vibe64 did not
+// resume: its plan waits for the person instead (the owner, 24 Dec 2026, item 17); nothing retries it either.
+for (const state of ["completed", "failed", "interrupted"]) test(`native ${state} without an outcome cannot complete or advance review: nothing retries it, and it reads as stopped for Continue or waits for the person`, async t => {
   const f = await fixture(t); await review(f); const before = f.state();
   await f.service.afterTurn("session-1", end(before, state), f.context);
-  assert.equal(await runState(f), "working"); assert.equal(f.sends.length, 2);
-  assert.equal(requestView(f.state()), "unreported");
+  const failed = state === "failed";
+  assert.equal(await runState(f), failed ? "waiting" : "working"); assert.equal(f.sends.length, 2);
+  assert.equal(requestView(f.state()), failed ? "ended" : "unreported");
   assert.equal((await readWorkPlan(f.context)).status, "active");
 });
 

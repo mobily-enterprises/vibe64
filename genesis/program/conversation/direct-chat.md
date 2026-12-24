@@ -176,8 +176,9 @@ the person, saying why.
 A steer the request's turn received joins it and leaves the outcome that turn
 reported as it is: the AI's report stands until it reports again (22 Dec 2026,
 one truth). A workflow turn that ends without a report it can act on (none, a
-failed or interrupted turn, a report naming another turn, a plan that changed
-after it) moves nothing (assistantRequestState.js: a turn's end is no act);
+failed turn, a report naming another turn, a plan that changed
+after it) moves nothing; a plan's turn an interruption ended and Vibe64 did not
+resume leaves the plan waiting for the person instead (`stopTurn`, below) (assistantRequestState.js: a turn's end is no act);
 its request stays open, and reads "The AI stopped without saying where it got"
 (`requestView` "unreported") with one Continue, while its engine is idle; a
 request that asked only for a reply (`requestReports` false: one that works no
@@ -4463,8 +4464,10 @@ progress (`stalled`), the person's Stop (`assistantRoutingCancellation.js`,
 (`ended`: "the plan's next turn couldn't start"; one whose message may have left
 waits for Check delivery instead, and one refused beside the person's own turn,
 or the plan's own turn its engine resumed, waits for that turn's end, `stepWaitsForIdle`), or an interrupted turn
-whose resume after a restart couldn't be sent (B2's `assistantRoutingInterruptions.js`, `interrupted`; an
-interrupted turn not resumed leaves its request open, as below). Each ends the request, so
+Vibe64 did not resume: its engine stopped it (an account change, a usage limit, a sign-out, a crash) or its resume
+after a restart couldn't be sent (B2's `assistantRoutingInterruptions.js`, `interrupted`, its why what stopped it:
+"the AI engine stopped", say; item 17, 24 Dec 2026: a plan is never left working with no turn running and nothing on
+its way). Each ends the request (a running Master pass waits with it), so
 nothing continues the plan but the person's next message. A turn that ends
 without a confirmed outcome leaves nothing waiting: a turn's end is no act (the
 owner, 22 Dec 2026), so its request stays open, the plan as it is, and reads
@@ -4929,7 +4932,8 @@ plan's waits, and the person's next message carries it on); while the plan is pa
 request and starts nothing; accepted steering invalidates an older outcome and retains the running role; once the steered
 turn reports again and succeeds, it advances, completes and saves as an unsteered turn would. Stop prevents late work.
 Failed/interrupted turns, missing outcomes and changed plans end a reply-only request (`requestReports` false) with
-why; a request that reports stays open, its plan as it is, and reads `unreported` with Continue. Missing
+why; a request that reports stays open, its plan as it is, and reads `unreported` with Continue, except after an
+interruption Vibe64 did not resume, which leaves its plan waiting for the person. Missing
 final-explanation proof ends the request with why. Two no-progress turns end it the same way (a plan's waits, `stalled`); the
 person's message that carries the plan on starts that count again, and no limit counts automatic steps. Making a plan never authorises building it, as every turn's plan guidance says.
 
@@ -7977,15 +7981,20 @@ retry is up to the user") decides the rest, with one automatic step:
 - **Anything else stops it** (`stopTurn`): a crash, the engine stopping, a lost
   connection, an overloaded service, a sign-out, a usage limit, any other error.
   Its red entry (`not-resumed`, `sign-in` or `usage-limit`) is written once. A
-  request that reports where it got (`requestReports`: one that works the plan,
-  `worksPlan`) stays open, its plan as it is, and reads `unreported`, with
-  Continue: the turn's end is the engine's, not an act of the request's, so
-  nothing waits. Only a request that asks for a reply ends, with one plain
+  request that works the plan (`worksPlan`) leaves the plan waiting for the
+  person, still on, as their Stop does (`planWaits`, kind `interrupted`, its why
+  `interruptionStop`'s summary: "the AI engine stopped" after an account change
+  stopped it), and ends (`endWithPlan`; a running Master pass waits with it,
+  `waitInMasterPass`). Item 17, live 24 Dec 2026: such a request was left open
+  with its reported continue, which no turn's end would act on, so the plan sat
+  between its turns with no Continue, the person's messages joined a turn that
+  never came or were refused (`_message_plan_between_turns`), and recovery
+  found nothing to do. Any other request ends, with one plain
   error (`interruptionStop`: what ended it, then "Send a message to go on.",
   "Sign in to it again in AI Accounts, then send a message." after a sign-out,
   "Once the limit resets, send a message." at a usage limit). A plan is left
   waiting for the person, still on (`planWaits`: `records.waitForPerson`, kind
-  `interrupted`, "the turn could not be resumed after the restart"), only when
+  `interrupted`, "the turn could not be resumed after the restart") also when
   Vibe64 could not resume its turn: a resume that can't be sent, or a turn
   recovery could not settle (`stopUnrecovered`); its request ends, its one
   message saying to send a message. A send an earlier run left unsent keeps its
