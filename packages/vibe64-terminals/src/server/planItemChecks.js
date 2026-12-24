@@ -634,7 +634,9 @@ function sweepPlanCheckCopies(session) {
  * runner with `endPlanCheck` hears when the check ends, once, after its runs, however it ends, and its runs say they
  * are an item's own check (`itemCheck`): it may keep a run's place (its machine, its turn) for the check's next run
  * until then, so the run before the change never queues again behind other checks (7 Dec 2026: each run of one item
- * was placed and waited apart).
+ * was placed and waited apart). Both name the item (`item`): checks of different items of one session run at once
+ * (planCheckRuns.js keys them by session and item), so a host keeps each item's place apart (24 Dec 2026: a host that
+ * kept one place per session let one item's check end another's).
  * @param {object} context the plan's context
  * @param {{ sessionId: string, metadata?: Record<string, string> }} session the session, with its metadata
  * @param {number} number the item, numbered from 1
@@ -645,11 +647,11 @@ async function checkPlanItem(context, session, number, options = {}) {
   const runner = options.runner ?? NO_CHECK_RUNNER;
   // readable-check: allow method-probe - optional operation: a host's runner may hear when an item's check ends
   if (typeof runner?.endPlanCheck !== "function") return checkItem(context, session, number, options);
-  const itemRuns = { ...runner, runNamedFiles: (request) => runner.runNamedFiles({ ...request, itemCheck: true }) };
+  const itemRuns = { ...runner, runNamedFiles: (request) => runner.runNamedFiles({ ...request, itemCheck: true, item: number }) };
   try {
     return await checkItem(context, session, number, { ...options, runner: itemRuns });
   } finally {
-    await runner.endPlanCheck({ session });
+    await runner.endPlanCheck({ session, item: number });
   }
 }
 

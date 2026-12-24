@@ -321,13 +321,13 @@ runs everything. A refactor item needs no tests of its own; the plan's full run
 at its end covers it.
 
 An item's check runs its tests twice (on the session's code, then on the code
-before the plan), and a session's checks run one at a time, so the AI checks
-one item, then the next: starting several at once saves nothing. The check
-goes on by itself whatever happens to the AI's command. When it takes longer
-than 25 minutes (it may wait for a free place to run, or behind the session's
-other checks), the AI's command answers that it goes on, naming the checks it
-runs, and the AI asks again: that waits for the same check and gives its
-result, never starting a second one.
+before the plan). Checks of different items run at once, each on a free place
+the host gives it (a test-machine slot), so the AI checks every built item
+together rather than one after another. The check goes on by itself whatever
+happens to the AI's command. When it takes longer than 25 minutes (it may wait
+for a free place to run), the AI's command answers that it goes on, naming the
+checks it runs, and the AI asks again: that waits for the same check and gives
+its result, never starting a second one.
 
 What an item's check guarantees:
 

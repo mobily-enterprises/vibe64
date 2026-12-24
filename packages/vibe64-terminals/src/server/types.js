@@ -117,7 +117,9 @@
  * the whole Verification. Each answers what ran, or why nothing did.
  * @typedef {object} CheckRunner
  * @property {(request: { session: object, label: string, argv: string[], files: string[], runArgv: string[],
- *   listArgv: string[] | null, cwd: string, red: boolean, onStarted?: (runId: string) => void }) => Promise<CheckRun>} runNamedFiles
+ *   listArgv: string[] | null, cwd: string, red: boolean, onStarted?: (runId: string) => void, itemCheck?: boolean,
+ *   item?: number }) => Promise<CheckRun>} runNamedFiles `itemCheck` and `item` (the item's number) only to a runner
+ *   with endPlanCheck
  * @property {(request: { session: object, signal?: AbortSignal, tree?: string,
  *   onPart?: (part: { label: string, index: number, count: number, checkId?: string }) => void,
  *   answered?: Record<string, CheckRun>, narrowed?: Record<string, { files: string[], line: string }> }) =>
@@ -127,6 +129,9 @@
  *   `firstLines`; a part `answered` names (by label) passed on exactly what it checks and runs nothing, its answer
  *   as given; a part `narrowed` names runs only its failing `files` (its declared command, `--`, the files, as a check of
  *   named files plans them), printing `line` first (checkRunnerRecords.js)
+ * @property {(request: { session: object, item: number }) => (void | Promise<void>)} [endPlanCheck] told once when item
+ *   `item`'s own check ends, after its runs: the place its runs kept for the check's next run goes. Checks of different
+ *   items of one session run at once, so a kept place is the item's, never the whole session's
  * @property {() => Promise<boolean>} [runsBrowserChecks] answers true when it runs a Browser suite's test files that a
  *   Verification check runs (on a test machine) now: an item's check that names such files asks it once, and runs them
  *   as any file; without the method, or when it throws or answers after 10 s, they are refused

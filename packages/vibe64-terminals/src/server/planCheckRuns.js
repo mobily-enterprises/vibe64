@@ -3,7 +3,9 @@
 // come back to, and the agent started the same checks again beside the first, which clashed on the test databases).
 // The item's check (checkPlanItem) is Vibe64's own task, never its caller's: it goes on and records its result when the
 // call answers or is stopped. A call for an item whose check is still going waits for that one, never starting another,
-// and a check that ended with no call waiting gives its result to the item's next call.
+// and a check that ended with no call waiting gives its result to the item's next call. Checks of different items run
+// at once, each its own entry (keyed by the session and the item), its runs going to the host's check runner, which
+// places each (a free test-machine slot) (24 Dec 2026, the owner: "never one at a time per session").
 import { setTimeout as delay } from "node:timers/promises";
 import { workPlanItems } from "../shared/assistantWorkPlan.js";
 import { readWorkPlan } from "./assistantWorkPlan.js";

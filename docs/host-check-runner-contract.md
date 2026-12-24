@@ -57,6 +57,7 @@ Its `request` holds:
 | `red` | boolean | True for the before-change run: Vibe64 expects it to fail. |
 | `connected` | `{ name, path }[]`, optional | Red runs only: the session's connected copies as they were when the plan began, each a worktree Vibe64 made beside the source (below). Run with each `path` in place of the session's copy of that `name` (`connected/<name>` beside the source), as that copy would be sent and laid out; a copy it doesn't name is used as it is. |
 | `itemCheck` | boolean, optional | True for a run of an item's own check, sent only to a runner that has `endPlanCheck` (below). |
+| `item` | integer, optional | The item's number (1 for the first), sent with `itemCheck`. |
 | `onStarted` | function, optional | Call it with the run's id (the `runId` it will answer) as soon as the host has made the run, before it waits or runs: a plan check that answers before its runs end names the checks it is still running. A host that never calls it still works; the answer then names no check. |
 
 It answers one of:
@@ -98,12 +99,12 @@ The host runs only the Stack's declared check, planned and listed as above,
 never `argv` as it is: a request whose check the Stack in `cwd` doesn't declare
 is a refusal, since its exit would prove an item.
 
-### `endPlanCheck({ session })` (optional)
+### `endPlanCheck({ session, item })` (optional)
 
 Vibe64 calls it once when an item's own check ends, after all its runs,
 however it ended: green failed, no red run was needed, a run was refused or
-threw, or both ran. `session` is as above. It may answer a promise, which
-Vibe64 awaits.
+threw, or both ran. `session` is as above; `item` is the item's number, as its
+runs sent it. It may answer a promise, which Vibe64 awaits.
 
 It lets a host keep one place for an item's runs. Between a run with
 `itemCheck: true` and this call, the host may keep that run's place (its
@@ -113,8 +114,15 @@ queuing again behind other checks. This call lets the kept place go. A host
 should also let it go after a bounded time of its own, since a check whose
 process ends early never calls it.
 
-A runner without `endPlanCheck` gets no `itemCheck` field, and nothing else
-changes.
+Checks of different items of one session run at once, each sending its runs
+as soon as it starts, so the host places each as any check (a free
+test-machine slot). A second check of an item whose check is running joins
+it and sends nothing. A host keeps each item's place apart, by the session
+and `item`: one place for the whole session would let one item's check end
+or take another's.
+
+A runner without `endPlanCheck` gets no `itemCheck` or `item` field, and
+nothing else changes.
 
 ### `runsBrowserChecks()`, optional
 

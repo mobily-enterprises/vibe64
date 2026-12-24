@@ -3837,11 +3837,16 @@ the exit of a host check that outlives its call, while the check goes on, record
 its result and publishes the plan's change. A call for an item whose check is
 still going waits for that one, never starting another; a check that ended with
 no call waiting gives its result to the item's next call while the active plan's
-item still has the title and files it checked. A host runner with the optional
-`endPlanCheck` gets the item's runs marked `itemCheck` and is told once, after
-them, however the check ended (`checkPlanItem`'s `finally`), so it may keep one
-place (machine, slot, turn) for both runs and the red run never queues again; a
-runner without it gets its requests unchanged. For the host's own check, the
+item still has the title and files it checked. Checks of different items run at
+once (keyed by the session and the item; 24 Dec 2026, the owner: "never one at a
+time per session"), each sending its runs to the host's runner as it starts, which
+places each (a free test-machine slot); the help and the plan guidance say to
+check every built item together. A host runner with the optional
+`endPlanCheck` gets the item's runs marked `itemCheck` with the item's number
+(`item`) and is told once, after them, however the check ended
+(`checkPlanItem`'s `finally`), with that `item`, so it may keep one place
+(machine, slot, turn) for both runs, each item's apart, and the red run never
+queues again; a runner without it gets its requests unchanged. For the host's own check, the
 terminals feature provides the check policy (`vibe64.terminals.check-policy`,
 `createCheckPolicy` in `hostChecks.js`, exported as
 `@local/vibe64-terminals/server/hostChecks` with the runner's token), keyed by

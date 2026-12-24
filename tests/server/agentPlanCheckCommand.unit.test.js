@@ -22,12 +22,13 @@ test.after(() => rm(root, { force: true, recursive: true }));
 const helper = path.join(root, "vibe64-plan.mjs");
 const source = planCommandSource(CONTROL_ENV, "");
 await writeFile(helper, source);
-// The same helper with its request deadlines cut to a moment, so a control that never answers reaches them. The
-// generated source fixes both deadlines; this swaps exactly that one expression and nothing else.
-const DEADLINES = `timeout: checking ? ${PLAN_CHECK_ANSWER_MS + 60_000} : 15000,`;
-assert.equal(source.split(DEADLINES).length, 2, "the generated plan command has its request deadlines in one place");
+// The same helper with its request deadlines cut to a moment, so a control that never answers reaches them: a short
+// answer time (planCommandSource's answerMs), and the check's deadline swapped in the one expression that fixes both.
+const hurried = planCommandSource(CONTROL_ENV, "", { answerMs: 300 });
+const DEADLINES = `checking ? ${PLAN_CHECK_ANSWER_MS + 60_000} : 300)`;
+assert.equal(hurried.split(DEADLINES).length, 2, "the generated plan command has its request deadlines in one place");
 const hurriedHelper = path.join(root, "vibe64-plan-hurried.mjs");
-await writeFile(hurriedHelper, source.replace(DEADLINES, "timeout: 300,"));
+await writeFile(hurriedHelper, hurried.replace(DEADLINES, "checking ? 300 : 300)"));
 
 function runHelper(args, env = {}, file = helper) {
   return new Promise((resolve, reject) => {
@@ -108,12 +109,13 @@ test("any other plan command whose control never answers says it timed out and e
   assert.deepEqual(result, { exitCode: 1, stdout: "", stderr: "Plan command timed out. Read the current plan before retrying.\n" });
 });
 
-test("plan's help says in its first 20 lines that an item's check runs twice, one check at a time, and answers by its deadline", async () => {
+test("plan's help says in its first 20 lines that an item's check runs twice, different items' checks at once, and answers by its deadline", async () => {
   const result = await runHelper(["--help"]);
   assert.equal(result.exitCode, 0, result.stderr);
   const first = result.stdout.split("\n").slice(0, 20).join("\n");
   assert.match(first, /runs its tests twice \(before and after the change\)/u);
-  assert.match(first, /A session's checks run one at a time, so starting several at once saves nothing/u);
+  assert.match(first, /Checks of different items run at once, each on a free place the host's check runner gives it \(a test-machine slot\), so check every built item together rather than one after another/u);
+  assert.doesNotMatch(result.stdout, /one at a time/u);
   assert.match(first, /answers within 25 minutes, under an agent command's 30-minute limit/u);
   assert.match(first, /prints the ids of the checks it runs and exits 76: the item's check goes on, and running vibe64-helper plan check --item N again waits for it and gives its result/u);
 });
