@@ -45,4 +45,25 @@ async function readSessionMaker(store, sessionId) {
   return toText(await store.readMetadataValue(sessionId, "created_by"));
 }
 
-export { openRequestPerson, readSessionMaker, readSessionRequest, sessionRequestPerson };
+/**
+ * Whom a session's AI command acts for, read for each command: the person whose open request the session's AI works on
+ * (openRequestPerson), never whoever's request prepared the session's commands. With no request open (a session used
+ * only through its AI terminal, or a job the editor runs in it on its maker's behalf), the person who made the
+ * session, by its trusted record (readSessionMaker), as the host
+ * resolves them now: the owner's own session keeps the owner's permissions, a member's session has the member's.
+ * Nobody when the session has no such record, its maker is no longer a member (the host refuses them), or its last
+ * request was someone else's, whose work may still be running. The one rule for vibe64-helper env, and for a host's
+ * Preview launch that a start names no person for.
+ * @param {Pick<Vibe64SessionStore, "paths" | "readMetadataValue">} store
+ * @param {string} sessionId
+ * @param {(person: { username: string }) => Promise<object | null>} resolvePerson the person as the host resolves them now
+ */
+async function sessionCommandPerson(store, sessionId, resolvePerson) {
+  const request = await readSessionRequest(store, sessionId);
+  if (requestIsOpen(request)) return openRequestPerson(request);
+  const maker = await readSessionMaker(store, sessionId);
+  if (!maker || (request?.submittedBy && toText(request.submittedBy.username) !== maker)) return null;
+  return resolvePerson({ username: maker }).catch(() => null);
+}
+
+export { openRequestPerson, readSessionMaker, readSessionRequest, sessionCommandPerson, sessionRequestPerson };

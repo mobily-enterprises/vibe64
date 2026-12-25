@@ -25,6 +25,7 @@
     "./server/projectExecutionEnv": "./src/server/projectExecutionEnv.js",
     "./server/serviceControl": "./src/server/serviceControl.js",
     "./server/previewLaunchHost": "./src/server/previewLaunchHost.js",
+    "./server/sessionRequestPerson": "./src/server/sessionRequestPerson.js",
     "./server/stagingEnvironment": "./src/server/stagingEnvironment.js",
     "./server/productionEnvironment": "./src/server/productionEnvironment.js",
     "./server/savedEnvValueLinks": "./src/server/savedEnvValueLinks.js",

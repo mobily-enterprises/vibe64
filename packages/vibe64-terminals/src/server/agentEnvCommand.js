@@ -21,8 +21,7 @@ import {
   writeExecutableFileIfChanged
 } from "./writeExecutableFileIfChanged.js";
 import { createAgentCommandProjectBinding } from "./agentCommandProjectBinding.js";
-import { openRequestPerson, readSessionMaker, readSessionRequest } from "./sessionRequestPerson.js";
-import { requestIsOpen } from "@local/vibe64-runtime/shared/assistantRequestState";
+import { sessionCommandPerson } from "./sessionRequestPerson.js";
 import { createEnvScopes } from "./envScopes.js";
 import { offersStagingEnvironment } from "./stagingEnvironment.js";
 import { NO_PRODUCTION_ENVIRONMENT, offersProductionEnvironment } from "./productionEnvironment.js";
@@ -128,22 +127,9 @@ function createAgentEnvCommandService({
     changed: ["Vibe64 Env command session project no longer matches its bound project.", "vibe64_agent_env_command_project_binding_changed"]
   });
 
-  /**
-   * Whom a command acts for, read for each command: the person whose open request the session's AI works on
-   * (sessionRequestPerson.js), never whoever's request prepared the session's commands. With no request open (a
-   * session used only through its AI terminal), the person who made the session, by its trusted record
-   * (readSessionMaker), as the host resolves them now: the owner's own session keeps the owner's permissions, a
-   * member's session has the member's. Nobody when the session has no such record, its maker is no longer a member
-   * (the host refuses them), or its last request was someone else's, whose work may still be running.
-   * @param {string} sessionId
-   */
+  /** Whom a command acts for (sessionCommandPerson), read for each command. @param {string} sessionId */
   async function requestPerson(sessionId) {
-    const store = await project.createSessionStore({ sessionId });
-    const request = await readSessionRequest(store, sessionId);
-    if (requestIsOpen(request)) return openRequestPerson(request);
-    const maker = await readSessionMaker(store, sessionId);
-    if (!maker || (request?.submittedBy && toText(request.submittedBy.username) !== maker)) return null;
-    return resolvePerson({ username: maker }).catch(() => null);
+    return sessionCommandPerson(await project.createSessionStore({ sessionId }), sessionId, resolvePerson);
   }
   async function bindSession(sessionId = "") {
     const binding = await projectBinding.bind(sessionId);
