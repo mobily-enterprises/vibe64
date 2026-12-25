@@ -871,3 +871,22 @@ test('scan status and notifications survive readers leaving, duplicate admission
     assert.equal((await readGenesisCity(root, 'machine')).exists, true, 'failure retains the last valid artifact');
   });
 });
+
+test('an inspector folder missing from the checkout is refused in plain words, without the host path or errno', async () => {
+  await withTempRoot(async root => {
+    const machine = architectureFixture(); await writeCities(root, { machine });
+    const service = createService({ logger: console, publishSessionChanged: async () => null, project: projectServiceFor(root),
+      runtimeReader: () => ({ available: true, runtimes: [] }),
+      inspectorReader: async () => { const inspection = inspectorFixture(); inspection.inspectors[0].workdir = 'tools/inspect'; return inspection; },
+      refresher: async () => { assert.fail('A missing inspector folder must be rejected before scanning source'); },
+      runCommand: async () => { assert.fail('An inspector without its folder must not run'); }
+    });
+    const result = await service.refresh({ sessionId: 'session-1' });
+    assert.equal(result.code, 'vibe64_architecture_directory_invalid');
+    assert.match(result.error, /Fixture needs the tools folder/u);
+    for (const text of [result.error, (await service.readRefreshStatus({ sessionId: 'session-1' })).refresh.message]) {
+      assert.doesNotMatch(String(text), /ENOENT|lstat/u);
+      assert.equal(String(text).includes(root), false, 'no host path reaches the person');
+    }
+  });
+});

@@ -329,6 +329,36 @@ it("says how plans get queued when none is, keeps the list's place while it load
   expect(read.reload).toHaveBeenCalledTimes(1);
 });
 
+// History lists the archived plans of the plan read the dialog starts when it opens: until that read answers, or after it
+// failed, the list is unknown, and is never said to be empty.
+it("keeps the history's place while the plan loads, and never says no plans are archived beside a failed read", async () => {
+  const { root } = await mountPlan(summary({ history: [ARCHIVED], queue: queue({ entries: [] }) }));
+  await click(planButton(root));
+  expect(tabs(root).props.modelValue).toBe("history");
+  const noPlans = () => textOf(root).includes("No archived plans");
+  const loading = () => all(root).find((one) => one.props.ariaLabel === "Loading plan");
+  expect(loading()?.tag).toBe("v-skeleton-loader");
+  expect(noPlans()).toBe(false);
+
+  // The read failed: why, with Retry, and nothing says the history is empty.
+  mocks.plan.loadError.value = "The plan could not be loaded.";
+  await Vue.nextTick();
+  expect(textOf(root)).toContain("The plan could not be loaded.");
+  expect(loading()).toBe(undefined);
+  expect(noPlans()).toBe(false);
+
+  // Read at last: an empty history is said, a listed one is shown.
+  mocks.plan.loadError.value = "";
+  mocks.plan.data.value = { available: false, history: [], text: "", progressText: "" };
+  await Vue.nextTick();
+  expect(noPlans()).toBe(true);
+  expect(loading()).toBe(undefined);
+  mocks.plan.data.value = { available: false, history: [ARCHIVED], text: "", progressText: "" };
+  await Vue.nextTick();
+  expect(noPlans()).toBe(false);
+  expect(textOf(root)).toContain("Contact threads");
+});
+
 it("moves, removes and resumes through the queue's routes, reading the plan again after each", async () => {
   const { root, summary: read } = await mountPlan(summary({ queue: queue({ paused: true, reason: "Ana paused Contact threads" }) }));
   await openQueued(root);

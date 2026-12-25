@@ -77,7 +77,7 @@ function checkStop(answer) {
   }
   if (answer?.refusal) {
     const { reason, part = "", runId = "" } = answer.refusal;
-    return { kind: "check-not-run", part, checkId: runId, message: `The plan's final check couldn't run${part ? ` (${part})` : ""}: ${reason}.` };
+    return { kind: "check-not-run", part, checkId: runId, message: `The plan's final check couldn't run${part ? ` (${part})` : ""}: ${String(reason ?? "").replace(/\.+$/u, "")}.` };
   }
   if (answer?.exit === 0) return null;
   const failing = (Array.isArray(answer?.parts) ? answer.parts : []).filter((entry) => entry.exit !== 0);

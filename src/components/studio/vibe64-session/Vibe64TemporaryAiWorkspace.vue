@@ -13,6 +13,7 @@
       :session-id="props.sessionId"
       :repository-busy="props.repositoryBusy"
       :closing-task="closingTask"
+      :creating-task="creatingTask"
       :stopping-task-id="stoppingTaskId"
       @select-main-chat="selectMainChat"
       @select-task="selectTask"
@@ -173,6 +174,16 @@
         </template>
       </Vibe64EphemeralConversationMessages>
     </template>
+    <div
+      v-else-if="loadingFirstChat"
+      class="vibe64-temporary-ai__loading"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+    >
+      <p class="text-body-medium on-surface-variant mb-3">Loading temporary chats…</p>
+      <v-skeleton-loader type="paragraph, list-item-two-line" />
+    </div>
     <Vibe64SessionAssistantMenu
       v-model="customOpen" :target="customTarget" :session="modeSession"
       :can-configure="props.canConfigureRouting" :changes-disabled="props.repositoryBusy || activeTask?.status === 'closing'"
@@ -348,6 +359,11 @@ const {
 const customOpen = ref(false);
 const customTarget = ref(null);
 const activeTask = temporary.activeTask;
+// The revision of the first-chat preparation under way (0 when none): the saved list is read before the first chat starts.
+const preparingFirstTaskRevision = ref(0);
+const loadingFirstChat = computed(() => Boolean(
+  !activeTask.value && !temporary.restoreError.value && (preparingFirstTaskRevision.value || newTaskOpen.value)
+));
 watch(() => activeTask.value?.id, () => { customOpen.value = false; });
 const {
   focusSendButton,
@@ -391,10 +407,15 @@ function showWorkspace() {
 // list read as empty starts a chat; saved chats open instead, and a list that
 // cannot be read shows its error.
 async function openFirstTask(revision) {
-  await temporary.restoreTasks();
-  if (revision !== selectionRevision.value || temporary.restoreError.value) return;
-  if (temporary.tasks.value.length) showWorkspace();
-  else await openNewTask();
+  preparingFirstTaskRevision.value = revision;
+  try {
+    await temporary.restoreTasks();
+    if (revision !== selectionRevision.value || temporary.restoreError.value) return;
+    if (temporary.tasks.value.length) showWorkspace();
+    else await openNewTask();
+  } finally {
+    if (preparingFirstTaskRevision.value === revision) preparingFirstTaskRevision.value = 0;
+  }
 }
 
 function updateActiveAgentSetting(parameterId = "", value = "") {
@@ -460,6 +481,12 @@ defineExpose({
 .vibe64-temporary-ai__error {
   color: rgba(var(--v-theme-on-surface), 0.66);
   font-size: 0.82rem;
+}
+
+.vibe64-temporary-ai__loading {
+  min-height: 0;
+  overflow: hidden;
+  padding: 1rem;
 }
 
 .vibe64-temporary-ai__feedback {

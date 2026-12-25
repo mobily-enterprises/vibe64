@@ -33,7 +33,17 @@ function within(roots, filename) {
 async function databaseFile(filename, roots = []) {
   const outside = () => Object.assign(new Error("SQLite database must be a file inside the session."), { code: "SQLITE_OUTSIDE_ROOTS" });
   if (roots.length && !within(roots.map((root) => path.resolve(root)), path.resolve(filename))) throw outside();
-  if (!(await lstat(filename)).isFile()) throw new Error("SQLite database must be an existing regular file.");
+  const entry = await lstat(filename).catch((error) => {
+    // The person reads this: the server's path and errno stay out of it.
+    if (error?.code === "ENOENT") {
+      throw Object.assign(
+        new Error("The SQLite database file doesn't exist yet. Create it (for example by running the project's migrations), then refresh."),
+        { code: "vibe64_session_database_sqlite_missing" }
+      );
+    }
+    throw error;
+  });
+  if (!entry.isFile()) throw new Error("SQLite database must be an existing regular file.");
   const real = await realpath(filename);
   if (roots.length && !within(await Promise.all(roots.map((root) => realpath(root))), real)) throw outside();
   return real;

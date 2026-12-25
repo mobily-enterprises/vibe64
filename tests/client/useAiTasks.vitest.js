@@ -178,4 +178,105 @@ describe("a session's AI task in the browser", () => {
     await settle();
     expect(host.toast).toEqual({ text: "Fix project setup: Done.", action: true });
   });
+
+  it("sends a Check now once, however often it is pressed before the server answers", async () => {
+    const server = heldServer();
+    const { tasks } = await mountTasks(server);
+    await server.answer(0, { tasks: [TASK], viewerId: "ana" });
+    const first = tasks.check();
+    void tasks.check();
+    void tasks.finish();
+    expect(tasks.acting.value).toBe(true);
+    expect(server.calls.map(({ method, path }) => `${method} ${path.split("/").at(-1)}`)).toEqual(["GET ai-tasks", "POST check"]);
+    await server.answer(1, { task: { ...TASK, revision: 2, phase: "checking" } });
+    await first;
+    expect(tasks.acting.value).toBe(false);
+    void tasks.finish();
+    expect(server.calls.map(({ path }) => path.split("/").at(-1))).toEqual(["ai-tasks", "check", "finish"]);
+  });
+
+  it("lets Cancel through while another action waits, and again while it is cancelling", async () => {
+    const server = heldServer();
+    const { tasks } = await mountTasks(server);
+    await server.answer(0, { tasks: [TASK], viewerId: "ana" });
+    void tasks.check();
+    void tasks.cancel();
+    void tasks.cancel();
+    expect(server.calls.map(({ path }) => path.split("/").at(-1))).toEqual(["ai-tasks", "check", "cancel", "cancel"]);
+  });
+
+  it("closes once, however often Close is pressed before the server answers", async () => {
+    const server = heldServer();
+    const { tasks } = await mountTasks(server);
+    await server.answer(0, { tasks: [ENDED], viewerId: "ana" });
+    const closing = tasks.close();
+    void tasks.close();
+    expect(server.calls.map(({ method }) => method)).toEqual(["GET", "DELETE"]);
+    await server.answer(1, { ok: true, closed: true });
+    await closing;
+    expect(tasks.error.value).toBe("");
+  });
+
+  it("shows the server's reason when Close is refused, and the plain words when it gave none", async () => {
+    const server = heldServer();
+    const { tasks } = await mountTasks(server);
+    await server.answer(0, { tasks: [ENDED], viewerId: "ana" });
+    const refused = tasks.close();
+    server.calls[1].reject(new Error("Only the person who started this task can close it."));
+    await refused;
+    expect(tasks.error.value).toBe("Only the person who started this task can close it.");
+    const silent = tasks.close();
+    server.calls[2].reject(new Error(""));
+    await silent;
+    expect(tasks.error.value).toBe("That didn't finish. Try again.");
+  });
+
+  it("drops a request error once a newer state of the task arrives, and keeps it for the same state", async () => {
+    const server = heldServer();
+    const { tasks } = await mountTasks(server);
+    await server.answer(0, { tasks: [TASK], viewerId: "ana" });
+    const failing = tasks.check();
+    server.calls[1].reject(new Error("That didn't reach Vibe64. Try again."));
+    await failing;
+    expect(tasks.error.value).toBe("That didn't reach Vibe64. Try again.");
+    // The read that follows the failure finds the task as it was: the error still explains the press.
+    await server.answer(2, { tasks: [TASK], viewerId: "ana" });
+    expect(tasks.error.value).toBe("That didn't reach Vibe64. Try again.");
+    taskChanged({ aiTask: { ...TASK, revision: 2, phase: "checking" } });
+    expect(tasks.error.value).toBe("");
+  });
+
+  it("drops a request error once the task has gone", async () => {
+    const server = heldServer();
+    const { tasks } = await mountTasks(server);
+    await server.answer(0, { tasks: [ENDED], viewerId: "ana" });
+    const failing = tasks.close();
+    server.calls[1].reject(new Error("Closing failed."));
+    await failing;
+    expect(tasks.error.value).toBe("Closing failed.");
+    taskChanged({ aiTaskClosed: ENDED });
+    expect(tasks.task.value).toBe(null);
+    expect(tasks.error.value).toBe("");
+  });
+
+  it("reads the task again when the first read failed and nothing else says it changed", async () => {
+    const server = heldServer();
+    const { tasks } = await mountTasks(server);
+    vi.useFakeTimers();
+    try {
+      server.calls[0].reject(new Error("offline"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tasks.loaded.value).toBe(false);
+      expect(server.calls).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(server.calls.map(({ method }) => method)).toEqual(["GET", "GET"]);
+      server.calls[1].resolve({ tasks: [TASK], viewerId: "ana" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect([tasks.loaded.value, tasks.task.value?.id]).toEqual([true, "task-1"]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(server.calls).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -579,6 +579,9 @@ test.describe("Vibe64 pages", () => {
       });
 
       await page.goto(`${world.origin}${DASHBOARD_PATH}`);
+      // Once the page has opened (its chat toggle shows): a phone opens the Dashboard's page on the project side, the
+      // chat behind Show chat.
+      await expect(page.getByRole("button", { name: /^(?:Show chat|Show project|Collapse chat)$/u }).first()).toBeVisible();
       const showChat = page.getByRole("button", { name: "Show chat", exact: true });
       if (await showChat.isVisible()) await showChat.click();
       const card = page.locator('[data-test="page-link-card"]');
@@ -613,8 +616,8 @@ test.describe("Vibe64 pages", () => {
       await expect(page.locator('[data-test="page-viewer-title"]')).toBeVisible();
 
       await page.goto(`${world.origin}${DASHBOARD_PATH}/pages`);
-      // A phone opens a Dashboard link with the chat in front.
-      if (width < 600) await page.getByRole("button", { name: "Show project", exact: true }).click();
+      // A phone opens a Dashboard page's address on the project side, the chat behind Show chat.
+      if (width < 600) await expect(page.getByRole("button", { name: "Show chat", exact: true })).toBeVisible();
       const rows = page.locator('[data-test="pages-list"] tbody tr');
       await expect(rows).toHaveCount(2);
       await expect(rows.nth(0)).toHaveAttribute("data-page-id", summary.pageId);
@@ -645,8 +648,8 @@ test.describe("Vibe64 pages", () => {
       const version = async () => (await world.inProject(() => world.pages.readPage({ pageId: issues.pageId }))).page.version;
 
       await page.goto(`${world.origin}${DASHBOARD_PATH}/pages`);
-      // A phone opens a Dashboard link with the chat in front.
-      if (width < 600) await page.getByRole("button", { name: "Show project", exact: true }).click();
+      // A phone opens a Dashboard page's address on the project side, the chat behind Show chat.
+      if (width < 600) await expect(page.getByRole("button", { name: "Show chat", exact: true })).toBeVisible();
       const cell = page.locator(`[data-test="pages-list"] tr[data-page-id="${issues.pageId}"] [data-test="page-refresh"]`);
       const state = cell.locator('[data-test="page-refresh-state"]');
       const button = (name: string) => cell.getByRole("button", { name, exact: true });

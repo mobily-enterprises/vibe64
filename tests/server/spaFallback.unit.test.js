@@ -42,3 +42,29 @@ test("page routes serve the built index from memory until a build replaces it", 
     await rm(distRoot, { recursive: true, force: true });
   }
 });
+
+test("a page route with no frontend build says so in words, as a page for a browser and as JSON with a message for a client", async () => {
+  let handler;
+  registerSpaNotFoundHandler({ addHook: () => {}, setNotFoundHandler: (value) => { handler = value; } }, { distRoot: "/nowhere", hasWebBuild: false });
+  const answer = async (headers) => {
+    const sent = { headers: {} };
+    const reply = {
+      code: (status) => { sent.status = status; return reply; },
+      header: (name, value) => { sent.headers[name.toLowerCase()] = value; return reply; },
+      type: (type) => { sent.type = type; return reply; },
+      send: (body) => { sent.body = body; return sent; }
+    };
+    return handler({ url: "/projects", method: "GET", headers }, reply);
+  };
+  const page = await answer({ accept: "text/html,application/xhtml+xml,*/*;q=0.8" });
+  assert.equal(page.status, 404);
+  assert.match(page.type ?? page.headers["content-type"], /^text\/html/u);
+  assert.equal(typeof page.body, "string");
+  assert.match(page.body, /npm run build/u);
+  assert.match(page.body, /<html/u);
+  const client = await answer({ accept: "application/json" });
+  assert.equal(client.status, 404);
+  assert.equal(client.body.statusCode, 404);
+  assert.match(client.body.message, /npm run build/u);
+  assert.equal(client.body.error, "Not Found");
+});

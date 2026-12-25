@@ -24,14 +24,20 @@ const REPO_INCOMING_FOLDER = "vibe64-file-incoming";
 const INCOMING_STALE_DAYS = 7;
 
 /**
- * When putting an item back fails, the error says where it is kept.
+ * When putting an item back fails, the error says which item it is and who can recover it. The person cannot reach the
+ * incoming folder from Files, so they are not told to move anything: the kept place is for the workspace owner or Colleague,
+ * and stays in the error's details.
+ * @param {{ incoming: string }} context
+ * @param {string} keptAt where the item is kept
+ * @param {string} [original] the item's own name, as the person knew it
  */
-function keptError(context, keptAt) {
+function keptError(context, keptAt, original = "") {
   const where = `${context.incoming}/${path.basename(keptAt)}`;
+  const item = original ? `“${original}”` : "An item";
   return sourceEditorError(
-    `This could not finish, and the item could not be put back. It is kept as “${where}” for ${INCOMING_STALE_DAYS} days; move it back before then.`,
+    `This could not finish, and ${item} could not be put back. Files has kept it aside for ${INCOMING_STALE_DAYS} days. Ask the workspace owner or Colleague to restore it before then.`,
     "vibe64_files_item_kept",
-    { path: where },
+    { path: where, ...(original ? { name: original } : {}) },
     500
   );
 }
@@ -197,7 +203,7 @@ async function placeIncoming(context, incoming, staged, target, options = {}) {
     await rename(staged, target);
   } catch (error) {
     await rename(aside, target).catch(() => {
-      throw keptError(context, aside);
+      throw keptError(context, aside, path.basename(target));
     });
     throw error;
   }

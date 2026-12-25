@@ -500,7 +500,9 @@ for (const [width, scheme] of WIDTH_AND_SCHEME) {
       await expect(page.locator(`.v-theme--${scheme}`).first()).toBeAttached();
       await clickWhenShown(launcher);
       await clickWhenShown(page.getByRole("button", { name: "Previous conversations", exact: true }));
-      await clickWhenShown(history.getByRole("button", { name: /0 unconfirmed/u }));
+      // The earlier conversation is named by when it ended, in the person's own time; none of its words is unconfirmed.
+      const ended = await page.evaluate(() => new Date("2026-11-30T09:00:00Z").toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
+      await clickWhenShown(history.getByRole("button", { name: ended, exact: true }));
       await clickWhenShown(earlierLink);
       await expectSelectedTab(page, "Session Dropzone");
       await expectAreaFile(dropZone(page), "q3.csv", FILES["drop-zone"]["reports/q3.csv"]);
@@ -542,8 +544,8 @@ for (const [width, scheme] of WIDTH_AND_SCHEME) {
     page.on("pageerror", (error) => errors.push(error.message));
     try {
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/history/archived-1`);
-      // On a phone the chat stays in front; History is on the project side.
-      if (width < 600) await clickWhenShown(page.getByRole("button", { name: "Show project", exact: true }));
+      // A phone opens History's address on the project side, the chat behind Show chat.
+      if (width < 600) await shown(page.getByRole("button", { name: "Show chat", exact: true }));
       await clickWhenShown(page.locator(".studio-archived-session-detail__conversation .assistant-transcript").getByRole("link", { name: "the brief", exact: true }));
       await atUrl(page, /\/dashboard\/project-files(?:\?|$)/u);
       await expect(page).toHaveURL(/\/dashboard\/project-files(?:\?|$)/u);

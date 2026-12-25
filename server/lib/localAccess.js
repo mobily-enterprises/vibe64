@@ -100,12 +100,28 @@ function urlWithLocalAccessToken(url, token) {
   return parsed.href;
 }
 
-function refuseRequest(response) {
-  const body = JSON.stringify({ ok: false, errors: [LOCAL_ACCESS_REFUSAL] });
+const LOCAL_ACCESS_REFUSAL_PAGE = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Open Vibe64 from its own address</title></head>
+<body style="font-family: system-ui, sans-serif; margin: 3rem auto; max-width: 36rem; padding: 0 1rem">
+<h1 style="font-size: 1.25rem">Open Vibe64 from its own address</h1>
+<p>${LOCAL_ACCESS_REFUSAL.message}</p>
+</body>
+</html>
+`;
+
+/** A person's browser opening a page (not an API call) is told in a page; every other caller gets the JSON refusal. */
+function wantsPage(request, url) {
+  return ["GET", "HEAD"].includes(request.method) && !url.pathname.startsWith("/api/") &&
+    /\btext\/html\b/iu.test(String(request.headers.accept || ""));
+}
+
+function refuseRequest(response, { page = false } = {}) {
+  const body = page ? LOCAL_ACCESS_REFUSAL_PAGE : JSON.stringify({ ok: false, errors: [LOCAL_ACCESS_REFUSAL] });
   response.writeHead(403, {
     "cache-control": "no-store",
     "content-length": Buffer.byteLength(body),
-    "content-type": "application/json; charset=utf-8"
+    "content-type": page ? "text/html; charset=utf-8" : "application/json; charset=utf-8"
   });
   response.end(body);
 }
@@ -173,7 +189,7 @@ function requireLocalAccessToken(server, { token }) {
         response.end();
         return true;
       }
-      refuseRequest(response);
+      refuseRequest(response, { page: wantsPage(request, url) });
       return true;
     }
     if (event === "upgrade" && !LOCAL_ACCESS_OPEN_UPGRADE_PATHS.has(requestPath(args[0])) &&

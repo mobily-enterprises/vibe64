@@ -1,4 +1,5 @@
 import { shallowRef } from "vue";
+import { learningErrorText } from "@/lib/vibe64LearningErrorText.js";
 import { EMPTY_PRACTICE, VIBE64_LEARNING_ROUTES, VIBE64_LESSON_IN_PROGRESS_CODE, normalizePractice } from "@/lib/vibe64LearningModel.js";
 import { followHeldRequest } from "@/lib/vibe64HeldRequest.js";
 
@@ -48,7 +49,7 @@ function createLearningPracticeList({ state, request }) {
     } catch (cause) {
       // A read failure never replaces a shown action failure.
       if (expected === practiceReads && (!state.attemptsError || attemptsErrorFromRead)) {
-        state.attemptsError = String(cause?.message || "Your lessons could not be read. Try again.");
+        state.attemptsError = learningErrorText(cause, "Your lessons could not be read. Try again.");
         attemptsErrorFromRead = true;
       }
     }
@@ -208,7 +209,7 @@ function createLearningAttempts({ state, request, pending, modes, practiceList }
       await Promise.all([modes.readLearningMode(), practiceList.readPractice()]);
       return expected === viewer ? result : null;
     } catch (cause) {
-      if (expected === viewer) practiceList.showActionError(String(cause?.message || fallback));
+      if (expected === viewer) practiceList.showActionError(learningErrorText(cause, fallback));
       return null;
     } finally {
       if (expected === viewer && state.busy === kind) state.busy = "";

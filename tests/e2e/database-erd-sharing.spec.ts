@@ -1810,7 +1810,7 @@ test("@overview-drag-stability a failed save discards queued writes and restores
     expect(JSON.parse(await server.readOverviewFile()).positions).toBeUndefined();
     expect(writes).toBe(1);
     await expect(actor).toHaveClass(/draggable/);
-    await expect(page.getByText(/changed|could not be saved/i).first()).toBeVisible();
+    await expect(page.getByText("The data overview changed. Reload it before saving your grouping.").first()).toBeVisible();
   } finally { releaseSave(); await context.close().catch(() => {}); await server.close(); }
 });
 

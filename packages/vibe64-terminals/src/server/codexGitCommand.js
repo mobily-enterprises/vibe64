@@ -217,6 +217,26 @@ async function readSessionCopies(project, session) {
   return sessionConnectedCopies({ metadata: { ...session.metadata, connected_copies: recorded } });
 }
 
+/** The session's connected copies; a failure that names no cause is the copies' own record being invalid. */
+async function readSessionCopiesOrRefuse(project, session) {
+  try {
+    return await readSessionCopies(project, session);
+  } catch (error) {
+    if (error && typeof error === "object" && !error.code) error.code = "vibe64_connected_copies_invalid";
+    throw error;
+  }
+}
+
+/**
+ * The refusal of a command whose place could not be worked out: a refusal of Vibe64's own (a code of its own) keeps its
+ * words, and any other failure is said in the person's, since it is not about their connected repositories.
+ * @param {unknown} error
+ */
+function placementFailure(error) {
+  if (typeof error?.code === "string" && error.code.startsWith("vibe64_")) return commandFailure(error.message, error.code);
+  return commandFailure("Vibe64 could not check where this Git command acts, so it ran nothing. Run it again.", "vibe64_codex_git_command_place_failed");
+}
+
 function localGitCommandToolHome() {
   return {
     ok: true,
@@ -500,7 +520,7 @@ function createCodexGitCommandService({
     // see that folder at /tmp, so a path the command names there is the folder's, and its checks run there too.
     const tmpIsSessionTemp = Boolean(vibe64ManagedExecutionProvider());
     const places = createSessionGitPlaces({
-      readCopies: () => readSessionCopies(project, session),
+      readCopies: () => readSessionCopiesOrRefuse(project, session),
       sourceRoot: path.resolve(actor.sourceRoot),
       tmpIsSessionTemp
     });
@@ -565,7 +585,7 @@ function createCodexGitCommandService({
         })
         : await placeGithubCommand(places, commandCwd);
     } catch (error) {
-      return finish(commandFailure(error.message, error.code || "vibe64_connected_copies_invalid"), actor);
+      return finish(placementFailure(error), actor);
     }
     if (placed.failure) return finish(placed.failure, { ...actor, cwd: commandCwd });
     const commandRoot = placed.place.root;

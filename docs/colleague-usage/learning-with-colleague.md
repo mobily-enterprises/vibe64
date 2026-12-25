@@ -178,7 +178,7 @@ of your own projects. The buttons under **Courses** → **In progress** and
 
 Lessons started before Learning v2 were taught by a separate lesson
 conversation, with quizzes and practical grading. Those attempts and their saved
-results are not kept by Rev 4's learning space reset. Start the lesson again in
+results were removed by the learning space reset, and none is kept. Start the lesson again in
 its current format and Colleague teaches it from its steps.
 
 ## Courses and starts

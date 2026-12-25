@@ -30,6 +30,13 @@ watch(() => [basePath.value, number.value, route.query.issueSearch, route.query.
 function labelsApplied({ number: issueNumber, basePath: requestBasePath }) {
   if (basePath.value === requestBasePath) selectedNumbers.value = selectedNumbers.value.filter((value) => value !== issueNumber);
 }
+// A closed list, a search or a label can be empty while the repository has issues; Open and All empty means none yet.
+const filtered = computed(() => state.value === "closed" || selectedLabels.value.length > 0 ||
+  Boolean(String(route.query.issueSearch || "").trim()));
+function clearFilters() {
+  searchDraft.value = "";
+  return filter("open", []);
+}
 const editorOpen = ref(false);
 const editorMode = ref("create");
 const editorIssue = shallowRef(null);
@@ -181,17 +188,24 @@ function date(value) {
                 <template #append>
                   <span
                     class="d-flex align-center ga-1 ml-3 text-label-medium on-surface-variant"
-                    :aria-label="`${item.comments.totalCount} comments`"
+                    :aria-label="`${item.comments.totalCount} ${item.comments.totalCount === 1 ? 'comment' : 'comments'}`"
                   ><v-icon icon="$comment" size="18" />{{ item.comments.totalCount }}</span>
                 </template>
               </v-list-item>
             </div>
           </template>
         </v-list>
-        <v-sheet v-else rounded="xl" color="surface-light" class="pa-8 text-center">
+        <v-sheet v-else-if="filtered" rounded="xl" color="surface-light" class="pa-8 text-center" data-test="issues-nothing-matches">
           <v-icon icon="$radioOn" size="40" class="mb-3" />
-          <p class="text-title-medium mb-1">No issues here</p>
-          <p class="text-body-medium on-surface-variant ma-0">Try a different filter or search.</p>
+          <p class="text-title-medium mb-1">Nothing matches</p>
+          <p class="text-body-medium on-surface-variant mb-3">No issues match this search, label or state.</p>
+          <v-btn variant="tonal" rounded="pill" data-test="issues-clear-filters" @click="clearFilters">Clear filters</v-btn>
+        </v-sheet>
+        <v-sheet v-else rounded="xl" color="surface-light" class="pa-8 text-center" data-test="issues-first-use">
+          <v-icon icon="$radioOn" size="40" class="mb-3" />
+          <p class="text-title-medium mb-1">{{ state === 'all' ? 'No issues yet' : 'No open issues' }}</p>
+          <p class="text-body-medium on-surface-variant mb-3">Create an issue to track work here.</p>
+          <v-btn color="primary" variant="tonal" rounded="pill" prepend-icon="$add" data-test="issues-create" @click="openEditor()">New issue</v-btn>
         </v-sheet>
         <div class="d-flex justify-space-between ga-2">
           <v-btn v-if="$route.query.issueCursor" variant="text" @click="navigate({ issueCursor: undefined })">First page</v-btn>

@@ -267,18 +267,24 @@ function createAgentPreviewCommandLine({
         { exitCode: 1 }
       );
     }
-    const answers = projectSlug
-      ? await collectSessionPreviewOpenAnswers({
+    // Without a project nothing can be sent, so "nobody has it open" would be a guess: say what is wrong instead.
+    if (!projectSlug) {
+      return commandFailure(
+        "Vibe64 cannot tell which project this session's Preview belongs to; nothing moved. Reconnect the assistant.",
+        "vibe64_agent_preview_open_project_required",
+        { exitCode: 1 }
+      );
+    }
+    const answers = await collectSessionPreviewOpenAnswers({
+      projectSlug,
+      send: (requestId) => publishSessionChanged(sessionId, {
+        payload: { previewOpen: { path: pagePath, requestId } },
         projectSlug,
-        send: (requestId) => publishSessionChanged(sessionId, {
-          payload: { previewOpen: { path: pagePath, requestId } },
-          projectSlug,
-          reason: PREVIEW_OPEN_REQUESTED_REASON
-        }),
-        sessionId,
-        ...(previewOpenTimeoutMs ? { timeoutMs: previewOpenTimeoutMs } : {})
-      })
-      : [];
+        reason: PREVIEW_OPEN_REQUESTED_REASON
+      }),
+      sessionId,
+      ...(previewOpenTimeoutMs ? { timeoutMs: previewOpenTimeoutMs } : {})
+    });
     return previewOpenResult({
       errors: [...new Set(answers.filter((answer) => !answer.moved).map((answer) => answer.error).filter(Boolean))],
       moved: answers.filter((answer) => answer.moved).length,
@@ -312,7 +318,7 @@ function createAgentPreviewCommandLine({
       return finish(commandFailure("Vibe64 preview command session id is required.", "vibe64_agent_preview_command_session_required"));
     }
     const projectSlug = workerRegistry.sessionProjectSlug(sessionId, options.projectSlug);
-    if (parsed.error) return finish(commandFailure(parsed.error, "vibe64_preview_target_invalid"));
+    if (parsed.error) return finish(commandFailure(parsed.error, parsed.errorCode));
     if (!parsed.command || parsed.command === "help" || parsed.command === "--help" || parsed.command === "-h") {
       return finish({
         exitCode: 0,
@@ -385,11 +391,11 @@ function createAgentPreviewCommandLine({
     }
     if (parsed.command === "stop") {
       const current = await launchTarget.launchStatus(sessionId);
-      if (current?.ok === false) return finish({ ...current, exitCode: 1, stderr: `${current.error}\n` });
+      if (current?.ok === false) return finish(failedStatusResult(current, "Vibe64 preview stop failed."));
       const stopped = await launchTarget.stopTerminal(sessionId, current.activeTerminal?.id || "");
-      if (stopped?.ok === false) return finish({ ...stopped, exitCode: 1, stderr: `${stopped.error}\n` });
+      if (stopped?.ok === false) return finish(failedStatusResult(stopped, "Vibe64 preview stop failed."));
       const status = await launchTarget.launchStatus(sessionId);
-      if (status?.ok === false) return finish({ ...status, exitCode: 1, stderr: `${status.error}\n` });
+      if (status?.ok === false) return finish(failedStatusResult(status, "Vibe64 preview stop failed."));
       const summary = statusSummary(status, sessionId, projectSlug);
       return finish({
         ok: true,
@@ -409,9 +415,10 @@ function createAgentPreviewCommandLine({
         : result);
     }
     if (!["ensure", "restart"].includes(parsed.command)) {
-      return finish(commandFailure(`Unknown Vibe64 preview command: ${parsed.command}`, "vibe64_agent_preview_command_unknown", {
+      const unknown = `Unknown Vibe64 preview command: ${parsed.command}`;
+      return finish(commandFailure(unknown, "vibe64_agent_preview_command_unknown", {
         exitCode: 2,
-        stderr: AGENT_PREVIEW_USAGE
+        stderr: `${unknown}\n\n${AGENT_PREVIEW_USAGE}`
       }));
     }
     const ensuring = parsed.command === "ensure";

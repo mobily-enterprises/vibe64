@@ -145,7 +145,6 @@ point the person to the buttons above.
 Main chat's **Chat mode** (Senior, Junior, Auto, Custom), its **Automatically
 save changes** [Chat setting](chat-settings.md) and its [Passes](passes.md) are
 the owner's too. A
-
 team member's **Chat mode** menu doesn't list the modes, its **Custom** model
 choice and the switch are disabled, and **Passes** isn't shown to them. A
 member's or their Colleague's request to change them is refused with "Only the

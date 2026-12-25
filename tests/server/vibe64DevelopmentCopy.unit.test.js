@@ -28,7 +28,10 @@ test("offline workflow preparation preserves uncertain delivery while stopping s
   assert.deepEqual(JSON.parse(copy.assistant_routing_goal), { ...goal, status: "paused" });
   assert.equal(copy.assistant_goal_intent, "null", "a disposable copy cannot resume its parent’s active goal");
   assert.deepEqual(metadata, before);
-  assert.throws(() => prepareCopiedAssistantRouting({ assistant_routing_request: JSON.stringify({ ...request, schemaVersion: 6 }) }), /upgrade/u);
+  // A request saved by an older version waits for its pending state upgrade, said as the update the owner finishes.
+  assert.throws(() => prepareCopiedAssistantRouting({ assistant_routing_request: JSON.stringify({ ...request, schemaVersion: 6 }) }), {
+    status: 409, code: "vibe64_assistant_workflow_upgrade_required", message: /older version.*pending update.*finish the update/u
+  });
 });
 
 test("offline scoped Claude preparation preserves native identity and never follows a parent alias", async () => {

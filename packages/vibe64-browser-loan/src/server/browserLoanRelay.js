@@ -35,6 +35,8 @@ const CLOSE_NOT_PAIRED = 4403;
 const CLOSE_NO_HELLO = 4408;
 const CLOSE_OLD_EXTENSION = 4426;
 const NOT_PAIRED = "Not paired.";
+// The reason the extension shows when the lists could not be read: a close reason holds at most 123 bytes.
+const SITE_LISTS_UNREADABLE = "Your saved site lists can't be read, so the loan ended. Fix them in Settings, Your browser.";
 
 // What the browser can answer when it does not do a command, and what the AI is told.
 const BROWSER_REFUSALS = Object.freeze({
@@ -272,8 +274,8 @@ function createBrowserLoanRelay({
       lists = await listsForReady(socket);
     } catch (error) {
       // Without its lists the browser would let the AI onto blocked sites: the loan ends instead.
-      logger.warn({ error: String(error?.message || error) }, "Vibe64 could not read the browser's site lists; the loan ends.");
-      if (attached?.socket === socket) drop(CLOSE_INTERNAL_ERROR, "The site lists could not be read.");
+      logger.warn({ error: String(error?.message || error), details: error?.details }, "Vibe64 could not read the browser's site lists; the loan ends.");
+      if (attached?.socket === socket) drop(CLOSE_INTERNAL_ERROR, SITE_LISTS_UNREADABLE);
       return;
     }
     // The browser went away, or the loan ended, while the lists were read.

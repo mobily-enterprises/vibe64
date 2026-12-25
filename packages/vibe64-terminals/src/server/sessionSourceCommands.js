@@ -13,6 +13,16 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
+// A quick read of a session source stops at a minute; cloning or repacking a project's history takes as long as the
+// history is large, so those stop only when Git has hung.
+const SOURCE_COMMAND_MS = 60_000;
+const SOURCE_HISTORY_COMMAND_MS = 60 * 60_000;
+const SOURCE_HISTORY_GIT_COMMANDS = new Set(["clone", "repack", "fsck"]);
+
+function sourceCommandTimeout(command = "", args = []) {
+  return command === "git" && SOURCE_HISTORY_GIT_COMMANDS.has(args[0]) ? SOURCE_HISTORY_COMMAND_MS : SOURCE_COMMAND_MS;
+}
+
 function sourceError(message = "", code = "vibe64_session_source_failed") {
   return vibe64Error(message || "Vibe64 could not create the session source.", code);
 }
@@ -42,7 +52,7 @@ async function runSourceCommand(command = "", args = [], {
     mode: "capture",
     purpose: githubTransport ? "github" : "source",
     runtimes: gitTransport === "github-https" ? ["git", "gh"] : ["git"],
-    timeout: 60_000,
+    timeout: sourceCommandTimeout(command, args),
     ...(userKey ? { userKey } : {})
   });
   if (result?.ok !== true) {

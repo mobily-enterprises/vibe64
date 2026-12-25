@@ -94,10 +94,11 @@ for example because `genesis/stack.md` is missing a section Genesis needs, or
 Genesis fails or does not answer, your work is still saved or updated with the
 diagrams it had. The activity shows **Genesis could not regenerate the project
 diagrams, so this Save kept the ones it had.** (or **this update**) followed by
-Genesis's reason. Ask the coding agent to fix what the reason names; the next
-Save or Update after the fix regenerates the diagrams. Colleague can explain the
-note; the coding agent performs the source repair. These steps apply on desktop
-and mobile.
+what to do: run Prepare workspace or ask Fix it with AI if the diagrams look out
+of date. Genesis's own reason is in the server log, not in the note. Ask the
+coding agent to fix what Genesis reports; the next Save or Update after the fix
+regenerates the diagrams. Colleague can explain the note; the coding agent
+performs the source repair. These steps apply on desktop and mobile.
 
 ### The commit message
 

@@ -128,7 +128,7 @@ test("catalogue history uses repository storage and never the catalogue namespac
         requests.push(request);
         return { ok: false, stderr: "missing branch" };
       }
-    }), { code: "vibe64_repository_history_failed" });
+    }), { code: "vibe64_repository_history_snapshot_unresolved", message: "Version history could not pin a repository version." });
     assert.ok(requests.length > 0);
     assert.ok(requests.every((request) => request.cwd !== hostedNamespace));
     assert.ok(requests.every((request) => !request.allowedRoots.includes(hostedNamespace)));
@@ -331,10 +331,14 @@ test("history cursors and version snapshots cannot select another project's repo
     assert.equal(foreignHistory.hasMore, true);
     assert.ok(foreignHistory.nextCursor);
 
-    for (const [operation, inspect, foreignInput] of [
-      ["history", inspectRepositoryHistory, { cursor: foreignHistory.nextCursor }],
-      ["files", repositoryVersionFiles, { historySnapshotCommit: foreignHistory.historySnapshotCommit }],
-      ["diff", repositoryVersionFileDiff, { historySnapshotCommit: foreignHistory.historySnapshotCommit, path: "version.txt" }]
+    // A snapshot the selected repository does not hold is refused in plain words, with the code of the step that met it.
+    for (const [operation, inspect, foreignInput, refusal] of [
+      ["history", inspectRepositoryHistory, { cursor: foreignHistory.nextCursor },
+        { code: "vibe64_repository_history_snapshot_unresolved", message: "Version history could not pin a repository version." }],
+      ["files", repositoryVersionFiles, { historySnapshotCommit: foreignHistory.historySnapshotCommit },
+        { code: "vibe64_repository_history_snapshot_invalid", message: "Choose a version from this project history." }],
+      ["diff", repositoryVersionFileDiff, { historySnapshotCommit: foreignHistory.historySnapshotCommit, path: "version.txt" },
+        { code: "vibe64_repository_history_snapshot_invalid", message: "Choose a version from this project history." }]
     ]) {
       await t.test(`${operation} resolves foreign snapshots only inside the selected session repository`, async () => {
         const requests = [];
@@ -345,7 +349,7 @@ test("history cursors and version snapshots cannot select another project's repo
             requests.push(request);
             return commandRunner(request);
           }
-        }), { code: "vibe64_repository_history_failed" });
+        }), refusal);
         assert.equal(requests.length, 1);
         assert.equal(requests[0].cwd, alpha.sourceRoot);
         assert.deepEqual(requests[0].allowedRoots, [alpha.sourceRoot]);

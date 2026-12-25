@@ -37,7 +37,10 @@ describe("attachment dialog", () => {
 
   it.each([
     [410, "This attachment is no longer retained. Chat text and the attachment description remain available."],
-    [404, "This attachment could not be loaded. Close this preview and try again."],
+    [401, "Your sign-in has ended. Sign in again, then open this attachment."],
+    [403, "You do not have access to this attachment."],
+    [404, "This attachment is no longer available. Chat text and the attachment description remain available."],
+    [500, "This attachment could not be loaded. Close this preview and try again."],
     [0, "This attachment could not be loaded. Close this preview and try again."]
   ])("explains a refused check (status %s)", async (status, message) => {
     const state = await open(async () => { throw Object.assign(new Error("Refused."), { status }); });

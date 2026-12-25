@@ -246,6 +246,7 @@ test("cargo test runs the integration test targets the files are, listed by carg
     { kind: ["test"], name: "other", src_path: `${CWD}/tests/other.rs` }
   ]), ["tests/api.rs"]), { files: ["tests/api.rs"] });
   assert.match(plan(["cargo", "test", "--lib"], ["tests/api.rs"]).refusal.reason, /--lib/u);
+  assert.equal(plan(["cargo", "test", "--lib"], ["tests/api.rs"]).refusal.fix, "remove --lib from the command, or run the part whole");
   assert.match(plan(["cargo", "test"], ["src/lib.rs"]).refusal.reason, /tests\/<name>\.rs/u);
 });
 

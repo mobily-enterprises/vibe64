@@ -18,6 +18,7 @@ import {
   httpJson,
   httpUrl,
   readCredentialText,
+  registryStatusMessage,
   runTool,
   settingsOf,
   toolEnvironment,
@@ -114,8 +115,11 @@ async function readPackument({ registry, name, token = "", addressPolicy }) {
     addressPolicy
   });
   if (response.status === 404) return null;
-  if (!response.ok || !response.json) {
-    throw publishError("VIBE64_PUBLISH_NPM_REGISTRY_FAILED", `The npm registry answered ${response.status} for ${name}.`);
+  if (!response.ok) {
+    throw publishError("VIBE64_PUBLISH_NPM_REGISTRY_FAILED", registryStatusMessage("The npm registry", response.status, `reading ${name}`));
+  }
+  if (!response.json) {
+    throw publishError("VIBE64_PUBLISH_NPM_REGISTRY_FAILED", `The npm registry's answer for ${name} could not be read. Check its address.`);
   }
   return response.json;
 }

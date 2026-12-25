@@ -7,7 +7,8 @@ import { hasWindowFunction } from "./browser.js";
 // A coach mark over one real Vibe64 control: a soft spotlight, a ring with a
 // ripple and a short caption pointing at it. It never takes input: the
 // learner clicks the control underneath themselves, also through the
-// translucent caption. A timed guide clears on the first click or key.
+// translucent caption. A timed guide clears on the first click or key that acts or cancels (not Tab or the arrows, which a keyboard
+// learner presses to reach the control).
 useTrainingGuideOverlay();
 const rect = ref(null);
 const caption = ref(null);
@@ -25,10 +26,15 @@ function stop() {
   clearTimeout(timer);
   timer = null;
   globalThis.document?.removeEventListener("pointerdown", dismiss, true);
-  globalThis.document?.removeEventListener("keydown", dismiss, true);
+  globalThis.document?.removeEventListener("keydown", dismissOnKey, true);
 }
 function dismiss() {
   clearTrainingGuide(trainingGuide.value?.id);
+}
+// Keys a keyboard learner uses to reach the ringed control keep the guide on; only a key that acts or cancels clears it.
+const NAVIGATION_KEYS = new Set(["Tab", "Shift", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
+function dismissOnKey(event) {
+  if (!NAVIGATION_KEYS.has(event?.key)) dismiss();
 }
 // The caption stays off the lesson step bar the learner is reading.
 const KEEP_CLEAR_SELECTOR = '[data-vibe64-guide="lesson-bar"]';
@@ -60,7 +66,7 @@ watch(trainingGuide, guide => {
     lifetime.value = Math.max(0, guide.expiresAt - Date.now());
     timer = setTimeout(() => clearTrainingGuide(guide.id), lifetime.value);
     globalThis.document?.addEventListener("pointerdown", dismiss, true);
-    globalThis.document?.addEventListener("keydown", dismiss, true);
+    globalThis.document?.addEventListener("keydown", dismissOnKey, true);
   }
   measure();
 }, { immediate: true });

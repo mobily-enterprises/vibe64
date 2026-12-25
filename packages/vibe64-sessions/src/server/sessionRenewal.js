@@ -480,10 +480,11 @@ function createSessionRenewalController({
       if (!SESSION_RENEWAL_PRE_ACKNOWLEDGEMENT_STAGES.has(current.stage)) {
         const sourceStatus = await runtime.store.readStatusForRenewal(sessionId);
         if (sourceStatus !== VIBE64_SESSION_STATUS.RENEWAL_QUIESCED) {
+          // A person's Retry is refused in words (409), never hidden as a server fault: Retry cannot go on, so
+          // it says to cancel and start again.
           throw renewalError(
-            "The acknowledged predecessor no longer owns its renewal transition.",
-            "vibe64_session_renewal_acknowledged_predecessor_lost",
-            { retryable: true, statusCode: 500 }
+            "This renewal can no longer be retried because the original session changed. Cancel the renewal and start it again.",
+            "vibe64_session_renewal_acknowledged_predecessor_lost"
           );
         }
         const acknowledgedStage = current.stage;

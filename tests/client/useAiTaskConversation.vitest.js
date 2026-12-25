@@ -111,6 +111,28 @@ describe("the AI task's conversation", () => {
     expect(chat.task.value?.draft).toBe("Saved draft");
   });
 
+  // A restore that failed left a window nobody could recover: Try again reads the conversation again, showing the
+  // loading placeholder (no error) while it reads.
+  it("reads a conversation that failed to restore again when the person tries again", async () => {
+    let down = true;
+    let reading;
+    answer({ restore: () => {
+      if (down) return { ok: false, code: "vibe64_unavailable", error: "The server is unavailable." };
+      return new Promise((resolve) => { reading = resolve; });
+    } });
+    const { chat } = mountTask();
+    await vi.waitFor(() => expect(chat.loadError.value).toBe("The conversation could not be loaded: The server is unavailable."));
+    expect(chat.task.value).toBeNull();
+    down = false;
+    const retried = chat.retryLoad();
+    expect(chat.loadError.value).toBe("");
+    await vi.waitFor(() => expect(reading).toBeTypeOf("function"));
+    reading(savedTask());
+    await retried;
+    expect(chat.task.value?.draft).toBe("Saved draft");
+    expect(chat.loadError.value).toBe("");
+  });
+
   it("saves a draft once the typing pauses, with only its latest words", async () => {
     answer();
     const { chat } = await mountRestoredTask();

@@ -78,7 +78,7 @@ const APP_PACKAGING = vibe64PackagingInspection({
   ] }
 });
 
-async function fixture(t, { failing = new Set(), failingBuilds = new Set(), verification = "passed", app = false, external = false, publishGate = null, keyStatus = { exists: true, unlocked: true, entries: [], recoveryKit: null } } = {}) {
+async function fixture(t, { savedPackaging = null, failing = new Set(), failingBuilds = new Set(), verification = "passed", app = false, external = false, publishGate = null, keyStatus = { exists: true, unlocked: true, entries: [], recoveryKit: null } } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-publishing-orchestrator-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const runtimeRoot = path.join(root, "publishing");
@@ -92,6 +92,7 @@ async function fixture(t, { failing = new Set(), failingBuilds = new Set(), veri
     baseline: async () => baseline,
     readRelease: async (_root, commit) => {
       calls.savedReads.push(commit);
+      if (savedPackaging) return { packaging: savedPackaging, versions: {} };
       if (external) return { packaging: EXTERNAL_PACKAGING, versions: { sdk: "1.2.0", ext: "2.0.0" } };
       return app ? { packaging: APP_PACKAGING, versions: { app: "1.2.0" } } : { packaging: PACKAGING, versions: { sdk: "1.2.0", py: "1.2.0" } };
     },
@@ -125,7 +126,7 @@ async function fixture(t, { failing = new Set(), failingBuilds = new Set(), veri
     }
   };
   const targets = createTargetsStore({ runtimeRoot });
-  const history = createReleaseHistoryStore({ runtimeRoot });
+  const history = createReleaseHistoryStore({ runtimeRoot, logger: silentLogger });
   const confirmations = createConfirmationService({ runtimeRoot });
   const orchestrator = createReleaseOrchestrator({
     projectRuntimeRoot: root,
@@ -162,6 +163,45 @@ async function fixture(t, { failing = new Set(), failingBuilds = new Set(), veri
   }
   return { orchestrator, history, targets, confirmations, calls, runtimeRoot, baseline };
 }
+
+test("a plan refused for a saved Packaging section with problems names its problem, and one with no packages asks for one", async (t) => {
+  const inspection = (section) => vibe64PackagingInspection({ environment: { stackHash: "sha256:s", environmentDefaults: [] }, section: { stackHash: "sha256:s", ...section } });
+  const diagnostics = [{ message: "Package `sdk` has no Packer line." }, { message: "Package `py` names no Output." }];
+  const blocked = await fixture(t, { savedPackaging: inspection({ status: "blocked", lines: [], diagnostics }) });
+  await assert.rejects(blocked.orchestrator.plan(), {
+    code: "vibe64_publishing_packaging_missing",
+    message: "The saved Packaging section has a problem: Package `sdk` has no Packer line (and 1 more). Fix it and Save before releasing."
+  });
+  const empty = await fixture(t, { savedPackaging: inspection({ status: "missing" }) });
+  await assert.rejects(empty.orchestrator.plan(), {
+    code: "vibe64_publishing_packaging_missing",
+    message: "Add a Packaging section and Save it before releasing."
+  });
+});
+
+// Writing the versions was refused with "Packaging is not ready on the saved project." whatever was wrong.
+test("a prepare refused for the saved Packaging says what is wrong with it, a missing one, or why nothing saved can be read", async (t) => {
+  const inspection = (section) => vibe64PackagingInspection({ environment: { stackHash: "sha256:s", environmentDefaults: [] }, section: { stackHash: "sha256:s", ...section } });
+  const diagnostics = [{ message: "Package `sdk` has no Packer line." }, { message: "Package `py` names no Output." }];
+  const input = { sessionId: "s1", versions: { sdk: "1.3.0" }, notes: "x" };
+  const blocked = await fixture(t, { savedPackaging: inspection({ status: "blocked", lines: [], diagnostics }) });
+  await assert.rejects(blocked.orchestrator.prepareRelease(input), {
+    code: "vibe64_publishing_saved_packaging_missing",
+    message: "The saved Packaging section has a problem: Package `sdk` has no Packer line (and 1 more). Fix it and Save before releasing."
+  });
+  const empty = await fixture(t, { savedPackaging: inspection({ status: "missing" }) });
+  await assert.rejects(empty.orchestrator.prepareRelease(input), {
+    code: "vibe64_publishing_saved_packaging_missing",
+    message: "Add a Packaging section and Save it before releasing."
+  });
+  const unsaved = await fixture(t);
+  Object.assign(unsaved.baseline, { supported: false, commit: "", message: "The project has no saved work on main yet." });
+  await assert.rejects(unsaved.orchestrator.prepareRelease(input), {
+    code: "vibe64_publishing_saved_packaging_missing",
+    message: "The project has no saved work on main yet."
+  });
+  assert.deepEqual([blocked, empty, unsaved].flatMap(({ calls }) => calls.prepared), []);
+});
 
 async function confirm(orchestrator, plan, actor = PERSON) {
   const { token } = await orchestrator.openConfirmation({ planHash: plan.planHash, actor });
@@ -300,7 +340,7 @@ test("the person's typed yes publishes the current plan as them, and leaves to t
   await assert.rejects(orchestrator.confirmAnswered({ asked: ASKED, actor: PERSON }),
     { code: "VIBE64_PUBLISH_PREFLIGHT_BLOCKED", message: /Push the saved baseline before releasing\./u });
   baseline.pushed = true;
-  await createReleaseHistoryStore({ runtimeRoot }).create({ kind: "release", status: "succeeded", toolchain: { node: "0.0.1-earlier" }, targets: {} });
+  await createReleaseHistoryStore({ runtimeRoot, logger: silentLogger }).create({ kind: "release", status: "succeeded", toolchain: { node: "0.0.1-earlier" }, targets: {} });
   await assert.rejects(orchestrator.confirmAnswered({ asked: ASKED, actor: PERSON }),
     { code: "VIBE64_PUBLISH_PREFLIGHT_UNACKNOWLEDGED", message: /Tools since the last release: Changed since the last release: node 0\.0\.1-earlier/u });
   assert.deepEqual([calls.builds, calls.publishes], [[], []]);
@@ -358,7 +398,7 @@ test("preflight blocks a release whose checks did not pass, and a dry run publis
 test("the last successful release still counts after 51 dry runs since it", async (t) => {
   const { orchestrator, runtimeRoot } = await fixture(t);
   let clock = Date.parse("2026-10-01T10:00:00.000Z");
-  const earlier = createReleaseHistoryStore({ runtimeRoot, now: () => new Date(clock += 60_000).toISOString() });
+  const earlier = createReleaseHistoryStore({ runtimeRoot, now: () => new Date(clock += 60_000).toISOString(), logger: silentLogger });
   const release = await earlier.create({
     kind: "release",
     status: "succeeded",

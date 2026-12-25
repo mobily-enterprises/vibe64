@@ -7,7 +7,8 @@ import test from "node:test";
 import {
   __testables,
   ARCHITECTURE_PREVIEW_LOCATOR_MAX_BYTES,
-  readArchitecturePreviewLocator
+  readArchitecturePreviewLocator,
+  vibe64ArchitectureInspection
 } from "../../packages/vibe64-genesis/src/server/architectureInspection.js";
 
 const { parseVibe64ArchitectureInspectionLines } = __testables;
@@ -41,6 +42,32 @@ async function withSource(operation) {
     await rm(root, { force: true, recursive: true });
   }
 }
+
+test("a missing entry is named by its label with its form and the inspector's heading line, never by a code key", () => {
+  const missing = (lines, pattern, line) => assert.throws(() => parseVibe64ArchitectureInspectionLines(lines), (error) => {
+    assert.equal(error.code, "VIBE64_ARCHITECTURE_INSPECTION_INVALID");
+    assert.match(error.message, pattern);
+    assert.doesNotMatch(error.message, /\bargv\b|runtimeRequirements|maxBuffer/u);
+    assert.equal(error.details.line, line);
+    return true;
+  });
+  missing(RECIPE.filter((line) => !line.startsWith("- Command:")).concat("- Timeout seconds: `1`", "- Max output bytes: `1`"),
+    /Inspector vue is missing its Command entry: - Command: `command` `argument`\.\.\./u, 1);
+});
+
+test("an inspector's runtime the Stack does not select is named with the inspector", () => {
+  const section = { status: "ready", stackHash: "h", components: ["python"], lines: [...RECIPE, "- Timeout seconds: `1`", "- Max output bytes: `1`"] };
+  assert.throws(() => vibe64ArchitectureInspection(section), (error) => {
+    assert.equal(error.code, "VIBE64_ARCHITECTURE_INSPECTION_INVALID");
+    assert.match(error.message, /Inspector `vue` needs runtime `nodejs`, which the Stack does not select\./u);
+    return true;
+  });
+  assert.equal(vibe64ArchitectureInspection({ ...section, components: ["nodejs"] }).inspectors.length, 1);
+});
+
+test("a malformed Inspector heading is refused with the heading form", () => {
+  invalid(["### Inspector vue: Other"], /Unknown Inspector heading: ### Inspector vue: Other\. Use ### Inspector `id`: Label\./u);
+});
 
 test("inspection limits reach 120 seconds and 64 MiB of output, and no further", () => {
   const largest = inspector("- Timeout seconds: `120`", "- Max output bytes: `67108864`");

@@ -88,6 +88,7 @@ function install(course) {
             </p>
             <p v-if="course.updateFrom" class="tcc__detail">You have {{ course.updateFrom }}. Updating keeps your saved lessons and progress.</p>
             <p v-if="course.status !== 'released'" class="tcc__detail">Preview course: it can be installed; until it is released, only the workspace owner can try its lessons from Courses.</p>
+            <p v-if="course.installed === 'conflict'" class="tcc__detail">A different copy of this release is already installed on this server, so it cannot be installed again or opened from here. Ask the server's operator to remove the conflicting copy; your saved lessons are not changed.</p>
             <p v-if="course.installed === 'disabled'" class="tcc__detail">This release was disabled on this server. Installing cannot enable it again; only the server's operator can.</p>
             <p v-if="stateOf(course)?.phase === 'installing'" class="tcc__progress" role="status">
               <v-progress-circular indeterminate size="18" width="2" color="primary" /><span>{{ progressText(course) }}</span>

@@ -15,7 +15,7 @@ import { realpath } from "node:fs/promises";
 import path from "node:path";
 import semver from "semver";
 import { vibe64Error } from "@local/vibe64-core/server/core";
-import { notUsed } from "./adapterResults.js";
+import { connectedCopyRoot, notUsed } from "./adapterResults.js";
 import { commandFailure, commandFailureReason, lastLinesSaid } from "./commandOutput.js";
 import { readDerivedFile, refuseTracked, removeDerivedFiles, removeTreeEntry, writeDerivedFiles, writeTreeFile } from "./derivedFiles.js";
 import { copyDiffersFromRevision } from "./publishedSource.js";
@@ -70,7 +70,7 @@ async function goWorkspace({ connections, sessionSourceRoot }) {
   if (!app) return { root, unused: `The session source ${root} has no go.mod with a module line at its root, so no Go build uses it.` };
   const modules = [];
   for (const connection of connections) {
-    const sourceRoot = await realpath(connection.sourceRoot);
+    const sourceRoot = await connectedCopyRoot(connection, "gomod");
     const info = await readGoMod(sourceRoot);
     if (!info) {
       throw vibe64Error(
@@ -246,7 +246,7 @@ async function gomodUnreleased({ sourceDir, locked, runCommand }) {
 }
 
 async function lockedGomod({ connection, sessionSourceRoot, runCommand = null }) {
-  const sourceDir = await realpath(connection.sourceRoot);
+  const sourceDir = await connectedCopyRoot(connection, "gomod");
   const info = await readGoMod(sourceDir);
   const goMod = await readDerivedFile(await realpath(sessionSourceRoot), "go.mod").catch(() => null);
   if (!info || goMod === null) return [];
@@ -285,7 +285,7 @@ async function bumpGomod(context) {
   const tagged = await runCommand({
     command: "git",
     args: ["describe", "--tags", "--abbrev=0", "--match", "v*"],
-    cwd: await realpath(connection.sourceRoot),
+    cwd: await connectedCopyRoot(connection, "gomod"),
     timeout: GIT_TIMEOUT_MS
   });
   const version = tagged?.ok === true ? String(tagged.stdout || "").trim() : "";

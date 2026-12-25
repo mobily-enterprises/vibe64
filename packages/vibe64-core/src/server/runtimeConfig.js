@@ -54,7 +54,7 @@ function normalizeRuntimeConfigKey(key = "") {
   const normalizedKey = toText(key);
   if (!RUNTIME_CONFIG_KEY_PATTERN.test(normalizedKey)) {
     throw runtimeConfigError(
-      `Invalid runtime config key: ${normalizedKey || "(empty)"}`,
+      `Env names use letters, digits and underscores and cannot start with a digit: ${normalizedKey || "(empty)"}.`,
       "vibe64_runtime_config_key_invalid"
     );
   }

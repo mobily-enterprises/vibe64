@@ -97,6 +97,7 @@
                 tabindex="0"
                 @click="showSecret = !showSecret"
                 @keydown.enter.prevent="showSecret = !showSecret"
+                @keydown.space.prevent="showSecret = !showSecret"
               />
             </template>
           </v-text-field>

@@ -1,5 +1,6 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { privateStatePath } from "@local/vibe64-core/server/privateStores";
+import { aiConnectionError } from "./aiConnectionError.js";
 import { createAiConnectionStore } from "./aiConnectionStore.js";
 import { readAllOpenCodeCapabilityRows } from "./opencodeCatalogPages.js";
 import { ZAI_FREE_MODEL_ID } from "./assistantProviderPolicy.js";
@@ -38,7 +39,11 @@ function createAiConnectionRuntime({
       }
     });
     if (result?.ok === false || !published) {
-      throw new Error(result?.failed?.[0]?.error || "Close OpenCode native terminals, then retry this connection change.");
+      throw aiConnectionError(
+        "vibe64_ai_connection_runtime_busy",
+        result?.failed?.[0]?.error || "Close OpenCode native terminals, then retry this connection change.",
+        409
+      );
     }
   }
 

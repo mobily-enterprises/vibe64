@@ -81,6 +81,18 @@ describe("Vibe64 session info", () => {
     expect(vibe64SessionInfoText(facts, { status: "active" })).not.toContain("/unvalidated/");
   });
 
+  it("writes the creation time as the app writes times, and copies the exact one", () => {
+    const createdAt = "2026-12-12T07:11:01.383Z";
+    const facts = vibe64SessionInfoFacts({ manifest: { createdAt }, sessionId: "2026-12-12_07-11-01", status: "active" });
+    const created = facts.find((fact) => fact.key === "created-at");
+    expect(created.value).toBe(new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(Date.parse(createdAt)));
+    expect(created.value).not.toContain("T07:11");
+    expect(created.copyValue).toBe(createdAt);
+    expect(vibe64SessionInfoText(facts)).toContain(`Created: ${createdAt}`);
+    // Text that is no time is shown as it is rather than as an invalid date.
+    expect(vibe64SessionInfoFacts({ createdAt: "unknown", sessionId: "s" }).find((fact) => fact.key === "created-at").value).toBe("unknown");
+  });
+
   it("has no facts without a selected session", () => {
     expect(vibe64SessionInfoFacts(null, { projectRoot: "/project" })).toEqual([]);
   });

@@ -149,7 +149,16 @@ function createClaudeConversationStorage({ createError: error }) {
     return (async () => {
       try {
         const saved = await readFile(scopedConversationPath(ctx, id), "utf8");
-        if (JSON.parse(saved).schemaVersion !== 1) throw error("This retained Claude conversation needs a compatible Vibe64 release.", { code: "vibe64_claude_conversation_release_required" });
+        let state = null;
+        try {
+          state = JSON.parse(saved);
+        } catch {
+          // A damaged record is kept as it is for repair; the refusal below says what to do.
+        }
+        if (!state || typeof state !== "object" || Array.isArray(state)) {
+          throw error("This saved Claude conversation is damaged and cannot be read. Restore its saved state, or start a new conversation.", { code: "vibe64_claude_conversation_unreadable" });
+        }
+        if (state.schemaVersion !== 1) throw error("This retained Claude conversation needs a compatible Vibe64 release.", { code: "vibe64_claude_conversation_release_required" });
         return saved;
       } catch (failure) {
         if (failure.code !== "ENOENT") throw failure;

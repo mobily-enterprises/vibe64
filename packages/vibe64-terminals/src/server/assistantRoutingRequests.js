@@ -325,10 +325,10 @@ function compactionOutcomeInstructions(request, metadata) {
 function parseRequest(value) {
   const request = value ? JSON.parse(value) : null;
   if (request && request.schemaVersion !== ASSISTANT_ROUTING_REQUEST_SCHEMA) {
-    throw failure("Saved workflow needs the candidate stopped-service state upgrade.", "vibe64_assistant_workflow_upgrade_required");
+    throw failure("This chat's saved work was made by an older version, and this workspace has not finished its pending update. Ask the workspace owner to finish the update, then send your message again.", "vibe64_assistant_workflow_upgrade_required");
   }
   if (request && !assistantWorkflowStateIsSupported(request)) {
-    throw failure("Saved workflow has an unsupported state. Inspect it before continuing.", "vibe64_assistant_workflow_invalid");
+    throw failure("This chat's saved work is in a state this version cannot read. Ask the workspace owner to look at it before you go on; nothing was changed.", "vibe64_assistant_workflow_invalid");
   }
   return request;
 }

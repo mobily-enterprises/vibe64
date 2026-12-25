@@ -59,14 +59,14 @@
       @pointercancel="stopResize"
       @lostpointercapture="stopResize"
     />
-    <main class="vibe64-repository-file-browser__detail">
-      <h2>{{ selectedPath || emptyTitle }}</h2>
+    <section :aria-labelledby="detailTitleId" class="vibe64-repository-file-browser__detail">
+      <h2 :id="detailTitleId">{{ selectedPath || emptyTitle }}</h2>
       <Vibe64RepositoryDiff
         :error="error"
         :loading="loading"
         :payload="payload"
       />
-    </main>
+    </section>
   </div>
 </template>
 
@@ -99,6 +99,7 @@ const DEFAULT_WIDTH = 336;
 const SEPARATOR_WIDTH = 12;
 const DETAIL_MIN_WIDTH = 280;
 const listId = useId();
+const detailTitleId = useId();
 const browser = ref(null);
 const containerWidth = ref(0);
 const resizing = ref(false);
@@ -254,6 +255,7 @@ function fileStatusLabel(value = "") {
   background: transparent;
   border: 0;
   border-bottom: 1px solid rgb(var(--v-theme-outline-variant));
+  border-inline-start: 0.1875rem solid transparent;
   color: inherit;
   cursor: pointer;
   display: grid;
@@ -267,7 +269,16 @@ function fileStatusLabel(value = "") {
 .vibe64-repository-file-browser__file:focus-visible,
 .vibe64-repository-file-browser__file--active {
   background: rgba(var(--v-theme-primary), 0.09);
-  outline: none;
+}
+
+/* Keyboard focus is a ring, and the open file a bar at its start, so neither depends on the faint tint hover shares. */
+.vibe64-repository-file-browser__file:focus-visible {
+  outline: var(--v64-focus-ring-width) solid rgb(var(--v-theme-primary));
+  outline-offset: -2px;
+}
+
+.vibe64-repository-file-browser__file--active {
+  border-inline-start-color: rgb(var(--v-theme-primary));
 }
 
 .vibe64-repository-file-browser__path {

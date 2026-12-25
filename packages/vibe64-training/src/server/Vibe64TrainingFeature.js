@@ -103,7 +103,7 @@ const Vibe64TrainingFeature = defineFeature({
       sessions,
       terminals,
       // The built-in fact readers, then any a host provides.
-      facts: createLearningFacts([aiReadyFact({ terminals }), ...(learningFacts ?? [])]),
+      facts: createLearningFacts([aiReadyFact({ terminals }), ...(learningFacts ?? [])], { logger }),
       learnThreads: colleague ?? NO_LEARN_THREADS
     });
     registerVibe64ActionContext(actionCatalogue, {

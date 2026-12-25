@@ -13,7 +13,7 @@
       @update:model-value="emit('update:search', $event || '')"
     />
     <v-chip-group
-      v-if="kinds.length"
+      v-if="kindChips.length"
       :model-value="kind"
       class="usage-entry-rail__kinds"
       column
@@ -21,22 +21,25 @@
       aria-label="Entry kinds"
       @update:model-value="emit('update:kind', $event || '')"
     >
-      <v-chip v-for="item in kinds" :key="item.kind" :value="item.kind" filter variant="outlined" size="small">
+      <v-chip v-for="item in kindChips" :key="item.kind" :value="item.kind" filter variant="outlined" size="small">
         {{ entryKind(item.kind).plural }} · {{ item.count }}
       </v-chip>
     </v-chip-group>
 
     <div class="usage-entry-rail__body">
+      <!-- A failed page leaves the rows already read in place; the list is replaced only when nothing was read. -->
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="ma-3">
         {{ error }}
         <template #append><v-btn variant="text" size="small" @click="emit('retry')">Retry</v-btn></template>
       </v-alert>
+      <template v-if="error && !entries.length" />
       <div v-else-if="loading && !entries.length" class="pa-2" aria-busy="true" aria-label="Loading entry points">
         <v-skeleton-loader v-for="row in 6" :key="row" type="list-item-two-line" />
       </div>
       <div v-else-if="!entries.length" class="usage-entry-rail__empty" role="status">
         <template v-if="search || kind">
           <p class="text-body-medium">No entry points match.</p>
+          <v-btn variant="tonal" @click="clearFilters">Clear filters</v-btn>
         </template>
         <template v-else>
           <p class="text-body-medium">No entry points found yet. Refresh the architecture scan.</p>
@@ -85,6 +88,13 @@ const props = defineProps({
   refreshing: { type: Boolean, default: false }
 });
 const emit = defineEmits(["update:search", "update:kind", "select", "more", "retry", "refresh"]);
+// The chosen kind stays listed while nothing in it matches the search, so the filter that hides the list can be undone.
+const kindChips = computed(() => (props.kind && !props.kinds.some((item) => item.kind === props.kind)
+  ? [...props.kinds, { kind: props.kind, count: 0 }] : props.kinds));
+function clearFilters() {
+  emit("update:search", "");
+  emit("update:kind", "");
+}
 const rows = computed(() => (props.hasMore ? [...props.entries, { id: "\u0000more", more: true }] : props.entries));
 </script>
 

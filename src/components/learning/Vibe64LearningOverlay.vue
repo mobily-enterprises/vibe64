@@ -1,5 +1,5 @@
 <script setup>
-import { computed, inject, nextTick, onBeforeUnmount, ref, toValue, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, toValue, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useRealtimeEvent } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import TrainingGuideOverlay from "@local/vibe64-training/client/guide-overlay";
@@ -65,14 +65,37 @@ const open = computed(() => learning.state.open);
 const built = ref(false);
 watch(open, value => { if (value) built.value = true; }, { immediate: true });
 watch(actorKey, () => { built.value = open.value; });
-// Keyboard focus moves into the overlay when it opens (Escape then hides it).
-const layer = ref(null);
+// Keyboard focus moves into the overlay when it opens (Escape then hides it), Tab stays inside it, and closing it
+// gives focus back to what opened it.
+const layer = shallowRef(null);
+let opener = null;
 watch(open, async value => {
-  if (!value) return;
+  if (!value) {
+    const returnTo = opener;
+    opener = null;
+    returnTo?.focus({ preventScroll: true });
+    return;
+  }
+  opener = globalThis.document?.activeElement || null;
   await nextTick();
   const element = layer.value;
   if (element && !element.contains(globalThis.document.activeElement)) element.focus({ preventScroll: true });
 });
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+// Tab and Shift+Tab wrap at the ends of the layer, so they never reach the page it covers.
+function keepFocusInside(event) {
+  const element = layer.value;
+  const stops = element ? [...element.querySelectorAll(FOCUSABLE)] : [];
+  if (!stops.length) return;
+  const active = globalThis.document?.activeElement;
+  const inside = Boolean(active) && element.contains(active);
+  const wrapTo = event.shiftKey
+    ? (!inside || active === element || active === stops[0] ? stops.at(-1) : null)
+    : (!inside || active === stops.at(-1) ? stops[0] : null);
+  if (!wrapTo) return;
+  event.preventDefault();
+  wrapTo.focus();
+}
 
 // Courses' reads also serve a Take the tour request while Courses stays closed.
 const orientationRequested = computed(() => learning.orientationRequested);
@@ -141,6 +164,7 @@ function continueLesson() {
   void learning.openLesson().catch(cause => learning.showNotice(String(cause?.message || "The lesson could not open. Try again.")));
 }
 function keydown(event) {
+  if (event.key === "Tab" && !event.defaultPrevented) keepFocusInside(event);
   if (event.key === "Escape" && !event.defaultPrevented && !confirm.value) {
     event.stopPropagation();
     learning.closeCourses();

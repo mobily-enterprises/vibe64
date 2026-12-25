@@ -47,6 +47,20 @@ const shownChecks = computed(() => [
 const checksRunning = computed(() => props.state?.checks?.status === "running");
 const checksOutput = computed(() => props.state?.checks?.status === "failed" ? props.state.checks.output || "" : "");
 const showOutput = ref(false);
+// The plan each Review answers for: an older answer that arrives after a newer request changes nothing.
+let planRequest = 0;
+
+// Why step 1 has no package to version: the saved repository is unavailable, its Packaging is not ready, or nothing
+// in it takes a version Vibe64 manages.
+const noPackagesWhy = computed(() => {
+  if (baseline.value.supported === false) return baseline.value.message || "Releases need this project's saved repository, which is not available.";
+  const packaging = props.state?.packaging;
+  if (packaging && packaging.status !== "ready") {
+    const why = [packaging.problem, ...(packaging.diagnostics || [])].map((entry) => String(entry || "").trim()).find(Boolean);
+    return why ? `Packaging is not ready: ${why.replace(/[.\s]+$/u, "")}. Fix it and Save before releasing.` : "Add a Packaging section and Save it before releasing.";
+  }
+  return "No package has a version Vibe64 manages. Release the saved commit as it is.";
+});
 
 // Step 1: a version nobody has published yet can go out exactly as saved.
 const managed = computed(() => (suggestion.value?.packages || []).filter((entry) => !entry.external));
@@ -59,9 +73,11 @@ function liveLine(entry) {
   const saved = `Saved ${entry.current || "without a version"}`;
   return live.length ? `${saved} · live ${[...new Set(live)].join(", ")}` : `${saved} · not published yet`;
 }
+const notesMissing = computed(() => !notes.value.trim());
 const changes = computed(() => managed.value.filter((entry) => versions.value[entry.id] && versions.value[entry.id] !== entry.current));
 const unreleasedSaved = computed(() => managed.value.some((entry) => entry.current && !entry.released));
 const needsWriting = computed(() => changes.value.length > 0 && !prepared.value);
+const cannotWrite = computed(() => !sessionId.value || notesMissing.value);
 function releaseAsSaved() {
   versions.value = Object.fromEntries(managed.value.map((entry) => [entry.id, entry.current]));
   void review();
@@ -82,7 +98,9 @@ const planSteps = computed(() => {
     return { id: `publish:${target.id}`, icon: destinationIcon(target.destination), text: `${labels.value[target.destination] || target.destination}: ${packageLabel.value(target.package)} ${versionOf(target.package)}`, detail: [account?.label, where, signed].filter(Boolean).join(" · ") };
   });
 });
+const noTarget = computed(() => targets.value.length > 0 && selected.value.length === 0);
 const blockedHint = computed(() => {
+  if (noTarget.value) return "Choose at least one target to continue.";
   if (!plan.value) return "";
   if (blocked.value) return "Fix what is marked in red to continue.";
   if (!ready.value) return "Confirm what is marked in amber to continue.";
@@ -134,14 +152,18 @@ const prepare = () => run("prepare", async () => {
   await props.dashboardContext.refreshSessionWork?.();
 });
 
-async function save() {
-  await props.dashboardContext.requestSaveWork();
-}
+const save = () => (busy.value === "save" ? null : run("save", () => props.dashboardContext.requestSaveWork()));
 
+// Nothing chosen plans nothing: the server reads an empty list as "every target", which the person just unchecked.
 const review = () => run("plan", async () => {
   step.value = 2;
-  const answer = await props.call("/plan", { body: { targetIds: selected.value, acknowledged: acknowledged.value }, refreshAfter: false });
-  plan.value = answer.plan;
+  const mine = ++planRequest;
+  if (!selected.value.length) {
+    plan.value = null;
+    return;
+  }
+  const answer = await props.call("/plan", { body: { targetIds: [...selected.value], acknowledged: acknowledged.value }, refreshAfter: false });
+  if (mine === planRequest) plan.value = answer.plan;
 });
 
 const unlock = () => run("unlock", async () => {
@@ -207,7 +229,7 @@ function checkIcon(check) {
                 </v-chip-group>
               </div>
             </div>
-            <p v-if="suggestion && !suggestion.packages.length" class="publish-release__muted">No package has a version Vibe64 manages. Release the saved commit as it is.</p>
+            <p v-if="suggestion && !suggestion.packages.length" class="publish-release__muted">{{ noPackagesWhy }}</p>
             <v-textarea
               v-if="needsWriting || prepared"
               v-model="notes"
@@ -215,6 +237,8 @@ function checkIcon(check) {
               class="mt-2"
               label="What's new"
               max-rows="10"
+              :hint="notesMissing ? 'Add a line about what changed.' : ''"
+              persistent-hint
               rows="4"
               variant="outlined"
             />
@@ -239,6 +263,7 @@ function checkIcon(check) {
           </div>
 
           <h3 class="publish-release__heading">Targets</h3>
+          <p v-if="noTarget" class="publish-release__muted" role="status">Choose at least one target to see what happens.</p>
           <div class="publish-release__targets">
             <v-checkbox
               v-for="target in targets"
@@ -357,7 +382,7 @@ function checkIcon(check) {
           <template v-if="needsWriting">
             <v-btn v-if="!sessionId && unreleasedSaved" rounded="pill" variant="tonal" @click="releaseAsSaved">Release as saved</v-btn>
             <v-btn
-              :disabled="!sessionId"
+              :disabled="cannotWrite"
               :loading="busy === 'prepare'"
               prepend-icon="$edit"
               color="primary"
@@ -369,7 +394,7 @@ function checkIcon(check) {
             </v-btn>
           </template>
           <template v-else>
-            <v-btn v-if="prepared && canSave" prepend-icon="$save" rounded="pill" variant="tonal" @click="save">Save</v-btn>
+            <v-btn v-if="prepared && canSave" :disabled="busy === 'save'" :loading="busy === 'save'" prepend-icon="$save" rounded="pill" variant="tonal" @click="save">Save</v-btn>
             <v-btn append-icon="$arrowForward" color="primary" data-test="release-continue" rounded="pill" variant="flat" @click="review">Continue</v-btn>
           </template>
         </template>

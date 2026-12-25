@@ -15,6 +15,9 @@ function useVibe64ConnectedAgents({ requestId = () => "" } = {}) {
   const pending = ref(null);
   const pendingError = ref("");
   const loadError = ref("");
+  // Whether the first read of the lists has finished, so the page shows a placeholder, not "none yet", until then.
+  const loaded = ref(false);
+  const loading = computed(() => !loaded.value);
   const busy = ref("");
   const created = ref(null);
   const mcpAddress = computed(() => (typeof window === "undefined" ? "/mcp" : `${window.location.origin}/mcp`));
@@ -29,6 +32,8 @@ function useVibe64ConnectedAgents({ requestId = () => "" } = {}) {
       tokens.value = listed.tokens || [];
     } catch (error) {
       loadError.value = messageOf(error, "Your connected agents could not load.");
+    } finally {
+      loaded.value = true;
     }
   }
 
@@ -110,7 +115,7 @@ function useVibe64ConnectedAgents({ requestId = () => "" } = {}) {
     }
   }
 
-  return { agents, tokens, pending, pendingError, loadError, busy, created, mcpAddress, load, loadRequest, answer, revoke, createToken, revokeToken };
+  return { agents, tokens, pending, pendingError, loadError, loading, busy, created, mcpAddress, load, loadRequest, answer, revoke, createToken, revokeToken };
 }
 
 export { useVibe64ConnectedAgents };

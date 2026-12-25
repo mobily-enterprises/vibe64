@@ -28,16 +28,33 @@ function optionValue(args = [], name = "") {
   return entry ? normalizeText(entry.slice(prefix.length)) : "";
 }
 
+function hasOption(args = [], name = "") {
+  return args.some((arg) => arg === name || arg.startsWith(`${name}=`));
+}
+
+/** Why a numeric option the command was given cannot be used, or "" when it is absent or a whole number from 1. */
+function numberOptionError(args, name, meaning) {
+  if (!hasOption(args, name)) return "";
+  const number = Number(optionValue(args, name));
+  return Number.isSafeInteger(number) && number > 0 ? "" : `${name} is ${meaning}.`;
+}
+
 function parsePreviewCommandArgs(args = []) {
   const values = Array.isArray(args) ? args.map((arg) => String(arg || "").trim()).filter(Boolean) : [];
   const command = values.find((arg) => !arg.startsWith("-")) || "";
   const targetOptions = values.filter((value) => value === "--target" || value.startsWith("--target="));
   const targetId = optionValue(values, "--target");
+  const targetError = targetOptions.length && (command !== "ensure" || targetOptions.length > 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(targetId))
+    ? "Use --target once with an exact declared target id on vibe64-helper preview ensure."
+    : "";
+  // A number that is present but unusable is refused, never replaced by the default: a wait the agent asked to end in
+  // 30 seconds must not silently last minutes.
+  const numberError = numberOptionError(values, "--lines", "a whole number of lines from 1 (at most 5000 are shown)") ||
+    numberOptionError(values, "--timeout-ms", "a whole number of milliseconds from 1");
   return {
     command,
-    error: targetOptions.length && (command !== "ensure" || targetOptions.length > 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(targetId))
-      ? "Use --target once with an exact declared target id on vibe64-helper preview ensure."
-      : "",
+    error: targetError || numberError,
+    errorCode: targetError ? "vibe64_preview_target_invalid" : "vibe64_preview_option_invalid",
     json: hasFlag(values, "--json"),
     lines: normalizeLogLines(optionValue(values, "--lines")),
     timeoutMs: normalizeTimeoutMs(optionValue(values, "--timeout-ms")),

@@ -164,6 +164,11 @@ function sourceEditorExplanationPromptCode({
   };
 }
 
+/** One line reads "line 12", a range "lines 12-14". */
+function sourceEditorLineRangeText(range = {}) {
+  return range.startLine === range.endLine ? `line ${range.startLine}` : `lines ${range.startLine}-${range.endLine}`;
+}
+
 function sourceEditorExplanationTitle({
   file = {},
   range = {}
@@ -171,7 +176,7 @@ function sourceEditorExplanationTitle({
   if (range.scope === "file") {
     return `${path.posix.basename(file.path || "Source")} full file`;
   }
-  return `${path.posix.basename(file.path || "Source")} lines ${range.startLine}-${range.endLine}`;
+  return `${path.posix.basename(file.path || "Source")} ${sourceEditorLineRangeText(range)}`;
 }
 
 function sourceEditorExplanationSummary(text = "") {
@@ -189,7 +194,7 @@ function sourceEditorExplanationDisplayPrompt({
   if (range.scope === "file") {
     return `Explain the whole file ${file.path}.`;
   }
-  return `Explain ${file.path}:${range.startLine}-${range.endLine}.`;
+  return `Explain ${file.path}:${range.startLine === range.endLine ? range.startLine : `${range.startLine}-${range.endLine}`}.`;
 }
 
 const SOURCE_EXPLANATION_GENERAL_SHAPE = "Prefer this shape: brief summary; role in the system; how it works; important data/control flow; key dependencies or callers/callees; risks, edge cases, or things to know.";

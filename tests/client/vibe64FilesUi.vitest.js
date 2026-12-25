@@ -156,6 +156,20 @@ describe("Files area", () => {
     }
   });
 
+  it("says in words that the browser would not copy the AI path, instead of the clipboard's own message", async () => {
+    vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn(async () => { throw new Error("Document is not focused."); }) } });
+    try {
+      mocks.responses = () => tree([]);
+      const { setupState: state } = mount(Vibe64FileArea, { area: "project-drop-zone", base: BASE });
+      await settle();
+      await state.copyLocation();
+      expect(mocks.feedback).toEqual([["error",
+        "This browser would not copy the AI path. Allow this page to use the clipboard, then try again, or select the path and copy it yourself."]]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("refuses a new file name with a folder in it", async () => {
     mocks.responses = () => tree([]);
     const { setupState: state } = mount(Vibe64FileArea, { area: "backups", base: "/api/vibe64/project-files/backups" });

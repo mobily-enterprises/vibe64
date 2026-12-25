@@ -213,3 +213,77 @@ describe("Training course catalogue", () => {
     expect(reads).toBeLessThanOrEqual(progress.length * 2);
   });
 });
+
+describe("Training courses: refusals and states a person reads", () => {
+  const attempt = () => ({ attemptId: "11111111-1111-4111-8111-111111111111", pin: {
+    course: { courseId: "getting-started", release: "0.1.0" },
+    topic: { topicId: "intro", release: "0.1.0", commit: "a".repeat(40), topicHash: "b".repeat(64) },
+    lesson: { code: "V64-START-00", hash: "c".repeat(64) } } });
+  const installedResult = (lessons = 2) => {
+    const value = installedCourse("0.1.0", true);
+    return { ok: true, available: true, revision: 1, courses: [{ ...value, lessons: value.lessons.slice(0, lessons) }] };
+  };
+  const updateOffer = course({ release: "0.2.0", updateFrom: "0.1.0" });
+
+  it("explains a conflicting installed copy and who can fix it", async () => {
+    const html = await render({ catalogueResult: empty, learningResult: learning(), canStart: true, canResume: true,
+      availableResult: available([course({ installed: "conflict" })]) });
+    expect(html).toContain("Conflicting copy installed");
+    expect(html).toContain("Ask the server&#39;s operator to remove the conflicting copy");
+  });
+
+  it("shows a failed update on the card where Update was pressed, with Retry update", async () => {
+    const html = await render({ catalogueResult: installedResult(), learningResult: learning(), canStart: true, canResume: true,
+      availableResult: available([updateOffer]),
+      installState: { phase: "failed", courseId: "getting-started", release: "0.2.0", message: "The catalogue could not be reached." } });
+    const card = html.slice(html.indexOf("tlp-card__body"), html.indexOf("Install a course"));
+    expect(card).toContain('class="tlp-card__failure" role="alert"');
+    expect(card).toContain("The catalogue could not be reached.");
+    expect(card).toContain("Retry update");
+    const quiet = await render({ catalogueResult: installedResult(), learningResult: learning(), canStart: true, canResume: true,
+      availableResult: available([updateOffer]) });
+    expect(quiet).not.toContain("tlp-card__failure");
+  });
+
+  it("names the course in each card button so a list of buttons can be told apart", async () => {
+    const html = await render({ catalogueResult: installedResult(), learningResult: learning(), canStart: true, canResume: true,
+      availableResult: available([updateOffer]) });
+    expect(html).toContain('aria-label="View course: Getting started"');
+    expect(html).toContain('aria-label="Start lesson: Getting started"');
+    expect(html).toContain('aria-label="Update: Getting started"');
+    const saved = await render({ catalogueResult: installedResult(), learningResult: learning({ active: attempt() }), canStart: true, canResume: true });
+    expect(saved).toContain('aria-label="Continue lesson: Getting started"');
+  });
+
+  // The Refresh courses button's own opening tag, whose classes come before the one this test finds it by.
+  const refreshButton = html => html.slice(html.lastIndexOf("<button", html.indexOf("tlp-hero__refresh")), html.indexOf("tlp-hero__refresh") + 200);
+  it("shows Refresh courses working while the courses load, and not otherwise", async () => {
+    const loading = await render({ catalogueResult: installedResult(), learningResult: learning(), canStart: true, canResume: true, catalogueLoading: true });
+    expect(refreshButton(loading)).toContain("v-btn--loading");
+    const idle = await render({ catalogueResult: installedResult(), learningResult: learning(), canStart: true, canResume: true });
+    expect(refreshButton(idle)).not.toContain("v-btn--loading");
+  });
+
+  it("says every reason Start is blocked, above the course list", async () => {
+    const html = await render({ catalogueResult: installedResult(), learningResult: learning({ active: attempt() }), canStart: false, canResume: true,
+      startUnconfirmed: true });
+    for (const note of ["The last lesson start was not confirmed", "Starting lessons is unavailable in this installation",
+      "A lesson is in progress. Starting a different one first asks to archive it."]) {
+      expect(html, note).toContain(note);
+      expect(html.indexOf(note), note).toBeLessThan(html.indexOf("training-lesson-picker__courses"));
+    }
+  });
+
+  it("counts one lesson and one required step in the singular", async () => {
+    const html = await render({ catalogueResult: installedResult(1),
+      learningResult: learning({ active: attempt(), completion: { required: 1, passed: 0, completed: false, lessonCode: "V64-START-00", lessonHash: "c".repeat(64) } }),
+      canStart: true, canResume: true });
+    expect(html).toContain("0 of 1 lesson complete");
+    expect(html).toContain("0 of 1 required step done");
+    expect(html).not.toMatch(/of 1 (lessons|required steps)/u);
+    const course = installedResult(1).courses[0];
+    const page = await render({ course, progress: courseProgress(course, []), startAllowed: true, resumeAllowed: true }, TrainingCoursePage);
+    expect(page).toContain("0 of 1 lesson complete");
+    expect(page).not.toContain("1 lessons");
+  });
+});

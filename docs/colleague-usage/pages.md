@@ -43,16 +43,19 @@ or anything private to go into one.
 - **From the Pages list:** open the Dashboard and choose **Pages** in its
   **Project** group. Choose a page's title or **Open**.
 
-Beside the chat, the page shows its version and last update. **Open in new
+Beside the chat, the page shows its version and last update; until the page
+arrives, a grey placeholder fills its place. **Open in new
 tab** shows it on its own in a new browser tab, for the whole screen; if the
 browser blocks the tab, allow pop-ups for Vibe64 and choose it again.
 **Reload** shows the page's newest version. **All pages** opens the list of pages.
 
-A page link you open in a tab works for 15 minutes without use and 4 hours at
-most; after that, or after Vibe64 restarts, the tab says the link has ended.
-Open the page again from Vibe64 to get a new one. A link is yours alone: it
-ends within a minute once you can no longer open the project, even if someone
-else has it.
+A page open beside the chat keeps working for as long as it stays open: if its
+link ends anyway (the computer slept, or Vibe64 restarted), it gets a new one
+by itself. A page link you open in a tab works for 15 minutes without use and 4
+hours at most; after that, or after Vibe64 restarts, the tab says the link has
+ended. Choose **Reload** above the page in Vibe64, or open the page again from
+its Pages list, to get a new one. A link is yours alone: it ends within a minute
+once you can no longer open the project, even if someone else has it.
 
 ## Star a page to reach it quickly
 

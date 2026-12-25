@@ -66,3 +66,22 @@ test("a refusal keeps its status, code and message code, with the request detail
 test("a detached chat turn is bounded at three minutes", () => {
   assert.equal(CODEX_APP_SERVER_DETACHED_TURN_TIMEOUT_MS, 180_000);
 });
+
+test("a failure that is not a refusal keeps what says whether and how it can be retried", () => {
+  const failure = Object.assign(new Error("The session's working folder is closing."), {
+    code: "vibe64_session_worktree_unavailable",
+    details: { reason: "closing" },
+    retryable: false,
+    status: 409,
+    workdir: "/srv/shop/source"
+  });
+
+  const contextual = codexDetachedChatTurnError(failure, { executionProfile, status: "failed" });
+
+  assert.equal(contextual.code, "vibe64_session_worktree_unavailable");
+  assert.equal(contextual.retryable, false, "a failure that no retry repairs is not offered again");
+  assert.equal(contextual.status, 409);
+  assert.deepEqual(contextual.details, { reason: "closing" });
+  assert.equal(contextual.workdir, "/srv/shop/source");
+  assert.equal(contextual.cause, failure);
+});

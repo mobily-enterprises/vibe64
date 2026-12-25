@@ -111,7 +111,9 @@ async function readAgentSessionStatus({ descriptor, project, projectRecord, sess
             ...(proof.unused ? { unused: true } : {}),
             ...(proof.inEffect ? {} : { reason: proof.reason }),
             // What Staging and Production use instead: the published versions the project's lockfiles name.
-            ...(proof.published?.length ? { published: proof.published } : {})
+            ...(proof.published?.length ? { published: proof.published } : {}),
+            // Or why that could not be read, so a gap is never hidden by an unreadable lockfile.
+            ...(proof.publishedError ? { publishedError: proof.publishedError } : {})
           }
         : {}),
       ...(!Array.isArray(proofs) ? { inEffect: false, reason: proofs.error || "Vibe64 could not check it." } : {})

@@ -128,20 +128,40 @@ function createMasterPassNextPass({
   }
 
   /**
-   * Under the lock: a request of the chat under way owes the start to its end (kept beside the plan); otherwise the owed
-   * start, if any, is dropped and the next pass starts now, if the Master pass still has one (startNow).
+   * Under the lock: a request of the chat under way owes the start to its end (kept beside the plan); otherwise the next
+   * pass starts now, if the Master pass still has one (startNow), and the owed start, if any, is dropped only once that
+   * has returned. A start that threw (Genesis's run status unreadable, a save failing) is kept owed, so the next turn end
+   * tries it again, and the chat says it did not start.
    * @param {object} context under the lock
    * @param {{ passes: string[], submittedBy: object | null }} owed
    * @returns {Promise<{ started: boolean, owed?: boolean }>}
    */
   async function startOrOwe(context, owed) {
+    const owedPath = path.join(planDirectory(context), OWED);
+    const keepOwed = () => writeFileAtomic(
+      owedPath,
+      JSON.stringify({ schemaVersion: 1, passes: owed.passes, submittedBy: owed.submittedBy, at: new Date().toISOString() }) + "\n",
+      { fileMode: 0o600 }
+    );
     if ((await requestUnderWay(context, await read(context.runtime.store, context.session.sessionId))).busy) {
-      const record = { schemaVersion: 1, passes: owed.passes, submittedBy: owed.submittedBy, at: new Date().toISOString() };
-      await writeFileAtomic(path.join(planDirectory(context), OWED), JSON.stringify(record) + "\n", { fileMode: 0o600 });
+      await keepOwed();
       return { started: false, owed: true };
     }
-    await rm(path.join(planDirectory(context), OWED), { force: true });
-    return startNow(context, owed);
+    let started;
+    try {
+      started = await startNow(context, owed);
+    } catch (error) {
+      logger.warn({ sessionId: context.session.sessionId, error: error?.message }, "The Master pass's next pass could not start.");
+      await keepOwed();
+      const reason = String(error?.message || "").trim().replace(/[.\s]+$/u, "");
+      await records.writeNotice(context, await read(context.runtime.store, context.session.sessionId), {
+        messageId: `assistant-master-pass-next-failed:${owed.passes.join(",")}`,
+        text: `The Master pass's next pass could not start${reason ? `: ${reason}` : ""}. It is tried again when the next turn ends.`
+      });
+      return { started: false, owed: true };
+    }
+    await rm(owedPath, { force: true });
+    return started;
   }
 
   /**

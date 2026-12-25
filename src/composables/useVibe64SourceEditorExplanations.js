@@ -441,6 +441,11 @@ function useVibe64SourceEditorExplanations({
         const errorMessage = String(error?.message || error || "Source explanation follow-up could not be sent.");
         explanationError.value = errorMessage;
         markActiveExplanationMessage("failed", errorMessage);
+        // The question was cleared when it was sent: it comes back so the person can send it again, unless they have
+        // typed another meanwhile.
+        if (!explanationFollowup.value) {
+          explanationFollowup.value = message;
+        }
       }
     } finally {
       if (requestId === explanationRequestId) {

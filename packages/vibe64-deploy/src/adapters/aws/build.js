@@ -7,6 +7,8 @@
 // built again. Nothing of Vibe64's is in the build: the project's role is the account's, its source the bucket.
 //
 // While a build runs, the calls that need its image answer a retryable refusal, so the engine's next step asks again.
+import { createHash } from "node:crypto";
+
 import { ensureBase, notOurs, unless } from "./base.js";
 import { adapterError, keyValueTags } from "./context.js";
 import { asList } from "./xml.js";
@@ -58,8 +60,18 @@ async function buildOf(ctx, app, tag) {
   return asList((await ctx.client.json("codebuild", "BatchGetBuilds", { ids: [kept.text.trim()] })).builds)[0] ?? null;
 }
 
-/** Starts a release's build from its kept source, and keeps its id. */
-async function startBuild(ctx, app, tag) {
+/**
+ * CodeBuild's idempotency token of a release's build. CodeBuild keeps a token five minutes and answers a repeated one
+ * with the build it already started, so a build started again after one that ended carries that build's id in its
+ * token: a rebuild after a failure is a new build at once, not the failed one again.
+ * @param {string} app @param {string} tag @param {{ id?: string } | null} previous the release's last build, when it had one
+ */
+const tokenOfBuild = (app, tag, previous) => (
+  previous?.id ? `${app}-${tag}-${createHash("sha256").update(String(previous.id)).digest("hex").slice(0, 12)}` : `${app}-${tag}`
+);
+
+/** Starts a release's build from its kept source (`previous`: the build it follows, if any), and keeps its id. */
+async function startBuild(ctx, app, tag, previous = null) {
   const base = await ensureBase(ctx);
   const uri = await repositoryOf(ctx, app);
   const { build } = await ctx.client.json("codebuild", "StartBuild", {
@@ -67,7 +79,7 @@ async function startBuild(ctx, app, tag) {
     sourceTypeOverride: "S3",
     sourceLocationOverride: `${base.bucket}/${sourceOf(app, tag)}`,
     environmentVariablesOverride: [{ name: "IMAGE_URI", value: `${uri}:${tag}`, type: "PLAINTEXT" }],
-    idempotencyToken: `${app}-${tag}`
+    idempotencyToken: tokenOfBuild(app, tag, previous)
   });
   await ctx.client.s3("PUT", base.bucket, objectOf(app, tag, ".build"), { body: build.id, headers: { "content-type": "text/plain" } });
 }
@@ -83,9 +95,10 @@ async function uploadRelease(ctx, app, upload) {
   await ctx.client.s3("PUT", base.bucket, objectOf(app, tag, ".json"), { body: JSON.stringify(upload.declaration), headers: { "content-type": "application/json" } });
   if (await isBuilt(ctx, app, tag)) return { version: tag };
   // Not in ECR (checked above), so only a build under way is waited for; one that ended, well or badly, is built again.
-  if ((await buildOf(ctx, app, tag))?.buildStatus === BUILDING) return { version: tag };
+  const previous = await buildOf(ctx, app, tag);
+  if (previous?.buildStatus === BUILDING) return { version: tag };
   await ctx.client.s3("PUT", base.bucket, `${sourceOf(app, tag)}release.tar.gz`, { body: upload.bytes, headers: { "content-type": "application/gzip" } });
-  await startBuild(ctx, app, tag);
+  await startBuild(ctx, app, tag, previous);
   return { version: tag };
 }
 
@@ -102,7 +115,7 @@ async function builtImage(ctx, app, tag) {
     const base = await ensureBase(ctx);
     const kept = await unless(["NoSuchKey", "NotFound"], () => ctx.client.s3("HEAD", base.bucket, `${sourceOf(app, tag)}release.tar.gz`));
     if (!kept) throw adapterError("aws_release_missing", `${app}'s release ${tag} isn't kept at AWS any more: deploy again.`);
-    await startBuild(ctx, app, tag);
+    await startBuild(ctx, app, tag, build);
     throw adapterError("aws_image_building", `Building ${app}'s image.`, true);
   }
   if (!BUILD_ENDED_BADLY.has(build.buildStatus)) {

@@ -449,12 +449,20 @@ function createProjectEnvironment({
     });
     // The generated environment files are the Development Env a session's processes read; Staging Env is only stored.
     if (envScope(input) === RUNTIME_CONFIG_SCOPES.DEV) {
-      const resolved = await resolvedProjectEnvironment(input, await userEnvRecords());
-      await materializeProjectEnvironmentFiles({
-        environment: resolved.projectEnvironment,
-        files: resolved.environmentFiles,
-        sourceRoot: resolved.source.sourceRoot
-      });
+      try {
+        const resolved = await resolvedProjectEnvironment(input, await userEnvRecords());
+        await materializeProjectEnvironmentFiles({
+          environment: resolved.projectEnvironment,
+          files: resolved.environmentFiles,
+          sourceRoot: resolved.source.sourceRoot
+        });
+      } catch (error) {
+        // The values are stored by now: say so, or the person retypes them or takes them for lost.
+        if (error instanceof Error) {
+          error.message = `Your values were saved, but the generated environment files could not be written: ${error.message}`;
+        }
+        throw error;
+      }
     }
     return readEnvState(input);
   }

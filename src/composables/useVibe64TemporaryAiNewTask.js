@@ -29,6 +29,8 @@ function useVibe64TemporaryAiNewTask({ props, temporary, selectionRevision, sele
   });
 
   async function openNewTask() {
+    // A second press while a chat is being created would create another one.
+    if (creatingTask.value) return;
     newTaskReturnsToMain.value = !temporary.activeTask.value;
     if (props.mainHasMessages) {
       newTaskOpen.value = true;

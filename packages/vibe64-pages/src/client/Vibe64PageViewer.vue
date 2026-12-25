@@ -8,7 +8,8 @@
 // the live connection comes back, since it may have missed one meanwhile; the
 // frame loads again only for a new version, so what the person typed into the
 // page survives a reconnect.
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { createHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 import { useRealtimeEvent } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { pageAppPath } from "../shared/pageLinks.js";
 import { VIBE64_PAGES_CHANGED_EVENT, pagesChangedPayloadMatches } from "../shared/pagesChanged.js";
@@ -20,6 +21,9 @@ import Vibe64PageStarButton from "./Vibe64PageStarButton.vue";
 
 // The page's frame may run its own scripts and forms, never as Vibe64.
 const PAGE_SANDBOX = "allow-scripts allow-forms allow-modals";
+// A viewing link lapses after 15 minutes without a request: asking for it every 5 keeps it for as long as the page is
+// open, and a link that has lapsed anyway (a computer that slept) is replaced at once, not found out by the page.
+const LINK_KEEP_MS = 5 * 60 * 1000;
 
 const props = defineProps({
   pagesPath: { type: String, required: true },
@@ -117,6 +121,25 @@ async function change(operation) {
   }
 }
 
+// Keeps the open page's link alive, and opens the page again when the link has already ended. A request that fails
+// for the network's sake says nothing about the link, so the next time asks again. The link is the server's own
+// address, outside any project, so it goes through a plain client of the app's server: the page's client would
+// scope it to the project the page shows, where no link is served.
+const linkClient = createHttpWebClient();
+const closing = new AbortController();
+async function keepLink() {
+  if (!viewPath.value) return;
+  const asked = viewPath.value;
+  const ended = await linkClient.request(asked, { cache: "no-store", response: "file", signal: closing.signal })
+    .then(() => false, (failure) => failure.status === 404);
+  if (ended && viewPath.value === asked) await open({ reload: true });
+}
+const keeping = setInterval(keepLink, LINK_KEEP_MS);
+onBeforeUnmount(() => {
+  clearInterval(keeping);
+  closing.abort();
+});
+
 // Opening starts in setup, so a link asked for ahead is in the first render.
 void open();
 watch(() => [props.projectSlug, props.pageId, themeName.value], () => open());
@@ -196,7 +219,15 @@ useRealtimeEvent({ event: "connect", onEvent: () => open() });
     </header>
     <v-alert v-if="error" density="compact" type="error" variant="tonal" role="alert">{{ error }}</v-alert>
     <Vibe64PageRefreshLog :page="logOpen ? page : null" :project-slug="projectSlug" @close="logOpen = false" />
-    <div class="vibe64-page-viewer__frame-box">
+    <div class="vibe64-page-viewer__frame-box" :aria-busy="!viewPath && !error ? 'true' : 'false'">
+      <v-skeleton-loader
+        v-if="!viewPath && !error"
+        aria-label="Loading page"
+        class="vibe64-page-viewer__loading"
+        data-test="page-viewer-loading"
+        role="status"
+        type="image"
+      />
       <iframe
         v-if="viewPath"
         :key="frameKey"
@@ -275,6 +306,14 @@ useRealtimeEvent({ event: "connect", onEvent: () => open() });
   border-radius: 12px;
   height: max(24rem, calc(100dvh - 10rem));
   overflow: hidden;
+}
+
+.vibe64-page-viewer__loading {
+  height: 100%;
+}
+
+.vibe64-page-viewer__loading :deep(.v-skeleton-loader__image) {
+  height: 100%;
 }
 
 .vibe64-page-viewer__frame {

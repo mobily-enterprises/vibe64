@@ -638,6 +638,7 @@ async function startLaunchPreviewProxy({
       access,
       connectOrigin,
       consumeIdentityGrant,
+      editorOrigin: preferredEditorOrigin(editorOrigins),
       editorOrigins: [...editorOrigins],
       executePreviewIdentityCommand,
       frameLoads,

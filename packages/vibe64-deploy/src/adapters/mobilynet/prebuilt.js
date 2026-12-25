@@ -243,8 +243,11 @@ function createPrebuiltCalls({ client, calls }) {
       } catch (error) {
         const fieldErrors = error?.status === 422 ? error.details?.fieldErrors : null;
         if (!fieldErrors || Object.keys(fieldErrors).length === 0) throw error;
-        const [field, words] = Object.entries(fieldErrors)[0];
-        throw Object.assign(deployError("prebuilt_refused", String(words), 422, error.details), { field, retryable: false, cause: error });
+        const [[field, words], ...others] = Object.entries(fieldErrors);
+        // Every field mobilynet refused is said, so a person fixes them in one go: each retry uploads the whole output.
+        const also = others.map(([name, why]) => `“${name}” ${String(why).trim().replace(/[.\s]+$/u, "")}`);
+        const message = also.length > 0 ? `${String(words).trim()} Also refused: ${also.join("; ")}.` : String(words);
+        throw Object.assign(deployError("prebuilt_refused", message, 422, error.details), { field, retryable: false, cause: error });
       }
     },
     /** A machine's app (`vps:read`), or null when the machine or the app is none of the project's. @param {{ vps: string, app: string }} where */

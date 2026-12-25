@@ -148,6 +148,55 @@ const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 const FOLLOWED_METHODS = Object.freeze(["GET", "HEAD"]);
 
 /**
+ * A request that failed, or stalled past its timeout (`signal`'s, whose abort can reach the body as a reset connection),
+ * naming the host it could not reach.
+ */
+function unreachable(host, error, signal) {
+  const timedOut = error?.name === "TimeoutError" || (signal?.aborted && signal.reason?.name === "TimeoutError");
+  const reason = timedOut ? "it took too long to answer" : error?.cause?.code || error?.name || "network error";
+  return publishError("VIBE64_PUBLISH_REGISTRY_UNREACHABLE", `Could not reach ${host}: ${reason}.`);
+}
+
+/**
+ * The response with its body failing as the request does: a stall after the headers (a slow registry, a large
+ * download) says which host did not answer, never a bare abort, whether the body is read whole (text, json) or as it
+ * arrives (answerBytes).
+ */
+function guardBody(response, host, signal) {
+  if (!response.body) return response;
+  const reader = response.body.getReader();
+  const body = new ReadableStream({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      } catch (error) {
+        controller.error(unreachable(host, error, signal));
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    }
+  });
+  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+}
+
+/**
+ * What a registry's refusal status means to the person: a refused sign-in (expired or without access) is told apart
+ * from an outage, and an outage says to try again. `doing` finishes "when ...", such as "listing releases of x".
+ * @param {string} registry the registry's name, such as "GitHub"
+ * @param {number} status
+ * @param {string} doing
+ */
+function registryStatusMessage(registry, status, doing) {
+  if (status === 401 || status === 403) {
+    return `${registry} refused the sign-in when ${doing} (${status}). It may have expired or lack access: add it again.`;
+  }
+  return `${registry} answered ${status} when ${doing}.${status === 429 || status >= 500 ? " Try again later." : ""}`;
+}
+
+/**
  * The addresses a registry request may reach, by vibe64-core's outbound policies, checked on the address each
  * connection is made to, so on every redirect too. By default everything but where clouds answer their metadata
  * (`notMetadata`): the person's own registry or index often runs on their computer or network (a Verdaccio on
@@ -163,14 +212,11 @@ function outboundFetchOf(addressPolicy, lookup) {
   return outboundFetches.get(addressPolicy);
 }
 
-function requestFailure(error, address) {
+function requestFailure(error, address, signal) {
   if (error?.code === OUTBOUND_ADDRESS_REFUSED) {
     return publishError("VIBE64_PUBLISH_REGISTRY_ADDRESS_REFUSED", String(error.cause?.message || `${address.host} is not an address Vibe64 connects to.`));
   }
-  return publishError(
-    "VIBE64_PUBLISH_REGISTRY_UNREACHABLE",
-    `Could not reach ${address.host}: ${error?.cause?.code || error?.name || "network error"}.`
-  );
+  return unreachable(address.host, error, signal);
 }
 
 /**
@@ -198,12 +244,16 @@ async function httpRequest(url, options = {}) {
     try {
       response = await outboundFetch(address, { method, headers: sent, body, redirect: "manual", signal });
     } catch (error) {
-      throw requestFailure(error, address);
+      throw requestFailure(error, address, signal);
     }
     const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
-    if (!location || redirects >= REDIRECTS || !FOLLOWED_METHODS.includes(method.toUpperCase())) return response;
+    if (!location || redirects >= REDIRECTS || !FOLLOWED_METHODS.includes(method.toUpperCase())) {
+      return guardBody(response, address.host, signal);
+    }
     const next = new URL(location, address);
-    if (!["http:", "https:"].includes(next.protocol) || (sameOrigin && next.origin !== address.origin)) return response;
+    if (!["http:", "https:"].includes(next.protocol) || (sameOrigin && next.origin !== address.origin)) {
+      return guardBody(response, address.host, signal);
+    }
     await response.body?.cancel();
     if (next.origin !== address.origin) {
       sent = Object.fromEntries(Object.entries(sent).filter(([name]) => !["authorization", "cookie"].includes(name.toLowerCase())));
@@ -285,6 +335,7 @@ export {
   namedFilesChecksum,
   noReadBackCredentials,
   readCredentialText,
+  registryStatusMessage,
   runTool,
   settingsOf,
   toolEnvironment,

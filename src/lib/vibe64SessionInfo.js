@@ -22,6 +22,14 @@ function safeRepositoryRemote(value = "") {
   }
 }
 
+const CREATED_AT_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+/** A creation time as the app writes times, such as "Dec 12, 2026, 7:11 AM"; text that is no time stays as it is. */
+function createdAtText(value = "") {
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? value : CREATED_AT_FORMAT.format(time);
+}
+
 function githubRepositoryName(project = {}) {
   const github = normalizeObject(project.githubRepository || project.repository?.github);
   return normalizeText(github.fullName || github.repository || github.name);
@@ -171,7 +179,7 @@ function vibe64SessionInfoFacts(session = null, project = {}) {
       icon: "$calendarClock",
       key: "created-at",
       label: "Created",
-      value: createdAt,
+      value: createdAtText(createdAt),
       visible: Boolean(createdAt)
     }
   ].filter((fact) => fact?.visible !== false && fact?.value);

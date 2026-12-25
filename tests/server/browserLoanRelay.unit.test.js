@@ -390,7 +390,7 @@ test("site lists that cannot be read end the loan instead of pairing without the
   const socket = connect(relay);
   await settle();
   assert.equal(socket.sent.some((message) => message.type === "ready"), false);
-  assert.deepEqual(socket.closed, { code: 1011, reason: "The site lists could not be read." });
+  assert.deepEqual(socket.closed, { code: 1011, reason: "Your saved site lists can't be read, so the loan ended. Fix them in Settings, Your browser." });
   assert.equal(browserLoan.current(), null);
   assert.equal((await browserLoan.status({ ...session, vibe64User: OWNER })).lastEnd.reason, "disconnected");
   assert.ok(warnings.some(([fields]) => fields.error === "corrupt"));

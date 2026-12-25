@@ -39,7 +39,11 @@ defineProps({
 .vibe64-source-editor__side-rail:hover,
 .vibe64-source-editor__side-rail:focus-visible {
   background: rgba(var(--v-theme-primary), 0.14);
-  outline: 0;
+}
+
+.vibe64-source-editor__side-rail:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: -2px;
 }
 
 .vibe64-source-editor__side-rail span {

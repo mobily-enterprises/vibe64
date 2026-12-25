@@ -4,13 +4,13 @@
       <v-btn v-if="activeGroup" ref="closeButton" class="database-overview__all" variant="tonal" @click="closeActor">Data overview</v-btn>
       <div class="database-overview__title">
         <strong>{{ activeGroup ? activeGroup.name : 'Data overview' }}</strong>
-        <span v-if="activeGroup">{{ actorSchema.tables.length }} tables</span>
+        <span v-if="activeGroup">{{ countText(actorSchema.tables.length, "table") }}</span>
         <span v-else>{{ graph.coverage.classified }} / {{ graph.coverage.total }} tables classified</span>
       </div>
       <div ref="diagramControls" class="database-overview__controls">
         <template v-if="!activeGroup">
-          <v-btn v-if="graph.coverage.others.length" :disabled="!assistantAvailable" variant="tonal" @click="reviewUngrouped">Review {{ graph.coverage.others.length }} ungrouped tables</v-btn>
-          <v-btn v-if="!overview.present" :disabled="!assistantAvailable" size="small" variant="tonal" @click="openGeneration">Create with AI</v-btn>
+          <v-btn v-if="graph.coverage.others.length" :disabled="!assistantAvailable" :title="assistantAvailable ? undefined : assistantUnavailableCopy" variant="tonal" @click="reviewUngrouped">Review {{ countText(graph.coverage.others.length, "ungrouped table") }}</v-btn>
+          <v-btn v-if="!overview.present" :disabled="!assistantAvailable" :title="assistantAvailable ? undefined : assistantUnavailableCopy" size="small" variant="tonal" @click="openGeneration">Create with AI</v-btn>
           <v-btn class="database-overview__icon-button" icon="$filterCenterFocus" size="small" variant="text" aria-label="Fit" title="Fit overview" @click="fit" />
           <v-menu v-model="overviewOptions" :close-on-content-click="false">
             <template #activator="{ props: menuProps }"><v-btn v-bind="menuProps" class="database-overview__icon-button" icon="$tune" size="small" variant="text" aria-label="Overview options" title="Overview options" /></template>
@@ -25,7 +25,7 @@
               <v-btn :disabled="savingPosition || pending" size="small" variant="text" @click="resetActorPositions">Reset actor positions</v-btn>
               <v-divider />
               <v-btn :disabled="savingPosition" size="small" variant="text" @click="openEditor">Edit actors</v-btn>
-              <v-btn :disabled="!assistantAvailable" size="small" variant="tonal" @click="openGeneration">{{ overview.present ? 'Review with AI' : 'Create with AI' }}</v-btn>
+              <v-btn :disabled="!assistantAvailable" :title="assistantAvailable ? undefined : assistantUnavailableCopy" size="small" variant="tonal" @click="openGeneration">{{ overview.present ? 'Review with AI' : 'Create with AI' }}</v-btn>
               <v-btn :disabled="savingPosition" size="small" variant="text" @click="emit('reload')">Reload overview</v-btn>
               <small>Drag a concept to move it. Drag empty space to pan; scroll to zoom.</small>
             </v-sheet>
@@ -35,8 +35,9 @@
     </header>
     <p v-if="overview.error" class="database-overview__warning" role="alert">{{ overview.error }} Your tables remain available under Other tables. Repair {{ DATA_OVERVIEW_PATH }} or edit the actors.</p>
     <p v-else-if="!overview.present" class="database-overview__hint">Choose the main actors with AI or Edit actors. Supporting tables can belong together across several relationships.</p>
+    <p v-if="!assistantAvailable" class="database-overview__hint" data-overview-assistant-unavailable>AI actions are unavailable. {{ assistantUnavailableCopy }}</p>
     <p v-if="graph.coverage.missing.length" class="database-overview__warning" role="alert">Missing from the refreshed schema: {{ graph.coverage.missing.join(', ') }}. Review the grouping after renaming or removing tables.</p>
-    <p v-if="graph.coverage.missingRelationships.length" class="database-overview__warning" role="alert">{{ graph.coverage.missingRelationships.length }} main connections are missing from the refreshed schema. Review with AI or repair {{ DATA_OVERVIEW_PATH }}.</p>
+    <p v-if="graph.coverage.missingRelationships.length" class="database-overview__warning" role="alert">{{ countText(graph.coverage.missingRelationships.length, "main connection") }} {{ graph.coverage.missingRelationships.length === 1 ? "is" : "are" }} missing from the refreshed schema. Review with AI or repair {{ DATA_OVERVIEW_PATH }}.</p>
     <div class="database-overview__canvas">
       <div class="database-overview__map" :class="{ 'database-overview__map--faded': activeGroup }" :inert="activeGroup ? true : undefined">
         <VueFlow
@@ -55,7 +56,7 @@
                 <v-btn class="nodrag" size="small" variant="tonal" :aria-label="'Explore ' + data.group.name" @click.stop="openActor(data.group)">Explore</v-btn>
               </header>
               <p :title="data.group.description">{{ data.group.description }}</p>
-              <small>{{ data.count }} tables<span v-if="data.group.missing.length"> · {{ data.group.missing.length }} missing</span></small>
+              <small>{{ countText(data.count, "table") }}<span v-if="data.group.missing.length"> · {{ data.group.missing.length }} missing</span></small>
             </article>
           </template>
           <template #edge-overview="edgeProps"><DatabaseOverviewEdge v-bind="edgeProps" /></template>
@@ -63,7 +64,11 @@
       </div>
       <span v-if="pending" class="database-overview__status" role="status">Arranging actors…</span>
       <span v-else-if="layoutError" class="database-overview__status" role="alert">{{ layoutError }} <v-btn size="small" @click="arrange">Retry</v-btn></span>
-      <span v-if="!graph.groups.length" class="database-overview__status">No tables in the refreshed schema.</span>
+      <div v-if="!graph.groups.length" class="database-overview__empty" role="status">
+        <strong>No tables yet</strong>
+        <span>Create some with SQL in Data, then Refresh schema.</span>
+        <v-btn size="small" variant="tonal" @click="emit('open-data')">Open Data</v-btn>
+      </div>
       <aside v-if="selection" class="database-overview__inspector" aria-label="Overview details">
         <v-btn class="database-overview__close" size="small" variant="text" aria-label="Close overview details" @click="selection = null">Close</v-btn>
         <strong>Actual relationships</strong>
@@ -78,7 +83,7 @@
       <section v-if="activeGroup" class="database-overview__detail" :aria-label="`ERD for ${activeGroup.name}`">
         <aside class="database-overview__tables" aria-label="Actor tables and fields">
           <v-text-field v-model="tableSearch" label="Find tables" clearable density="compact" hide-details />
-          <DatabaseTableList interactive-columns :schema="actorSchema" :selected-table-name="selectedTableName" :search="tableSearch" @select-table="locateTable" @select-column="locateColumn" />
+          <DatabaseTableList interactive-columns :schema="actorSchema" :selected-table-name="selectedTableName" :search="tableSearch" @clear-search="tableSearch = ''" @select-table="locateTable" @select-column="locateColumn" />
         </aside>
         <DatabaseErd
           :key="activeGroup.id"
@@ -154,6 +159,7 @@ import { Handle, Position, VueFlow } from "@vue-flow/core";
 import DatabaseErd from "./DatabaseErd.vue";
 import DatabaseTableList from "./DatabaseTableList.vue";
 import DatabaseOverviewEdge from "./DatabaseOverviewEdge.vue";
+import { countText } from "../databaseText.js";
 import { useDataOverviewMap } from "../composables/useDataOverviewMap.js";
 import { dataOverviewGraph, editedDataOverview } from "../dataOverviewModel.js";
 import { DATA_OVERVIEW_ABSTRACTIONS, DATA_OVERVIEW_PATH, validateDataOverview } from "../../shared/dataOverview.js";
@@ -164,9 +170,10 @@ const props = defineProps({
   schema: { type: Object, required: true },
   overview: { type: Object, required: true },
   assistantAvailable: { type: Boolean, default: true },
+  assistantUnavailableCopy: { type: String, default: "Ask the owner to choose an Explain & check model in Models. Database browsing and editing work without AI." },
   saveOverview: { type: Function, required: true }
 });
-const emit = defineEmits(["reload", "request-assistant", "select-table", "inspect-table"]);
+const emit = defineEmits(["reload", "request-assistant", "select-table", "inspect-table", "open-data"]);
 const feedback = useUiFeedback({ source: "vibe64.database-overview.feedback" });
 const overviewOptions = ref(false);
 const allRelationships = ref(false);
@@ -334,6 +341,7 @@ async function save() {
 .database-overview__actor strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 20px; }
 .database-overview__actor p { font-size: 13px; margin: 8px 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .database-overview__actor small { font-size: 12px; }
+.database-overview__empty { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; background: rgb(var(--v-theme-surface)); text-align: center; }
 .database-overview__status { position: absolute; bottom: 8px; left: 8px; padding: 8px; background: rgb(var(--v-theme-surface)); }
 .database-overview__inspector { position: absolute; top: 8px; right: 8px; max-height: calc(100% - 16px); width: min(360px, calc(100% - 16px)); overflow: auto; padding: 14px; background: rgb(var(--v-theme-surface)); border: 1px solid rgba(var(--v-theme-on-surface), .2); border-radius: 10px; overflow-wrap: anywhere; box-shadow: 0 2px 10px rgba(var(--v-theme-shadow), 0.13); }
 .database-overview__close { float: right; }

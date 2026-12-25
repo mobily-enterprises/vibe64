@@ -573,7 +573,9 @@ test("a one-job checkpoint keeps the disk budget refusal and leaves no temporary
       worktreePath: root
     }), (error) => {
       assert.equal(error.code, "vibe64_checkpoint_disk_budget_exceeded");
-      assert.match(error.message, /unignored\.bin \(1024 bytes\)/u);
+      assert.match(error.message, /unignored\.bin \(1 KiB\)/u);
+      assert.match(error.message, /about 2 KiB of temporary space; the safe budget is 128 bytes\./u);
+      assert.doesNotMatch(error.message, /1024 bytes|2048/u);
       return true;
     });
     assert.deepEqual((await readdir(path.join(root, ".git", "vibe64-checkpoints"))).filter((name) => name.startsWith(".tree-")), []);

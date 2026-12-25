@@ -72,6 +72,21 @@ test("Main chat's and each temporary chat's requests are converted; a request al
   assert.throws(() => passesInPlansChanges({ metadata: { assistant_routing_request: "[]" } }), /must be an object/u);
 });
 
+test("a saved routing request the upgrade refuses is named by its session and chat", () => {
+  assert.throws(
+    () => passesInPlansChanges({ sessionId: "session-9", metadata: { assistant_routing_request: "{" } }),
+    /^Error: Saved routing request is unreadable\. Inspect it before upgrading\. It is in session session-9, Main chat\.$/u
+  );
+  assert.throws(
+    () => passesInPlansChanges({
+      sessionId: "session-9",
+      metadata: {},
+      conversations: [{ conversationId: "helper-2", routingMetadata: { assistant_routing_request: request({ schemaVersion: 5 }) } }]
+    }),
+    /unsupported.*It is in session session-9, chat helper-2\./u
+  );
+});
+
 test("a converted request reads back at runtime, and one that missed the upgrade is refused", () => {
   const raw = passesInPlansChanges({ metadata: { assistant_routing_request: request({ passChain }) } }).metadata.assistant_routing_request;
   assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: raw }, () => true),

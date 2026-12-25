@@ -690,7 +690,7 @@ for (const width of [390, 1440]) {
     await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
     if (width < 600) {
       await page.getByRole("button", { name: "Show project", exact: true }).click();
-      await page.getByRole("button", { name: "Show preview controls", exact: true }).click();
+      await page.getByRole("button", { name: "Show preview controls" }).click();
     }
     const frame = page.locator(".vibe64-launch-controls__preview-frame");
     await expect(page.frameLocator(".vibe64-launch-controls__preview-frame").getByText("Preview app")).toBeVisible();
@@ -947,7 +947,7 @@ test("@render-recovery completes hidden preview loads across toolbar moves", asy
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Show project", exact: true }).click();
     await page.getByRole("button", { name: "Go to preview", exact: true }).click();
-    if (round === 0) await page.getByRole("button", { name: "Show preview controls", exact: true }).click();
+    if (round === 0) await page.getByRole("button", { name: "Show preview controls" }).click();
     await page.locator('.studio-home-shell-preview-toolbar-host button[title="Reload preview"]').click();
     await page.getByRole("button", { name: "Show chat", exact: true }).click();
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -1027,7 +1027,7 @@ for (const width of [1280, 768, 390]) {
     expect(await frameElement?.evaluate((element) => element === document.querySelector(".vibe64-launch-controls__preview-frame"))).toBe(true);
     expect(launch.getPreviewLoadCount()).toBe(initialLoads);
 
-    if (width <= 960) await page.getByRole("button", { name: "Show preview controls", exact: true }).click();
+    if (width <= 960) await page.getByRole("button", { name: "Show preview controls" }).click();
     await expect(page.getByLabel("Preview URL", { exact: true })).toHaveValue("/home");
     const readsBeforeReload = reads;
     await page.locator('button[title="Reload preview"]').click();
@@ -1288,12 +1288,11 @@ for (const width of [390, 1440]) {
       .getByText("missing", { exact: true })
       .click();
 
-    // Choosing closes the menu; the identity button then names the error, and the reopened menu shows it.
+    // A failed choice keeps the menu open: the identity button names the error, and the menu shows it with its fix.
     const failedIdentityButton = page.getByRole("button", {
       name: "Preview identity failed: User not found."
     });
     await expect(failedIdentityButton).toBeVisible();
-    await failedIdentityButton.click();
 
     // A host may keep the selected conversation in the address's query, so
     // the address the page had before the fix started is what must not change.
@@ -1322,12 +1321,12 @@ for (const width of [390, 1440]) {
       animations: "disabled"
     });
 
-    await page.getByRole("button", {
-      name: "Preview identity failed: User not found."
-    }).click();
-    await page.locator(".vibe64-launch-controls__identity-menu")
+    // Still open after the fix is asked for: another identity is chosen there, and the menu closes once it works.
+    await expect(identityMenu).toBeVisible();
+    await identityMenu
       .getByText("admin", { exact: true })
       .click();
+    await expect(identityMenu).toBeHidden();
     await expect(page.getByRole("button", {
       name: "Previewing as admin — ada@example.com"
     })).toBeVisible();
@@ -2241,7 +2240,7 @@ test("@preview-lifecycle temporary action output disappears only when completed 
   expect(Number((await summary.boundingBox())?.height || 0)).toBeLessThan(64);
   await expect(activity.locator(".vibe64-terminal-surface__body")).toBeHidden();
 
-  await activity.getByRole("button", { name: /Show Preparing workspace/u }).click();
+  await activity.getByRole("button", { name: /Expand Preparing workspace/u }).click();
   const details = activity.locator(".vibe64-terminal-surface");
   await expect(details).toBeVisible();
   await expect(details).toContainText("Installing dependencies");
@@ -3310,9 +3309,8 @@ test("mobile dashboard section links keep the active project slug", async ({ pag
   await mockLaunchSession(page);
 
   await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
-  await page.getByRole("button", {
-    name: "Show project"
-  }).click();
+  // A phone opens a Dashboard page's address on the project side, the chat behind Show chat.
+  await expect(page.getByRole("button", { name: "Show chat", exact: true })).toBeVisible();
   await page.locator(".v-select").filter({ has: page.getByRole("combobox", { name: "Dashboard section" }) }).click();
   await openMenu(page).getByRole("option", { name: "Project settings", exact: true }).click();
 
@@ -3696,8 +3694,9 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 960, height: 900 
     ] as const;
     try {
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/settings?sessionId=${sessionA.sessionId}`);
+      // A phone or tablet opens a Dashboard page's address on the project side, the chat behind Show chat.
       if (viewport.width <= 960) {
-        await page.getByRole("button", { name: "Show project", exact: true }).click();
+        await expect(page.getByRole("button", { name: "Show chat", exact: true })).toBeVisible();
       }
       const panel = page.locator(".project-settings:visible");
       await expect(panel.getByRole("heading", { name: "Project settings", exact: true })).toBeVisible();
@@ -3797,12 +3796,19 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 960, height: 900 
         failRead = approach.kind;
         holdRead = "";
         canonicalReads[approach.kind].resolve();
-        await expect(panel.getByRole("heading", { name: "Project settings could not load", exact: true })).toBeVisible();
-        await expect(panel).toContainText(`${approach.kind} read failed for this test.`);
+        // A later read that fails keeps the forms and their values, its refusal and Retry in an alert above them.
+        const loadError = panel.locator('[data-test="project-settings-load-error"]');
+        await expect(loadError).toBeVisible();
+        await expect(loadError).toContainText(`${approach.kind} read failed for this test.`);
+        await expect(panel.getByRole("heading", { name: "Project settings could not load", exact: true })).toHaveCount(0);
+        for (const field of approach.fields) {
+          await expect(section.getByRole("combobox", { name: field.label, exact: true })).toHaveValue(field.dirtyB);
+        }
         failRead = "";
-        const retry = panel.getByRole("button", { name: "Retry", exact: true });
+        const retry = loadError.getByRole("button", { name: "Retry", exact: true });
         await retry.focus();
         await retry.press("Enter");
+        await expect(loadError).toHaveCount(0);
         for (const field of approach.fields) {
           const control = section.getByRole("combobox", { name: field.label, exact: true });
           await expect(control).toBeEnabled();
@@ -3937,12 +3943,9 @@ test("@preview-lifecycle shared database choice is unavailable with multiple ses
   for (const at of widthsOf([390, 844], [960, 900], [1600, 900])) {
     await page.setViewportSize(at);
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/settings`);
-    const showProject = page.getByRole("button", {
-      name: "Show project"
-    });
+    // A phone or tablet opens a Dashboard page's address on the project side, the chat behind Show chat.
     if (at.width <= 980) {
-      await expect(showProject).toBeVisible();
-      await showProject.click();
+      await expect(page.getByRole("button", { name: "Show chat", exact: true })).toBeVisible();
     }
 
     await expect(page.getByRole("heading", {
@@ -4040,12 +4043,9 @@ test("@preview-lifecycle switching to per-session databases restores the ordinar
   });
 
   await page.goto(`${BASE_URL}${DASHBOARD_PATH}/settings`);
+  // A phone or tablet opens a Dashboard page's address on the project side, the chat behind Show chat.
   if (viewportWidth <= 980) {
-    const showProject = page.getByRole("button", {
-      name: "Show project"
-    });
-    await expect(showProject).toBeVisible();
-    await showProject.click();
+    await expect(page.getByRole("button", { name: "Show chat", exact: true })).toBeVisible();
   }
 
   const perSessionDatabase = page.getByRole("radio", {
@@ -4109,12 +4109,9 @@ test("@preview-lifecycle switching to per-session databases restores the ordinar
   for (const other of otherWidths) {
     await page.setViewportSize(other);
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/settings`);
+    // A phone or tablet opens a Dashboard page's address on the project side, the chat behind Show chat.
     if (other.width <= 980) {
-      const showProject = page.getByRole("button", {
-        name: "Show project"
-      });
-      await expect(showProject).toBeVisible();
-      await showProject.click();
+      await expect(page.getByRole("button", { name: "Show chat", exact: true })).toBeVisible();
     }
     await expect(perSessionDatabase).toBeEnabled();
     await expect(perSessionDatabase).toBeChecked();

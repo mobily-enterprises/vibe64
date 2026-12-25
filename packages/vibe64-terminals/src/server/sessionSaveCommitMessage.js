@@ -181,13 +181,19 @@ function sessionSaveStory(value) {
       "vibe64_session_save_message_subject_invalid"
     ), { fault: fault.replace(/^subject /u, "its subject ") });
   }
-  if (separator !== undefined && (separator.trim() || !body || body.length > MAX_COMMIT_BODY_LENGTH ||
-    hasControlCharacters(body.replace(/\n/gu, "")))) {
-    throw Object.assign(commitMessageError(
-      "After the subject, the commit message needs one blank line, then a body of at most " +
-        `${MAX_COMMIT_BODY_LENGTH} characters without control characters other than line breaks. Nothing was recorded.`,
-      "vibe64_session_save_message_body_invalid"
-    ), { fault: "its body is not one blank line after the subject, then text of at most " + `${MAX_COMMIT_BODY_LENGTH} characters` });
+  if (separator !== undefined) {
+    // The one fault found, named: a tab in the body is no blank-line problem.
+    const fault = separator.trim() ? "its subject is not followed by one blank line"
+      : !body ? "its body is empty after the blank line"
+          : body.length > MAX_COMMIT_BODY_LENGTH ? `its body is ${body.length} characters; at most ${MAX_COMMIT_BODY_LENGTH}`
+            : hasControlCharacters(body.replace(/\n/gu, "")) ? "its body has control characters, such as tabs; only line breaks are allowed" : "";
+    if (fault) {
+      throw Object.assign(commitMessageError(
+        `The commit message ${fault}. After the subject it needs one blank line, then a body of at most ` +
+          `${MAX_COMMIT_BODY_LENGTH} characters without control characters other than line breaks. Nothing was recorded.`,
+        "vibe64_session_save_message_body_invalid"
+      ), { fault });
+    }
   }
   return body ? `${subject}\n\n${body}` : subject;
 }

@@ -4,6 +4,8 @@ import { learningVocabulary } from "../shared/learningVocabulary.js";
 
 /** @typedef {import("./types.js").LearningFact} LearningFact */
 
+const UNREADABLE_REASON = "The check could not be read. Try again.";
+
 /**
  * The fact readers a `fact` check asks. Each answers for one learner (and the attempt's practice project slug, when
  * it has one) with { holds, reason? }; its owner decides how, reading through ordinary actions with the check's own
@@ -11,8 +13,9 @@ import { learningVocabulary } from "../shared/learningVocabulary.js";
  * (the optional vibe64.training.learning-facts token). Each reader's name also goes into the learning vocabulary,
  * which is what makes a step that checks it available here; a later reader of the same name replaces an earlier one.
  * @param {ReadonlyArray<LearningFact>} facts
+ * @param {{ logger?: { warn: (fields: object, message: string) => void } }} [options] where a failed reader's cause is logged
  */
-function createLearningFacts(facts) {
+function createLearningFacts(facts, { logger = { warn() {} } } = {}) {
   const readers = new Map(facts.map(({ id, read }) => [id, read]));
   learningVocabulary.register({ facts: [...readers.keys()] });
 
@@ -30,7 +33,10 @@ function createLearningFacts(facts) {
       const reason = typeof value?.reason === "string" ? value.reason.trim().slice(0, 256) : "";
       return { holds: value?.holds === true, ...(reason ? { reason } : {}) };
     } catch (cause) {
-      return { holds: false, reason: String(cause?.message || "The check could not be read. Try again.").slice(0, 256) };
+      // Only a refusal's own words are the learner's to read; any other failure is for the server's logs.
+      const refusal = cause?.statusCode < 500 && typeof cause.message === "string" && cause.message.trim();
+      if (!refusal) logger.warn({ error: cause, fact: id }, "A learning fact reader failed; the learner is told to try again.");
+      return { holds: false, reason: (refusal ? cause.message.trim() : UNREADABLE_REASON).slice(0, 256) };
     }
   }
 

@@ -91,6 +91,31 @@ html[data-v64-hidden] *, html[data-v64-hidden] *::before, html[data-v64-hidden] 
   60%, 100% { transform: translateX(-8%) scaleX(0.01); }
 }
 
+/* A person who asked for less motion sees no sweep: the long bar stays as a still partial bar, and the short one rests. */
+@media (prefers-reduced-motion: reduce) {
+  .v-progress-linear:not(.v-progress-linear--variant-split) .v-progress-linear__indeterminate:is(.long, .short) {
+    animation: none;
+    will-change: auto;
+  }
+
+  .v-progress-linear:not(.v-progress-linear--variant-split) .v-progress-linear__indeterminate.long {
+    transform: scaleX(0.4);
+  }
+
+  .v-progress-linear:not(.v-progress-linear--variant-split) .v-progress-linear__indeterminate.short {
+    transform: scaleX(0);
+  }
+
+  /* A reversed bar names its own animation, more specifically than the rule above: it stops here too. */
+  .v-progress-linear:not(.v-progress-linear--variant-split).v-progress-linear--reverse .v-progress-linear__indeterminate:is(.long, .short) {
+    animation: none;
+  }
+
+  .v-progress-linear:not(.v-progress-linear--variant-split).v-progress-linear--reverse .v-progress-linear__indeterminate.long {
+    transform-origin: right center;
+  }
+}
+
 /* Notice colours and disabled controls use the shared semantic theme. */
 :is(.bg-surface-variant, [role="status"], [role="alert"]) .v-btn--disabled {
   color: inherit !important;

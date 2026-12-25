@@ -38,6 +38,7 @@ const LONG_ENV_VALUE = 20;
 const TITLE_CHARACTERS = 300;
 // The AI's words, within the note's PROBLEM_REPORT_LIMITS.noteCharacters with the line that says who raised it.
 const PROBLEM_DETAILS_CHARACTERS = 3600;
+const DELIVERY_UNAVAILABLE = "The editor could not check where this report can be sent. Download or copy it, or check again to offer Send.";
 const NOWHERE = "This computer has nowhere to send problems: tell the person what is wrong and what you need.";
 const WORDS_REQUIRED = "Give the problem a title and say what is wrong, what you tried and what you need.";
 const NO_PERSON = "No person is on this session's request to raise it for: tell the person what is wrong and what you need.";
@@ -180,6 +181,8 @@ function createProblemReportService({
 }) {
   /** @type {Map<string, { person: string, bundle: any, secrets: string[], place: any, expiresAt: number }>} */
   const drafts = new Map();
+  // The drafts a send is handing to the host right now: a second send of one waits for the first, so a report is never filed twice.
+  const sending = new Set();
   /**
    * The raises of the last RAISE_WINDOW_MS, oldest first, each with its session by project and session
    * (projectSessionKey): a session's id is unique only within its project, so another project's session of the same id
@@ -315,8 +318,14 @@ function createProblemReportService({
     forget(at);
     const { bundle: masked, secrets, place } = await gather(input, person, project, at);
     const draftId = keep({ person: personKey(person), bundle: masked, secrets, place, expiresAt: at + DRAFT_MS });
-    const delivery = await host.delivery({ actor: person }).catch(() => null);
-    return { ok: true, draftId, bundle: masked, delivery };
+    // A host that cannot answer is not a host that sends nowhere: the review says it could not check, so a retry is offered.
+    let deliveryError = "";
+    const delivery = await host.delivery({ actor: person }).catch((error) => {
+      logger.warn({ err: error }, "A problem report's delivery could not be looked up.");
+      deliveryError = DELIVERY_UNAVAILABLE;
+      return null;
+    });
+    return { ok: true, draftId, bundle: masked, delivery, ...(deliveryError ? { deliveryError } : {}) };
   }
 
   /**
@@ -335,10 +344,23 @@ function createProblemReportService({
   async function send(input) {
     const person = requirePerson(reporter(input.vibe64User));
     forget(now());
-    const draft = drafts.get(String(input.draftId || ""));
+    const draftId = String(input.draftId || "");
+    const draft = drafts.get(draftId);
     if (!draft || draft.person !== personKey(person)) {
       throw refusal(404, "vibe64_problem_report_draft_missing", "This report's review has expired. Open Report a problem again.");
     }
+    if (sending.has(draftId)) {
+      throw refusal(409, "vibe64_problem_report_sending", "This report is already being sent. Wait for its reference.");
+    }
+    sending.add(draftId);
+    try {
+      return await sendDraft({ input, person, draft, draftId });
+    } finally {
+      sending.delete(draftId);
+    }
+  }
+
+  async function sendDraft({ input, person, draft, draftId }) {
     const delivery = await host.delivery({ actor: person });
     if (!delivery) {
       throw refusal(409, "vibe64_problem_report_no_delivery", "This editor sends problem reports nowhere: download or copy the report instead.");
@@ -350,7 +372,7 @@ function createProblemReportService({
     const firstLine = String(input.note || "").split("\n").map(oneLine).find(Boolean) || `Problem on ${draft.place.page || "Vibe64"}`;
     const title = maskProblemText(firstLine, { secrets: draft.secrets, max: TITLE_CHARACTERS });
     const answer = await deliver({ bundle, consents, person, raisedBy: "person", title, place: draft.place });
-    drafts.delete(String(input.draftId));
+    drafts.delete(draftId);
     return { ok: true, ...answer };
   }
 

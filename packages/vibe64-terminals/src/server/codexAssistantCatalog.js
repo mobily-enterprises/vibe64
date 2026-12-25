@@ -1,4 +1,5 @@
 import { CODEX_APP_SERVER_PROVIDER_ID } from "@local/vibe64-runtime/server/codexAppServerAgent";
+import { codexAccountUnavailableError } from "./codexRuntimeHost.js";
 import { codexTerminalNamespace } from "./terminalShared.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
@@ -7,7 +8,7 @@ const CODEX_APP_SERVER_MODEL_CATALOG_CACHE_MS = 30_000;
 const CODEX_APP_SERVER_MODEL_CATALOG_TIMEOUT_MS = 30_000;
 
 function codexAppServerModelCatalogDeadlineError(timeoutMs = 0) {
-  const error = new Error("Codex model discovery exceeded the low-cost workload deadline.");
+  const error = new Error("Codex took too long to list its models. Try again in a moment.");
   error.code = "vibe64_codex_model_catalog_timeout";
   error.retryable = true;
   error.details = {
@@ -194,7 +195,7 @@ function createCodexAssistantCatalog({
         cacheMs: CODEX_APP_SERVER_MODEL_CATALOG_CACHE_MS,
         async prepareProviderOptions() {
           const toolHome = await codexToolHomeResult();
-          if (toolHome.ok === false) throw new Error(toolHome.error);
+          if (toolHome.ok === false) throw codexAccountUnavailableError(toolHome);
           return codexAppServerRuntimeOptions({
             toolHomeSource: toolHome.toolHomeSource
           });

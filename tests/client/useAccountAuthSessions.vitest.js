@@ -337,6 +337,48 @@ describe("useAccountAuthSessions", () => {
     expect(accounts.readAuthSession).toHaveBeenCalledTimes(2);
   });
 
+  it("ends the sign-in's polling notice once a later poll works, and keeps any other error", async () => {
+    let now = 1_000;
+    const authenticating = { account: { id: "codex" }, id: "auth-session-1", mode: "device", status: "authenticating" };
+    const accounts = {
+      loadError: "",
+      readAuthSession: vi.fn().mockRejectedValueOnce(new Error("Network request failed.")).mockResolvedValue(authenticating),
+      refresh: vi.fn(),
+      startAuth: vi.fn().mockResolvedValue(authenticating),
+      startAuthCommand: {}
+    };
+    let pollTick = null;
+    const authSessions = await mountAccountAuthSessions(accounts, {
+      accountRows: [{ id: "codex" }],
+      browserWindow: null,
+      clearIntervalFn: vi.fn(),
+      nowFn: () => now,
+      pollIntervalMs: 1_000,
+      setIntervalFn: vi.fn((callback) => {
+        pollTick = callback;
+        return 1;
+      })
+    });
+
+    await authSessions.startDeviceAuth("codex");
+    pollTick();
+    await flushAsyncWork();
+    expect(authSessions.localError.value).toBe("Network request failed.");
+
+    now += 600_000;
+    pollTick();
+    await flushAsyncWork();
+    expect(accounts.readAuthSession).toHaveBeenCalledTimes(2);
+    expect(authSessions.localError.value, "the sign-in goes on, so the failure notice goes").toBe("");
+    expect(authSessions.errorMessage.value).toBe("");
+
+    authSessions.localError.value = "One-time code could not be copied.";
+    now += 600_000;
+    pollTick();
+    await flushAsyncWork();
+    expect(authSessions.localError.value, "a poll that works does not clear another error").toBe("One-time code could not be copied.");
+  });
+
   it("confirms Claude login from native status and preserves a session when cancellation fails", async () => {
     const session = { id: "claude-login", account: { id: "claude" }, mode: "browser", status: "authenticating" };
     const accounts = {

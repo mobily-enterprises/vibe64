@@ -1,4 +1,5 @@
 // What an adapter answers when a connection is not in effect, or refuses one.
+import { realpath } from "node:fs/promises";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 
 /** A proof's answer when the connection is not in effect, with the one-sentence reason. */
@@ -20,4 +21,23 @@ function connectionError(connection, message, code) {
   return vibe64Error(`Connected ${connection.name}: ${message}`, code, { params: { repository: connection.repository } });
 }
 
-export { connectionError, notInEffect, notUsed };
+/**
+ * The real path of a connection's connected copy. A copy that is not there (removed, or a preparation that stopped
+ * before making it) is a refusal that names the connection and what to do, never a bare errno.
+ * @param {{ name: string, repository: string, sourceRoot: string }} connection
+ * @param {string} adapter the adapter's name, for the refusal's code
+ */
+async function connectedCopyRoot(connection, adapter) {
+  try {
+    return await realpath(connection.sourceRoot);
+  } catch (error) {
+    if (!["ENOENT", "ENOTDIR"].includes(error?.code)) throw error;
+    throw connectionError(
+      connection,
+      `its connected copy ${connection.sourceRoot} is missing; prepare the workspace again.`,
+      `vibe64_connected_${adapter}_copy_missing`
+    );
+  }
+}
+
+export { connectedCopyRoot, connectionError, notInEffect, notUsed };

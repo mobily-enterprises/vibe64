@@ -78,6 +78,7 @@ const aiConnectionsListTool = Object.freeze({
       ok: { type: "boolean", required: true },
       unavailable: { type: "boolean", required: true },
       error: { type: "string", maxLength: 512, required: false },
+      code: { type: "string", maxLength: 512, required: false },
       connections: {
         type: "array",
         required: true,
@@ -99,11 +100,14 @@ const aiConnectionsListTool = Object.freeze({
    */
   transformResult(result) {
     if (result.ok !== true) {
+      // The refusal's own words reach Colleague, so it can tell a member that only the owner sees these.
+      const code = result.code || result.errors?.[0]?.code;
       return {
         ok: false,
         unavailable: false,
         connections: [],
-        error: "Saved AI connection status could not be read. Go to AI Accounts for details."
+        error: String(result.error || "Saved AI connection status could not be read. Go to AI Accounts for details.").slice(0, 512),
+        ...(typeof code === "string" && code ? { code: code.slice(0, 512) } : {})
       };
     }
     return {

@@ -62,6 +62,17 @@ function freshSession() {
   };
 }
 
+// After a load or a reload of a Dashboard page's address, once the page has opened (its chat toggle shows): a phone or
+// tablet (980px or narrower) shows that page's side, the chat behind Show chat, which shows the chat and its session
+// actions; a wide screen shows the chat beside the page.
+async function showChatAfterLoad(page: Page) {
+  const toggle = page.getByRole("button", { name: /^(?:Show chat|Show project|Collapse chat)$/u }).first();
+  await expect(toggle).toBeVisible();
+  if ((page.viewportSize()?.width ?? 0) > 980) return;
+  await expect(toggle).toHaveAccessibleName("Show chat");
+  await toggle.click();
+}
+
 async function openRenewal(page: Page) {
   const compactActions = page.getByRole("button", { name: /^Session actions/u });
   const expandedAction = page.locator(
@@ -256,6 +267,7 @@ for (const width of [390, 960, 1600]) {
     await page.setViewportSize({ height: width === 390 ? 844 : 900, width });
     await mockRenewal(page);
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
     await openRenewal(page);
 
     const dialog = page.getByRole("dialog", { name: "Renew this session" });
@@ -300,6 +312,8 @@ test("keeps long session tabs and renewal actions usable in the fixed desktop ch
 
   await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
 
+  await showChatAfterLoad(page);
+
   const header = page.locator(".studio-autopilot__session-header");
   const sessionActions = page.getByRole("button", { name: /^Session actions/u });
   await expect(sessionActions).toBeVisible();
@@ -334,6 +348,7 @@ test("preserves review edits, exposes conflicts, and keeps server validation in 
   await page.setViewportSize({ height: 900, width: 960 });
   const renewal = await mockRenewal(page);
   await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+  await showChatAfterLoad(page);
   await openRenewal(page);
 
   const dialog = page.getByRole("dialog", { name: "Renew this session" });
@@ -383,6 +398,7 @@ test("recovers a persisted source failure through a manual handover on a phone",
   const renewal = await mockRenewal(page, { initialRenewal: sourceFailure });
   renewal.state.retryResult = sourceFailure;
   await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+  await showChatAfterLoad(page);
   await openRenewal(page);
   const dialog = page.getByRole("dialog", { name: "Renew this session" });
   const retry = dialog.getByRole("button", { name: "Retry", exact: true });
@@ -391,6 +407,7 @@ test("recovers a persisted source failure through a manual handover on a phone",
   await page.screenshot({ animations: "disabled", path: testInfo.outputPath("renewal-retry.png") });
   await dialog.getByRole("button", { name: "Close session renewal" }).click();
   await page.reload();
+  await showChatAfterLoad(page);
   await openRenewal(page);
   await retry.click();
   await expect.poll(() => renewal.state.retryRequests.length).toBe(1);
@@ -420,6 +437,7 @@ test("recovers a persisted source failure through a manual handover on a phone",
   await dialog.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(dialog.getByRole("button", { name: "Save draft", exact: true })).toBeDisabled();
   await page.reload();
+  await showChatAfterLoad(page);
   await openRenewal(page);
   await expect(handover).toHaveValue("Reviewed handover with unfinished work and verification evidence.");
   await dialog.getByRole("button", { name: "Renew session", exact: true }).click();
@@ -439,6 +457,7 @@ test("keeps a failed predecessor visible, retries, and opens the completed succe
     })
   });
   await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+  await showChatAfterLoad(page);
   await openRenewal(page);
 
   const dialog = page.getByRole("dialog", { name: "Renew this session" });

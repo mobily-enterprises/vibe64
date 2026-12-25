@@ -32,6 +32,10 @@ function refreshRefusal(message, code = "vibe64_pages_refresh_invalid") {
   return vibe64Error(message, code, { status: 400 });
 }
 
+function dataRefusal(message) {
+  return refreshRefusal(message, "vibe64_pages_data_invalid");
+}
+
 /**
  * What everyone sees of a page's refresh: its schedule and state, and how the last run went.
  * @param {object | null} refresh
@@ -88,7 +92,10 @@ function pageSummary(record, projectSlug, refresh = null) {
  */
 function checkedScript(script) {
   const name = String(script?.name || "");
-  if (!SCRIPT_NAME.test(name) || !INTERPRETERS[name.slice(name.lastIndexOf("."))]) {
+  if (!SCRIPT_NAME.test(name)) {
+    throw refreshRefusal("A refresh script's name uses letters, digits, dots, dashes or underscores, starts with a letter or digit and has at most 80 characters.");
+  }
+  if (!INTERPRETERS[name.slice(name.lastIndexOf("."))]) {
     throw refreshRefusal("A refresh script is a .mjs, .js, .cjs, .py or .sh file.");
   }
   const content = Buffer.from(String(script.base64 || ""), "base64");
@@ -312,11 +319,11 @@ function createPagesService({ now, clock, project, logger, publishPagesChanged, 
   async function updatePageData({ pageId, data, by, sessionId }) {
     const { pagesRoot, slug } = currentProjectPages();
     const content = Buffer.from(String(data || ""), "base64");
-    if (content.length > PAGE_LIMITS.maxDataBytes) throw refreshRefusal("A page's data.json holds at most 5 MiB.");
+    if (content.length > PAGE_LIMITS.maxDataBytes) throw dataRefusal("A page's data.json holds at most 5 MiB.");
     try {
       JSON.parse(content.toString("utf8"));
     } catch (error) {
-      throw refreshRefusal(`That file is not valid JSON: ${error.message}`);
+      throw dataRefusal(`That file is not valid JSON: ${error.message}`);
     }
     const record = await store.addDataVersion(pagesRoot, pageId, { data: content, by, sessionId });
     await refreshes.noteChange(slug, record.id, by, sessionId);

@@ -38,13 +38,27 @@ async function readEnvUserValuesFile(filePath = "") {
   try {
     const text = await readFile(filePath, "utf8");
     const parsed = JSON.parse(text);
-    return isPlainObject(parsed) ? parsed : emptyEnvUserValuesState();
+    if (!isPlainObject(parsed)) {
+      throw envUserValuesUnreadableError();
+    }
+    return parsed;
   } catch (error) {
     if (isMissingPathError(error)) {
       return emptyEnvUserValuesState();
     }
+    if (error instanceof SyntaxError) {
+      throw envUserValuesUnreadableError();
+    }
     throw error;
   }
+}
+
+// A damaged file is never read as empty: the next save would overwrite the values it holds.
+function envUserValuesUnreadableError() {
+  return vibe64Error(
+    "The stored Env values are damaged and cannot be read, so nothing was changed. Ask the workspace owner to restore them from a backup.",
+    "vibe64_env_user_values_unreadable"
+  );
 }
 
 function emptyEnvUserValuesState() {

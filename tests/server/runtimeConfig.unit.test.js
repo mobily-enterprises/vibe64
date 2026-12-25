@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { parseEnv } from "node:util";
@@ -497,5 +497,41 @@ test("Env user value store writes 0600 state and preserves empty records", async
     });
     assert.equal(current.records.some((record) => record.key === "PUBLIC_FLAG"), false);
     assert.equal(current.records.some((record) => record.key === "OPENAI_API_KEY"), true);
+  });
+});
+
+test("a refused Env name says what a valid one is", () => {
+  for (const key of ["my-api-key", "2FA_SECRET"]) {
+    assert.throws(() => normalizeRuntimeConfigKey(key), {
+      code: "vibe64_runtime_config_key_invalid",
+      message: `Env names use letters, digits and underscores and cannot start with a digit: ${key}.`
+    });
+  }
+});
+
+test("a damaged Env values file is refused in words and never read as empty, so a save cannot overwrite what it held", async () => {
+  await withTemporaryRoot(async (root) => {
+    const projectRuntimeRoot = path.join(root, "projects", "damaged-values");
+    const { filePath } = await saveEnvUserValues({
+      environment: RUNTIME_CONFIG_SCOPES.DEV,
+      projectRuntimeRoot,
+      values: { KEPT: { secret: false, value: "one" } }
+    });
+    for (const damaged of ["{\"environments\": {\"dev\": ", "[]", "\"text\""]) {
+      await writeFile(filePath, damaged);
+      for (const operation of [
+        () => readEnvUserValues({ projectRuntimeRoot }),
+        () => saveEnvUserValues({ environment: RUNTIME_CONFIG_SCOPES.DEV, projectRuntimeRoot, values: { OTHER: { value: "two" } } })
+      ]) {
+        await assert.rejects(operation(), (error) => {
+          assert.equal(error.code, "vibe64_env_user_values_unreadable");
+          assert.equal(error.statusCode, 400);
+          assert.doesNotMatch(error.message, /JSON|Unexpected|position/u, "no parser text reaches the person");
+          assert.match(error.message, /Env values are damaged/u);
+          return true;
+        }, damaged);
+      }
+      assert.equal(await readFile(filePath, "utf8"), damaged, "the file is left as it was");
+    }
   });
 });

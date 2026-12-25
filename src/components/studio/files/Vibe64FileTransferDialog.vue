@@ -65,7 +65,7 @@
           </template>
         </nav>
 
-        <v-skeleton-loader v-if="loading" type="list-item@3" />
+        <v-skeleton-loader v-if="loading && !loadingMore" type="list-item@3" />
         <v-alert v-else-if="loadError" type="error" variant="tonal" density="compact">
           {{ loadError }}
           <template #append><v-btn variant="text" @click="browse(folder)">Retry</v-btn></template>
@@ -84,7 +84,7 @@
           />
         </v-list>
         <p v-else class="vibe64-transfer-dialog__hint">No folders here. {{ mode === "move" ? "Move" : "Copy" }} into this folder, or open another one.</p>
-        <v-btn v-if="hasMore && !loading" variant="text" :disabled="busy" @click="browse(folder, true)">Show more folders</v-btn>
+        <v-btn v-if="hasMore && (!loading || loadingMore)" variant="text" :disabled="busy || loadingMore" :loading="loadingMore" @click="browse(folder, true)">Show more folders</v-btn>
       </v-card-text>
       <v-divider />
       <div class="vibe64-transfer-dialog__footer">
@@ -130,6 +130,8 @@ const folders = ref([]);
 const hasMore = ref(false);
 const nextOffset = ref(0);
 const loading = ref(false);
+// Show more folders reads the next page: the folders already listed stay, and only that button waits.
+const loadingMore = ref(false);
 const loadError = ref("");
 const expired = ref(false);
 const busy = ref(false);
@@ -171,6 +173,7 @@ async function browse(path = "", more = false) {
   const target = destination.value;
   if (!target) return;
   loading.value = true;
+  loadingMore.value = more;
   loadError.value = "";
   try {
     const query = new URLSearchParams({ path, offset: more ? nextOffset.value : 0, type: "directory" });
@@ -184,7 +187,10 @@ async function browse(path = "", more = false) {
   } catch (error) {
     if (current === generation) loadError.value = error.message;
   } finally {
-    if (current === generation) loading.value = false;
+    if (current === generation) {
+      loading.value = false;
+      loadingMore.value = false;
+    }
   }
 }
 

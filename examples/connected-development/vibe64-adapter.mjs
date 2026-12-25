@@ -8,6 +8,9 @@
 // disconnection. The proofs call it in place of a project's own commands.
 //
 //   node <this file> apply|proof|bump|locked|restore <sourcesFile>
+//
+// Run it from the consuming checkout (the session source): <sourcesFile> is read relative to the
+// current folder.
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -24,7 +27,15 @@ if (!["apply", "proof", "bump", "locked", "restore"].includes(action) || !source
   process.exit(2);
 }
 const sessionSourceRoot = process.cwd();
-const { repositories = [] } = JSON.parse(await readFile(path.resolve(sessionSourceRoot, sourcesFile), "utf8"));
+const sourcesPath = path.resolve(sessionSourceRoot, sourcesFile);
+let repositories;
+try {
+  ({ repositories = [] } = JSON.parse(await readFile(sourcesPath, "utf8")));
+} catch (error) {
+  const reason = error instanceof SyntaxError ? `it is not valid JSON (${error.message})` : error.code === "ENOENT" ? "no such file" : error.message;
+  console.error(`connected ${action}: cannot read ${sourcesPath}: ${reason}; run this from the consuming checkout`);
+  process.exit(2);
+}
 
 /** What Vibe64's managed command runner answers, from a child process with this one's environment. */
 function runCommand({ command, args, cwd, timeout, env }) {

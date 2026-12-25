@@ -19,7 +19,7 @@ import { readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { renameBeneath } from "@local/vibe64-execution/server/filesBeneath";
-import { notUsed } from "./adapterResults.js";
+import { connectedCopyRoot, notUsed } from "./adapterResults.js";
 import { commandFailure, commandFailureReason, commandSaid, lastLinesSaid } from "./commandOutput.js";
 import {
   excludedDerivedPatterns,
@@ -148,7 +148,7 @@ async function evaluate(runCommand, cwd, project, query) {
 async function nugetPlan({ connections, sessionSourceRoot, runCommand }) {
   const root = await realpath(sessionSourceRoot);
   const connected = [];
-  for (const connection of connections) connected.push({ ...connection, sourceRoot: await realpath(connection.sourceRoot) });
+  for (const connection of connections) connected.push({ ...connection, sourceRoot: await connectedCopyRoot(connection, "nuget") });
   // What the evaluation reads, before it reads it.
   const inputs = await msbuildInputs(root, connected);
   const packages = new Map();
@@ -260,7 +260,7 @@ async function restoreProject(runCommand, root, project) {
 
 /** A connected checkout that does not ignore its build output would commit what the session's restores build there. */
 async function keepBuildOutputOutOfGit({ connection, affected, runCommand, writeGitExcludes }) {
-  const sourceRoot = await realpath(connection.sourceRoot);
+  const sourceRoot = await connectedCopyRoot(connection, "nuget");
   const folders = [...new Set(affected.flatMap(entry => entry.references.map(reference => reference.csproj))
     .filter(csproj => within(csproj, sourceRoot))
     .flatMap(csproj => ["bin", "obj"].map(folder => path.relative(sourceRoot, path.join(path.dirname(csproj), folder)))))].sort();
@@ -292,7 +292,7 @@ async function applyNuget({ connection, connections, sessionSourceRoot, runComma
   if (unused.has(connection.repository)) return { lines: [], unused: unused.get(connection.repository) };
   await keepBuildOutputOutOfGit({ connection, affected, runCommand, writeGitExcludes });
   const lines = [];
-  const sourceRoot = await realpath(connection.sourceRoot);
+  const sourceRoot = await connectedCopyRoot(connection, "nuget");
   for (const entry of affected) {
     await restoreProject(runCommand, root, entry.project);
     for (const reference of entry.references.filter(candidate => within(candidate.csproj, sourceRoot))) {
@@ -444,7 +444,7 @@ async function lockedVersionOf(root, project, id, reference) {
 /** Each package of the connection that a project of the session source references, with the version its tracked files install. */
 async function nugetUses({ connection, sessionSourceRoot }) {
   const root = await realpath(sessionSourceRoot);
-  const sourceRoot = await realpath(connection.sourceRoot);
+  const sourceRoot = await connectedCopyRoot(connection, "nuget");
   const consumers = (await projectFiles(root)).filter(project => !within(project, sourceRoot));
   const uses = [];
   for (const declared of await declaredPackages(sourceRoot)) {

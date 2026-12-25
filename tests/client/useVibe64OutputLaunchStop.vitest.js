@@ -118,6 +118,20 @@ describe("stopTerminal", () => {
     await vi.advanceTimersByTimeAsync(1);
     await expect(stopping).resolves.toBe(false);
     expect(outputs.refresh).toHaveBeenCalledTimes(51);
+    // The Stop was not refused: the run is still stopping, and the person is told so.
+    expect(launch.launchError.value).toBe("The output is still stopping. Check again in a moment.");
+  });
+
+  it("drops the still-stopping notice once the run has stopped", async () => {
+    mocks.answers["vibe64.output-target.stop"] = () => ({ ok: true, id: "run-1", status: "running" });
+    const { launch, terminalIsRunning } = mount();
+    const stopping = launch.stopTerminal();
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(stopping).resolves.toBe(false);
+    expect(launch.launchError.value).toBe("The output is still stopping. Check again in a moment.");
+    terminalIsRunning.value = false;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(launch.launchError.value).toBe("");
   });
 
   it("shows the refusal, reads again and says it did not stop when the server refuses", async () => {

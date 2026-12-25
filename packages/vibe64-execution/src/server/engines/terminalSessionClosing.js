@@ -144,10 +144,15 @@ async function closeTerminalSessionTargets(targets = []) {
     failures.push(terminalSessionCloseFailure(result.reason, uniqueTargets[index]));
   }
   if (failures.length > 0) {
-    throw new AggregateError(
+    // Each failure says which terminal and why (terminalSessionCloseFailure); the aggregate says them all, under the
+    // first one's code, or a cleanup failure when the failures differ.
+    const codes = new Set(failures.map((failure) => failure.code));
+    const error = new AggregateError(
       failures,
-      `Failed to close ${failures.length} of ${uniqueTargets.length} terminal sessions.`
+      `Failed to close ${failures.length} of ${uniqueTargets.length} terminal sessions: ${failures.map((failure) => failure.message).join("; ")}`
     );
+    error.code = codes.size === 1 ? failures[0].code : "terminal_cleanup_failed";
+    throw error;
   }
   return closed;
 }

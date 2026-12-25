@@ -28,7 +28,15 @@ async function installTwine({ directory, baseEnvironment, tempRoot }, { runComma
   await withToolHome(async (home) => {
     const env = toolEnvironment({ home, baseEnvironment, extra: { PIP_NO_INPUT: "1", PYTHONNOUSERSITE: "1" } });
     const step = (argv, label, timeoutMs) => runOrFail(argv, { cwd: home, env, label, signal: AbortSignal.timeout(timeoutMs), runCommand });
-    await step(["python3", "-m", "venv", directory], "Making the Python publishing tools' environment", VENV_TIMEOUT_MS);
+    // No python3, or one without venv, ends here: say what to install, keeping the tool's own words as the detail.
+    await step(["python3", "-m", "venv", directory], "Making the Python publishing tools' environment", VENV_TIMEOUT_MS).catch((error) => {
+      if (error?.code !== "VIBE64_PUBLISH_TOOLCHAIN_COMMAND_FAILED") throw error;
+      throw publishError(
+        "VIBE64_PUBLISH_TWINE_PYTHON_MISSING",
+        "Python 3 with the venv module is needed to publish to PyPI. Install it and try again.",
+        error.details
+      );
+    });
     const pip = [python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", `twine==${TWINE_VERSION}`];
     await step(pip, "Installing twine", PIP_TIMEOUT_MS);
   }, { tempRoot });

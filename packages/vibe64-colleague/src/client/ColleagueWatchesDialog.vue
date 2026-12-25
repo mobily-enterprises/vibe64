@@ -5,10 +5,20 @@ defineProps({
   activator: { type: Object, default: undefined },
   fullscreen: Boolean,
   watches: { type: Array, required: true },
-  assignments: { type: Array, required: true }
+  assignments: { type: Array, required: true },
+  // The watches whose Resume or Cancel is on its way: their buttons wait for it instead of sending it twice.
+  changingWatches: { type: /** @type {import("vue").PropType<Set<string>>} */ (Object), required: true }
 });
 const emit = defineEmits(["change-watch"]);
 const open = defineModel({ type: Boolean, default: false });
+
+// "3 turns left", "1 turn left"; nothing for a record that does not say, and never less than none.
+function turnsLeft(item) {
+  const left = Number(item.turnLimit) - Number(item.turnsUsed);
+  if (!Number.isFinite(left)) return "";
+  const count = Math.max(0, left);
+  return `${count} ${count === 1 ? "turn" : "turns"} left`;
+}
 </script>
 
 <template>
@@ -29,8 +39,8 @@ const open = defineModel({ type: Boolean, default: false });
                 <p>{{ item.question }}</p><p v-if="item.error" class="text-error">{{ item.error }}</p>
               </div>
               <div class="d-flex flex-wrap ga-1">
-                <v-btn v-if="item.status === 'paused'" variant="text" :aria-label="`Resume watch: ${item.question}`" @click="emit('change-watch', item, 'resume')">Resume</v-btn>
-                <v-btn variant="text" :aria-label="`Cancel watch: ${item.question}`" @click="emit('change-watch', item, 'cancel')">Cancel</v-btn>
+                <v-btn v-if="item.status === 'paused'" variant="text" :disabled="changingWatches.has(item.watchId)" :aria-label="`Resume watch: ${item.question}`" @click="emit('change-watch', item, 'resume')">Resume</v-btn>
+                <v-btn variant="text" :disabled="changingWatches.has(item.watchId)" :aria-label="`Cancel watch: ${item.question}`" @click="emit('change-watch', item, 'cancel')">Cancel</v-btn>
               </div>
             </li>
           </ul>
@@ -39,7 +49,7 @@ const open = defineModel({ type: Boolean, default: false });
           <p class="text-title-medium">Ongoing assignments ({{ assignments.length }})</p>
           <ul>
             <li v-for="item in assignments" :key="item.assignmentId">
-              <strong>{{ item.projectSlug }}</strong> · {{ item.status }} · {{ item.turnLimit - item.turnsUsed }} turns left
+              <strong>{{ item.projectSlug }}</strong> · {{ item.status }}<template v-if="turnsLeft(item)"> · {{ turnsLeft(item) }}</template>
               <p>{{ item.summary }}</p><p>{{ item.criteria }}</p>
             </li>
           </ul>

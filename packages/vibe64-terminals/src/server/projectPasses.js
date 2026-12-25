@@ -65,7 +65,10 @@ async function readProjectPassRecords(projectRuntimeRoot) {
   } catch (error) {
     if (isMissingPathError(error)) return {};
     if (error instanceof SyntaxError) {
-      throw vibe64Error("The project's pass suggestion settings are not valid JSON.", "vibe64_project_passes_invalid");
+      throw vibe64Error(
+        `The project's pass suggestion settings (settings/${PROJECT_PASSES_FILE}) are not valid JSON. Remove that file to start again.`,
+        "vibe64_project_passes_invalid"
+      );
     }
     throw error;
   }
@@ -73,6 +76,21 @@ async function readProjectPassRecords(projectRuntimeRoot) {
   return Object.fromEntries(Object.entries(passes).map(([id, record]) => [id, Object.fromEntries(
     ["snoozedUntil", "dismissedAt"].flatMap((field) => isoTime(record?.[field]) ? [[field, record[field]]] : [])
   )]));
+}
+
+/**
+ * The pass records a screen or a change can work from: a settings file that cannot be read is no snooze or dismissal
+ * at all, so the Passes list still opens and Later and Dismiss can write the file afresh.
+ * @param {string} projectRuntimeRoot
+ * @returns {Promise<Record<string, ProjectPassRecord>>}
+ */
+async function readUsableProjectPassRecords(projectRuntimeRoot) {
+  try {
+    return await readProjectPassRecords(projectRuntimeRoot);
+  } catch (error) {
+    if (error?.code === "vibe64_project_passes_invalid") return {};
+    throw error;
+  }
 }
 
 /**
@@ -84,7 +102,7 @@ async function readProjectPassRecords(projectRuntimeRoot) {
 async function updateProjectPassRecord(projectRuntimeRoot, passId, change) {
   const filePath = projectPassesPath(projectRuntimeRoot);
   return serializeByKey(recordUpdates, filePath, async () => {
-    const passes = await readProjectPassRecords(projectRuntimeRoot);
+    const passes = await readUsableProjectPassRecords(projectRuntimeRoot);
     passes[passId] = change(passes[passId] || {});
     await writeJsonFileAtomic(filePath, { passes }, { fileMode: vibe64SharedModes().file });
     return passes[passId];
@@ -186,7 +204,7 @@ function createProjectPasses({
     const sourceRoot = sessionSourcePath(session);
     const [{ unavailable, passes: genesisPasses, master }, records, suitePass, ledger] = await Promise.all([
       listSessionPasses(listPasses, session),
-      readProjectPassRecords(runtime.stateRoot),
+      readUsableProjectPassRecords(runtime.stateRoot),
       readFullTestSuitePass(runtime.stateRoot),
       // A ledger that can't be read leaves Passes without the running pass, never unlisted.
       (async () => openPassFiles(passLedgerDirectory(planContext(runtime, session, sessionId))))().catch(() => null)

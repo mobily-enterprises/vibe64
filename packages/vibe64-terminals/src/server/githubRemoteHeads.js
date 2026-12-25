@@ -115,6 +115,13 @@ function failedStatusError(status) {
       "vibe64_session_update_access_denied"
     );
   }
+  if (status === 429 || status >= 500) {
+    return remoteHeadsError(
+      "GitHub is busy or unavailable right now, so the repository could not be checked. Try again in a moment.",
+      "vibe64_session_update_http_failed",
+      { retryable: true }
+    );
+  }
   return remoteHeadsError(
     `GitHub answered the repository check with HTTP ${status}.`,
     "vibe64_session_update_http_failed"

@@ -35,6 +35,31 @@ const GITHUB_STATUS_TRANSIENT_FAILURE_PATTERN = /\b(?:EAGAIN|EINTR|EBUSY|resourc
 
 const GITHUB_STATUS_TEMPORARILY_UNAVAILABLE_CODE = "vibe64_github_status_temporarily_unavailable";
 
+const GITHUB_STATUS_UNANSWERED_CODE = "vibe64_github_status_unanswered";
+
+const GITHUB_STATUS_UNANSWERED_MESSAGE = "GitHub could not be checked. Choose Refresh to try again.";
+
+// What gh says when it holds no usable login: only then is GitHub signed out. A failed command that says anything
+// else (no network, a DNS or TLS error, a timeout) did not answer, which is not the same as signed out.
+const GITHUB_SIGNED_OUT_PATTERN = new RegExp([
+  "not logged in",
+  "not logged into",
+  "gh auth login",
+  "no oauth token",
+  "not authenticated",
+  "authentication (?:is )?required",
+  "requires authentication",
+  "bad credentials",
+  "HTTP 40[13]",
+  "token\\b[\\s\\S]{0,240}\\binvalid"
+].join("|"), "iu");
+
+function githubStatusUnanswered(statusResult, userResult) {
+  const failed = [statusResult, userResult].filter((result) => result?.ok !== true);
+  if (!failed.length) return false;
+  return !failed.some((result) => GITHUB_SIGNED_OUT_PATTERN.test(hostCommandResultOutput(result)));
+}
+
 const GITHUB_HOSTS_RELATIVE_PATH = Object.freeze([".config", "gh", "hosts.yml"]);
 
 const GITHUB_GITCONFIG_RELATIVE_PATH = Object.freeze([".gitconfig"]);
@@ -277,6 +302,14 @@ async function readGithubStatus({
         code: GITHUB_STATUS_TEMPORARILY_UNAVAILABLE_CODE,
         gitIdentity,
         message: "GitHub status could not be checked because the host command temporarily failed. Refresh and retry.",
+        observed
+      });
+    }
+    if (githubStatusUnanswered(statusResult, userResult)) {
+      return githubDisconnected(previousGithub, {
+        code: GITHUB_STATUS_UNANSWERED_CODE,
+        gitIdentity,
+        message: GITHUB_STATUS_UNANSWERED_MESSAGE,
         observed
       });
     }

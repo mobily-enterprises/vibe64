@@ -2,6 +2,7 @@
   <div
     v-if="previewLoadingOverlayVisible"
     class="vibe64-launch-controls__preview-empty vibe64-launch-controls__preview-overlay"
+    role="status"
   >
     <div class="vibe64-launch-controls__preview-pulse">
       <v-icon icon="$update" size="46" />
@@ -20,6 +21,7 @@
   <div
     v-else-if="previewNoticeVisible"
     class="vibe64-launch-controls__preview-empty vibe64-launch-controls__preview-diagnostic"
+    role="alert"
   >
     <v-icon
       class="vibe64-launch-controls__preview-diagnostic-icon"

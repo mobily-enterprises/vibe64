@@ -131,7 +131,7 @@
           </template>
           <template v-else-if="integrationConnections[turn.integrationSetup.requestId].status === 'configuration-only'">This integration uses public settings and has no account to connect. Choose Configure to edit them and prepare the application's implementation request. Skip dismisses this connection request; it does not verify tracking.</template>
           <template v-else-if="integrationConnections[turn.integrationSetup.requestId].status === 'unconfigured'">Choose Configure to complete the application's setup.</template>
-          <template v-else>{{ integrationConnections[turn.integrationSetup.requestId].status }}</template>
+          <template v-else>{{ integrationConnectionText(integrationConnections[turn.integrationSetup.requestId].status) }}</template>
         </v-card-text>
         <v-card-text v-if="turn.integrationSetup?.outcome === 'completed'" role="status">
           <template v-if="turn.integrationSetup.continuation?.status === 'accepted'">Assistant continuation accepted.</template>
@@ -184,6 +184,7 @@ import Vibe64ConversationAttachments from "./Vibe64ConversationAttachments.vue";
 import Vibe64SteerReplyNote from "./Vibe64SteerReplyNote.vue";
 import { usesCommentaryForThinking } from "@/lib/vibe64ThinkingPresentation.js";
 import { conversationTurnsPresentation } from "@/lib/vibe64ConversationPresentation.js";
+import { integrationConnectionText } from "@/lib/vibe64IntegrationConnectionText.js";
 import { useVibe64ConversationVoice } from "@/composables/useVibe64ConversationVoice.js";
 
 const props = defineProps({

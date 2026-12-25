@@ -129,6 +129,17 @@ async function expectSent(realtime: HintRealtime, count = 0) {
   expect(realtime.state.messages).toHaveLength(count);
 }
 
+// The chat these tests use, after a load or a reload of a Dashboard page's address: once the page has opened (its chat
+// toggle shows), a phone or tablet (980px or narrower) shows that page's side, the chat behind Show chat, which shows
+// it; a wide screen shows the chat beside the page, and keeps it when the page then narrows.
+async function showChatAfterLoad(page: Page) {
+  const toggle = page.getByRole("button", { name: /^(?:Show chat|Show project|Collapse chat)$/u }).first();
+  await expect(toggle).toBeVisible();
+  if ((page.viewportSize()?.width ?? 0) > 980) return;
+  await expect(toggle).toHaveAccessibleName("Show chat");
+  await toggle.click();
+}
+
 async function openTemporaryAiWorkspace(page: Page) {
   await expect(sessionChat(page)).toBeVisible();
   const expandedAction = page.getByRole("button", {
@@ -166,6 +177,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       await routeApiEndpoint(page, `/vibe64/sessions/${SESSION_ID}/agent-session`, route => fulfillJson(route, { ok: true, ...session.agentSession }));
       await routeApiEndpoint(page, `/vibe64/sessions/${SESSION_ID}/agent-plan-usage`, route => fulfillJson(route, { ok: true, ...usage }));
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
       await expect(page.getByLabel("Message AI assistant")).toBeEnabled();
       const balance = page.getByRole("button", { name: "DeepSeek balance remaining: $12.40", exact: true });
       // The engine id only selects the session's engine and provider: what a balance shows and how handoffs follow
@@ -256,6 +268,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       });
       try {
         await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+        await showChatAfterLoad(page);
         if (temporary) await openTemporaryAiWorkspace(page);
         const workspace = page.getByRole("region", {
           name: temporary ? "Temporary AI workspace" : "Session chat",
@@ -308,6 +321,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
     await mockDirectChat(page, { temporaryOwner: true });
     try {
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
       await openTemporaryAiWorkspace(page);
       const workspace = page.getByRole("region", { name: "Temporary AI workspace", exact: true });
       const input = workspace.getByLabel("Message temporary AI");
@@ -369,6 +383,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       // instead of the test sleeping through it.
       await page.clock.install();
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
       await expect.poll(() => events).toContain("busy");
       await expect.poll(async () => {
         if (!events.includes("restored")) await page.clock.fastForward(500);
@@ -403,6 +418,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       ok: true, ...session.agentSession
     }));
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
     const chat = page.getByRole("region", { name: "Session chat", exact: true });
     const separator = page.getByRole("separator", { name: "Resize chat" });
     await expect(separator).toHaveAttribute("aria-valuenow", "512");
@@ -444,6 +460,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       ok: true, status: "available", windows: [{ windowDurationMins: 10080, remainingPercent: 100 }]
     }));
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
     const input = page.getByLabel("Message AI assistant");
     await expect(input).toBeVisible();
     await expect(page.getByRole("button", { name: "Set goal", exact: true })).toBeVisible();
@@ -539,6 +556,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       ok: true, status: "available", windows: [{ windowDurationMins: 10080, remainingPercent: 73 }]
     }));
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
     const input = page.getByLabel("Message AI assistant");
     const settings = page.getByRole("button", { name: /^Chat mode/ });
     const notice = page.getByRole("status").filter({ hasText: "The assistant stopped because its progress could not be tracked." });
@@ -612,6 +630,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       ok: true, status: "available", windows: [{ windowDurationMins: 10080, remainingPercent: 35 }]
     }));
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
     const row = page.locator(".studio-autopilot__composer-actions:visible");
     await expect(row.getByRole("button", { name: "Set goal", exact: true })).toBeVisible();
     await expect(row.getByRole("button", { name: "Weekly Codex allowance remaining: 35%", exact: true })).toBeVisible();
@@ -672,6 +691,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
             return fulfillJson(route, { ok: true, sessionId: SESSION_ID, ...listing, recommendation });
           });
           await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+          await showChatAfterLoad(page);
           const suggestion = page.getByRole("status").filter({ hasText: "Your app has changed a lot since Quality pass was last completed. Run it again?" });
           const changed = await page.evaluate(() => (1897).toLocaleString());
           await expect(suggestion).toContainText(`${changed} files changed in 25 days.`);
@@ -724,7 +744,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
           await bar.getByRole("button", { name: "Run", exact: true }).click();
           const choose = page.getByRole("dialog", { name: "Run Quality pass" });
           await expect(choose.getByRole("radio", { name: /Since it last ran/u })).toBeChecked();
-          await expect(choose.getByRole("radio", { name: /The full codebase/u })).not.toBeChecked();
+          await expect(choose.getByRole("radio", { name: /Read every file again/u })).not.toBeChecked();
           await page.screenshot({ path: testInfo.outputPath(`passes-run-${viewport.width}-${theme}.png`), animations: "disabled" });
           await choose.getByRole("button", { name: "Run", exact: true }).click();
           await expect.poll(() => hintRealtime.state.messages.length).toBe(1);
@@ -755,6 +775,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
     await mockDirectChat(page);
 
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
 
     await expect(page.getByText("Prompts", { exact: true })).toHaveCount(0);
 
@@ -821,6 +842,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
     );
 
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
     await page.addStyleTag({
       content: ".assistant-prompt-input__input { width: 10rem !important; }"
     });
@@ -920,6 +942,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       hintRealtime.allowClockAhead(90_000);
       await page.clock.install();
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
       const hints = sessionChat(page).locator("[data-assistant-composer-support]");
       const composer = page.getByLabel("Message AI assistant");
       const geometry = () => page.locator(".studio-autopilot__chat-panel").evaluate((panel) => {
@@ -1140,6 +1163,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       for (const other of otherWidths) {
         await page.setViewportSize(other);
         await page.reload();
+        await showChatAfterLoad(page);
         await expect(composer).toBeVisible();
         await expect.poll(() => conversationDistanceFromBottom(conversation), { message: other.name }).toBeLessThanOrEqual(48);
         const opened = await steadyGeometry();
@@ -1180,6 +1204,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       await mockDirectChat(page, { agentTurn });
 
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
 
       const composer = page.getByLabel("Message AI assistant");
       await composer.fill("Start the careful implementation.");
@@ -1240,6 +1265,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
     });
 
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
 
     const saveButton = sessionChat(page).getByRole("button", { name: "Review selected session changes", exact: true });
     await expect(saveButton).toBeVisible();
@@ -1288,6 +1314,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
         ...readyProjectSelectionPayload, currentProject: project, projects: [project]
       }));
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
       const save = page.getByRole("button", { name: "Review selected session changes", exact: true });
       await expect(save.locator(`path[d="${materialSymbols.save.replace(/^svg:/u, "")}"]`)).toBeVisible();
       await expect(save.locator(`path[d="${icons.commit}"]`)).toHaveCount(scenario.mode === "github" ? 1 : 0);
@@ -1570,6 +1597,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
           code: "vibe64_pull_request_required", error: "GitHub requires a pull request to update main. Your work remains in this session." })
       }));
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
       await page.getByRole("button", { name: "Review selected session changes", exact: true }).click();
       await page.getByRole("dialog").getByRole("button", { name: "Commit & push", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "Save changes", exact: true })).not.toBeVisible();
@@ -1587,6 +1615,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
     page.on("pageerror", error => errors.push(error.message));
     await mockDirectChat(page, { onSave: body => { saves.push(body); } });
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
     await page.getByRole("button", { name: "Review selected session changes", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "View diff", exact: true }).click();
     await expect(page).toHaveURL(`${BASE_URL}${DASHBOARD_PATH}/changes`);
@@ -1620,6 +1649,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
           creation: { canCreate: true, showCreateAction: true, mode: "direct" }, limits: { openSessionCount: 1 } });
       });
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
       await page.getByRole("button", { name: "New session", exact: true }).click();
       let dialog = page.getByRole("dialog");
       await expect(dialog.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
@@ -1696,6 +1726,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
     });
     try {
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
       const save = page.getByRole("button", { name: "Review selected session changes", exact: true });
       await expect(sessionChat(page).locator(".assistant-composer-support__assistant-status")).toHaveText("Loading assistant…");
       await expect(save).toHaveCount(0);
@@ -1725,6 +1756,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
           });
         });
         await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+        await showChatAfterLoad(page);
         const header = page.getByRole("button", {
           name: update ? "Update session from main" : "Review selected session changes", exact: true
         });
@@ -1757,7 +1789,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
         }
         await summary.evaluate((element) => { element.style.width = ""; });
         const title = update ? "Update session from main" : "Save work";
-        await summary.getByRole("button", { name: `Show ${title} details`, exact: true }).click();
+        await summary.getByRole("button", { name: `Expand ${title} details`, exact: true }).click();
         await page.getByRole("button", { name: "Collapse", exact: true }).click();
         await summary.getByRole("button", { name: "Retry", exact: true }).click();
         await confirm();
@@ -1781,6 +1813,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
     });
 
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
 
     await page.getByRole("button", { name: "Review selected session changes", exact: true }).click();
     const dialog = page.getByRole("dialog");
@@ -1799,6 +1832,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
     test("keeps one icon-only selected-session action in the chat header", async ({ page }) => {
       await mockDirectChat(page);
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
 
       const sessionHeader = sessionChat(page).locator(".studio-autopilot__session-header");
       const saveButton = sessionHeader.getByRole("button", { name: "Review selected session changes", exact: true });
@@ -1820,6 +1854,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       await page.setViewportSize({ height: 900, width });
       await mockDirectChat(page);
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
 
       const saveButton = sessionChat(page).getByRole("button", {
         name: "Review selected session changes",
@@ -1842,6 +1877,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       }
     });
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
 
     const visibleChat = page.locator(".studio-autopilot__chat-panel:visible");
     const saveButton = visibleChat.getByRole("button", { name: "Review selected session changes" });
@@ -1900,6 +1936,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
         await routeApiEndpoint(page, `/vibe64/sessions/${SESSION_ID}`, route => fulfillJson(route, { ok: true, ...session }));
         await routeApiEndpoint(page, "/vibe64/assistants/capabilities", route => fulfillJson(route, catalog));
         await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+        await showChatAfterLoad(page);
         await openTemporaryAiWorkspace(page);
 
         const workspace = page.getByRole("region", { name: "Temporary AI workspace" });
@@ -1999,6 +2036,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       await page.setViewportSize({ height: 900, width });
       await mockDirectChat(page, { temporaryOwner: true });
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
       await openTemporaryAiWorkspace(page);
 
       const workspace = page.getByRole("region", { name: "Temporary AI workspace" });
@@ -2065,6 +2103,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       });
 
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
       const questions = page.locator(".assistant-transcript__questions");
       await expect(questions).toBeVisible();
       await expect(questions.locator(".assistant-transcript__question-number")).toHaveText(["1", "2", "3"]);
@@ -2106,6 +2145,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
     }];
 
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
 
     await page.getByRole("textbox", { name: /^\[1\] Should VIP status/ }).fill("Yes, keep manual overrides.");
     await page.getByRole("textbox", { name: /^\[2\] During the/ }).fill("Yes, both can work.");
@@ -2131,6 +2171,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       };
       await mockDirectChat(page);
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
 
       const body = sessionChat(page).locator(".assistant-transcript__body");
       await expect(body).toBeVisible();
@@ -2254,6 +2295,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
     const olderPage = Promise.withResolvers<void>();
     await mockDirectChat(page);
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
 
     const body = sessionChat(page).locator(".assistant-transcript__body");
     await expect(body).toBeVisible();
@@ -2602,6 +2644,7 @@ test.describe(() => {
       const errors: string[] = [];
       page.on("pageerror", error => errors.push(error.message));
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
       const composer = page.getByLabel("Message AI assistant");
       await expect(composer).toBeVisible();
       const launcher = page.getByRole("button", { name: "Open Colleague", exact: true });
@@ -2679,6 +2722,10 @@ test.describe(() => {
     await page.route("**/api/vibe64/colleague**", route => fulfillJson(route, { ok: true, messages: [], status: "ready" }));
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
     const meters = page.getByRole("button", { name: /Show CPU and RAM activity/ });
+    // A phone opens a Dashboard page's address on the project side; the meters show there and with the chat.
+    await expect(page.getByRole("button", { name: "Show chat", exact: true })).toBeVisible();
+    await expect(meters).toBeVisible();
+    await page.getByRole("button", { name: "Show chat", exact: true }).click();
     await expect(meters).toBeVisible();
     await page.getByRole("button", { name: "Show project", exact: true }).click();
     await expect(meters).toBeVisible();
@@ -2709,6 +2756,7 @@ test.describe(() => {
       const errors: string[] = [];
       page.on("pageerror", error => errors.push(error.message));
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      await showChatAfterLoad(page);
       const launcher = page.getByRole("button", { name: "Open Colleague", exact: true });
       await expect(launcher).toBeVisible();
       const touch = await page.context().newCDPSession(page);
@@ -2913,6 +2961,7 @@ for (const width of [390, 1280]) {
     await routePlan(page, SESSION_ID, { step: "implementation", items: 6, built: 6, tested: 6, working: [], ready: [], blocked: [], waiting: [],
       planState: { schemaVersion: 2, on: false, phase: "building", at: new Date().toISOString() } });
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
     // The plan's next step above the message box: Paused, its progress, and Resume, its one action.
     const card = page.getByTestId("vibe64-next-step");
     await expect(card).toHaveAttribute("data-state", "paused");
@@ -3757,6 +3806,7 @@ for (const width of [390, 820, 1280]) {
       return fulfillJson(route, { ok: true, ...session });
     });
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
     const mode = page.getByRole("button", { name: /^Chat mode/ });
     await mode.click(); await page.getByRole("button", { name: /^Custom/ }).click();
     const dialog = page.getByRole("dialog", { name: "Custom AI", exact: true });
@@ -3802,6 +3852,7 @@ for (const width of [390, 820, 1280]) {
       ok: true, ...directSession({ agentTurn }).agentSession
     }));
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+    await showChatAfterLoad(page);
     const indicator = page.locator(".studio-autopilot__reasoning-dots");
     await expect(indicator).toBeVisible();
     const resourceNotice = page.getByRole("button", { name: "Dismiss resource notification" });

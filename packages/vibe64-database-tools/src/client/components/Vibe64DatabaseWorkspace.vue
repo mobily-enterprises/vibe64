@@ -27,7 +27,7 @@
           </span>
           <div>
             <strong>{{ connection.database || "Session database" }}</strong>
-            <span>{{ connection.label }} · {{ databaseScopeLabel }} · {{ schema.tables.length }} objects · refreshed {{ refreshedLabel }}</span>
+            <span>{{ connection.label }} · {{ databaseScopeLabel }} · {{ countText(schema.tables.length, "object") }} · refreshed {{ refreshedLabel }}</span>
           </div>
         </div>
 
@@ -82,7 +82,7 @@
           :write-available="state?.writeAccess?.available !== false"
           @add-row="rowDialogs.openInsertDialog()"
           @load-sql="loadSql"
-          @remove-snippet="removeSnippet"
+          @remove-snippet="requestRemoveSnippet"
           @select-table="selectTable"
         />
 
@@ -97,9 +97,11 @@
             :schema="schema"
             :overview="state?.overview || { present: false, hash: '', definition: { version: 1, actors: [] } }"
             :assistant-available="assistantAvailable"
+            :assistant-unavailable-copy="assistantUnavailableCopy"
             :save-overview="saveOverview"
             @select-table="(table, label) => selectTableFromErd(table, 'overview', label)"
             @inspect-table="diagramSelections.overview = $event"
+            @open-data="activeView = 'data'"
             @reload="reload"
             @request-assistant="requestOverviewAssistant"
           />
@@ -116,6 +118,7 @@
             @save-layout="saveDiagramLayout"
             @select-table="table => selectTableFromErd(table, 'erd')"
             @inspect-table="diagramSelections.erd = $event"
+            @open-data="activeView = 'data'"
           />
 
           <div
@@ -142,7 +145,14 @@
               @save="snippetDialog = true"
               @update:sql-text="updateSqlText"
             />
+            <DatabaseQueryFailure
+              v-if="queryError && !queryResult"
+              :message="queryError"
+              :running="running"
+              @retry="retryQuery"
+            />
             <DatabaseQueryResults
+              v-else
               v-model:search="resultSearch"
               :query-result="queryResult"
               :refreshing="refreshing"
@@ -208,7 +218,39 @@
         <v-card-actions>
           <v-spacer />
           <v-btn type="button" variant="text" @click="snippetDialog = false">Cancel</v-btn>
-          <v-btn color="primary" :disabled="!snippetName.trim()" type="button" variant="flat" @click="saveCurrentSnippet">Save</v-btn>
+          <v-btn
+            :aria-busy="savingSnippet ? 'true' : undefined"
+            color="primary"
+            :disabled="!snippetName.trim() || savingSnippet"
+            :loading="savingSnippet"
+            type="button"
+            variant="flat"
+            @click="saveCurrentSnippet"
+          >
+            Save
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog :model-value="Boolean(pendingSnippetDelete)" max-width="26rem" @update:model-value="(open) => open || cancelRemoveSnippet()">
+      <v-card>
+        <v-card-title>Delete snippet “{{ pendingSnippetDelete?.name }}”?</v-card-title>
+        <v-card-text>The saved SQL is removed for everyone who uses this database, and cannot be restored.</v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn :disabled="deletingSnippet" type="button" variant="text" @click="cancelRemoveSnippet">Cancel</v-btn>
+          <v-btn
+            :aria-busy="deletingSnippet ? 'true' : undefined"
+            color="error"
+            :disabled="deletingSnippet"
+            :loading="deletingSnippet"
+            type="button"
+            variant="flat"
+            @click="confirmRemoveSnippet"
+          >
+            Delete
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -225,13 +267,14 @@ import { useDatabaseDiagramLayout } from "../composables/useDatabaseDiagramLayou
 import { useDatabaseTableQueries } from "../composables/useDatabaseTableQueries.js";
 import { useVibe64DatabaseTools } from "../composables/useVibe64DatabaseTools.js";
 import { buildOverviewAssistantRequest } from "../../shared/databaseOverviewPrompt.js";
-import { databaseScopeText, shortDate } from "../databaseText.js";
+import { countText, databaseScopeText, shortDate } from "../databaseText.js";
 import DatabaseCopilotPanel from "./DatabaseCopilotPanel.vue";
 import DatabaseErd from "./DatabaseErd.vue";
 import DatabaseFilterDialog from "./DatabaseFilterDialog.vue";
 import DatabaseNavigator from "./DatabaseNavigator.vue";
 import DatabaseOverview from "./DatabaseOverview.vue";
 import DatabaseQueryEditor from "./DatabaseQueryEditor.vue";
+import DatabaseQueryFailure from "./DatabaseQueryFailure.vue";
 import DatabaseQueryResults from "./DatabaseQueryResults.vue";
 import DatabaseRowDialogs from "./DatabaseRowDialogs.vue";
 
@@ -303,6 +346,9 @@ const hydratedSessionId = ref("");
 const filterDialog = ref(false);
 const snippetDialog = ref(false);
 const snippetName = ref("");
+const savingSnippet = ref(false);
+const pendingSnippetDelete = ref(null);
+const deletingSnippet = ref(false);
 const rowDialogs = ref(null);
 
 const schema = computed(() => state.value?.schema || { relationships: [], schemas: [], tables: [] });
@@ -323,6 +369,7 @@ const {
   loadSql,
   openTable,
   pendingWrite,
+  queryError,
   queryResult,
   refreshVisibleRows,
   rememberSelectedTableState,
@@ -331,6 +378,7 @@ const {
   requestRunAsWrite,
   resetTableQuery,
   resultSearch,
+  retryQuery,
   selectTable,
   selectedTable,
   selectedTableName,
@@ -449,17 +497,44 @@ async function refreshDatabaseSchema() {
 }
 
 async function saveCurrentSnippet() {
-  const result = await saveSnippet({ name: snippetName.value, sql: sqlText.value });
-  if (!result) return;
-  snippetDialog.value = false;
-  snippetName.value = "";
-  navigatorTab.value = "saved";
-  await reload();
+  if (savingSnippet.value) return;
+  savingSnippet.value = true;
+  try {
+    const result = await saveSnippet({ name: snippetName.value, sql: sqlText.value });
+    if (!result) return;
+    snippetDialog.value = false;
+    snippetName.value = "";
+    navigatorTab.value = "saved";
+    await reload();
+  } finally {
+    savingSnippet.value = false;
+  }
 }
 
-async function removeSnippet(id) {
-  await deleteSnippet(id);
-  await reload();
+/**
+ * Asks before a saved snippet is deleted: it is shared and cannot be restored.
+ * @param {string} id
+ */
+function requestRemoveSnippet(id) {
+  const snippet = workspace.value.snippets.find((candidate) => candidate.id === id);
+  if (snippet) pendingSnippetDelete.value = { id: snippet.id, name: snippet.name };
+}
+
+function cancelRemoveSnippet() {
+  if (!deletingSnippet.value) pendingSnippetDelete.value = null;
+}
+
+async function confirmRemoveSnippet() {
+  const snippet = pendingSnippetDelete.value;
+  if (!snippet || deletingSnippet.value) return;
+  deletingSnippet.value = true;
+  try {
+    await deleteSnippet(snippet.id);
+    await reload();
+  } finally {
+    deletingSnippet.value = false;
+    pendingSnippetDelete.value = null;
+  }
 }
 </script>
 

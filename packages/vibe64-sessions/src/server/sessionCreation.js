@@ -5,6 +5,7 @@ import {
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { assertValidVibe64SessionId } from "@local/vibe64-runtime/server/sessionStore";
+import { writeWorkspaceSetupState } from "@local/vibe64-runtime/server/workspaceSetupState";
 import { serializeVibe64AssistantSelection, VIBE64_ASSISTANT_SELECTION_METADATA } from "@local/vibe64-runtime/shared";
 import { ASSISTANT_ROUTING_METADATA } from "@local/vibe64-runtime/shared/assistantRouting";
 import { ASSISTANT_NO_FINISHING } from "@local/vibe64-runtime/shared/assistantFinishing";
@@ -39,6 +40,29 @@ function sessionCreationLimitError(policy) {
       }
     }
   );
+}
+
+// What a new session's workspace preparation says when it could not start and the refusal has no words of its own
+// for a person (a plain Error carries paths and codes).
+const WORKSPACE_SETUP_NOT_STARTED = "Workspace preparation could not start. Use Prepare workspace to try again.";
+
+/**
+ * The session's failed workspace preparation, saved where its notice reads it, for a preparation that could not
+ * start: a refusal in words (a 4xx) says why itself, anything else says to prepare the workspace again.
+ * @param {object} runtime
+ * @param {string} sessionId
+ * @param {unknown} error
+ */
+async function saveWorkspaceSetupNotStarted(runtime, sessionId, error) {
+  const status = Number(error?.statusCode ?? error?.status);
+  const refusal = status >= 400 && status < 500 ? normalizeText(error?.message) : "";
+  const now = new Date().toISOString();
+  await writeWorkspaceSetupState(runtime.store, sessionId, {
+    diagnostic: refusal ? `${refusal.replace(/[.\s]+$/u, "")}. Use Prepare workspace to try again.` : WORKSPACE_SETUP_NOT_STARTED,
+    finishedAt: now,
+    startedAt: now,
+    status: "failed"
+  });
 }
 
 // A session the page creates and Vibe64 no longer holds (it restarted, or the first request never arrived): its repeat
@@ -208,6 +232,13 @@ function createSessionCreation({
         vibe64SessionDebugLog("server.sessions.workspaceSetup.start.error", {
           error: vibe64SessionDebugError(error),
           sessionId: created.session.sessionId
+        });
+        // The session is created either way: its notice says preparation did not start, and offers Prepare workspace.
+        await saveWorkspaceSetupNotStarted(runtime, created.session.sessionId, error).catch((saveError) => {
+          vibe64SessionDebugLog("server.sessions.workspaceSetup.start.save.error", {
+            error: vibe64SessionDebugError(saveError),
+            sessionId: created.session.sessionId
+          });
         });
       }
       let currentSession = created.session;

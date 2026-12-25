@@ -1,5 +1,6 @@
 import { chmodSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer as createNetServer } from "node:net";
+import { AppError } from "@jskit-ai/kernel/server/runtime";
 import path from "node:path";
 
 import {
@@ -107,8 +108,14 @@ async function reserveAvailableWebLaunchTargetPort(preferredPort = DEFAULT_WEB_L
       }
     };
   }
-  throw new Error(`No ${count > 1 ? `${count} consecutive localhost ports` : "localhost port"} outside the ephemeral range `
-    + `${ephemeral.first}-${ephemeral.last} and the host's claimed ports ${count > 1 ? "are" : "is"} available at or after ${startPort}.`);
+  throw new AppError(409, "The Preview could not find a free local port to run on. Stop another running Preview or app, then run it again.", {
+    code: "vibe64_preview_port_unavailable",
+    details: {
+      count,
+      ephemeralRange: `${ephemeral.first}-${ephemeral.last}`,
+      startPort
+    }
+  });
 }
 
 function normalizeUrlPath(value = "/") {
@@ -528,6 +535,7 @@ async function createVibe64WebLaunchTargetTerminalSpec({
   }
 
   const resolvedWorktreeRoot = path.resolve(worktreePath);
+  const launchTargetName = launchTarget.label || launchTarget.id ? `Launch target "${launchTarget.label || launchTarget.id}"` : "This launch target";
   const portReservation = await reserveAvailableWebLaunchTargetPort(preferredPort, {}, workers);
   const releasePortReservation = portReservation.release;
   try {
@@ -557,7 +565,8 @@ async function createVibe64WebLaunchTargetTerminalSpec({
       releasePortReservation();
       return {
         ok: false,
-        message: "Launch target must declare one valid HTTP readiness predicate."
+        message: `${launchTargetName} must declare one valid HTTP readiness predicate: kind http, method GET, ` +
+          "a path that starts with / and a status from 200 to 399."
       };
     }
     const [readinessHref = "", ...moreReadinessHrefs] = declaredReadiness
@@ -576,7 +585,7 @@ async function createVibe64WebLaunchTargetTerminalSpec({
       releasePortReservation();
       return {
         ok: false,
-        message: "Launch command is not configured."
+        message: `${launchTargetName} has no launch command configured. Add its command, then run it again.`
       };
     }
 
@@ -585,7 +594,7 @@ async function createVibe64WebLaunchTargetTerminalSpec({
       releasePortReservation();
       return {
         ok: false,
-        message: "Launch command workdir is outside the session source."
+        message: `${launchTargetName}: the launch command workdir is outside the session source. Set it to a folder inside the session.`
       };
     }
     // The Outputs Preview identity, already validated by @local/vibe64-genesis.

@@ -31,6 +31,7 @@ const ARCHITECTURE_INSPECTOR_FIELDS = Object.freeze({
   "Required files": ["requiredFiles", "`path`... (optional)"],
   "Preview locator": ["previewLocator", "`path` (optional .js file)"]
 });
+const INSPECTOR_HEADING_FORM = "### Inspector `id`: Label";
 const FIELD_LINE = new RegExp(`^- (${Object.keys(ARCHITECTURE_INSPECTOR_FIELDS).join("|")}): (.+)$`, "u");
 
 function parseVibe64ArchitectureInspectionLines(lines, options = {}) {
@@ -40,10 +41,14 @@ function parseVibe64ArchitectureInspectionLines(lines, options = {}) {
   const inspectors = [];
   const ids = new Set();
   let current;
+  let currentLine;
   function finish() {
     if (!current) return;
     for (const name of REQUIRED_FIELDS) {
-      if (current[name] === undefined) invalidStackOperation(ERROR_CODE, sectionPath, `${current.id} is missing ${name}.`);
+      if (current[name] === undefined) {
+        const [label, [, form]] = Object.entries(ARCHITECTURE_INSPECTOR_FIELDS).find(([, [key]]) => key === name);
+        invalidStackOperation(ERROR_CODE, sectionPath, `Inspector ${current.id} is missing its ${label} entry: - ${label}: ${form}`, currentLine);
+      }
     }
     inspectors.push(current);
     current = null;
@@ -57,7 +62,11 @@ function parseVibe64ArchitectureInspectionLines(lines, options = {}) {
       if (ids.has(heading[1])) invalidStackOperation(ERROR_CODE, sectionPath, "Duplicate inspector id.", index + 1);
       ids.add(heading[1]);
       current = { id: heading[1], title: heading[2] };
+      currentLine = index + 1;
       continue;
+    }
+    if (line.startsWith("#")) {
+      invalidStackOperation(ERROR_CODE, sectionPath, `Unknown Inspector heading: ${line}. Use ${INSPECTOR_HEADING_FORM}.`, index + 1);
     }
     if (!current) invalidStackOperation(ERROR_CODE, sectionPath, "Expected an Inspector heading.", index + 1);
     const field = line.match(FIELD_LINE);
@@ -185,8 +194,14 @@ async function readArchitecturePreviewLocator(sourceRoot, locatorPath) {
 function vibe64ArchitectureInspection(section) {
   const inspectors = section.status === "ready" ? parseVibe64ArchitectureInspectionLines(section.lines) : [];
   for (const inspector of inspectors) {
-    if (inspector.runtimeRequirements.some(id => !section.components.includes(id))) {
-      invalidStackOperation(ERROR_CODE, SECTION_PATH, "Inspector runtimes must be selected in Stack.");
+    const unselected = inspector.runtimeRequirements.filter(id => !section.components.includes(id));
+    if (unselected.length) {
+      const names = unselected.map(id => `\`${id}\``).join(", ");
+      invalidStackOperation(
+        ERROR_CODE,
+        SECTION_PATH,
+        `Inspector \`${inspector.id}\` needs ${unselected.length === 1 ? "runtime" : "runtimes"} ${names}, which the Stack does not select. Select ${unselected.length === 1 ? "it" : "them"} in the Stack or change the inspector's Runtime entry.`
+      );
     }
   }
   return {

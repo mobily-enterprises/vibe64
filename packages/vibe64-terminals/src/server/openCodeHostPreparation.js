@@ -141,7 +141,11 @@ function createOpenCodeHostPreparation({
     const root = path.join(codexAppServerRuntimeBaseDir({ env }), "opencode");
     const serviceDataRoot = toText(project.currentServiceDataRoot());
     if (!serviceDataRoot) {
-      throw new TypeError("OpenCode requires a persistent service data root.");
+      throw openCodeError(
+        "vibe64_opencode_service_data_root_missing",
+        "OpenCode cannot start: this Vibe64 has no folder set up for its services' saved data. " +
+          "Ask whoever runs this Vibe64 to set one up, then try again."
+      );
     }
     return {
       cacheRoot: path.join(root, "cache"),

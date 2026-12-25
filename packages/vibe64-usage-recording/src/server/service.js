@@ -125,6 +125,22 @@ function removeRecording(recordingDirectory) {
   });
 }
 
+/**
+ * Removes the recording a person deletes, or refuses: what the recorded application left in a recording can be
+ * another account's, which this one cannot remove.
+ * @param {RuntimeLogger} logger
+ */
+async function deleteRecordingFiles(logger, recordingDirectory, recordingId) {
+  await removeRecording(recordingDirectory).catch((error) => {
+    logger.warn({ error, recordingId }, "Usage recording could not delete a recording.");
+    throw recordingError(
+      409,
+      "This recording has files Vibe64 cannot remove from this session. Try again after the session's Preview has stopped, or ask the session owner.",
+      "vibe64_usage_recording_delete_failed"
+    );
+  });
+}
+
 /** Makes `name` a folder of `root` (when missing) that the session's group can write, through no link. */
 async function sharedFolder(root, name, options) {
   await mkdirBeneath(root, name, { ...RECORDING_FILES, ...options, mode: 0o2770 });
@@ -577,7 +593,7 @@ function createService({
       await stopEntry(entry, "person");
       await entry.finished;
     }
-    await removeRecording(directory);
+    await deleteRecordingFiles(logger, directory, recordingId);
     finishedReaders.delete(directory);
     return { ok: true };
   }

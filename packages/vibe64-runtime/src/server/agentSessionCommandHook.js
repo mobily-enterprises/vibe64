@@ -19,7 +19,7 @@ async function readInput() {
     size += chunk.length;
     if (size <= INPUT_MAX_BYTES) chunks.push(chunk);
   }
-  if (size > INPUT_MAX_BYTES) throw new Error("Agent shell hook input is too large.");
+  if (size > INPUT_MAX_BYTES) throw Object.assign(new Error("Agent shell hook input is too large."), { tooLarge: true });
   const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Agent shell hook input is not a JSON object.");
   return parsed;
@@ -89,11 +89,18 @@ if (engine) {
 
 // A hook that fails, or prints nothing, lets the agent run the original command outside the wrapper: input this hook
 // cannot read is refused, and so is any that is not a PreToolUse Bash call, the only call both engines register it for.
-const input = await readInput().catch(() => null);
+let unreadable = null;
+const input = await readInput().catch((error) => {
+  unreadable = error;
+  return null;
+});
 const command = input?.tool_input?.command;
 let output;
 if (!input) {
-  output = denyOutput("Vibe64 could not read this shell command, so it did not run it.");
+  // A command over the size limit is the one failure the agent can fix: say so, so it does not send the same text again.
+  output = denyOutput(unreadable?.tooLarge
+    ? "Vibe64 could not read this shell command because it is too large, so it did not run it. Put the content in a file and run that."
+    : "Vibe64 could not read this shell command, so it did not run it.");
 } else if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash") {
   output = denyOutput();
 } else {

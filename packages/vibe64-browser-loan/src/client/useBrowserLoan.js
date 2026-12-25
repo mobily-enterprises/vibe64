@@ -1,4 +1,4 @@
-import { computed, getCurrentScope, onScopeDispose, ref, toValue, watch } from "vue";
+import { computed, getCurrentScope, onScopeDispose, reactive, ref, toValue, watch } from "vue";
 import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 import { useRealtimeEvent } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { vibe64ApiError } from "/src/lib/vibe64ApiResponses.js";
@@ -12,6 +12,8 @@ const PAIR_ANSWER_MS = 20_000;
 // While a session's loan could not be read, it is read again this often.
 const RETRY_MS = 30_000;
 const CONFIRMATION_REQUIRED = "vibe64_browser_confirmation_required";
+// The server's refusal to read a saved site lists file that is corrupt: the person can start again with empty lists.
+const SITE_LISTS_UNREADABLE = "vibe64_browser_site_lists_unreadable";
 // The extension's refusals of a pairing (background.js), as the dialog says them.
 const PAIR_REFUSALS = Object.freeze({
   "already-lent": "This browser is already lent to another session. Stop that loan first, then lend it here.",
@@ -249,10 +251,14 @@ function useBrowserExtension() {
   const canLend = ref(false);
   const loading = ref(true);
   const loadError = ref("");
+  // Whether the saved lists could not be read at all, so the person may start again with empty ones.
+  const listsUnreadable = ref(false);
   // The settings as last read or saved: a read again leaves them alone once the person has edited them.
-  const readSettings = { allow: "", block: "", ask: true };
+  const readSettings = reactive({ allow: "", block: "", ask: true });
   const saving = ref(false);
-  const saved = ref(false);
+  // Saved. holds only while the lists on the screen are the ones saved.
+  const savedNow = ref(false);
+  const saved = computed(() => savedNow.value && !edited());
   // A refusal of one list's entry, shown under that list; any other under the Save button.
   const listErrors = ref({ allow: "", block: "" });
   const saveError = ref("");
@@ -295,9 +301,23 @@ function useBrowserExtension() {
       canLend.value = lists.canLend === true;
       settingsShown = true;
       loadError.value = "";
+      listsUnreadable.value = false;
     } catch (error) {
-      if (!settingsShown) loadError.value = error.message;
+      if (!settingsShown) {
+        loadError.value = error.message;
+        listsUnreadable.value = error.code === SITE_LISTS_UNREADABLE;
+      }
     }
+  }
+
+  /** After a corrupt lists file: the form opens with empty lists, and Save replaces the file. Only its lender gets here. */
+  async function startAgain() {
+    showSettings({});
+    canLend.value = true;
+    settingsShown = true;
+    loadError.value = "";
+    listsUnreadable.value = false;
+    await readLoan();
   }
 
   /** The first read, and Try again: the settings' form shows only once they are read. */
@@ -314,7 +334,7 @@ function useBrowserExtension() {
   async function save() {
     if (saving.value) return;
     saving.value = true;
-    saved.value = false;
+    savedNow.value = false;
     listErrors.value = { allow: "", block: "" };
     saveError.value = "";
     try {
@@ -323,7 +343,7 @@ function useBrowserExtension() {
         body: { allow: siteLines(allowText.value), block: siteLines(blockText.value), askBeforeNewSites: askBeforeNewSites.value }
       });
       showSettings(lists);
-      saved.value = true;
+      savedNow.value = true;
     } catch (error) {
       const list = error.details?.list;
       if (list === "allow" || list === "block") listErrors.value = { ...listErrors.value, [list]: error.message };
@@ -356,8 +376,8 @@ function useBrowserExtension() {
 
   void load();
   return {
-    allowText, askBeforeNewSites, blockText, canLend, downloadUrl, listErrors, load, loadError, loading, loan, loanError, save,
-    saveError, saved, saving, stopLoan, stopping, storeUrl
+    allowText, askBeforeNewSites, blockText, canLend, downloadUrl, listErrors, listsUnreadable, load, loadError, loading, loan,
+    loanError, readLoan, save, saveError, saved, saving, startAgain, stopLoan, stopping, storeUrl
   };
 }
 

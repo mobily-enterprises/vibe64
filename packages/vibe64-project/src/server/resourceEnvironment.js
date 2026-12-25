@@ -735,7 +735,7 @@ function applicationDatabaseToolEnvironment(resources = [], environment = {}, so
     throw vibe64Error(
       databases.length > 1
         ? "The session declares more than one database."
-        : "The session Stack does not declare a supported database.",
+        : "The session Stack does not declare a supported database. Declare a MySQL, PostgreSQL or SQLite database in the Stack to use the database tool.",
       databases.length > 1
         ? "vibe64_session_database_ambiguous"
         : "vibe64_session_database_undeclared"
@@ -744,9 +744,13 @@ function applicationDatabaseToolEnvironment(resources = [], environment = {}, so
   const { resource } = databases[0];
   const alternative = satisfiedAlternative(resource, environment);
   if (!alternative) {
-    preferredAlternative(resource);
+    const needed = requiredAlternative(resource, environment);
+    const missing = Object.entries(needed.bindings)
+      .filter(([semantic, name]) => !bindingValuePresent(environment, semantic, name, needed.allowEmpty || []) &&
+        !bindingMayStayUnset(resource.kind, semantic))
+      .map(([, name]) => name);
     throw vibe64Error(
-      "The session database environment is incomplete.",
+      `The session database environment is incomplete. Set ${missing.join(", ")} in the session's Env, then open the database tool again.`,
       "vibe64_session_database_environment_incomplete"
     );
   }

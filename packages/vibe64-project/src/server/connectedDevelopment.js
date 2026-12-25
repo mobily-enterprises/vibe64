@@ -289,7 +289,15 @@ async function inspectConnectedWorkspaceSetup({
         label: "Custom connection script",
         code: "vibe64_connected_custom_script"
       });
-      if (!(await lstat(script)).isFile()) {
+      const scriptEntry = await lstat(script).catch(() => null);
+      if (!scriptEntry) {
+        throw vibe64Error(
+          `Custom connection script ${connection.script} does not exist in the project. Add it, or choose another script.`,
+          "vibe64_connected_custom_script_missing",
+          { params: { script: connection.script } }
+        );
+      }
+      if (!scriptEntry.isFile()) {
         throw vibe64Error(`Custom connection script must be a project file: ${connection.script}.`, "vibe64_connected_custom_script_not_file", {
           params: {
             script: connection.script

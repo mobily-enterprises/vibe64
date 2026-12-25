@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { VIBE64_RUNTIME_NAMESPACE_ENV } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
 import { configureVibe64Host } from "../../packages/vibe64-execution/src/server/hostProfile.js";
 import { prepareListenSocket, resolveListenTarget } from "../../server/lib/listenTarget.js";
+import { resolveRuntimeEnv } from "../../server/lib/runtimeEnv.js";
 
 test("only the shared temporary fallback socket folder must be checked as this user's own", () => {
   const fallback = resolveListenTarget({ env: { PORT: "", XDG_RUNTIME_DIR: "" } });
@@ -47,4 +49,34 @@ test("the fallback socket folder refuses one another account could write to or a
   const link = path.join(root, "link");
   await symlink(fresh, link);
   await assert.rejects(prepare(link), { code: "vibe64_listen_socket_directory_unsafe" });
+});
+
+test("a port that is no port is refused by name, never replaced by 3000", (t) => {
+  const saved = { namespace: process.env[VIBE64_RUNTIME_NAMESPACE_ENV], port: process.env.PORT };
+  process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
+  t.after(() => {
+    for (const [name, value] of [[VIBE64_RUNTIME_NAMESPACE_ENV, saved.namespace], ["PORT", saved.port]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  for (const value of ["abc", "99999", "-1", "80.5", "3000x"]) {
+    process.env.PORT = value;
+    assert.throws(
+      () => resolveRuntimeEnv(),
+      (error) => error.code === "vibe64_invalid_port" && error.message.includes(`"${value}"`) && /PORT/u.test(error.message) && /65535/u.test(error.message),
+      `PORT=${value}`
+    );
+    assert.throws(
+      () => resolveListenTarget({ env: { PORT: "", HOST: "127.0.0.1" }, options: { port: value } }),
+      (error) => error.code === "vibe64_invalid_port" && error.message.includes(`"${value}"`) && /65535/u.test(error.message),
+      `port option ${value}`
+    );
+  }
+  process.env.PORT = "0";
+  assert.equal(resolveRuntimeEnv().PORT, "0");
+  process.env.PORT = "4040";
+  assert.equal(resolveRuntimeEnv().PORT, "4040");
+  assert.equal(resolveListenTarget({ env: { PORT: "", HOST: "127.0.0.1" }, options: { port: "4041" } }).port, 4041);
+  assert.equal(resolveListenTarget({ env: { PORT: "", HOST: "127.0.0.1" }, options: { port: 0 } }).port, 0);
 });

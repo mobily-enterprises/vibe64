@@ -148,7 +148,15 @@ function createRecordStore({ root, now = () => new Date() }) {
       if (error.code === "ENOENT") return null;
       throw error;
     }
-    return JSON.parse(text);
+    try {
+      return JSON.parse(text);
+    } catch {
+      // Never the parser's words: the file is damaged, and the provider's labels can make the record again.
+      const environment = path.basename(file, ".json");
+      throw new RecordError("production_deploy_record_invalid",
+        `The ${environment} record can't be read: its file is damaged. It can be made again from the labels on what the provider holds.`,
+        { environment });
+    }
   }
 
   /**

@@ -76,6 +76,8 @@ function useAccountAuthSessions(
   let pollTimer = null;
   let pollInFlight = false;
   let pollFailureCount = 0;
+  // The words of the last failed poll, so a later poll that works can clear exactly that notice.
+  let pollErrorMessage = "";
   let nextPollAllowedAt = 0;
 
   const authBusy = computed(() => {
@@ -314,12 +316,16 @@ function useAccountAuthSessions(
           sessionId: session.id
         });
         localError.value = message;
+        pollErrorMessage = message;
         throw error;
       }
     }
 
     pollFailureCount = 0;
     nextPollAllowedAt = 0;
+    // A poll that works again ends its own failure notice; any other error the person has not read yet stays.
+    if (pollErrorMessage && localError.value === pollErrorMessage) localError.value = "";
+    pollErrorMessage = "";
     stopPollingIfIdle();
   }
 
@@ -352,7 +358,8 @@ function useAccountAuthSessions(
     } catch (error) {
       pollFailureCount += 1;
       nextPollAllowedAt = now + pollFailureBackoffMs(pollFailureCount, pollIntervalMs);
-      localError.value = String(error?.message || error || "Login polling failed.");
+      pollErrorMessage = String(error?.message || error || "Login polling failed.");
+      localError.value = pollErrorMessage;
     } finally {
       pollInFlight = false;
     }

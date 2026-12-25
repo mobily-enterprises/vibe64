@@ -255,4 +255,23 @@ test("vibe64-helper pass runs through the session control: status never reaches 
   assert.equal(refused.exitCode, 2);
   assert.match(refused.stderr, /^frobnicate is not a pass operation\.\n\nUsage: vibe64-helper pass /u);
   assert.deepEqual(paths, ["/agent-session-command/pass", "/agent-session-command/pass"]);
+
+  // A session that never answers: the command gives up, and says the work may be done, what to read and what to do next.
+  const silentSocketPath = path.join(f.root, "silent.sock");
+  const silent = http.createServer(() => {});
+  await new Promise((resolve) => { silent.listen(silentSocketPath, resolve); });
+  t.after(() => new Promise((resolve) => { silent.close(resolve); silent.closeAllConnections(); }));
+  const impatient = path.join(f.root, "vibe64-pass-impatient.mjs");
+  await writeFile(impatient, passCommandSource("VIBE64_TEST_PASS_CONTROL", "", { timeoutMs: 200 }));
+  const silentEnv = { ...env, VIBE64_TEST_PASS_CONTROL: JSON.stringify({ socketPath: silentSocketPath, token: "token-1", sessionId: "session-1", generationId: "generation-1" }) };
+  const timedOut = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [impatient, "tick"], { cwd: f.root, env: silentEnv, stdio: ["ignore", "pipe", "pipe"] });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    child.once("error", reject);
+    child.once("close", (exitCode) => resolve({ exitCode, stderr }));
+  });
+  assert.equal(timedOut.exitCode, 1);
+  assert.match(timedOut.stderr, /didn't answer in 0\.2 seconds; it may still be running\./u);
+  assert.match(timedOut.stderr, /Run vibe64-helper pass status to see what was ticked, then tick again/u);
 });

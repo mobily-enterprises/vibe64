@@ -432,7 +432,9 @@ watch(() => props.active, (active) => {
             </v-expansion-panel>
           </v-expansion-panels>
         </template>
-        <template v-else-if="showHistory">
+        <!-- History is the full plan read's list: until it answers, or after it failed, it is unknown, never empty. -->
+        <v-skeleton-loader v-else-if="showHistory && !plan && !resource.loadError.value" type="list-item-two-line@3" aria-label="Loading plan" aria-busy="true" />
+        <template v-else-if="showHistory && plan">
           <v-alert v-if="planFileWarning" type="warning" variant="tonal" density="compact" class="work-plan-file-warning mb-4" data-vibe64-plan-file-warning>
             {{ planFileWarning }}
           </v-alert>

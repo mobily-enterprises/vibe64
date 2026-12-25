@@ -860,3 +860,33 @@ test("an old recording that cannot be removed fails neither a start nor a read o
   assert.equal((await current()).id, recording.id);
   assert.ok(warnings.some((message) => /could not remove an old recording/u.test(message)), JSON.stringify(warnings));
 });
+
+test("deleting a recording the server cannot remove is refused in plain words and logged, never a raw file error", async (t) => {
+  const keptId = "rec_bbbbbbbbbbbbbbbbbbbb";
+  // Its folder cannot be removed: what the recorded application leaves in it can be another account's.
+  const realRmdir = fs.rmdir;
+  fs.rmdir = async (target, ...rest) => {
+    if (String(target).endsWith(keptId)) throw Object.assign(new Error(`EACCES: permission denied, rmdir '${target}'`), { code: "EACCES" });
+    return realRmdir(target, ...rest);
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.rmdir = realRmdir; syncBuiltinESMExports(); });
+  const { call, sessionRoot, warnings } = await recorder(t);
+  const kept = path.join(sessionRoot, "usage-recordings", keptId);
+  await mkdir(kept, { recursive: true });
+  const startedAt = new Date().toISOString();
+  await writeFile(path.join(kept, "recording.json"), JSON.stringify({
+    schema: "vibe64.usage-recording.v1", id: keptId, sessionId: SESSION_ID, state: "stopped",
+    target: { id: "preview", kind: "web", label: "Preview" }, runtimes: ["nodejs"], tracers: [],
+    startedAt, stoppedAt: startedAt, stopReason: "person",
+    counts: { requests: 0, functions: 0 }, truncated: false, dismissedAt: null, sourceIdentity: null
+  }));
+  await assert.rejects(call("delete", { recordingId: keptId }), (error) => {
+    assert.equal(error.status ?? error.statusCode, 409);
+    assert.equal(error.code, "vibe64_usage_recording_delete_failed");
+    assert.match(error.message, /cannot remove/u);
+    assert.doesNotMatch(error.message, /EACCES|rmdir|usage-recordings/u);
+    return true;
+  });
+  assert.ok(warnings.some((message) => /could not delete a recording/u.test(message)), JSON.stringify(warnings));
+});

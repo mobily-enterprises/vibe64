@@ -139,23 +139,52 @@ test("browses repository issues beyond 1,000 without using capped search", async
   assert.deepEqual(result.pageInfo, { hasNextPage: true, endCursor: "after-1025" });
 });
 
-test("bare and hash-prefixed issue numbers use exact repository lookup, independent of title and body", async () => {
+// A search that is only a number names an issue and is also ordinary text (a year, an error code).
+const textPage = (nodes, issueCount = nodes.length, pageInfo = { hasNextPage: false, endCursor: null }) =>
+  success({ data: { search: { nodes, issueCount, pageInfo } } });
+const issue43 = { number: 43, title: "Daily Overview", body: "Shown each morning.", state: "open",
+  html_url: "https://github.com/example/project/issues/43", user: { login: "alice" },
+  comments: 2, labels: [{ name: "bug", color: "d73a4a" }] };
+
+test("bare and hash-prefixed issue numbers show that issue first, then the issues whose title or body mention them", async () => {
   for (const search of ["43", "#43", " #43 "]) {
-    const f = fixture([success({ number: 43, title: "Daily Overview", state: "open",
-      html_url: "https://github.com/example/project/issues/43", user: { login: "alice" },
-      comments: 2, labels: [{ name: "bug", color: "d73a4a" }] })]);
-    const result = await githubIssues(project, { vibe64User: user, search, cursor: "old-page" }, f.options);
-    assert.equal(result.total, 1);
-    assert.equal(result.issues[0].number, 43);
+    const f = fixture([success(issue43), textPage([{ number: 50 }, { number: 43 }], 2, { hasNextPage: true, endCursor: "next" })]);
+    const result = await githubIssues(project, { vibe64User: user, search }, f.options);
+    assert.deepEqual(result.issues.map((entry) => entry.number), [43, 50], "the numbered issue first, listed once");
+    assert.equal(result.total, 2, "GitHub's count already holds the numbered issue it found in the text");
     assert.equal(result.issues[0].state, "OPEN");
     assert.equal(result.issues[0].comments.totalCount, 2);
     assert.equal(result.issues[0].labels.totalCount, 1);
-    assert.equal(result.searchLimit, null);
-    assert.equal(result.pageInfo.hasNextPage, false);
+    assert.equal(result.searchLimit, 1000);
+    assert.deepEqual(result.pageInfo, { hasNextPage: true, endCursor: "next" });
     assert.equal(f.calls[0].args[3], "repos/example/project/issues/43");
     assert.equal(f.calls[0].args[5], "GET");
     assert.equal(f.calls[0].userKey, "alice");
+    assert.equal(JSON.parse(f.calls[1].input).variables.search,
+      `repo:example/project is:issue is:open "${search.trim()}" in:title,body sort:updated-desc`);
   }
+  // A year or an error code with no issue of that number still finds the issues that mention it.
+  const f = fixture([{ ok: false, stdout: JSON.stringify({ message: "Not Found", status: "404" }) }, textPage([{ number: 7 }, { number: 9 }])]);
+  const result = await githubIssues(project, { vibe64User: user, search: "2024" }, f.options);
+  assert.deepEqual(result.issues, [{ number: 7 }, { number: 9 }]);
+  assert.equal(result.total, 2);
+});
+
+test("a number-only search counts the numbered issue once on every page and shows it only on the first", async () => {
+  for (const [body, total] of [["Shown each morning.", 31], ["Broken since build 43, see the log.", 30]]) {
+    for (const cursor of [null, "page-two"]) {
+      const f = fixture([success({ ...issue43, body }), textPage([{ number: 60 }], 30, { hasNextPage: true, endCursor: "after" })]);
+      const result = await githubIssues(project, { vibe64User: user, search: "43", cursor }, f.options);
+      assert.deepEqual(result.issues.map((entry) => entry.number), cursor ? [60] : [43, 60]);
+      assert.equal(result.total, total, "the numbered issue adds one only when its own text does not mention the number");
+      assert.equal(JSON.parse(f.calls[1].input).variables.cursor, cursor);
+    }
+  }
+  // A later page that holds the numbered issue among the text matches does not list it again.
+  const later = fixture([success({ ...issue43, title: "Fix 43" }), textPage([{ number: 43 }, { number: 61 }], 30)]);
+  const result = await githubIssues(project, { vibe64User: user, search: "#43", cursor: "page-two" }, later.options);
+  assert.deepEqual(result.issues.map((entry) => entry.number), [61]);
+  assert.equal(result.total, 30);
 });
 
 test("label qualifiers reuse uncapped repository filtering for simple and quoted names", async () => {
@@ -185,11 +214,12 @@ test("typed labels combine with selected labels and leave other search qualifier
     'repo:example/project is:issue is:open "broken layout repo:other/private" in:title,body label:"BUG" label:"help wanted" sort:updated-desc');
 });
 
-test("issue numbers retain exact lookup when combined with typed labels", async () => {
+test("issue numbers retain exact lookup when combined with typed labels, and search the text with those labels", async () => {
   for (const [search, count] of [["#43 label:bug", 1], ['label:"missing label" 43', 0]]) {
-    const f = fixture([success({ number: 43, title: "Daily Overview", state: "open", comments: 0, labels: [{ name: "bug" }] })]);
+    const f = fixture([success({ number: 43, title: "Daily Overview", state: "open", comments: 0, labels: [{ name: "bug" }] }), textPage([])]);
     const result = await githubIssues(project, { vibe64User: user, search }, f.options);
     assert.equal(f.calls[0].args[3], "repos/example/project/issues/43");
+    assert.match(JSON.parse(f.calls[1].input).variables.search, /"#?43" in:title,body label:"(bug|missing label)"/u);
     assert.equal(result.total, count);
   }
 });
@@ -216,15 +246,21 @@ test("number lookup respects state and every label, excludes pull requests and r
     [success({ ...found, pull_request: {} }), { state: "all" }, 0],
     [{ ok: false, stdout: JSON.stringify({ message: "Not Found", status: "404" }) }, {}, 0]
   ]) {
-    const f = fixture([response]);
+    const f = fixture([response, textPage([])]);
     const result = await githubIssues(project, { vibe64User: user, search: "#43", ...filters }, f.options);
     assert.equal(result.issues.length, count);
     assert.equal(result.total, count);
   }
+  // A number that cannot be an issue number (0, or above 2^53) is ordinary text: searched, never looked up or refused.
   for (const search of ["0", "#0", "9007199254740992"]) {
-    const f = fixture([]);
-    await assert.rejects(githubIssues(project, { vibe64User: user, search }, f.options), { code: "vibe64_issue_number_invalid" });
-    assert.equal(f.calls.length, 0);
+    const f = fixture([textPage([{ number: 5 }], 1)]);
+    const result = await githubIssues(project, { vibe64User: user, search }, f.options);
+    assert.deepEqual(result.issues, [{ number: 5 }]);
+    assert.equal(result.total, 1);
+    assert.equal(result.searchLimit, 1000);
+    assert.equal(f.calls.length, 1, "no issue lookup for a number that names no issue");
+    assert.equal(JSON.parse(f.calls[0].input).variables.search,
+      `repo:example/project is:issue is:open "${search}" in:title,body sort:updated-desc`);
   }
   const denied = fixture([{ ok: false, stderr: "HTTP 403" }]);
   await assert.rejects(githubIssues(project, { vibe64User: user, search: "43" }, denied.options), /permissions/u);
@@ -350,6 +386,50 @@ test("comments preserve Markdown literally through stdin and never retry an unce
   await assert.rejects(githubIssues(project, { operation: "comment", number: 7, body, vibe64User: user }, failed.options),
     /Refresh the conversation before posting again/u);
   assert.equal(failed.calls.length, 2);
+});
+
+test("each invalid issue input is refused with its own sentence and never reaches GitHub", async () => {
+  const f = fixture([]);
+  for (const [input, message] of [
+    [{ state: "merged" }, /^Choose open, closed or all issues\.$/u],
+    [{ search: "a".repeat(201) }, /^Search for up to 200 characters\.$/u],
+    [{ cursor: {} }, /^That page of issues is not valid\./u],
+    [{ operation: "state", number: 7, state: "all" }, /^An issue can only be set to open or closed\.$/u],
+    [{ operation: "comment", number: 7, body: "  " }, /^Write a comment before posting\.$/u],
+    [{ operation: "edit-comment", number: 7, commentId: "c", body: 5 }, /^Write a comment before posting\.$/u],
+    [{ operation: "comment", number: 7, body: "a".repeat(65537) }, /^A comment holds at most 65,536 characters\./u]
+  ]) {
+    await assert.rejects(githubIssues(project, { ...input, vibe64User: user }, f.options),
+      (error) => error.code === "vibe64_issue_input_invalid" && message.test(error.message), JSON.stringify(input).slice(0, 60));
+  }
+  assert.equal(f.calls.length, 0);
+});
+
+test("a rate limit asks to wait, and a refusal GitHub explains is shown in its words, not as a permission or sign-in problem", async () => {
+  const cases = [
+    [{ ok: false, stderr: "gh: API rate limit exceeded for user ID 12. (HTTP 403)", stdout: JSON.stringify({ message: "API rate limit exceeded" }) },
+      "vibe64_github_rate_limited", /^GitHub's rate limit was reached\. Wait a few minutes and try again\.$/u],
+    [{ ok: false, stderr: "gh: Rate limit (HTTP 429)", stdout: "" }, "vibe64_github_rate_limited", /Wait a few minutes/u],
+    // Digits and the word "permission" inside another failure are not a status.
+    [{ ok: false, stderr: "gh: issue 4031 has no permission note (HTTP 422)", stdout: JSON.stringify({ message: "Validation Failed" }) },
+      "vibe64_github_issues_failed", /^GitHub refused this request: Validation Failed$/u],
+    [{ ok: false, stderr: "gh: Issues are disabled for this repo (HTTP 410)", stdout: JSON.stringify({ message: "Issues are disabled for this repo" }) },
+      "vibe64_github_issues_failed", /^GitHub refused this request: Issues are disabled for this repo$/u]
+  ];
+  for (const [response, code, message] of cases) {
+    const f = fixture([success({ data: { repository: { issue } } }), response]);
+    await assert.rejects(githubIssues(project, { operation: "state", number: 7, state: "closed", vibe64User: user }, f.options),
+      (error) => error.code === code && message.test(error.message));
+  }
+  // A definite refusal of a comment is not "could not be confirmed"; a server error still is.
+  const refused = fixture([success({ data: { repository: { issue } } }),
+    { ok: false, stderr: "gh: Unprocessable (HTTP 422)", stdout: JSON.stringify({ message: "Unprocessable" }) }]);
+  await assert.rejects(githubIssues(project, { operation: "comment", number: 7, body: "hi", vibe64User: user }, refused.options),
+    (error) => error.code === "vibe64_github_issues_failed" && error.message === "GitHub refused this request: Unprocessable");
+  const unconfirmed = fixture([success({ data: { repository: { issue } } }),
+    { ok: false, stderr: "gh: Bad gateway (HTTP 502)", stdout: "" }]);
+  await assert.rejects(githubIssues(project, { operation: "comment", number: 7, body: "hi", vibe64User: user }, unconfirmed.options),
+    { code: "vibe64_github_issue_comment_unconfirmed" });
 });
 
 test("upstream failures expose an actionable message without raw GitHub output", async () => {

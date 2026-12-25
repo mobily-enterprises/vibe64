@@ -76,10 +76,14 @@ session can change them.
 
 1. **Release → Version**: each package offers its saved version **as saved**
    while no release has published it, then the next patch, minor and major.
+   A package whose saved version Vibe64 could not read offers one choice,
+   **0.1.0 first release**, instead of the three bumps.
    Releasing as saved needs no session. A new version needs one: **Write
    1.4.3** puts the version bump and a `CHANGELOG.md` entry (drafted from the
    saved commits in **What's new**) into the session as an ordinary change;
-   review it and **Save** it. Without a session the dialog says so and offers
+   review it and **Save** it (the dialog's **Save** shows its progress, and says
+   why when Save is refused). **Write** waits until **What's new** has a line.
+   Without a session the dialog says so and offers
    **Release as saved** while the saved version is still unpublished.
    A version with build metadata, such as `1.5.0+ci`, cannot be released:
    its tag could not hold it, so the plan refuses it before anything builds.
@@ -89,9 +93,10 @@ session can change them.
    Packages that read one version file (an npm package and a phone app over
    one `package.json`) have one version: choose a new version for one of them
    only; with both, nothing is written.
-2. **Review & publish**: choose targets, unlock your keys if asked, and read
+2. **Review & publish**: choose targets (with none chosen the dialog plans
+   nothing and says to choose one), unlock your keys if asked, and read
    **Before publishing**: saved and pushed work, Packaging, tags still free,
-   checks passed, every sign-in valid, install key and recovery kit, Android
+   checks passed (while they still run, it says to wait for them), every sign-in valid, install key and recovery kit, Android
    requirements. What needs attention comes first; the rest folds into **All
    N checks passed**. A red line stops the release and the footer says so; an
    amber one (tools changed since the last successful release, however many
@@ -112,7 +117,9 @@ session can change them.
    tags the saved commit and pushes the tag, then sends the same files to
    every target and reads each back. A failed build therefore leaves no tag
    behind. If the saved work, targets, the account a target signs in with, or
-   tools changed since you reviewed, it refuses and shows the new plan. Builds use the saved commit without the
+   tools changed since you reviewed, it refuses, says so, and shows the new plan.
+   Once the confirmation has unlocked your keys it does not ask for the
+   passphrase again if the release then fails. Builds use the saved commit without the
    project's Genesis and agent folders (`genesis/`, `.genesis/`, `.agents/`,
    `.claude/`, `.codex/`, `.opencode/`), so packages never ship them. Builds
    and **Run checks** run the project's own code the way Vibe64 runs any other
@@ -127,7 +134,8 @@ release page show). A card's **View 1.4.3** (and a GitHub Releases card's
 when it is an `http` or `https` address; any other address gets no button, and a
 GitHub release page named otherwise is not kept with the release. The Packages page's
 **Checks** line runs the checks on the saved commit at any time and, when they
-fail, shows which check failed with **Show output**.
+fail, shows which check failed with **Show output**. When the page cannot load, its alert has **Try again**. An
+error from **Add account** shows under the Add account form.
 
 When a build or upload fails, the target card says **Last release failed**
 with the reason; pressing it opens that release in History with the tool's
@@ -177,6 +185,12 @@ answer says why, when:
 
 Only the message you type counts: a message Colleague or another agent sends
 for you never publishes. Follow the release here, in History.
+
+When Packages fails for a reason on this computer rather than a refusal (a file
+it cannot read, git trouble), it says **Publishing hit a problem on this
+computer. Try again; if it keeps happening, ask for the editor's log.** and
+keeps the details in the editor's log. A release record that cannot be read is
+left out of History and noted in that log; every other release still lists.
 
 After you press **Publish**, ask Colleague “Tell me when the release is published”
 or “Tell me if it fails”. It watches the project's latest release (not dry
@@ -255,9 +269,12 @@ Package registries Vibe64 releases to:
   Google usage data. Yours installs only under the licence you accepted, which
   Vibe64 records in the SDK folder's `licenses/`, and sends no usage data. If a
   part is still missing afterwards, the card says which; it never shows the
-  tools as ready.
+  tools as ready. The download is about 1.9 GB: while it runs the dialog stays
+  open (Cancel is off) and shows a failure there, so close it only once it
+  finishes.
   **Install key → Create** makes the app's **install key** in your publishing
-  keys. **Recovery kit → Save kit** downloads a kit that includes it. Preflight
+  keys. If you removed the phone target and added it again, **Create** takes the
+  install key your keys already hold for that app instead of refusing. **Recovery kit → Save kit** downloads a kit that includes it. Preflight
   stops a phone release until all three are done.
 - Phones install an update only when it is signed with the same install key: a
   lost key (and no recovery kit) means everyone must uninstall and reinstall.
@@ -268,16 +285,26 @@ Package registries Vibe64 releases to:
   plan (such as `git tag v1.5.0 <commit>`) and push it first, which GitHub
   Releases needs. It refuses a plan whose tags are missing or point at another
   commit before building anything; `--dry-run` says which tags are missing.
+  It prints a line as each build and each upload starts (**Building sdk...**,
+  **Publishing sdk-npm...**) and one as each target is published and read back,
+  so when a later target fails the ones already published stay on screen. A
+  failed step prints its message with the end of what the failing tool said;
+  `--json` prints the error's code and details too. A registry that refuses the
+  sign-in says it may have expired or lack access (add it again); one that is
+  down says to try again later. `vibe64-publish keygen` refuses to replace a
+  key file that already exists in `--out`.
 - Every app release gets a build number one higher than any earlier release
   of it; it is never stored in the project. Finishing an unfinished release
   of the same saved version keeps its number, so it stays the same plan. After a release the card shows **Install on phone**: a QR
   code your phone scans on the same Wi-Fi. Opened on an Android phone itself,
   it offers **Download** directly, with **Show a QR code for another phone**. This computer shares only that one
   APK, at an unguessable address, for 10 minutes or until you close the
-  dialog. If the APK is removed from this computer while it is shared, the
+  dialog; when the 10 minutes pass the dialog says the share ended and offers
+  **Share again**. If the APK is removed from this computer while it is shared, the
   phone is told that it is no longer there instead of downloading it; release
   again to share it. **Download APK** saves it here instead; History offers
-  both for earlier releases.
+  both for earlier releases, and says beside the button, without leaving the
+  page, when the file is gone (**The signed APK is gone. Release again.**).
 - Phones that installed this APK must uninstall it before installing the same
   app from Google Play later (a different signing line). Since 30 September
   2026, phones in Brazil, Indonesia, Singapore and Thailand install apps only

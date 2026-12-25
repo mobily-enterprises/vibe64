@@ -133,14 +133,16 @@ function openConfirm({ plan, targetIds, acknowledged = [] }) {
   dialogs.value.confirm = true;
 }
 
-function planAgain() {
+// Finishing needs the very plan the person confirmed; when anything in it
+// changed, the honest next step is a new release from the saved work.
+const notice = ref("");
+
+function planAgain(message = "") {
+  notice.value = typeof message === "string" && message ? message : "The plan changed since you reviewed it, so here is a new release from the saved work.";
   dialogs.value.confirm = false;
   dialogs.value.release = true;
 }
 
-// Finishing needs the very plan the person confirmed; when anything in it
-// changed, the honest next step is a new release from the saved work.
-const notice = ref("");
 const resume = (release) => act("resume", async () => {
   const targetIds = (release.steps || []).filter((entry) => entry.id.startsWith("publish:")).map((entry) => entry.id.slice("publish:".length));
   const { plan } = await call("/plan", { body: { targetIds }, refreshAfter: false });
@@ -188,7 +190,12 @@ function openInstall({ releaseId, targetId }) {
       </template>
     </Vibe64DashboardPageHeader>
 
-    <v-alert v-if="loadError" type="error" variant="tonal">{{ loadError }}</v-alert>
+    <v-alert v-if="loadError" type="error" variant="tonal">
+      {{ loadError }}
+      <template #append>
+        <v-btn data-test="retry-load" prepend-icon="$refresh" rounded="pill" size="small" variant="tonal" @click="refresh">Try again</v-btn>
+      </template>
+    </v-alert>
     <v-skeleton-loader v-if="!state && !loadError" type="article, card" />
 
     <template v-if="state">
@@ -398,6 +405,12 @@ function openInstall({ releaseId, targetId }) {
 
 @keyframes publish-spin {
   to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .publish-banner__spin {
+    animation: none;
+  }
 }
 
 .publish-saved {

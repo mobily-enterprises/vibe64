@@ -55,6 +55,23 @@ function claudeAiPurpose(profile, context) {
   return AI_PURPOSE_AGENT_TURN;
 }
 
+/** Claude's settings, read from the file's text: a file that is not a JSON object is refused in words that name it and say what to do. */
+function claudeSettingsRecord(source) {
+  let settings = null;
+  try {
+    settings = JSON.parse(source);
+  } catch {
+    settings = null;
+  }
+  if (settings === null || typeof settings !== "object" || Array.isArray(settings)) {
+    throw claudeConversationError(
+      "Claude's settings file (.claude.json) is damaged. Repair or remove it, then open the terminal again.",
+      { code: "vibe64_claude_settings_unreadable" }
+    );
+  }
+  return settings;
+}
+
 /**
  * Interactive Claude asks first-run setup (including a login choice) and
  * whether to trust the folder until its settings record both. Headless chat
@@ -72,13 +89,14 @@ async function markClaudeTerminalReady(env, credentialHome, workdir) {
   const area = "Claude's settings folder";
   // Where the settings are kept below the home: .claude.json, or the file inside the home a link there names.
   let kept = ".claude.json";
-  let settings = {};
+  let source = null;
   try {
     kept = path.relative(await realpath(home), await realPathBeneath(home, kept, { area }));
-    settings = JSON.parse(await readFileBeneath(home, kept, { area, encoding: "utf8" }));
+    source = await readFileBeneath(home, kept, { area, encoding: "utf8" });
   } catch (cause) {
     if (cause.code !== "ENOENT") throw cause;
   }
+  const settings = source === null ? {} : claudeSettingsRecord(source);
   const folders = [...new Set([path.resolve(workdir), await realpath(workdir).catch(() => path.resolve(workdir))])];
   const projects = settings.projects || {};
   if (settings.hasCompletedOnboarding === true &&

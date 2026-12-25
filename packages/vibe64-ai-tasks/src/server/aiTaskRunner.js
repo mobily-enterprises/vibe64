@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 import { outsideSessionLocks } from "@local/vibe64-runtime/server/sessionStoreLocks";
@@ -94,7 +95,7 @@ function progressUpdate({ step, since, output } = {}) {
  * @param {object} record the conversation as saved now
  */
 function checkEvent(kind, id, result, record) {
-  if (result.unknown) return { type: "check_unknown", id, message: "Vibe64 couldn't confirm the result" };
+  if (result.unknown) return { type: "check_unknown", id, message: result.message || "Vibe64 couldn't confirm the result" };
   if (result.waiting) return { type: "check_waiting", id, message: result.message, mainChatSince: result.mainChatSince || "" };
   if (result.passed) return { type: "check_passed", id, message: result.message };
   const { retry } = kind.check;
@@ -286,7 +287,8 @@ function createAiTaskRunner({
       }, task);
     } catch (error) {
       warn(sessionId, "check_failed", error, "An AI task's check gave no answer.");
-      result = { unknown: true, message: error?.message };
+      // A refusal worded for a person (a Stack that can't be read) is the reason shown; any other error stays in the log.
+      result = { unknown: true, message: error instanceof AppError ? String(error.message || "").trim() : "" };
     } finally {
       if (runningChecks.get(conversationId) === stopping) runningChecks.delete(conversationId);
       // The answer is saved after the last step, so a late step never outlives it.

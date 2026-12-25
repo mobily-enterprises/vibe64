@@ -14,14 +14,16 @@ const state = ref({ phase: "loading", description: props.resource.visual?.descri
 const title = computed(() => props.resource.visual?.title || "Lesson diagram");
 let player;
 
-function mount(iframe) {
+// `saved` is false for a reload after a failed mount: the saved diagram state may be what failed, so the diagram
+// starts from its declared initial state instead of failing the same way again.
+function mount(iframe, saved = true) {
   player?.dispose();
   player = undefined;
   if (!iframe) return;
   try {
     player = createTrainingVisualPlayer({
       iframe, resource: toRaw(props.resource), attemptId: props.attemptId,
-      snapshot: toRaw(props.snapshot),
+      snapshot: saved ? toRaw(props.snapshot) : undefined,
       reducedMotion: motionPreference(),
       onState(value) {
         state.value = value;
@@ -47,7 +49,7 @@ function requirePlayer() {
 }
 
 function reload() {
-  if (!player) return mount(frame.value);
+  if (!player) return mount(frame.value, false);
   // Best effort: the player's own state, not this reload, shows a failure.
   return player.restore(undefined, motionPreference()).catch(() => {});
 }

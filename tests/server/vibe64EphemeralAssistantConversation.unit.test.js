@@ -483,8 +483,14 @@ test("a Codex scoped helper is prepared only for its own scope id and an existin
     message: "Codex ephemeral conversation scope does not match its provider binding." });
   await assert.rejects(preparation.scope("helper_1", {}, { ...scope, workdir: "relative/folder" }), { name: "TypeError",
     message: "Codex ephemeral conversation workdir must be absolute." });
-  await assert.rejects(preparation.scope("helper_1", {}, { ...scope, workdir: path.join(workdir, "missing") }), { name: "TypeError",
-    message: "Codex ephemeral conversation workdir is unavailable." });
+  // A folder that was removed is a state a person can recover from, so it is a refusal that says what to do, not a TypeError.
+  await assert.rejects(preparation.scope("helper_1", {}, { ...scope, workdir: path.join(workdir, "missing") }), (error) => {
+    assert.equal(error.name, "AppError");
+    assert.equal(error.status, 409);
+    assert.equal(error.code, "vibe64_codex_ephemeral_workdir_unavailable");
+    assert.equal(error.message, "The working folder of this Temporary AI task is no longer there. Reopen or recreate the session, then try again.");
+    return true;
+  });
   const prepared = await preparation.scope("helper_1", { agentSettings: { modelProviderId: "deepseek" } }, scope);
   assert.equal(prepared.providerOptions.assistantScope, scope);
   assert.equal(prepared.providerOptions.routingModelProviderId, "deepseek");

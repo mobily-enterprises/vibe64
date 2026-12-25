@@ -1543,6 +1543,81 @@ it("a Preview tab opened from a hosted editor while the app starts moves to the 
   } finally { app.unmount(); queryClient.clear(); vi.unstubAllGlobals(); }
 });
 
+it.each(["failed", "stopped"])("a Preview tab opened while the app starts says so when the Preview ends %s", async (state) => {
+  const Vue = await import("vue");
+  const { QueryClient, VueQueryPlugin } = await import("@tanstack/vue-query");
+  const { useVibe64OutputPreview } = await import("../../src/composables/useVibe64OutputPreview.js");
+  const editor = fakeBrowserWindow({ href: "https://person.users.example.test/app/project/customer-app" });
+  vi.stubGlobal("window", { ...editor, localStorage: fakeStorage(), addEventListener() {}, removeEventListener() {} });
+  const targetHref = "http://127.0.0.1:4100/home";
+  const outputs = {
+    previewHref: Vue.ref(""),
+    previewMessage: Vue.ref("Preparing preview."),
+    previewRecovery: Vue.ref(null),
+    previewState: Vue.ref("starting"),
+    previewTarget: Vue.ref(null),
+    previewTargetHref: Vue.ref(targetHref),
+    selectedSession: Vue.ref({ sessionId: "session-1" }),
+    sessionId: Vue.ref("session-1"),
+    sessionsApiPath: Vue.ref("/api/vibe64/sessions"),
+    status: Vue.ref({})
+  };
+  const outputTerminal = {
+    activeOutputTarget: Vue.ref(null),
+    activeTerminal: Vue.ref(null),
+    terminal: { terminalMetadata: Vue.ref({ actions: [{ href: targetHref, kind: "url", label: "127.0.0.1:4100" }] }) },
+    terminalIsRunning: Vue.ref(true),
+    terminalLaunchReady: Vue.ref(false)
+  };
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let preview;
+  const renderer = Vue.createRenderer({ createElement: () => ({}), createComment: () => ({}), createText: () => ({}),
+    insert() {}, remove() {}, setElementText() {}, setText() {}, patchProp() {}, parentNode() {}, nextSibling() {} });
+  const app = renderer.createApp({ setup() {
+    preview = useVibe64OutputPreview({ outputs, outputTerminal, projectSlug: Vue.ref("customer-app") });
+    return () => Vue.h("div");
+  } });
+  provideConversationFixture(app, { on() {}, off() {} }, "local");
+  app.provide(routeLocationKey, { path: "/", params: {} });
+  app.provide("jskit.shell-web.runtime.web-error.client", { dismiss() {}, report() { return { skipped: true }; } });
+  app.use(VueQueryPlugin, { queryClient }); app.mount({});
+  try {
+    const tab = preview.openAction(preview.launchActions.value[0]);
+    expect(tab.document.write).toHaveBeenCalledTimes(1);
+
+    outputs.previewMessage.value = "The app stopped: port 4100 is in use.";
+    outputs.previewState.value = state;
+    await Vue.nextTick();
+
+    // The waiting tab no longer says "Starting app…": it says why, and where to go back to.
+    expect(tab.document.write).toHaveBeenCalledTimes(2);
+    const written = tab.document.write.mock.calls[1][0];
+    expect(written).toContain("The app could not start");
+    expect(written).toContain("The app stopped: port 4100 is in use.");
+    expect(written).toContain("Return to the Vibe64 tab");
+    expect(written).not.toContain("Starting app");
+    expect(tab.document.close).toHaveBeenCalledTimes(2);
+
+    // It is forgotten: a later ready Preview does not move it.
+    outputs.previewHref.value = "https://v64preview-abc123def456.person.users.example.test/home?vibe64_preview_token=token";
+    outputs.previewState.value = "ready";
+    await Vue.nextTick();
+    expect(tab.location.href).toBe("");
+  } finally { app.unmount(); queryClient.clear(); vi.unstubAllGlobals(); }
+});
+
+it("escapes the Preview's words in the waiting tab and writes nothing when no tab waits", () => {
+  const editorWindow = fakeBrowserWindow({ href: "https://person.users.example.test/projects/customer-app" });
+  const opener = createLaunchBrowserOpener(editorWindow);
+  expect(opener.fail("Nothing waits.")).toBeNull();
+  const tab = opener.open({ href: "http://127.0.0.1:4100/home", kind: "url" }, {}, "customer-app");
+  expect(opener.fail("<b>Boom</b> & more")).toBe(tab);
+  const written = tab.document.write.mock.calls.at(-1)[0];
+  expect(written).toContain("&lt;b&gt;Boom&lt;/b&gt; &amp; more");
+  expect(written).not.toContain("<b>");
+  expect(opener.fail("Again.")).toBeNull();
+});
+
 it.each([
   ["refused before any answer", "refused"],
   ["answered that the run is not found", "not-found"]

@@ -338,7 +338,7 @@ function stagingLogWindow(args = []) {
     if (inline === undefined) index += 1;
     given[name] = value;
   }
-  if (given["--lines"] !== undefined && !/^\d{1,4}$/u.test(given["--lines"])) throw stagingServiceUsage();
+  if (given["--lines"] !== undefined && !/^\d+$/u.test(given["--lines"])) throw stagingServiceUsage();
   return stagingJournalWindow({
     lines: given["--lines"] === undefined ? STAGING_LOGS_DEFAULT_LINES : Number(given["--lines"]),
     since: given["--since"] || ""

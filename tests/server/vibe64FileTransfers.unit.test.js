@@ -559,12 +559,49 @@ test("a copy that fails midway removes everything it staged and leaves the sourc
     syncBuiltinESMExports();
   });
   const failed = await call("transfer", { path: "partial", mode: "copy", targetArea: "project-drop-zone", targetPath: "" });
-  refusedWith(failed, 500, "vibe64_source_editor_failed", "a copy whose second file cannot be written");
+  // A full disk is the person's to fix, so they are told so, with a refusal's status and code, not the generic failure.
+  refusedWith(failed, 409, "vibe64_source_editor_no_space", "a copy whose second file cannot be written");
+  assert.equal(failed.error, "There is no space left to finish this. Free some space and try again.");
   assert.equal(opened, 2, "the failure came while copying, after one file was staged");
   const projectZone = path.join(p.stateRoot, "drop-zone");
   assert.deepEqual(await visible(projectZone), []);
   assert.deepEqual(await leftovers(projectZone), []);
   assert.deepEqual((await readdir(path.join(p.dropZoneRoot, "partial"))).sort(), ["a.txt", "b.txt"]);
+});
+
+// An item set aside while it is replaced, which cannot be put back: Files hides its incoming folder, so the person is
+// told which item it is and who can restore it, never to move it in Files.
+test("a replaced folder that cannot be put back is named, and its recovery is the owner's or Colleague's", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-kept-item-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "box"));
+  await mkdir(path.join(root, INCOMING));
+  const original = fsp.rename;
+  let renames = 0;
+  const failing = mock.method(fsp, "rename", async (from, to) => {
+    renames += 1;
+    // The third rename is the put-back of the replaced folder; the second, publishing a staged item that is not there, fails for real.
+    if (renames === 3) throw Object.assign(new Error("Input/output error"), { code: "EIO" });
+    return original(from, to);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    failing.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const incoming = { at: (name = "") => path.join(root, INCOMING, name) };
+  await assert.rejects(
+    placeIncoming({ incoming: INCOMING }, incoming, incoming.at("not-staged"), path.join(root, "box"), { replace: true, directory: true }),
+    (error) => {
+      assert.equal(error.code, "vibe64_files_item_kept");
+      assert.equal(error.statusCode, 500);
+      assert.match(error.message, /“box”/u, "the item is named as the person knew it");
+      assert.match(error.message, /workspace owner or Colleague/u);
+      assert.doesNotMatch(error.message, /vibe64-incoming|[0-9a-f]{8}-[0-9a-f]{4}|move it/u, "no hidden folder, no random name, no instruction to move it");
+      return true;
+    }
+  );
+  assert.equal(renames, 3);
 });
 
 test("a folder is never moved or copied into itself, and a move into its own folder is refused", async (t) => {

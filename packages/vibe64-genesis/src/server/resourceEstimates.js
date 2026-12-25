@@ -28,8 +28,18 @@ function invalid(resourcePath, message, line) {
 function memoryPair(fields, typicalKey, highKey, resourcePath, line) {
   const typicalBytes = fields.get(typicalKey);
   const highBytes = fields.get(highKey);
-  if (typicalBytes === undefined || highBytes === undefined || typicalBytes > highBytes) {
-    invalid(resourcePath, "Each resource phase requires typical and high estimates, with typical no greater than high.", line);
+  const label = (key) => [...FIELDS].find(([, value]) => value === key)[0];
+  for (const key of [typicalKey, highKey]) {
+    if (fields.get(key) === undefined) {
+      invalid(resourcePath, `${label(key)} is missing: each resource phase requires typical and high estimates.`, line);
+    }
+  }
+  if (typicalBytes > highBytes) {
+    invalid(
+      resourcePath,
+      `${label(typicalKey)} (${typicalBytes / MIB}) is greater than ${label(highKey)} (${highBytes / MIB}): typical must be no greater than high.`,
+      line
+    );
   }
   return { typicalBytes, highBytes };
 }

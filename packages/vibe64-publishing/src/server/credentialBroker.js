@@ -122,7 +122,10 @@ function createCredentialBroker({
     try {
       const { stdout } = await execFileCommand(ghCommand, ["auth", "token"], { timeout: 15_000, env: { ...baseEnvironment, GH_PROMPT_DISABLED: "1" } });
       return stdout.trim();
-    } catch {
+    } catch (failure) {
+      if (failure?.code === "ENOENT" || /\bENOENT\b/u.test(String(failure?.message || ""))) {
+        throw publishingError("The GitHub CLI (gh) is not installed on this computer. Install it and run gh auth login, or paste a token.", "vibe64_publishing_github_cli_missing");
+      }
       throw publishingError("The GitHub CLI is not signed in on this computer. Run gh auth login, or paste a token.", "vibe64_publishing_github_cli_missing");
     }
   }

@@ -179,7 +179,7 @@ test("accepted third-role work retains its model, actor and unconfirmed receipt"
 test("conflicting settings, corrupt JSON and symlinks stop before changing state", async t => {
   // Each stored state is refused for its own reason.
   for (const [source, refusal] of [
-    ["{broken", { name: "SyntaxError" }],
+    ["{broken", /^Error: Model routing is invalid JSON\. Repair it before upgrading Helper settings\.$/u],
     [JSON.stringify({ ...configuration, schemaVersion: 9 }), /^Error: Run the preceding model-routing upgrades before upgrading Helper settings\.$/u],
     [JSON.stringify({ ...configuration, orchestrators: { codex: { intern: selection, helper: selection } } }),
       /^Error: Both previous and current Helper assignments exist\. Resolve the conflict before upgrading\.$/u]
@@ -194,6 +194,32 @@ test("conflicting settings, corrupt JSON and symlinks stop before changing state
   await rm(file); await symlink(f.file, file);
   await assert.rejects(f.run(true), /symbolic link/);
   assert.deepEqual(JSON.parse(await readFile(f.file, "utf8")), configuration);
+});
+
+test("damaged connections, saved session routing and ownership records are refused in words that name what to inspect", async t => {
+  const f = await fixture(t); await f.config();
+  const connections = path.join(f.systemRoot, "ai-connections/connections.json");
+  await writeFile(connections, "{broken");
+  await assert.rejects(f.run(true), /^Error: AI connections is invalid JSON\. Repair them before upgrading Helper settings\.$/u);
+  await rm(connections);
+
+  await populate(f, "active");
+  await f.store.writeMetadataValue("active", "assistant_routing", "{broken");
+  await assert.rejects(f.run(true), (error) => {
+    assert.match(error.message, /^A session's saved model routing is invalid JSON\. Inspect its saved routing before upgrading Helper settings\. It is in session active\. \(project example\)$/u);
+    assert.doesNotMatch(error.message, /broken/u);
+    return true;
+  });
+  await f.store.writeMetadataValue("active", "assistant_routing", metadata.assistant_routing);
+
+  const oldRoot = path.join(f.projectRoot, "codex-economy-thread-ownership");
+  const name = `${"a".repeat(64)}.json`;
+  await mkdir(oldRoot, { recursive: true });
+  await writeFile(path.join(oldRoot, name), "{broken");
+  await assert.rejects(f.run(true), (error) => {
+    assert.match(error.message, new RegExp(`^Helper ownership record ${name} of project example is invalid JSON\\. Inspect it before upgrading Helper settings\\.$`, "u"));
+    return true;
+  });
 });
 
 test("provider defaults are renamed without changing the Helper assignment or connection credentials", async t => {

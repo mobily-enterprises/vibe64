@@ -260,7 +260,7 @@ function writeLine(stream, text) {
   stream.write(`${text}\n`);
 }
 
-async function printList(options, stdout) {
+async function printList(options, stdout, stderr) {
   const timelines = await listSessionTimelines(options.stateRoot);
   const shown = timelines.filter((timeline) => !options.project || timeline.project === options.project);
   for (const timeline of shown) {
@@ -270,6 +270,13 @@ async function printList(options, stdout) {
     } else {
       writeLine(stdout, `${updatedAt}  ${timeline.project} ${timeline.sessionId}  ${Math.ceil(timeline.bytes / 1024)} KB`);
     }
+  }
+  if (!shown.length && options.project) {
+    // A project that matches nothing is a mistyped name, not an empty state folder.
+    const projects = [...new Set(timelines.map(({ project }) => project))].sort();
+    writeLine(stderr, `No session timelines for project ${options.project} under ${options.stateRoot}.` +
+      (projects.length ? ` Projects with timelines: ${projects.join(", ")}.` : ""));
+    return 1;
   }
   if (!shown.length && !options.json) writeLine(stdout, `No session timelines under ${options.stateRoot}.`);
   return 0;
@@ -321,7 +328,7 @@ async function runSessionTimelineCli(argv, {
     return 0;
   }
   try {
-    return options.sessionId ? await printSession(options, stdout, stderr) : await printList(options, stdout);
+    return options.sessionId ? await printSession(options, stdout, stderr) : await printList(options, stdout, stderr);
   } catch (error) {
     writeLine(stderr, `vibe64 timeline could not read ${options.stateRoot}: ${error.message}`);
     return 1;

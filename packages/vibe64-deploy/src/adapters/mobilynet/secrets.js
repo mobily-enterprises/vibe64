@@ -7,7 +7,8 @@
 // - Of a machine's app (`{ vps, app }`, a signed release): its secrets, which the app takes at once (`now`). mobilynet
 //   keeps no revision of one, so its set time stands for it (null before mobilynet kept set times: "").
 //
-// mobilynet's refusals become secrets.js's: `404` secret_not_found; `409 setting_restore_only` secret_restore_only, as
+// mobilynet's refusals become secrets.js's: `404` on a read or a removal secret_not_found (on a write it stays
+// mobilynet's own, for it means the project, app or machine isn't reachable); `409 setting_restore_only` secret_restore_only, as
 // is a machine app's removal of a restore-only setting, which mobilynet refuses `422` under its name with the field
 // code `setting_restore_only`; `422` under `name` with the field code `app_secrets_full` (an app holding 100 secrets
 // given a new name) secret_limit_reached; any other `422` under `name` secret_name_taken, saying mobilynet's own
@@ -55,6 +56,13 @@ function writeRefusal(error, name) {
   if (fields.value) return secretError("secret_value_invalid", `mobilynet refused the value: ${fields.value}`, { name });
   return error;
 }
+
+/**
+ * A write's refusal in secrets.js's words, or the error as it came. A `404` on a write is the project, app or machine
+ * not being reachable, not a missing secret (a write makes it), so it stays mobilynet's, saying which in its own words.
+ * @param {any} error the client's @param {string} name
+ */
+const setRefusal = (error, name) => (error?.status === 404 ? error : writeRefusal(error, name));
 
 /**
  * A read's refusal in secrets.js's words, or the error as it came: who may read a value is mobilynet's rule (a
@@ -115,7 +123,7 @@ function mobilynetSecretsOf({ client, calls }, where) {
         return { name: secret.name, value: secret.value, setAt: secret.setAt ?? null, revision: secret.setAt ?? "" };
       },
       set: async (name, value) => {
-        const { secret } = await mapped(() => client.putVpsAppSecret(vps, app, name, value), writeRefusal, name);
+        const { secret } = await mapped(() => client.putVpsAppSecret(vps, app, name, value), setRefusal, name);
         return { name: secret.name, setAt: secret.setAt ?? null, revision: secret.setAt ?? "" };
       },
       remove: (name) => mapped(() => client.deleteVpsAppSetting(vps, app, name), machineRemoveRefusal, name)
@@ -125,7 +133,7 @@ function mobilynetSecretsOf({ client, calls }, where) {
     applies: "deploy",
     list: async () => (await calls.listAppSecrets(app)).map((one) => ({ name: one.name, setAt: one.setAt ?? null, revision: one.revision })),
     read: (name, { authenticatorCode } = {}) => mapped(() => calls.readAppSecret(app, name, { authenticatorCode }), readRefusal, name),
-    set: (name, value, { idempotencyKey }) => mapped(() => calls.putAppSecret(app, name, value, { idempotencyKey }), writeRefusal, name),
+    set: (name, value, { idempotencyKey }) => mapped(() => calls.putAppSecret(app, name, value, { idempotencyKey }), setRefusal, name),
     remove: (name) => mapped(() => calls.deleteAppSecret(app, name), writeRefusal, name)
   });
 }

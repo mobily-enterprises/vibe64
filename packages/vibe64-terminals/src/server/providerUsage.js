@@ -85,10 +85,14 @@ function createProviderUsage({ resolveConnection, logger, fetchImpl = fetch, rea
     return `${selection.engineId === "opencode" ? "opencode" : "native"}:${selection.modelProviderId}`;
   }
 
-  /** The provider's answer for a key, normalized; unavailable when it fails. */
+  /**
+   * The provider's answer for a key, normalized; unavailable when it fails. `transient` says the failure may pass (a
+   * timeout, a dropped connection, a busy or failing provider), unlike a key the provider refused.
+   */
   async function usageOf(selection, apiKey) {
     const provider = PROVIDERS[selection.modelProviderId];
     let usage = { status: "unavailable", windows: [] };
+    let transient = false;
     try {
       const response = await fetchImpl(provider.url, {
         headers: {
@@ -99,9 +103,14 @@ function createProviderUsage({ resolveConnection, logger, fetchImpl = fetch, rea
         signal: AbortSignal.timeout(5_000)
       });
       if (response.ok) usage = normalizeUsage(selection.modelProviderId, await response.json());
-    } catch { /* Usage is informational; failures never affect a turn. */ }
+      else transient = ![401, 403].includes(response.status);
+    } catch {
+      /* Usage is informational; failures never affect a turn. */
+      transient = true;
+    }
     return {
       ...usage,
+      transient,
       checkedAt: Date.now(),
       providerLabel: curatedCodexProvider(selection.modelProviderId)?.shortLabel,
       managementUrl: provider.managementUrl
@@ -127,10 +136,14 @@ function createProviderUsage({ resolveConnection, logger, fetchImpl = fetch, rea
     reader.startedAt = Date.now();
     const listeners = [...reader.listeners.values()];
     reader.listeners.clear();
-    reader.pending = usageOf(reader.selection, reader.apiKey).then((usage) => {
+    reader.pending = usageOf(reader.selection, reader.apiKey).then(({ transient, ...usage }) => {
       // A replaced key's read is let go: only its own key's reads replace a snapshot.
       if (readers.get(key) !== reader) return;
-      accounts.set(key, { apiKey: reader.apiKey, usage });
+      // A read that failed for a moment never wipes the last good balance or quota of the same key: it stays, with the
+      // time it was read (checkedAt), until a read succeeds or the provider refuses the key.
+      const previous = accounts.get(key);
+      const kept = transient && previous?.apiKey === reader.apiKey && previous.usage?.status === "available";
+      if (!kept) accounts.set(key, { apiKey: reader.apiKey, usage });
       for (const listener of listeners) tell(listener);
     }).finally(() => {
       reader.pending = null;

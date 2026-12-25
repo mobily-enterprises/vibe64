@@ -887,8 +887,9 @@ test("Outputs Preview identity is the one validator of the preview identity comm
   });
   for (const [lines, message] of [
     [["- Enabled environment: `APP_ID`", "- Secret environment: `APP_ID`"], /must differ/u],
-    [["- Secret environment: `PATH`"], /environment/u],
-    [["- Secret environment: `XDG_RUNTIME_DIR`"], /environment/u],
+    [["- Secret environment: `PATH`"], /environment name `PATH` is reserved by Vibe64 \(.*PATH.*\)\. Choose another name\./u],
+    [["- Secret environment: `XDG_RUNTIME_DIR`"], /environment name `XDG_RUNTIME_DIR` is reserved: names starting with XDG_ belong to Vibe64\./u],
+    [["- Enabled environment: `app_enabled`"], /enabled environment name `app_enabled` must use uppercase letters, digits and _/u],
     [["- Timeout ms: `30001`"], /from 1 through 30000/u],
     [["- Timeout ms: `0`"], /from 1 through 30000/u]
   ]) {

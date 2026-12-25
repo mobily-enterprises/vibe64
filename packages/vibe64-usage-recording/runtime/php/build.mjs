@@ -2,7 +2,7 @@
 // Builds the PHP usage recorder module for one PHP and makes it the one a
 // recorded process loads.
 //
-//   node build.mjs [--php-config=/path/to/php-config] [--force]
+//   node build.mjs [--php-config=/path/to/php-config] [--force] [--help]
 //
 // It needs php-config and PHP's headers (your PHP's development package, for
 // example php8.3-dev) plus a C compiler. Without --php-config it builds for
@@ -140,9 +140,47 @@ function buildPhpUsageModule({ phpConfig = "", force = false, env = process.env 
   return { cached, modulePath, phpApi, phpBinary, phpVersion, scanDirectory };
 }
 
+const USAGE = [
+  "Usage: node build.mjs [--php-config=<path> | --php-config <path>] [--force]",
+  "",
+  "  --php-config  the php-config of the PHP to build for (default: the one on PATH)",
+  "  --force       rebuild even when a module for this PHP already exists",
+  "  --help        show this help",
+  ""
+].join("\n");
+
+// The command's arguments: an unknown one, or a --php-config without its path, is an error rather than ignored.
+function parseArguments(argv) {
+  const parsed = { force: false, phpConfig: "", help: false, error: "" };
+  for (let index = 0; index < argv.length; index++) {
+    const argument = argv[index];
+    if (argument === "--force") parsed.force = true;
+    else if (argument === "--help" || argument === "-h") parsed.help = true;
+    else if (argument.startsWith("--php-config=")) parsed.phpConfig = argument.slice("--php-config=".length);
+    else if (argument === "--php-config") parsed.phpConfig = argv[++index] ?? "";
+    else {
+      parsed.error = `Unknown argument ${argument}.`;
+      break;
+    }
+    if ((argument === "--php-config" || argument.startsWith("--php-config=")) && !parsed.phpConfig) {
+      parsed.error = "--php-config needs the path of a php-config.";
+      break;
+    }
+  }
+  return parsed;
+}
+
 function main(argv) {
-  const force = argv.includes("--force");
-  const phpConfig = argv.find((argument) => argument.startsWith("--php-config="))?.slice("--php-config=".length) || "";
+  const { force, phpConfig, help, error: usageError } = parseArguments(argv);
+  if (usageError) {
+    process.stderr.write(`${usageError}\n\n${USAGE}`);
+    process.exitCode = 2;
+    return;
+  }
+  if (help) {
+    process.stdout.write(USAGE);
+    return;
+  }
   try {
     const result = buildPhpUsageModule({ force, phpConfig });
     process.stdout.write([
@@ -170,4 +208,4 @@ if (runAsCommand()) {
   main(process.argv.slice(2));
 }
 
-export { buildPhpUsageModule };
+export { buildPhpUsageModule, parseArguments };

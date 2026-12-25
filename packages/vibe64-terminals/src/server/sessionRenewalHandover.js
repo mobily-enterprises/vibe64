@@ -219,10 +219,24 @@ function defineSessionRenewalHandoverText(value = "", options = {}) {
   // trailing whitespace is part of the frozen SHA-256 and must not be trimmed
   // while the handover crosses the provider boundary.
   const { characterCount, handover, problem } = normalizeSessionRenewalHandoverDraft(value);
-  if (!handover.trim() || problem) {
+  if (problem === "control_character") {
     throw sessionRenewalProtocolError(
       "vibe64_session_renewal_handover_invalid",
-      `Session handover must be non-empty, plain text no longer than ${SESSION_RENEWAL_MAX_HANDOVER_CHARACTERS.toLocaleString("en")} characters.`,
+      "Session handover must be plain text without control characters; line breaks and tabs are fine.",
+      { actualCharacters: characterCount, maxCharacters: SESSION_RENEWAL_MAX_HANDOVER_CHARACTERS }
+    );
+  }
+  if (!problem && !handover.trim()) {
+    throw sessionRenewalProtocolError(
+      "vibe64_session_renewal_handover_invalid",
+      "Session handover is empty: write it, or generate one, before going on.",
+      { actualCharacters: characterCount, maxCharacters: SESSION_RENEWAL_MAX_HANDOVER_CHARACTERS }
+    );
+  }
+  if (problem) {
+    throw sessionRenewalProtocolError(
+      "vibe64_session_renewal_handover_invalid",
+      `Session handover is ${characterCount.toLocaleString("en")} characters; it can be at most ${SESSION_RENEWAL_MAX_HANDOVER_CHARACTERS.toLocaleString("en")}.`,
       {
         actualCharacters: characterCount,
         maxCharacters: SESSION_RENEWAL_MAX_HANDOVER_CHARACTERS

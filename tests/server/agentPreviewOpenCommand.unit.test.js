@@ -191,7 +191,7 @@ test("preview open and status never take another project's session of the same i
     publishSessionChanged: createSessionChangedPublisher({ events: { async publish(event) { events.push(event); return true; } } })
   });
   const opened = await command.run({ args: ["open", "/orders/42"], sessionId });
-  assert.equal(opened.code, "vibe64_agent_preview_open_not_moved");
+  assert.equal(opened.code, "vibe64_agent_preview_open_project_required");
   assert.deepEqual(events.map((event) => event.realtime?.audience), [], "nothing reaches another project's session room");
   const status = await command.run({ args: ["status", "--json"], sessionId });
   assert.equal(status.ok, true, status.error);

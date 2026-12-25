@@ -29,9 +29,9 @@
         <p v-if="!outline.publicEntries.length" class="subsystem-inspector__hint" title="No intended directory-level contract is recorded; observed imports and available exports are shown separately.">Intended API not declared.</p>
         <p v-if="outline.dependencyCoverage !== 'complete' && !outline.owner.opaque" class="subsystem-inspector__coverage" role="status" title="Unobserved imports do not prove an export is internal or unused.">Import analysis {{ outline.dependencyCoverage || 'unavailable' }}.</p>
         <label v-if="(outline.exportCount || outline.publicSymbols.length) > 12" class="subsystem-inspector__search">Find a signature<input v-model="symbolQuery" type="search" placeholder="Operation, component, value or type"></label>
-        <details v-for="group in signatureGroups" :key="group.key" class="subsystem-inspector__surface nodrag nopan" :open="group.primary" @toggle="$event.target.open && expandedGroups.add(group.key)">
+        <details v-for="group in signatureGroups" :key="group.key" class="subsystem-inspector__surface nodrag nopan" :open="group.open" @toggle="$event.target.open && expandedGroups.add(group.key)">
           <summary :title="group.explanation">{{ group.title }} · {{ group.count }}</summary>
-          <div v-if="group.primary || expandedGroups.has(group.key)">
+          <div v-if="group.open || expandedGroups.has(group.key)">
             <div class="subsystem-inspector__signatures">
               <template v-for="symbol in group.symbols.slice(0, 200)" :key="`${symbol.source?.symbolId || symbol.importPaths?.join(',')}:${symbol.qualifiedName || symbol.name}:${symbol.start?.line || ''}`">
                 <div v-if="symbol.source" class="subsystem-inspector__declaration">
@@ -49,9 +49,9 @@
               </template>
             </div>
             <p v-if="group.symbols.length > 200" class="subsystem-inspector__hint">Showing 200 matches. Refine the search.</p>
-            <p v-if="symbolQuery && !group.symbols.length" class="subsystem-inspector__hint">No declarations match this search.</p>
           </div>
         </details>
+        <p v-if="symbolQuery.trim() && !signatureGroups.length" class="subsystem-inspector__hint" role="status">No declarations match this search.</p>
         <details v-if="outline.programStatus !== 'valid' || outline.programDiagnostics?.length" class="subsystem-inspector__technical nodrag nopan">
           <summary>Analysis details</summary>
           <p v-if="outline.programStatus !== 'valid'">Genesis explanation index needs repair.</p>
@@ -73,7 +73,11 @@
           <label class="subsystem-inspector__sort">Sort<select v-model="sortBy"><option value="name">Name</option><option value="type">File type</option><option value="size">Size · largest first</option></select></label>
         </div>
         <Vibe64SubsystemTreeBranch :items="tree" :folder-state="folderState" :searching="!!query.trim()" :selected-id="selected?.id || ''" @select="selected = $event" @inspect="$emit('inspect', $event)" />
-        <p v-if="!tree.length" class="subsystem-inspector__hint">No files match this search.</p>
+        <template v-if="!tree.length">
+          <p v-if="query.trim()" class="subsystem-inspector__hint" role="status">No files match this search.</p>
+          <p v-else class="subsystem-inspector__hint">No files are recorded for this subsystem.</p>
+          <button v-if="query.trim()" type="button" class="subsystem-inspector__clear nodrag nopan" @click="query = ''">Clear search</button>
+        </template>
       </section>
     </div>
   </section>
@@ -111,7 +115,11 @@ const signatureGroups = computed(() => {
     { key: 'declared', title: 'Declared API', primary: !observed.length, symbols: props.outline.publicSymbols.filter(symbol => !observedIds.has(symbol.source?.symbolId)), explanation: 'Explicit package or module exports, including members with no observed consumers.' },
     { key: 'candidates', title: 'Exports from externally used files', primary: !observed.length && !props.outline.publicSymbols.length, symbols: props.outline.boundarySymbols, explanation: 'These files are imported by other subsystems, but imports of these particular exports are unproven. This is not a declared API.' },
     { key: 'available', title: 'Other available exports', primary: false, symbols: props.outline.availableSymbols || [], explanation: 'Available under the language’s visibility rules. They may be internal, unused or useful to future consumers; current analysis does not decide intent.' }
-  ].filter(group => group.symbols.length).map(group => ({ ...group, count: group.symbols.length, symbols: group.symbols.filter(symbol => !term || `${symbol.qualifiedName || ''} ${symbol.name || ''} ${symbol.source?.path || ''}`.toLocaleLowerCase().includes(term)) }));
+  ].filter(group => group.symbols.length).map(group => {
+    const symbols = group.symbols.filter(symbol => !term || `${symbol.qualifiedName || ''} ${symbol.name || ''} ${symbol.source?.path || ''}`.toLocaleLowerCase().includes(term));
+    // A search counts what it found, and opens the groups that hold a match; a group without one has nothing to show.
+    return { ...group, symbols, count: symbols.length, open: group.primary || (!!term && symbols.length > 0) };
+  }).filter(group => !term || group.symbols.length);
 });
 const measuredFiles = computed(() => props.outline.files.filter(file => Number.isSafeInteger(file.sourceLines)).length);
 const measuredLines = computed(() => props.outline.files.reduce((total, file) => total + (Number.isSafeInteger(file.sourceLines) ? file.sourceLines : 0), 0));
@@ -162,7 +170,7 @@ watch(() => props.outline.owner.id, () => { query.value = ''; symbolQuery.value 
 .subsystem-inspector__header small { color: rgb(var(--v-theme-on-surface-variant)); letter-spacing: .08em; font-size: 10px; }
 .subsystem-inspector h2 { margin: 3px 0; font-size: 22px; }
 .subsystem-inspector__header p { margin: 0; font: 13px/20px ui-monospace, monospace; color: rgb(var(--v-theme-on-surface-variant)); overflow-wrap: anywhere; }
-.subsystem-inspector__close { background: transparent; border: 0; cursor: pointer; align-self: flex-start; font-size: 24px; line-height: 32px; width: 32px; border-radius: 6px; color: rgb(var(--v-theme-on-surface-variant)); }
+.subsystem-inspector__close { background: transparent; border: 0; cursor: pointer; align-self: flex-start; font-size: 24px; line-height: 44px; width: 44px; min-height: 44px; border-radius: 6px; color: rgb(var(--v-theme-on-surface-variant)); }
 .subsystem-inspector__body { padding: 10px 18px; overflow: auto; min-height: 0; overscroll-behavior: contain; }
 .subsystem-inspector--embedded .subsystem-inspector__body { overflow: visible; }
 .subsystem-inspector__description { font-size: 15px; line-height: 23px; margin: 0 0 8px; }
@@ -199,6 +207,7 @@ watch(() => props.outline.owner.id, () => { query.value = ''; symbolQuery.value 
 .subsystem-inspector summary { cursor: pointer; padding: 7px 0; font-size: 13px; }
 .subsystem-inspector__search { display: flex; align-items: center; gap: 10px; font-size: 12px; color: rgb(var(--v-theme-on-surface-variant)); margin: 12px 0; }
 .subsystem-inspector__search input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid rgb(var(--v-theme-outline-variant)); border-radius: 6px; color: rgb(var(--v-theme-on-surface)); }
+.subsystem-inspector__clear { min-height: 44px; min-width: 44px; padding: 0 12px; font-size: 13px; color: rgb(var(--v-theme-subsystem)); border: 1px solid rgb(var(--v-theme-outline-variant)); border-radius: 8px; cursor: pointer; }
 .subsystem-inspector__file-tools { display: flex; align-items: center; gap: 12px; margin: 8px 0; flex-wrap: wrap; }
 .subsystem-inspector__file-tools .subsystem-inspector__search { flex: 1; margin: 0; }
 .subsystem-inspector__file-tools input, .subsystem-inspector__sort select { min-height: 44px; font: inherit; }

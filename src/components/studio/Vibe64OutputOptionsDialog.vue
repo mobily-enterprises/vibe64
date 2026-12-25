@@ -34,7 +34,7 @@
       <v-card-actions>
         <v-spacer />
         <v-btn :disabled="operationBusy" variant="text" @click="outputOptionsVisible = false">Cancel</v-btn>
-        <v-btn :disabled="operationBusy" color="primary" variant="flat" @click="submitOutputOptions">
+        <v-btn :disabled="operationBusy" :loading="operationBusy" color="primary" variant="flat" @click="submitOutputOptions">
           {{ outputOptionsAction }}
         </v-btn>
       </v-card-actions>

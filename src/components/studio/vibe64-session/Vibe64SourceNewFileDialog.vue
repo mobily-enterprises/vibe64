@@ -2,6 +2,7 @@
   <v-dialog
     v-model="newFileDialogOpen"
     max-width="520"
+    :persistent="editor.creatingFile.value"
   >
     <v-card>
       <v-card-title>New file</v-card-title>
@@ -10,7 +11,7 @@
           {{ newFileDirectoryLabel }}
         </p>
         <v-alert
-          v-if="newFileError"
+          v-if="newFileError && newFileError !== newFilePathMessage"
           density="compact"
           type="warning"
           variant="tonal"
@@ -18,14 +19,16 @@
           {{ newFileError }}
         </v-alert>
         <v-text-field
-          v-model="newFileName"
           autofocus
           autocomplete="off"
           :disabled="editor.creatingFile.value"
+          :error-messages="newFilePathMessage"
           label="Path"
+          :model-value="newFileName"
           placeholder="components/NewFile.vue"
           variant="outlined"
           @keydown.enter.prevent="submitNewFile"
+          @update:model-value="editNewFileName"
         />
       </v-card-text>
       <v-card-actions>
@@ -83,6 +86,12 @@ const newFilePath = computed(() => {
     ? `${newFileDirectory.value}/${name}`
     : name;
 });
+// Why Create is unavailable, said beside the field as soon as the name is typed: a path that leaves the folder or is
+// absolute is never sent.
+const NEW_FILE_PATH_REFUSAL = "Enter a nested file path without absolute or parent-directory segments.";
+const newFilePathMessage = computed(() => (
+  String(newFileName.value || "").trim() && !newFilePath.value ? NEW_FILE_PATH_REFUSAL : ""
+));
 const newFileCreateDisabled = computed(() => Boolean(
   props.editor.creatingFile.value ||
   !newFilePath.value
@@ -111,6 +120,12 @@ function open(directoryPath = "") {
   newFileDialogOpen.value = true;
 }
 
+// Changing the name answers the last refusal: its message stops showing.
+function editNewFileName(value = "") {
+  newFileName.value = String(value ?? "");
+  newFileError.value = "";
+}
+
 function closeNewFileDialog() {
   if (props.editor.creatingFile.value) {
     return;
@@ -123,7 +138,7 @@ async function submitNewFile() {
   const filePath = newFilePath.value;
   if (!filePath || props.editor.creatingFile.value) {
     if (String(newFileName.value || "").trim()) {
-      newFileError.value = "Enter a nested file path without absolute or parent-directory segments.";
+      newFileError.value = NEW_FILE_PATH_REFUSAL;
     }
     return;
   }

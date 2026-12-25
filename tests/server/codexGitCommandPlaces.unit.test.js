@@ -522,6 +522,23 @@ test("the service places the AI's Git: the source's hot path reads no copies, --
   }));
 });
 
+test("a failure of the check of where the AI's Git acts that is not about the connected copies says so, without the system's words", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const session = sessionSource(root, "places-check-fails");
+    const temp = sessionTempPath(session.metadata.source_path);
+    await mkdir(path.join(temp, "work"), { recursive: true });
+    const service = serviceForSession(session, {
+      env: { VIBE64_WORKSPACE: "unit-workspace" },
+      metadataReads: [],
+      runGatewayCommand: async () => { throw Object.assign(new Error("EACCES: permission denied, spawn git"), { code: "EACCES" }); }
+    });
+    const refused = await service.run({ args: ["status"], command: "git", cwd: path.join(temp, "work"), env: {}, runsLocally: true, sessionId: session.sessionId });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.code, "vibe64_codex_git_command_place_failed");
+    assert.equal(refused.error, "Vibe64 could not check where this Git command acts, so it ran nothing. Run it again.");
+  }));
+});
+
 // On a managed host a session's units see its temporary folder at /tmp: a folder the AI's Git names there is that
 // folder's, and its probe runs where the session's units run. Elsewhere /tmp is the machine's own, outside the session.
 test("on a managed host the AI's Git in /tmp is placed in the session's temporary folder, and elsewhere it is refused", async (t) => {

@@ -113,12 +113,31 @@ function toTrainingOperationError(cause) {
  */
 function toCourseInstallError(cause) {
   if (/^VIBE64_TRAINING_(COURSE|CATALOGUE|AVAILABLE|TOPIC|SOURCE)_/u.test(cause.code || "")) return cause;
-  const reason = String(cause.message || "unknown failure").slice(0, 300);
+  const reason = failureReason(cause);
   return toReportedError(
-    `The course could not be installed: ${reason} No course was enabled. Retry; if it fails again, ask the owner to inspect this server's installed learning content.`,
+    `The course could not be installed: ${reason}. No course was enabled. Retry; if it fails again, ask the owner to inspect this server's installed learning content.`,
     cause,
     { fallbackCode: "VIBE64_TRAINING_COURSE_INSTALL_FAILED", messageCode: "VIBE64_TRAINING_COURSE_INSTALL_FAILED", messageParams: { reason } }
   );
+}
+
+/**
+ * The error a failed read of the catalogue's available courses reports: nothing was installed, so it says so.
+ * @param {Error & { code?: string, statusCode?: number }} cause
+ */
+function toCourseListError(cause) {
+  if (/^VIBE64_TRAINING_(COURSE|CATALOGUE|AVAILABLE|TOPIC|SOURCE)_/u.test(cause.code || "")) return cause;
+  const reason = failureReason(cause);
+  return toReportedError(
+    `The available courses could not be read: ${reason}. Nothing was installed. Retry; if it fails again, ask the owner to check this server's connection to the course catalogue.`,
+    cause,
+    { fallbackCode: "VIBE64_TRAINING_COURSE_LIST_FAILED", messageCode: "VIBE64_TRAINING_COURSE_LIST_FAILED", messageParams: { reason } }
+  );
+}
+
+/** A cause's own words, bounded and without trailing punctuation, to continue a sentence with. */
+function failureReason(cause) {
+  return (String(cause.message || "").slice(0, 300).replace(/[\s.!?:;,]+$/u, "") || "unknown failure");
 }
 
 /**
@@ -214,5 +233,6 @@ export {
   preparedResult,
   signedInLearner,
   toCourseInstallError,
+  toCourseListError,
   toTrainingOperationError
 };

@@ -38,24 +38,38 @@ function outputResultError(code, message, statusCode = 409) {
 }
 
 const MEGABYTE = 1024 * 1024;
+const DEFAULT_DOWNLOAD_LABEL = "A declared download";
+
+/**
+ * How a refusal names the declared download it is about, so a target that declares several says which to fix.
+ * @param {{ name?: string, path?: string }} declaration
+ */
+function downloadLabel(declaration = {}) {
+  const name = String(declaration.name || "").trim();
+  const declaredPath = String(declaration.path || "").trim();
+  if (name && declaredPath && name !== declaredPath) return `The declared download "${name}" (${declaredPath})`;
+  const only = name || declaredPath;
+  return only ? `The declared download "${only}"` : DEFAULT_DOWNLOAD_LABEL;
+}
 
 /**
  * The refusal of a declared download of `size` bytes after `runBytes` of its run's earlier downloads, or null: each
  * download has its own limit, and the run's downloads together have theirs.
  * @param {number} size
  * @param {number} runBytes
+ * @param {string} label the declared download the refusal is about
  */
-function downloadSizeRefusal(size, runBytes = 0) {
+function downloadSizeRefusal(size, runBytes = 0, label = DEFAULT_DOWNLOAD_LABEL) {
   if (size > OUTPUT_RESULT_MAX_BYTES) {
     return outputResultError(
       "vibe64_output_result_too_large",
-      `A declared download exceeds the ${OUTPUT_RESULT_MAX_BYTES / MEGABYTE} MB result limit.`
+      `${label} exceeds the ${OUTPUT_RESULT_MAX_BYTES / MEGABYTE} MB result limit.`
     );
   }
   if (runBytes + size > OUTPUT_RUN_MAX_BYTES) {
     return outputResultError(
       "vibe64_output_result_too_large",
-      `This run's declared downloads exceed their ${OUTPUT_RUN_MAX_BYTES / MEGABYTE} MB total limit.`
+      `${label} takes this run's declared downloads past their ${OUTPUT_RUN_MAX_BYTES / MEGABYTE} MB total limit.`
     );
   }
   return null;
@@ -145,6 +159,7 @@ async function writeAll(fileHandle, buffer, length, position) {
 
 async function snapshotRegularFile(sourcePath = "", destinationPath = "", options = {}) {
   const {
+    label = DEFAULT_DOWNLOAD_LABEL,
     runBytes = 0,
     sourceRoot = ""
   } = options;
@@ -162,17 +177,17 @@ async function snapshotRegularFile(sourcePath = "", destinationPath = "", option
     if (!before.isFile() || before.nlink !== 1n) {
       throw outputResultError(
         "vibe64_output_result_not_regular_file",
-        "A declared download must be one ordinary, non-linked file."
+        `${label} must be one ordinary, non-linked file.`
       );
     }
-    const tooLarge = downloadSizeRefusal(Number(before.size), runBytes);
+    const tooLarge = downloadSizeRefusal(Number(before.size), runBytes, label);
     if (tooLarge) {
       throw tooLarge;
     }
     if (!await openedFileWithin(source, sourcePath, (openedPath) => pathInside(sourceRoot, openedPath))) {
       throw outputResultError(
         "vibe64_output_result_outside_source",
-        "A declared download resolved outside the session source."
+        `${label} resolved outside the session source.`
       );
     }
     destination = await open(destinationPath, destinationFlags, 0o600);
@@ -185,7 +200,7 @@ async function snapshotRegularFile(sourcePath = "", destinationPath = "", option
         break;
       }
       position += bytesRead;
-      const grown = downloadSizeRefusal(position, runBytes);
+      const grown = downloadSizeRefusal(position, runBytes, label);
       if (grown) {
         throw grown;
       }
@@ -197,7 +212,7 @@ async function snapshotRegularFile(sourcePath = "", destinationPath = "", option
     if (!sameFileSnapshot(before, after) || BigInt(position) !== before.size) {
       throw outputResultError(
         "vibe64_output_result_changed",
-        "A declared download changed while Vibe64 was snapshotting it. Run the output again."
+        `${label} changed while Vibe64 was snapshotting it. Run the output again.`
       );
     }
     return {
@@ -208,7 +223,7 @@ async function snapshotRegularFile(sourcePath = "", destinationPath = "", option
     if (["ELOOP", "ENOENT", "ENOTDIR"].includes(error?.code)) {
       throw outputResultError(
         "vibe64_output_result_missing",
-        "A declared download is missing or is a symbolic link."
+        `${label} is missing or is a symbolic link.`
       );
     }
     throw error;
@@ -245,7 +260,7 @@ function normalizeDownload(download) {
   if (!canonicalDeclaredPath(declaredPath)) {
     throw outputResultError(
       "vibe64_output_result_path_invalid",
-      "A declared download path is invalid."
+      `${downloadLabel({ name: download?.name || download?.id, path: declaredPath })} has an invalid path.`
     );
   }
   return {
@@ -301,19 +316,21 @@ async function snapshotDeclaredOutputResults({
       const results = [];
       let runBytes = 0;
       for (const declaration of declarations) {
+        const label = downloadLabel(declaration);
         const resultId = crypto.randomUUID();
         const storageName = `${resultId}.blob`;
         const sourcePath = path.resolve(sourceRoot, declaration.path);
         if (!pathInside(sourceRoot, sourcePath)) {
           throw outputResultError(
             "vibe64_output_result_outside_source",
-            "A declared download resolved outside the session source."
+            `${label} resolved outside the session source.`
           );
         }
         const snapshot = await snapshotRegularFile(
           sourcePath,
           path.join(stagedDirectory, storageName),
           {
+            label,
             runBytes,
             sourceRoot
           }

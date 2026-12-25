@@ -190,6 +190,19 @@ test("invalid or refused GitHub evidence fails that authority's read, as ls-remo
   });
 });
 
+test("a GitHub outage or rate limit is told as busy, to try again, not as a bare HTTP status", async (t) => {
+  await withTemporaryRoot(async (root) => {
+    const { github, read, session } = await githubFixture(t, root);
+    for (const status of [429, 500, 502, 503]) {
+      github.answer = () => ({ body: "try later", contentType: "text/plain", status });
+      const failure = (await read()).get(session.sessionId);
+      assert.equal(failure.code, "vibe64_session_update_http_failed");
+      assert.match(failure.error, /busy or unavailable.*try again/iu, `HTTP ${status}`);
+      assert.doesNotMatch(failure.error, new RegExp(`HTTP ${status}`, "u"));
+    }
+  });
+});
+
 test("GitHub's rejection drops the actor's cached token so the next probe reads it again", async (t) => {
   await withTemporaryRoot(async (root) => {
     const { commands, github, read, session } = await githubFixture(t, root);

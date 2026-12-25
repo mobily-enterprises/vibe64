@@ -38,6 +38,16 @@
             :size="compact ? 12 : 14"
             aria-hidden="true"
           />
+          <!-- A blocked or failed session shows an icon in the error colour where its dot is, as the needs-you one does:
+               its shape says it, not only its colour, and its accessible name carries the status. -->
+          <v-icon
+            v-else-if="stoppedStatus(sessionItem)"
+            class="studio-ai-sessions__status-icon"
+            icon="$error"
+            color="error"
+            :size="compact ? 12 : 14"
+            aria-hidden="true"
+          />
           <span
             v-else
             class="studio-ai-sessions__status-dot"
@@ -73,13 +83,30 @@
           v-if="sessionItem.sessionId === selectedSessionId"
           class="studio-ai-sessions__tab-close-slot"
         >
+          <!-- A pinned session's Archive stays focusable and says why it is unavailable: a disabled button never shows
+               its title, by pointer or keyboard. -->
           <v-btn
-            class="studio-ai-sessions__tab-archive"
+            v-if="sessionPinned(sessionItem)"
+            class="studio-ai-sessions__tab-archive studio-ai-sessions__tab-archive--unavailable"
             density="comfortable"
-            :disabled="selectionArchived || archive.command.isRunning || sessionItem.pinnedSessionId === sessionItem.sessionId"
+            :disabled="selectionArchived || archive.command.isRunning"
+            aria-disabled="true"
             icon="$inventory2"
             size="small"
-            :title="sessionItem.pinnedSessionId === sessionItem.sessionId ? 'Unpin this session before archiving it' : 'Archive session'"
+            :title="ARCHIVE_PINNED_REASON"
+            variant="text"
+            :aria-label="`Archive session. ${ARCHIVE_PINNED_REASON}`"
+            @click.stop="archiveReasonShown = true"
+            @keydown.enter.space.stop
+          />
+          <v-btn
+            v-else
+            class="studio-ai-sessions__tab-archive"
+            density="comfortable"
+            :disabled="selectionArchived || archive.command.isRunning"
+            icon="$inventory2"
+            size="small"
+            title="Archive session"
             variant="text"
             aria-label="Archive session"
             @click.stop="archive.request"
@@ -164,6 +191,15 @@
         </div>
       </div>
     </div>
+    <v-snackbar
+      v-if="archiveReasonShown"
+      v-model="archiveReasonShown"
+      location="bottom center"
+      role="status"
+      :timeout="6000"
+    >
+      {{ ARCHIVE_PINNED_REASON }}
+    </v-snackbar>
     <Vibe64RenameSessionDialog
       v-if="renamingSession" :session="renamingSession" :sessions-api-path="renamingSessionsApiPath"
       @close="renamingSession = null" @renamed="toolbar.refreshSessionData({ includeList: true, reason: 'session-renamed' })"
@@ -201,9 +237,10 @@ const props = defineProps({
     default: true,
     type: Boolean
   },
+  // The selected session's archive confirmation and request (useVibe64SessionDialogs).
   archive: {
-    default: () => ({}),
-    type: Object
+    required: true,
+    type: /** @type {import("vue").PropType<import("vue").ShallowUnwrapRef<import("@/types.js").Vibe64SessionDialogs>>} */ (Object)
   },
   selectedSessionId: {
     default: "",
@@ -258,10 +295,14 @@ const renamingSessionsApiPath = ref("");
 /** @type {ReturnType<typeof import("@/lib/vibe64SessionTooltip.js").createVibe64SessionTooltipState>} */
 const sessionTooltip = inject(VIBE64_SESSION_TOOLTIP_KEY);
 const infoId = useId();
-const createdAtFormatter = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short"
-});
+
+const ARCHIVE_PINNED_REASON = "Unpin this session before archiving it.";
+// A press on a pinned session's Archive says why it is unavailable, where touch and keyboard people see it.
+const archiveReasonShown = ref(false);
+
+function sessionPinned(sessionItem = {}) {
+  return Boolean(sessionItem.sessionId) && sessionItem.pinnedSessionId === sessionItem.sessionId;
+}
 
 function renameSession(session) {
   const sessionsApiPath = props.toolbar.sessionsApiPath;
@@ -333,15 +374,10 @@ watch(() => props.active, (active) => {
 function sessionInfoFacts(sessionItem) {
   const selection = sessionItem.assistantSelection || {};
   const assistant = VIBE64_AGENT_PROVIDERS.find((provider) => provider.id === selection.engineId);
+  // The tooltip names the whole session and branch; Session info writes the creation time for reading already.
   const details = vibe64SessionInfoFacts(sessionItem)
     .filter((fact) => ["session", "branch", "created-at"].includes(fact.key))
-    .map((fact) => {
-      const createdAt = fact.key === "created-at" ? Date.parse(fact.value) : NaN;
-      return {
-        ...fact,
-        value: Number.isFinite(createdAt) ? createdAtFormatter.format(createdAt) : fact.copyValue
-      };
-    });
+    .map((fact) => fact.key === "created-at" ? fact : { ...fact, value: fact.copyValue });
   // Every session says where Save goes, from its server-resolved work destination.
   const saveTarget = vibe64SessionSaveTarget(sessionItem.repositoryWorkState?.destination, props.toolbar.projectContext);
   return [
@@ -412,6 +448,13 @@ function sessionWaitsFor(sessionItem = {}) {
   return needsYou(sessionItem) ? sessionWaitsForPerson(sessionItem).waitsFor : "";
 }
 
+/** "blocked" or "failed" for a session whose status says it stopped (and that nothing else shows for), else "". */
+function stoppedStatus(sessionItem = {}) {
+  if (sessionItem.archiving || needsYou(sessionItem)) return "";
+  const status = String(sessionItem.status || "").trim();
+  return status === "blocked" || status === "failed" ? status : "";
+}
+
 // The tab's accessible name stays short (Material 3 review, 9 Dec 2026: the whole stop message was its name, read on every
 // focus): what it waits for is its description (sessionWaitsFor).
 function sessionTabAriaLabel(sessionItem = {}) {
@@ -423,7 +466,8 @@ function sessionTabAriaLabel(sessionItem = {}) {
     ? `, ${BACKGROUND_WORK_SHORT.toLowerCase()}`
     : "";
   const waiting = needsYou(sessionItem) ? `, ${NEEDS_YOU.toLowerCase()}` : "";
-  return `${sessionTabLabel(sessionItem)}. ${work}${background}${waiting}.`;
+  const stopped = stoppedStatus(sessionItem) ? `, ${stoppedStatus(sessionItem)}` : "";
+  return `${sessionTabLabel(sessionItem)}. ${work}${background}${waiting}${stopped}.`;
 }
 
 const allSessions = computed(() => Array.isArray(props.toolbar.sessions) ? props.toolbar.sessions : []);
@@ -693,6 +737,11 @@ const visibleSessions = computed(() => {
   pointer-events: auto;
 }
 
+.studio-ai-sessions__tab-archive--unavailable {
+  cursor: not-allowed;
+  opacity: var(--v-disabled-opacity, 0.38);
+}
+
 .studio-ai-sessions__tab-archive :deep(.v-icon) {
   font-size: 0.98rem;
 }
@@ -724,9 +773,9 @@ const visibleSessions = computed(() => {
   will-change: opacity;
 }
 
-.studio-ai-sessions__status-dot--blocked,
-.studio-ai-sessions__status-dot--failed {
-  background: rgb(var(--v-theme-error));
+.studio-ai-sessions__status-icon {
+  flex: 0 0 auto;
+  margin-right: 0.3rem;
 }
 
 /* A session that waits for the person (a question, or a plan waiting until their next message): an icon in the warning

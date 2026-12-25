@@ -284,6 +284,24 @@ describe("teacher guide overlay", () => {
     expect(document.listeners.has("pointerdown")).toBe(false);
   });
 
+  it("keeps a timed guide on the keys a keyboard learner uses to reach the control, and clears it on Enter or Escape", async () => {
+    mountOverlay();
+    await showTrainingGuide(erd);
+    await Vue.nextTick();
+    const onKey = document.listeners.get("keydown");
+    for (const key of ["Tab", "Shift", "ArrowDown", "ArrowRight"]) {
+      onKey({ type: "keydown", key });
+      await Vue.nextTick();
+      expect(trainingGuide.value, key).not.toBeNull();
+      expect(overlay(), key).toBeDefined();
+    }
+    onKey({ type: "keydown", key: "Escape" });
+    await Vue.nextTick();
+    expect(trainingGuide.value).toBeNull();
+    expect(overlay()).toBeUndefined();
+    expect(document.listeners.has("keydown")).toBe(false);
+  });
+
   it("keeps a guide without a time limit through clicks and time until it is cleared", async () => {
     mountOverlay();
     const receipt = await showTrainingGuide(erd, { durationMs: Infinity });

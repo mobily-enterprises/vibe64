@@ -102,6 +102,7 @@ async function mountPage(path = "/app/project/shop", { unsent = Vue.ref(false) }
     { path: "/app/project/:slug", component: { render: () => null } },
     { path: "/app/project/:slug/dashboard/files", component: { render: () => null } },
     { path: "/app/project/:slug/dashboard/settings", component: { render: () => null } },
+    { path: "/app/project/:slug/dashboard/:page", component: { render: () => null } },
     { path: "/app", component: { render: () => null } },
     { path: "/projects", component: { render: () => null } }
   ] });
@@ -488,7 +489,7 @@ describe("opening a routed project", () => {
     expect(view.page.projectRuntimeReady.value).toBe(true);
   });
 
-  it("opens a phone at a session tool's address on the project side before its session loads", async () => {
+  it("opens a phone at a Dashboard page's address on the project side before its session loads", async () => {
     const opened = async (path, { phone = true } = {}) => {
       vi.stubGlobal("window", {
         location: new URL("http://vibe64.local/"),
@@ -500,9 +501,14 @@ describe("opening a routed project", () => {
     };
     // Reload, Back or a link to Files: the tool's own side, not chat until its session loads.
     expect(await opened("/app/project/shop/dashboard/files")).toEqual([true, "Show chat"]);
-    expect(await opened("/app/project/shop/dashboard/settings")).toEqual([false, "Show project"]);
+    // A link to any other Dashboard page (Settings, Env, App access) opens that page, as it does on a wide screen.
+    expect(await opened("/app/project/shop/dashboard/settings")).toEqual([true, "Show chat"]);
+    expect(await opened("/app/project/shop/dashboard/env")).toEqual([true, "Show chat"]);
+    expect(await opened("/app/project/shop/dashboard/access")).toEqual([true, "Show chat"]);
+    // The project's own address names no page: the phone shows the chat.
     expect(await opened("/app/project/shop")).toEqual([false, "Show project"]);
     expect(await opened("/app/project/shop/dashboard/files", { phone: false })).toEqual([false, "Collapse chat"]);
+    expect(await opened("/app/project/shop/dashboard/settings", { phone: false })).toEqual([false, "Collapse chat"]);
   });
 
   // The page template calls this when a session's chat asks for attention (vibe64RecoveryChatAttention.vitest.js).

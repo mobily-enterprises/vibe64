@@ -66,7 +66,7 @@
         </v-alert>
         <div v-for="column in insertColumns" :key="column.name">
           <v-checkbox v-model="insertIncluded[column.name]" :label="column.name" hide-details />
-          <v-text-field v-model="insertValues[column.name]" :disabled="!insertIncluded[column.name]" :hint="column.default ? `Default: ${column.default}` : column.nativeType" persistent-hint variant="outlined" />
+          <v-text-field v-model="insertValues[column.name]" :aria-label="`Value for ${column.name}`" :disabled="!insertIncluded[column.name]" :hint="column.default ? `Default: ${column.default}` : column.nativeType" persistent-hint variant="outlined" />
         </div>
       </v-card-text>
       <v-card-actions>

@@ -185,6 +185,8 @@ export function engineOverview(architecture, order = []) {
       : receivingFiles.size ? 'Exported signatures to review' : 'Public interface not recorded';
     cards.set(subsystem.id, {
       id: subsystem.id, type: 'subsystem', style: { width: `${width}px`, height: `${height}px` },
+      // The focused circle's name; Enter opens it (useVibe64ArchitectureCanvas's selectNodeFromKeyboard).
+      ariaLabel: `Subsystem ${subsystem.title || subsystem.root || subsystem.id}. Press Enter to open it.`,
       data: { ...subsystem, ...(placement ? { placementKind: placement.kind } : {}), publicSummary,
         library: placement?.kind === 'libraries', presentationOrder: placement?.order ?? Infinity, memberOrder: placement?.memberOrder ?? Infinity, sourceLines, sizePartial: measured.length !== sourceFiles.length, measuredFiles: measured.length, sourceVolume: (sourceLines || 0) / largest,
         entryFiles: (entriesByOwner.get(subsystem.id) || []).map(entry => entry.file),

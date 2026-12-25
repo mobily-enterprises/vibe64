@@ -20,6 +20,13 @@ function invalid(message) {
   throw vibe64Error(`${CONNECTED_PROJECTS_FILE}: ${message}`, "vibe64_connections_invalid");
 }
 
+function refuseEntry(entry, index, message) {
+  const name = typeof entry?.name === "string" ? entry.name.trim() : "";
+  // eslint-disable-next-line no-control-regex -- A name shown in a refusal must stay on one line.
+  const shown = name && name.length <= 100 && !/[\x00-\x1f\x7f]/u.test(name) ? ` (${name})` : "";
+  return invalid(`Repository ${index + 1}${shown}: ${message}`);
+}
+
 function normalizeConnectedProjects(value) {
   if (!isPlainObject(value) || Object.keys(value).some((key) => key !== "repositories") ||
       !Array.isArray(value.repositories) || value.repositories.length > CONNECTED_PROJECTS_LIMIT) {
@@ -28,42 +35,44 @@ function normalizeConnectedProjects(value) {
   const repositories = new Set();
   const names = new Set();
   return {
-    repositories: value.repositories.map((entry) => {
+    repositories: value.repositories.map((entry, index) => {
+      // A refusal names the entry it is about, so a list of many shows which row to fix.
+      const refuse = (message) => refuseEntry(entry, index, message);
       if (!isPlainObject(entry) ||
         Object.keys(entry).some((key) => !["name", "repository", "relationship", "type", "script"].includes(key))) {
-        invalid("Each repository must contain name, repository and relationship, with optional type and script.");
+        refuse("Each repository must contain name, repository and relationship, with optional type and script.");
       }
       // eslint-disable-next-line no-control-regex -- Display names must stay on one line without ASCII control characters.
       if (typeof entry.name !== "string" || !entry.name.trim() || entry.name.length > 100 || /[\x00-\x1f\x7f]/u.test(entry.name)) {
-        invalid("Each repository needs a name of 1–100 characters on one line.");
+        refuse("Each repository needs a name of 1–100 characters on one line.");
       }
       const match = typeof entry.repository === "string" && entry.repository.length <= 512 &&
       entry.repository.match(/^https:\/\/github\.com\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/iu);
       if (!match || [".", ".."].includes(match[2])) {
-        invalid("Use a GitHub HTTPS repository URL without credentials, query or fragment.");
+        refuse("Use a GitHub HTTPS repository URL without credentials, query or fragment.");
       }
       const repository = `${GITHUB_REPOSITORY_URL_PREFIX}${match[1]}/${match[2]}`.toLowerCase();
-      if (repositories.has(repository)) invalid("A repository may appear only once, regardless of its display name.");
+      if (repositories.has(repository)) refuse("A repository may appear only once, regardless of its display name.");
       repositories.add(repository);
       // Each session copies a connected repository into a folder named after it.
       const copyName = connectedRepositoryName(repository);
-      if (names.has(copyName)) invalid(`Two connected repositories are both named ${copyName}. Keep only one of them.`);
+      if (names.has(copyName)) refuse(`Two connected repositories are both named ${copyName}. Keep only one of them.`);
       names.add(copyName);
-      if (!["dependency", "composition"].includes(entry.relationship)) invalid("Relationship must be dependency or composition.");
+      if (!["dependency", "composition"].includes(entry.relationship)) refuse("Relationship must be dependency or composition.");
       if (entry.type !== undefined && !isConnectedPackageType(entry.type)) {
-        invalid(`Type must be ${connectedPackageTypeListText()}, or omitted to use the consuming Stack default.`);
+        refuse(`Type must be ${connectedPackageTypeListText()}, or omitted to use the consuming Stack default.`);
       }
       if (entry.script !== undefined && (typeof entry.script !== "string" || !entry.script.trim() || entry.script.length > 1024 ||
         // eslint-disable-next-line no-control-regex -- Script paths must exclude ASCII control characters.
         /[\\:\x00-\x1f\x7f]/u.test(entry.script) ||
         entry.script.split("/").some(part => ["", ".", "..", ".git"].includes(part.toLowerCase())))) {
-        invalid("Script must be a project-relative path outside .git, without absolute paths or traversal.");
+        refuse("Script must be a project-relative path outside .git, without absolute paths or traversal.");
       }
       if (entry.type !== undefined && connectedPackageTypeUsesScript(entry.type) && entry.script === undefined) {
-        invalid("A custom connection requires its project-relative script.");
+        refuse("A custom connection requires its project-relative script.");
       }
       if (entry.type !== undefined && !connectedPackageTypeUsesScript(entry.type) && entry.script !== undefined) {
-        invalid(`The ${entry.type} connection cannot have a custom script; only custom connections select a script.`);
+        refuse(`The ${entry.type} connection cannot have a custom script; only custom connections select a script.`);
       }
       return {
         name: entry.name.trim(),

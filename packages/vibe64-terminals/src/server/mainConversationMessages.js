@@ -1,6 +1,7 @@
 // How Codex, OpenCode and Claude prepare a message for the Main conversation and record its delivery.
 
 import { randomUUID } from "node:crypto";
+import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { upstreamMessageId } from "./openCodeConversationStorage.js";
 import { recordOpenCodeTurnPerson } from "./openCodeTurnPeople.js";
 import { vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
@@ -39,7 +40,9 @@ function createCodexMainMessagePreparation(sessionId, env, nativePreparation) {
     const { runtime, executionRoot, workdir, messageId, actorContext: vibe64User } = prepared;
     const learningRoot = await learningSessionExecutionRoot(runtime, sessionId);
     if (learningRoot && (executionRoot !== learningRoot || workdir !== learningRoot)) {
-      throw new Error("Learning message preparation belongs to a different native execution root.");
+      throw new AppError(409, "This learning message belongs to a different working folder than the one it was prepared in.", {
+        code: "vibe64_learning_message_root_mismatch"
+      });
     }
     if (!starting) {
       const { turnOwnership } = prepared;
@@ -125,7 +128,9 @@ function createCodexMainMessagePreparation(sessionId, env, nativePreparation) {
       stage: "git-actor"
     });
     if (actorResult?.ok === false) {
-      throw new Error(actorResult.error || "GitHub identity is not available for the user who authorized this Codex prompt.");
+      throw new AppError(409, actorResult.error || "GitHub identity is not available for the user who authorized this Codex prompt.", {
+        code: actorResult.code || "vibe64_codex_prompt_git_actor_unavailable"
+      });
     }
     stageStartedAt = Date.now();
     const genesisTask = normalizeText(input.genesisTask);
@@ -146,7 +151,9 @@ function createCodexMainMessagePreparation(sessionId, env, nativePreparation) {
     // A new turn's prompt ends with the chat's Work in parallel line; a steer joins the running turn as it is.
     const renderedPrompt = starting ? withParallelWork(normalizeText(rendered?.prompt), input) : normalizeText(rendered?.prompt);
     if (!renderedPrompt) {
-      throw new Error("The assistant prompt is empty.");
+      throw new AppError(409, "The assistant prompt came out empty. Write a message and send it again.", {
+        code: "vibe64_assistant_prompt_empty"
+      });
     }
     vibe64SessionDebugLog("server.codexTerminal.appServerPrompt.prepared", {
       messageCount: 1,

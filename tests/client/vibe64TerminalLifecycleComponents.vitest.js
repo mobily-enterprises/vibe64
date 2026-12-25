@@ -222,7 +222,7 @@ describe("Vibe64 terminal lifecycle components", () => {
       render: () => h(Vibe64TemporaryActionTerminal, { ...state, title: "Save work" })
     }));
     findNode(container, (node) => (
-      node.type === "button" && node.props?.["aria-label"] === "Show Save work details"
+      node.type === "button" && node.props?.["aria-label"] === "Expand Save work details"
     )).props.onClick();
     await nextTick();
     expect(findNode(container, hasClass("vibe64-temporary-action-terminal__summary"))).toBeTruthy();
@@ -260,7 +260,7 @@ describe("Vibe64 terminal lifecycle components", () => {
 
     const summary = findNode(container, hasClass("vibe64-temporary-action-terminal__summary"));
     const details = findNode(container, (node) => (
-      node.type === "button" && node.props?.["aria-label"] === "Show Save work details"
+      node.type === "button" && node.props?.["aria-label"] === "Expand Save work details"
     ));
     expect(summary).toBeTruthy();
     const surface = findNode(container, hasClass("vibe64-terminal-surface"));
@@ -295,7 +295,7 @@ describe("Vibe64 terminal lifecycle components", () => {
     expect(body.style.display).toBe("none");
 
     const activeReopen = findNode(container, (node) => (
-      node.type === "button" && node.props?.["aria-label"] === "Show Save work details"
+      node.type === "button" && node.props?.["aria-label"] === "Expand Save work details"
     ));
     activeReopen.props.onClick();
     await nextTick();
@@ -316,7 +316,7 @@ describe("Vibe64 terminal lifecycle components", () => {
     expect(state.dismissedKey).toBe("");
 
     const reopenedDetails = findNode(container, (node) => (
-      node.type === "button" && node.props?.["aria-label"] === "Show Save work details"
+      node.type === "button" && node.props?.["aria-label"] === "Expand Save work details"
     ));
     reopenedDetails.props.onClick();
     await nextTick();
@@ -355,7 +355,7 @@ describe("Vibe64 terminal lifecycle components", () => {
       })
     }));
     try {
-      const details = findNode(container, (node) => node.props?.["aria-label"] === "Show Publish details");
+      const details = findNode(container, (node) => node.props?.["aria-label"] === "Expand Publish details");
       details.props.onClick();
       await nextTick();
       const overlay = findNode(container, hasClass("vibe64-terminal-surface__overlay"));
@@ -406,7 +406,7 @@ describe("Vibe64 terminal lifecycle components", () => {
     retryButton.props.onClick();
     expect(fix).toHaveBeenCalledTimes(1);
     expect(retry).toHaveBeenCalledTimes(1);
-    findNode(container, (node) => node.props?.["aria-label"] === "Show Workspace preparation details").props.onClick();
+    findNode(container, (node) => node.props?.["aria-label"] === "Expand Workspace preparation details").props.onClick();
     await nextTick();
     expect(findNode(container, (node) => node.props?.["aria-label"] === "Fix it with AI")).toBe(fixButton);
     expect(findNode(container, (node) => node.type === "button" && nodeText(node) === "Retry")).toBe(retryButton);

@@ -6,6 +6,8 @@ function fallbackCopyText(value) {
   if (typeof document === "undefined") {
     return false;
   }
+  // Selecting the hidden field takes focus; the control the person pressed gets it back.
+  const previousFocus = document.activeElement;
   const textarea = document.createElement("textarea");
   textarea.value = value;
   textarea.setAttribute("readonly", "readonly");
@@ -15,6 +17,8 @@ function fallbackCopyText(value) {
   textarea.select();
   const copied = document.execCommand("copy");
   textarea.remove();
+  // activeElement is null only when the page has no focused element at all.
+  if (previousFocus) previousFocus.focus({ preventScroll: true });
   return copied;
 }
 

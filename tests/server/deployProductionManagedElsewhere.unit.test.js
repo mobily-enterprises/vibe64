@@ -84,7 +84,7 @@ test("a malformed Production line is refused at its line, naming the fix", () =>
   ], 6, /Service `web`: who manages Production is the whole Deployment's: put `- Production: managed by` above the first ### heading\./u);
   // Only the line alone may leave out the steps.
   assert.throws(() => parseVibe64DeploymentLines(["- Runtimes: `nodejs`", LINE]),
-    /## Deployment needs at least one command or exactly `- Nothing\.`\./u);
+    /`- Production: managed by` stands alone as the whole ## Deployment, or sits beside the commands that publish Staging.*remove the other entries, or add those commands\./u);
 });
 
 test("the deploy engine refuses Production of a project the Stack says is managed elsewhere, naming the manager, whatever else the Deployment says", () => {

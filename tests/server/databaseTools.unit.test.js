@@ -543,7 +543,7 @@ test("statement commands come from the SQL, and a writing WITH is never a SELECT
   assert.equal(statementCommand("WITH a AS (SELECT 1) SELECT * FROM a"), "SELECT");
   assert.equal(statementCommand("WITH a AS (SELECT 1) DELETE FROM t RETURNING *"), "DELETE");
   assert.equal(statementCommand("with a as (select 1) update t set x = 1 returning x"), "UPDATE");
-  assert.equal(statementCommand("(SELECT 1)"), "COMMAND");
+  assert.equal(statementCommand("(SELECT 1)"), "SELECT");
   assert.equal(statementCommand("WITH a AS (SELECT REPLACE(x, 'a', 'b') AS y FROM t) SELECT * FROM a"), "SELECT");
   assert.equal(statementCommand("WITH a AS (SELECT 1) REPLACE INTO t SELECT * FROM a"), "REPLACE");
   // MySQL runs the SQL inside a /*! ... */ comment (/*!50000 ... */ from that version on): its verb is the statement's.
@@ -556,7 +556,7 @@ test("only a reading statement runs without the write unlock; one whose verb can
     assert.equal(statementWrites(sql), false, sql);
   }
   for (const sql of ["DELETE FROM t", "DROP TABLE t", "WITH a AS (DELETE FROM t RETURNING *) SELECT * FROM a",
-    "CALL refresh()", "(SELECT 1)", "-- only a comment"]) {
+    "CALL refresh()", "(DELETE FROM t)", "(SELECT 1) INTO @v", "-- only a comment"]) {
     assert.equal(statementWrites(sql), true, sql);
   }
 });

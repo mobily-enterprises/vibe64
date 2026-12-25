@@ -33,14 +33,48 @@ export function createApp() {
   });
 }
 
+const USAGE = "Usage: node server.js [--host 127.0.0.1] [--port 3000]";
+
+/** The host and port a command line asks for; a refusal says what to change. */
+export function listenOptions(args = process.argv.slice(2)) {
+  let values;
+  try {
+    ({ values } = parseArgs({ args, options: {
+      host: { type: "string", default: "127.0.0.1" },
+      port: { type: "string", default: "3000" }
+    } }));
+  } catch (error) {
+    throw new Error(`${String(error.message).split(". ")[0]}. ${USAGE}`, { cause: error });
+  }
+  if (!/^\d+$/u.test(values.port) || Number(values.port) > 65535) {
+    throw new Error(`"${values.port}" is not a port. Pass a whole number from 0 to 65535 with --port. ${USAGE}`);
+  }
+  return { host: values.host, port: Number(values.port) };
+}
+
+/** One sentence for a server that could not start listening. */
+export function startFailureMessage(error, { host, port }) {
+  if (error?.code === "EADDRINUSE") return `Port ${port} is already in use. Stop what is using it, or pass another port with --port.`;
+  if (error?.code === "EACCES") return `This account may not listen on port ${port}. Pass a port above 1023 with --port.`;
+  if (error?.code === "EADDRNOTAVAIL" || error?.code === "ENOTFOUND") return `${host} is not an address of this computer. Pass another one with --host.`;
+  return `Hello Node could not start: ${error?.message || error}`;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { values } = parseArgs({ options: {
-    host: { type: "string", default: "127.0.0.1" },
-    port: { type: "string", default: "3000" }
-  } });
+  let options;
+  try {
+    options = listenOptions();
+  } catch (error) {
+    console.error(error.message);
+    process.exit(2);
+  }
   const server = createApp();
-  server.listen(Number(values.port), values.host, () => {
-    console.log(`Hello Node is running at http://${values.host}:${server.address().port}`);
+  server.once("error", (error) => {
+    console.error(startFailureMessage(error, options));
+    process.exit(1);
+  });
+  server.listen(options.port, options.host, () => {
+    console.log(`Hello Node is running at http://${options.host}:${server.address().port}`);
   });
   process.once("SIGINT", () => server.close());
   process.once("SIGTERM", () => server.close());

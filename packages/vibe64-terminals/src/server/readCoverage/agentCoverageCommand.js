@@ -114,7 +114,9 @@ try {
       response.setEncoding("utf8");
       response.on("data", (chunk) => { data += chunk; });
       response.on("error", reject);
-      response.on("end", () => { try { resolve(JSON.parse(data)); } catch (error) { reject(error); } });
+      response.on("end", () => {
+        try { resolve(JSON.parse(data)); } catch { reject(new Error("The session control answered something unreadable. Try again in a minute.")); }
+      });
     });
     request.on("error", reject);
     request.on("timeout", () => request.destroy(new Error("The coverage command didn't answer in time.")));

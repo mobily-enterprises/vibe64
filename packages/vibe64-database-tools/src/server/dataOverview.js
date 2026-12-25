@@ -67,6 +67,23 @@ export function qualifiedDataOverviewDefinition(schema, definition) {
   return convertedDataOverview(schema, definition, true);
 }
 
+/**
+ * What a person reads when the overview file can't be used: which file, and what is wrong with it. The messages of
+ * this module's own refusals already say it; a JSON parser's or the system's do not.
+ */
+function dataOverviewReadError(error) {
+  if (error instanceof SyntaxError) {
+    return `${DATA_OVERVIEW_PATH} is not valid JSON, so the overview can't be shown. Ask the assistant to fix it.`;
+  }
+  if (["ELOOP", "EISDIR", "ENOTDIR"].includes(error.code)) {
+    return `${DATA_OVERVIEW_PATH} must be a regular file, not a link or a folder.`;
+  }
+  if (typeof error.code === "string" && /^E[A-Z0-9]+$/u.test(error.code)) {
+    return `${DATA_OVERVIEW_PATH} could not be read. Check that the project can read it.`;
+  }
+  return error.message || `${DATA_OVERVIEW_PATH} could not be read.`;
+}
+
 export async function readDataOverview(session, schema) {
   const result = { path: DATA_OVERVIEW_PATH, present: false, hash: "", error: "", definition: { version: 1, actors: [] } };
   const root = sessionSourcePath(session);
@@ -94,7 +111,7 @@ export async function readDataOverview(session, schema) {
   } catch (error) {
     if (error.code !== "ENOENT") {
       result.present = true;
-      result.error = error.message || "The data overview could not be read.";
+      result.error = dataOverviewReadError(error);
     }
   } finally {
     await handle?.close();

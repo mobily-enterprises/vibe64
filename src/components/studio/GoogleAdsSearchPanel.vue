@@ -9,7 +9,9 @@ const saved = computed(() => props.modelValue.extensions?.googleAdsSearch?.[prop
 const draft = ref({});
 const formError = ref("");
 const discovery = ref(null), targets = ref(null), campaignId = ref(""), locationName = ref(""), goalName = ref("");
-const confirm = ref(""), trackingConfirmed = ref(false), billingConfirmed = ref(false);
+const confirm = ref(""), shownConfirm = ref(""), trackingConfirmed = ref(false), billingConfirmed = ref(false);
+// The dialog keeps the last action's words while it fades out, instead of a blank title and "Confirm ".
+watch(confirm, value => { if (value) shownConfirm.value = value; }, { flush: "sync" });
 const result = computed(() => props.result?.status === "ads" ? props.result : null);
 const lines = value => String(value || "").split("\n").map(v => v.trim()).filter(Boolean);
 function units(value) {
@@ -159,15 +161,15 @@ function performConfirmed() {
       <p class="mt-3">Disconnecting Google does not pause running ads. Reports list at most 50 campaigns; use Google Ads for account-wide reporting, billing and campaigns outside this Search recipe.</p>
     </section>
     <v-dialog :model-value="Boolean(confirm)" max-width="600" @update:model-value="value => { if (!value) confirm = ''; }">
-      <v-card :title="({ conversion: 'Create a website conversion goal?', create: 'Create the reviewed campaign paused?', launch: 'Launch campaign and allow spending?', pause: 'Pause campaign?' })[confirm]">
+      <v-card :title="({ conversion: 'Create a website conversion goal?', create: 'Create the reviewed campaign paused?', launch: 'Launch campaign and allow spending?', pause: 'Pause campaign?' })[shownConfirm]">
         <v-card-text>
-          <p>Account {{ confirm === 'conversion' ? draft.customerId : saved?.customerId }} · {{ confirm === 'conversion' ? goalName : confirm === 'create' ? preview?.plan.name : campaignId }}</p>
-          <p v-if="confirm === 'launch'">Google may begin serving ads and charging this account. The application rechecks the campaign review before enabling it.</p>
-          <p v-else-if="confirm === 'create'">Create the reviewed budget, campaign, goal association, ad group, keywords and ad together. The campaign starts paused.</p>
-          <p v-else-if="confirm === 'pause'">Stop this campaign from serving after Google processes the pause. Already incurred charges remain.</p>
+          <p>Account {{ shownConfirm === 'conversion' ? draft.customerId : saved?.customerId }} · {{ shownConfirm === 'conversion' ? goalName : shownConfirm === 'create' ? preview?.plan.name : campaignId }}</p>
+          <p v-if="shownConfirm === 'launch'">Google may begin serving ads and charging this account. The application rechecks the campaign review before enabling it.</p>
+          <p v-else-if="shownConfirm === 'create'">Create the reviewed budget, campaign, goal association, ad group, keywords and ad together. The campaign starts paused.</p>
+          <p v-else-if="shownConfirm === 'pause'">Stop this campaign from serving after Google processes the pause. Already incurred charges remain.</p>
           <p>If a request times out, inspect Google Ads before repeating it: it may already have succeeded.</p>
         </v-card-text>
-        <v-card-actions><v-btn @click="confirm = ''">Cancel</v-btn><v-btn color="primary" :disabled="blocked" @click="performConfirmed">Confirm {{ confirm }}</v-btn></v-card-actions>
+        <v-card-actions><v-btn @click="confirm = ''">Cancel</v-btn><v-btn color="primary" :disabled="blocked" @click="performConfirmed">Confirm {{ shownConfirm }}</v-btn></v-card-actions>
       </v-card>
     </v-dialog>
   </section>

@@ -83,6 +83,9 @@ function requestCanBeSentAgain(request) {
     !(Number(requestHeader(request, "content-length")) > 0);
 }
 
+// What the app's own requests are told when the app is not answering: no address, port or Node error.
+const PREVIEW_APP_AWAY_MESSAGE = "The app is not answering. It may be restarting; try again in a moment.";
+
 function rejectPreviewRequest(response) {
   response.writeHead(403, {
     "Cache-Control": "no-store",
@@ -90,6 +93,19 @@ function rejectPreviewRequest(response) {
     "Content-Type": "text/plain; charset=utf-8"
   });
   response.end("Launch preview token is missing or invalid.");
+}
+
+/**
+ * A page load without the Preview's access, such as a stale tab after a server restart or a pasted address: still 403,
+ * on the waiting pages' design, saying to open the Preview from the editor, linked when the Preview knows it.
+ */
+function rejectPreviewPageLoad(response, { asleep = true, editorOrigin = "" } = {}) {
+  response.writeHead(403, {
+    "Cache-Control": "no-store",
+    "Connection": "close",
+    "Content-Type": "text/html; charset=utf-8"
+  });
+  response.end(previewOpenFromEditorHtml({ asleep, editorOrigin }));
 }
 
 const PREVIEW_BAD_ADDRESS_MESSAGE = "This address is not one the Preview can serve.";
@@ -190,8 +206,9 @@ function proxiedLoopbackHtml(html = "", options = {}) {
 
 /**
  * One browser request to a Preview: its gate (the Preview's access token, from
- * the address or the access cookie; a window's ticket at the window path), then
- * the app's answer, with the app cookies held for the page's held session
+ * the address or the access cookie; a window's ticket at the window path; a
+ * page load it refuses gets the page that says to open the Preview from the
+ * editor, linking `editorOrigin`), then the app's answer, with the app cookies held for the page's held session
  * (launchPreviewAccess.js). The debug log gets each request's path, never its
  * query, which can carry a token or a ticket. Once admitted, a page load
  * (requestIsPageLoad) and the bridge's presence beacon, which the Preview
@@ -202,6 +219,7 @@ async function proxyPreviewRequest(request, response, {
   access,
   connectOrigin = "",
   consumeIdentityGrant = null,
+  editorOrigin = "",
   editorOrigins = [],
   executePreviewIdentityCommand = null,
   frameLoads,
@@ -253,7 +271,11 @@ async function proxyPreviewRequest(request, response, {
       durationMs: vibe64SessionDebugDurationMs(startedAtMs),
       reason: "preview_token_invalid"
     });
-    rejectPreviewRequest(response);
+    if (requestDetails.method === "GET" && requestIsPageLoad(request)) {
+      rejectPreviewPageLoad(response, { asleep: false, editorOrigin });
+    } else {
+      rejectPreviewRequest(response);
+    }
     return;
   }
   if (requestUrl.pathname === PREVIEW_PRESENCE_PATH) {
@@ -312,7 +334,14 @@ async function proxyPreviewRequest(request, response, {
   const browserGone = new AbortController();
   response.once("close", () => response.writableFinished || browserGone.abort());
   try {
-    const targetUrl = targetRequestUrl(request.url, connectOrigin || targetOrigin);
+    let targetUrl;
+    try {
+      targetUrl = targetRequestUrl(request.url, connectOrigin || targetOrigin);
+    } catch {
+      // An address that names another host is no app that is starting: it is refused as the bad address it is.
+      rejectBadPreviewAddress(response);
+      return;
+    }
     const method = String(request.method || "GET").toUpperCase();
     // While the session's Preview is recorded, each request gets the id its
     // functions are counted under, and its method, path and status are logged.
@@ -438,9 +467,11 @@ async function proxyPreviewRequest(request, response, {
     }
     response.writeHead(502, {
       "Connection": "close",
-      "Content-Type": "text/plain; charset=utf-8"
+      "Content-Type": "text/plain; charset=utf-8",
+      "Retry-After": "2"
     });
-    response.end(`Launch preview proxy failed: ${String(error?.message || error)}`);
+    // The technical error stays in the debug log below.
+    response.end(PREVIEW_APP_AWAY_MESSAGE);
     previewProxyDebugLog("server.launchPreviewProxy.request.error", {
       ...requestDetails,
       durationMs: vibe64SessionDebugDurationMs(startedAtMs),
@@ -652,8 +683,9 @@ function proxyPreviewUpgrade(request, socket, head, {
       socket.destroy();
       return;
     }
+    previewProxyDebugLog("server.launchPreviewProxy.upgrade.error", { error: vibe64SessionDebugError(error) });
     rejectPreviewUpgrade(socket, {
-      message: `Launch preview WebSocket proxy failed: ${String(error?.message || error)}`,
+      message: PREVIEW_APP_AWAY_MESSAGE,
       statusCode: 502,
       statusMessage: "Bad Gateway"
     });
@@ -718,12 +750,7 @@ function answerSleepingPreviewRequest(request, response, { access, editorOrigin 
       rejectPreviewRequest(response);
       return;
     }
-    response.writeHead(403, {
-      "Cache-Control": "no-store",
-      "Connection": "close",
-      "Content-Type": "text/html; charset=utf-8"
-    });
-    response.end(previewOpenFromEditorHtml({ editorOrigin }));
+    rejectPreviewPageLoad(response, { editorOrigin });
     return;
   }
   const tokenCookie = previewTokenCookie(access.token, { proxyOrigin });

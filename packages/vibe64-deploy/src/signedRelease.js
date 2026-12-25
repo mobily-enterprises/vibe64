@@ -489,13 +489,22 @@ async function signedRelease({
 
   tell({ kind: "step", step: "follow", phase: "start", words: `Waiting for ${entry.target.app} to run ${entry.version}` });
   let restartSaid = false;
+  let readSaid = false;
+  // The words of the read that failed last, until a read answers: said once as it starts, and kept when the reads run out.
+  let unread = "";
   for (let reads = 0; reads < maxReads; reads += 1) {
     if (reads > 0) await pause();
     let app;
     try {
       app = await adapter.readVpsApp(entry.target);
-    } catch {
+      unread = "";
+    } catch (error) {
       // A read that fails is made again at the next pause; the call ends still following once its reads are spent.
+      unread = `${adapter.title} could not read ${entry.target.app}: ${String(error?.message || "it gave no reason").replace(/\.$/u, "")}.`;
+      if (!readSaid) {
+        readSaid = true;
+        tell({ kind: "wait", for: "provider", words: `${unread} Trying again.` });
+      }
       continue;
     }
     if (!app) return fail(entry, "follow", `The app ${entry.target.app} is gone from its machine.`);
@@ -513,6 +522,7 @@ async function signedRelease({
       tell({ kind: "wait", for: "restart", words: `${entry.target.app}'s machine needs a restart before it runs the release: ${why}` });
     }
   }
+  if (unread) await keep(entry, { message: `${unread} It is read again when the release is next read.` });
   return ended("following", entry);
 }
 

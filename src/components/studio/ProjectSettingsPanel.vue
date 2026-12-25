@@ -17,7 +17,7 @@
     </header>
 
     <Vibe64AsyncModuleState
-      v-if="initialLoading || loadError"
+      v-if="initialLoading || (loadError && !hasData)"
       label="Project settings"
       :loading="loading"
       :message="loadError || 'Loading project settings.'"
@@ -27,6 +27,26 @@
     />
 
     <template v-else>
+      <!-- A later read that fails keeps the forms, and the draft in them, in place: only a first read replaces the page. -->
+      <v-alert
+        v-if="loadError"
+        class="project-settings__load-error"
+        data-test="project-settings-load-error"
+        density="compact"
+        type="error"
+        variant="tonal"
+      >
+        {{ loadError }}
+        <v-btn
+          :disabled="loading"
+          data-test="project-settings-load-retry"
+          type="button"
+          variant="text"
+          @click="refresh"
+        >
+          Retry
+        </v-btn>
+      </v-alert>
       <ConnectedProjectsSettings :project-slug="projectSlug" :state="resource.data.value?.connectedProjects" @saved="resource.reload()" />
       <section class="project-settings__section" aria-labelledby="engineering-approach-title">
         <div class="project-settings__section-copy text-body-medium">
@@ -507,6 +527,7 @@ const loading = computed(() => (
 const initialLoading = computed(() => loading.value && (
   !resource.data.value || !engineeringResource.data.value
 ));
+const hasData = computed(() => Boolean(resource.data.value && engineeringResource.data.value));
 const loadError = computed(() => String(
   resource.loadError.value || engineeringResource.loadError.value || ""
 ));

@@ -62,6 +62,11 @@ const statusClass = computed(() => (
   `vibe64-active-session-nav-item__status--${String(sessionNav.value.status || "unknown").trim() || "unknown"}`
 ));
 
+const statusLabel = computed(() => String(sessionNav.value.statusLabel || "").trim());
+const headingTitle = computed(() => (
+  statusLabel.value ? `${sessionNav.value.label}: ${statusLabel.value}` : String(sessionNav.value.label || "")
+));
+
 function selectTool() {
   if (itemDisabled.value || !injectedSessionNav.value) {
     return;
@@ -81,12 +86,15 @@ function selectTool() {
   >
     <v-divider class="vibe64-active-session-nav-item__divider" />
     <span class="vibe64-dashboard-nav-group-label">Session</span>
-    <div class="vibe64-active-session-nav-item__heading" :title="sessionNav.label">
+    <div class="vibe64-active-session-nav-item__heading" :title="headingTitle">
       <span
+        aria-hidden="true"
         class="vibe64-active-session-nav-item__status"
         :class="statusClass"
       />
       <span class="vibe64-active-session-nav-item__label">{{ sessionNav.label }}</span>
+      <!-- The dot's colour is not the only way to learn the session's state. -->
+      <span v-if="statusLabel" class="d-sr-only">, {{ statusLabel }}</span>
     </div>
   </div>
   <v-list-item

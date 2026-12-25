@@ -15,7 +15,7 @@
           title="Account"
           type="button"
           variant="tonal"
-          aria-label="Account menu"
+          :aria-label="accountButtonLabel"
           data-vibe64-guide="account-menu"
         />
       </template>
@@ -100,6 +100,7 @@
             <span
               v-if="providerNeedsAttention(provider.id)"
               class="vibe64-auth-settings__provider-attention"
+              role="img"
               aria-label="Needs attention"
             />
           </v-tab>
@@ -323,6 +324,10 @@ const credentialsNeedAttention = computed(() => {
   }
   return allAccountRows.value.some((account) => account.connected !== true);
 });
+// The button's name says when a connection needs attention, as its colour and pulse do.
+const accountButtonLabel = computed(() => (
+  credentialsNeedAttention.value ? "Account menu, a connection needs attention" : "Account menu"
+));
 
 function normalizeProviderId(providerId = "") {
   const normalized = String(providerId || "").trim();

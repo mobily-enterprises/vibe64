@@ -102,6 +102,10 @@ function codexDetachedChatTurnError(error, options = {}) {
   const contextualError = new Error(contextualMessage, { cause: error });
   contextualError.code = error?.code;
   contextualError.statusCode = error?.statusCode;
+  // What tells the caller whether and how the failure can be retried travels with it.
+  for (const key of ["retryable", "status", "details", "workdir"]) {
+    if (error?.[key] !== undefined) contextualError[key] = error[key];
+  }
   return contextualError;
 }
 
@@ -149,7 +153,9 @@ function createCodexScopedConversationPreparation({
     }
     const workdir = path.resolve(requestedWorkdir);
     if (!await directoryExists(workdir)) {
-      throw new TypeError("Codex ephemeral conversation workdir is unavailable.");
+      throw new AppError(409, "The working folder of this Temporary AI task is no longer there. Reopen or recreate the session, then try again.", {
+        code: "vibe64_codex_ephemeral_workdir_unavailable"
+      });
     }
     const toolHome = await codexToolHomeResult({ agentSettings: input.agentSettings });
     if (toolHome.ok === false) {

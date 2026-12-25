@@ -67,7 +67,7 @@ const ports = [
 .engine-subsystem__receivers { display: flex; flex-direction: column; margin-top: 5px; font-family: ui-monospace, monospace; font-size: 10px; color: rgb(var(--v-theme-tertiary)); }
 .engine-subsystem__warning { margin-top: 6px; color: rgb(var(--v-theme-warning)); font-size: 10px; }
 .engine-subsystem :deep(.vue-flow__handle) { width: 5px; height: 5px; background: rgb(var(--v-theme-outline)); border: 0; pointer-events: none; opacity: 0; }
-.engine-subsystem__grip { position: absolute; top: 14%; right: 14%; padding: 2px 5px; font-size: 18px; line-height: 22px; color: rgb(var(--v-theme-outline)); cursor: grab; border-radius: 4px; touch-action: none; }
+.engine-subsystem__grip { position: absolute; top: 14%; right: 14%; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 2px 5px; font-size: 18px; line-height: 22px; color: rgb(var(--v-theme-outline)); cursor: grab; border-radius: 4px; touch-action: none; }
 .engine-subsystem__grip:hover { color: rgb(var(--v-theme-subsystem)); background: rgba(var(--v-theme-subsystem), 0.08); }
 .engine-subsystem__grip:active { cursor: grabbing; }
 .engine-subsystem__grip:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); }

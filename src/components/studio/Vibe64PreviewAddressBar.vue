@@ -19,6 +19,7 @@
     <input
       v-model="previewAddressDraft"
       aria-label="Preview URL"
+      :aria-describedby="previewAddressError ? addressErrorId : undefined"
       :aria-invalid="previewAddressError ? 'true' : 'false'"
       autocapitalize="off"
       autocomplete="off"
@@ -31,6 +32,15 @@
       @focus="previewAddressFocus"
       @keydown.esc.prevent="resetPreviewAddressDraft"
     >
+    <!-- Why the address was refused, as text under the bar: a tooltip never shows on touch or by keyboard. -->
+    <p
+      v-if="previewAddressError"
+      :id="addressErrorId"
+      class="vibe64-launch-controls__preview-address-error"
+      role="alert"
+    >
+      {{ previewAddressError }}
+    </p>
     <v-btn
       icon="$refresh"
       size="small"
@@ -55,6 +65,7 @@
       @click="togglePreviewPick"
     />
     <v-btn
+      :aria-describedby="previewSuspended ? undefined : suspendWarningId"
       :aria-label="previewSuspended ? 'Resume preview' : 'Suspend preview'"
       :icon="previewSuspended ? '$play' : '$pause'"
       size="small"
@@ -63,6 +74,8 @@
       variant="text"
       @click="previewSuspended ? resumePreview() : suspendPreview()"
     />
+    <!-- The title says this on hover only; a screen reader hears it with the button. -->
+    <span :id="suspendWarningId" hidden>It unloads this page, and unsaved page changes may be lost.</span>
     <v-btn
       :disabled="!previewDisplayedAddress"
       icon="$contentCopy"
@@ -89,6 +102,7 @@
 <script setup>
 // The Preview's client group: the page shown in this browser, its address,
 // history and the actions on that page.
+import { useId } from "vue";
 
 const props = defineProps({
   surface: {
@@ -96,6 +110,9 @@ const props = defineProps({
     type: /** @type {import("vue").PropType<import("@/composables/useVibe64OutputControlsSurface.js").Vibe64OutputControlsSurface>} */ (Object)
   }
 });
+
+const suspendWarningId = `vibe64-preview-suspend-warning-${useId()}`;
+const addressErrorId = `vibe64-preview-address-error-${useId()}`;
 
 /** @type {import("@/composables/useVibe64OutputControlsSurface.js").Vibe64OutputControlsSurface} */
 const {
@@ -136,6 +153,23 @@ const {
   min-height: 2.05rem;
   min-width: min(13rem, 34vw);
   padding: 0 0.12rem;
+  position: relative;
+}
+
+.vibe64-launch-controls__preview-address-error {
+  background: rgb(var(--v-theme-error-container));
+  border-radius: 6px;
+  color: rgb(var(--v-theme-on-error-container));
+  font-size: 0.78rem;
+  left: 0;
+  margin: 0;
+  max-width: min(22rem, calc(100vw - 1.5rem));
+  overflow-wrap: anywhere;
+  padding: 0.25rem 0.5rem;
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  width: max-content;
+  z-index: 5;
 }
 
 .vibe64-launch-controls__toolbar--teleported .vibe64-launch-controls__preview-nav {

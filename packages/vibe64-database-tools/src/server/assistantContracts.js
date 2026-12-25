@@ -52,7 +52,9 @@ export function databaseControlTool(operation) {
         return {
           ok: false,
           code: String(result.code || "").slice(0, 512),
-          error: "The database operation failed. Open Database for details, or ask a coding agent to investigate."
+          // The server's own refusal says what happened and what to do; the generic sentence is only for no message.
+          error: String(result.error || "").slice(0, 512) ||
+            "The database operation failed. Open Database for details, or ask a coding agent to investigate."
         };
       }
       if (operation === "query.cancel") return { ok: true, queryId: result.queryId, cancelled: result.cancelled };

@@ -3,7 +3,7 @@ import { renderToString } from "vue/server-renderer";
 import { createVuetify } from "vuetify";
 import { expect, it, vi } from "vitest";
 
-const list = vi.hoisted(() => ({ records: [] }));
+const list = vi.hoisted(() => ({ records: [], loadError: "" }));
 vi.mock("@/composables/useVibe64Crashes.js", () => ({
   useVibe64CrashList: () => ({
     acknowledge: vi.fn(),
@@ -13,7 +13,8 @@ vi.mock("@/composables/useVibe64Crashes.js", () => ({
     copyReport: vi.fn(),
     isInitialLoading: ref(false),
     limit: ref(100),
-    loadError: ref(""),
+    loadError: computed(() => list.loadError),
+    reload: vi.fn(),
     records: computed(() => list.records),
     removed: ref({ count: 0, unacknowledged: 0, lastRemovedAt: null }),
     unacknowledged: computed(() => list.records.filter((record) => record.kind !== "unreadable" && !record.acknowledged).length)
@@ -26,8 +27,9 @@ import CrashesScreen from "../../src/components/studio/Vibe64CrashesScreen.vue";
 // acknowledged one says who and when, and an unreadable record, which the server neither counts nor lets anyone
 // acknowledge, is shown without claiming it waits for an acknowledgement.
 
-async function render(records) {
+async function render(records, loadError = "") {
   list.records = records;
+  list.loadError = loadError;
   const app = createSSRApp({ render: () => h(CrashesScreen) });
   app.use(createVuetify({ ssr: true }));
   return renderToString(app);
@@ -87,4 +89,28 @@ it("says the uptime in seconds below two minutes, minutes below two hours and ho
     [7199, "up 120 min"], [7200, "up 2 h"], [10000, "up 3 h"]];
   const rendered = articles(await render(uptimes.map(([seconds], index) => withFacts(`2026112${index}T010000000Z`, { uptimeSeconds: seconds }))));
   expect(rendered.map(factsLine)).toEqual(uptimes.map(([, text]) => text));
+});
+
+it("keeps a Try again button beside a failed load, and none when the list loaded", async () => {
+  const failed = await render([], "The crashes could not be read.");
+  expect(failed).toContain("The crashes could not be read.");
+  expect(failed).toContain("Try again");
+  expect(await render([error])).not.toContain("Try again");
+});
+
+// A stack is for the bug report, not for reading on the page: it waits behind a closed Technical details, which a
+// crash without one does not offer.
+it("keeps each stack behind a closed Technical details, and offers none without a stack", async () => {
+  const stack = "Error: read ECONNRESET\n    at TLSWrap.onStreamRead (node:internal/stream_base_commons:216:20)";
+  const [withStack, withoutStack] = articles(await render([
+    { ...error, id: "20261124T041805124Z", error: { ...error.error, stack } },
+    error
+  ]));
+  const details = /<details(?<attributes>[^>]*)>\s*<summary[^>]*>(?<summary>[^<]*)<\/summary>\s*<pre[^>]*>(?<stack>[\s\S]*?)<\/pre>\s*<\/details>/u
+    .exec(withStack)?.groups;
+  expect(details?.summary.trim()).toBe("Technical details");
+  expect(details?.attributes).not.toMatch(/\bopen\b/u);
+  expect(details?.stack).toContain("TLSWrap.onStreamRead");
+  expect(withStack.replace(/<details[\s\S]*?<\/details>/u, "")).not.toContain("TLSWrap.onStreamRead");
+  expect(withoutStack).not.toContain("Technical details");
 });

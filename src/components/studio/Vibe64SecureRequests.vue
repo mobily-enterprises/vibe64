@@ -12,6 +12,8 @@ const props = defineProps({
   send: { type: Function, default: requestStudio }
 });
 const requests = ref([]);
+// Set when a read failed and no card has been read yet: the person would otherwise wait with nothing said.
+const loadError = ref("");
 // Reads answer in any order: only the newest one decides the list.
 let reading = 0;
 
@@ -21,8 +23,10 @@ async function refresh() {
     const result = await props.send(`/api/vibe64/secure-requests?asker=${encodeURIComponent(props.asker)}`, { method: "GET" });
     if (current !== reading) return;
     requests.value = Array.isArray(result?.requests) ? result.requests : [];
+    loadError.value = "";
   } catch {
     // The next change reads them again; a card already shown stays until then.
+    loadError.value = "Secure requests could not be read.";
   }
 }
 
@@ -36,7 +40,13 @@ defineExpose({ refresh });
 </script>
 
 <template>
-  <div v-if="requests.length" class="vibe64-secure-requests" aria-label="Secure requests">
+  <div v-if="requests.length || loadError" class="vibe64-secure-requests" aria-label="Secure requests">
+    <v-alert v-if="loadError && !requests.length" density="compact" role="alert" type="error" variant="tonal">
+      {{ loadError }}
+      <template #append>
+        <v-btn variant="text" data-vibe64-secure-requests-retry @click="refresh">Try again</v-btn>
+      </template>
+    </v-alert>
     <Vibe64SecureRequestCard
       v-for="secureRequest in requests"
       :key="secureRequest.id"

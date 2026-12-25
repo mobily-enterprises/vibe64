@@ -5,6 +5,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { serializeByKey, writeJsonFileAtomic } from "./atomicFile.js";
+import { vibe64Error } from "./core.js";
 import { sha256Hex } from "./sha256Hex.js";
 
 const pendingChanges = new Map();
@@ -24,25 +25,40 @@ function personalStarsFile(folder, user) {
   return path.join(folder, `${sha256Hex(identity)}.json`);
 }
 
+function invalidStarsError() {
+  return vibe64Error("Stored stars are invalid.", "vibe64_personal_stars_invalid");
+}
+
 /**
- * The starred values stored under field, in the order they were starred.
+ * The starred values stored under field, in the order they were starred. A file that is not valid, or holds more than
+ * the limit, is refused, unless repair is set: then what can be kept is kept (the strings, up to the limit, in order),
+ * so a change can write the file again.
  * @param {string} file
  * @param {{ field: string, limit: number }} list
+ * @param {{ repair?: boolean }} [options]
  * @returns {Promise<string[]>}
  */
-async function readPersonalStars(file, { field, limit }) {
+async function readPersonalStars(file, { field, limit }, { repair = false } = {}) {
+  let values;
   try {
-    const values = JSON.parse(await readFile(file, "utf8"))[field];
-    if (!Array.isArray(values) || values.length > limit || values.some((value) => typeof value !== "string")) {
-      throw new Error("Stored stars are invalid.");
-    }
-    return values;
+    values = JSON.parse(await readFile(file, "utf8"))?.[field];
   } catch (error) {
     if (error.code === "ENOENT") {
       return [];
     }
+    if (error instanceof SyntaxError) {
+      if (repair) return [];
+      throw invalidStarsError();
+    }
     throw error;
   }
+  if (Array.isArray(values) && values.length <= limit && values.every((value) => typeof value === "string")) {
+    return values;
+  }
+  if (repair) {
+    return Array.isArray(values) ? values.filter((value) => typeof value === "string").slice(0, limit) : [];
+  }
+  throw invalidStarsError();
 }
 
 /**
@@ -55,7 +71,9 @@ async function readPersonalStars(file, { field, limit }) {
  */
 function changePersonalStar(file, list, value, starred) {
   return serializeByKey(pendingChanges, file, async () => {
-    const values = await readPersonalStars(file, list);
+    // A file that cannot be read as stars would block every star and unstar of this person, so it is repaired by this
+    // change; only a real over-limit add is refused.
+    const values = await readPersonalStars(file, list, { repair: true });
     const next = starred ? [...new Set([...values, value])] : values.filter((entry) => entry !== value);
     if (next.length > list.limit) {
       throw list.overLimit();

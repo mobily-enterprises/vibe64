@@ -1,6 +1,7 @@
 <template>
   <v-dialog
     :model-value="modelValue"
+    aria-label="Start an AI session"
     :persistent="submitting"
     max-width="38rem"
     scrollable
@@ -73,6 +74,10 @@
               :error-messages="newBranchName.trim() && branchAlreadyExists ? 'That branch already exists. Choose an existing branch instead.' : ''"
               hide-details="auto"
             />
+            <v-alert v-if="newBranchCheckError" type="error" variant="tonal">
+              {{ newBranchCheckError }}
+              <v-btn variant="text" @click="existingBranch.reload()">Try again</v-btn>
+            </v-alert>
             <v-skeleton-loader v-if="branches.isInitialLoading.value" type="list-item-two-line, paragraph" />
             <v-alert v-else-if="branches.loadError.value" type="error" variant="tonal">
               {{ branches.loadError.value }}
@@ -248,10 +253,16 @@ const branchAlreadyExists = computed(() => {
   return Boolean(name) && (branchRows.value.some((item) => item.name === name) ||
     (newBranchAsked.value === name && Boolean(existingBranch.data.value?.branches?.some((item) => item.name === name))));
 });
+// A name whose check failed is not known to be free: the person is told, and Create waits until the check is read.
+const newBranchCheckError = computed(() => {
+  const name = newBranchName.value.trim();
+  return createBranch.value && name && newBranchAsked.value === name ? existingBranch.loadError.value : "";
+});
 const branchSelectionReady = computed(() => {
   if (!chooseBranch.value) return true;
   if (!selectedBranch.value || branches.isLoading.value || branches.loadError.value) return false;
-  return !createBranch.value || (Boolean(newBranchName.value.trim()) && !branchAlreadyExists.value && !existingBranch.isFetching.value);
+  return !createBranch.value || (Boolean(newBranchName.value.trim()) && !branchAlreadyExists.value &&
+    !existingBranch.isFetching.value && !newBranchCheckError.value);
 });
 function chooseDefaultBranch() {
   chosenBranch.value = defaultBranchRow.value;

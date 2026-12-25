@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { vibe64Error } from "@local/vibe64-core/server/core";
 import { createAssistantRoutingPlanFinish } from "../../packages/vibe64-terminals/src/server/assistantRoutingPlanFinish.js";
 import { createAssistantRoutingRecords } from "../../packages/vibe64-terminals/src/server/assistantRoutingRecords.js";
 import { masterPassFinishId, recordMasterPass } from "../../packages/vibe64-terminals/src/server/masterPassRecord.js";
@@ -169,6 +170,19 @@ test("a Retry whose record fails says why, never that it is being made now; one 
   await assert.rejects(busy.planFinish.retryMasterPassRecord(busy.context), { code: "vibe64_master_pass_record_running" });
   release();
   await first;
+});
+
+test("a Retry the record's own refusal stops keeps that refusal's code and status", async () => {
+  const refusal = vibe64Error("Genesis refused: the pass record changed under it.", "genesis_record_conflict", { status: 409 });
+  const refused = routing({ request: savedMasterPass(), finishMasterPass: async () => { throw refusal; } });
+  await assert.rejects(refused.planFinish.retryMasterPassRecord(refused.context), (error) => {
+    assert.equal(error.code, "genesis_record_conflict");
+    assert.equal(error.status, 409);
+    assert.match(error.message, /Genesis refused: the pass record changed under it\./u);
+    return true;
+  });
+  const fault = routing({ request: savedMasterPass(), finishMasterPass: async () => { throw vibe64Error("It broke.", "genesis_down", { status: 503 }); } });
+  await assert.rejects(fault.planFinish.retryMasterPassRecord(fault.context), { code: "vibe64_master_pass_record_failed", status: 500 });
 });
 
 test("a Retry whose record is made answers it, even when the chat's line about it can't be written", async (t) => {

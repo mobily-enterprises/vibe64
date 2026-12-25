@@ -5,11 +5,11 @@ import { createCodexLifecyclePreparation } from "../../packages/vibe64-terminals
 // What Codex's lifecycle preparation refuses before it binds a saved storage provider or releases a renewal's
 // predecessor attachments.
 
-function lifecyclePreparation({ storageOptions = async () => { throw new Error("storage options reached"); } } = {}) {
+function lifecyclePreparation({ storageOptions = async () => { throw new Error("storage options reached"); }, project = {}, runtime = {} } = {}) {
   return createCodexLifecyclePreparation({
-    project: {},
+    project,
     runtimeHost: {},
-    sessionRuntimeHost: { createRuntimeForSession: async () => ({}), codexAppServerStorageRuntimeOptionsForSession: storageOptions },
+    sessionRuntimeHost: { createRuntimeForSession: async () => runtime, codexAppServerStorageRuntimeOptionsForSession: storageOptions },
     sessionEnvironment: { codexAttachmentEnv: () => ({}) },
     providerHost: { codexAppServerSessionProviderContext: () => ({}) },
     conversationPreparation: {},
@@ -42,4 +42,21 @@ test("a renewal's attachments are released only for a predecessor whose archived
     { name: "TypeError", message: "Renewal attachment release requires the archived predecessor source identity." });
   await assert.rejects(preparation.releaseRenewalPredecessorAttachments("session-1", { renewalId: "renewal-1" }),
     { name: "TypeError", message: "Renewal maintenance requires its exact archived predecessor and runtime." });
+});
+
+test("a session's cleanup that cannot find where its attachments are kept says so as a retryable failure, not silently", async () => {
+  const lookup = new Error("the runtime could not be read");
+  const runtime = { getSession: async () => ({ sessionId: "session-1", metadata: {} }), stateRoot: "/unit/state" };
+  const preparation = lifecyclePreparation({ project: { createRuntimeWithoutSource: async () => { throw lookup; } }, runtime });
+  const cleanup = await preparation.prepareCodexSessionCleanup("session-1").read();
+  await assert.rejects(cleanup.complete(null), (error) => {
+    assert.equal(error.code, "vibe64_session_cleanup_attachments_unlocated");
+    assert.equal(error.retryable, true);
+    assert.equal(error.message, "Closing the session could not find where its uploaded attachments are kept, so it left them in place. Try again.");
+    assert.equal(error.cause, lookup);
+    return true;
+  });
+  // A changeover keeps the attachments, so it never looks for them.
+  const changeover = await preparation.prepareCodexSessionCleanup("session-1", { changeover: true }).read();
+  await changeover.complete(null);
 });

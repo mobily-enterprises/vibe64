@@ -76,13 +76,15 @@
             </template>
           </div>
           <v-alert v-else-if="usage.web.error.value" type="error" variant="tonal" class="usage-view__banner">
-            {{ usage.web.errorCode.value === 'vibe64_usage_entry_not_found' ? 'This entry point is not in the current scan.' : usage.web.error.value }}
+            {{ usage.web.errorCode.value === ENTRY_NOT_FOUND_CODE ? 'This entry point is not in the current scan.' : usage.web.error.value }}
             <template #append>
-              <v-btn v-if="usage.web.errorCode.value === 'vibe64_usage_entry_not_found'" variant="text" size="small" @click="update({ entry: '', subsystem: '' })">Choose another</v-btn>
+              <v-btn v-if="webErrorAction === 'entry'" variant="text" size="small" @click="update({ entry: '', subsystem: '' })">Choose another</v-btn>
+              <v-btn v-else-if="webErrorAction === 'subsystem'" variant="text" size="small" @click="update({ subsystem: '' })">All subsystems</v-btn>
+              <v-btn v-else-if="webErrorAction === 'refresh'" variant="text" size="small" :loading="refreshing" @click="emit('refresh')">Refresh</v-btn>
               <v-btn v-else variant="text" size="small" @click="loadWeb(true)">Retry</v-btn>
             </template>
           </v-alert>
-          <div v-else-if="!webFresh" class="usage-view__skeleton" aria-busy="true" aria-label="Loading usage">
+          <div v-else-if="!webShown" class="usage-view__skeleton" aria-busy="true" aria-label="Loading usage">
             <v-skeleton-loader v-for="card in 4" :key="card" type="card" class="usage-view__skeleton-card" />
           </div>
           <div v-else-if="mode === 'calls' && !webEntry.hasCalls" class="usage-view__state" role="status">
@@ -92,10 +94,10 @@
           </div>
           <template v-else>
             <v-alert v-if="webData.truncated" type="warning" variant="tonal" density="compact" class="usage-view__banner">
-              Showing the first {{ webData.limits.maxNodes.toLocaleString() }}{{ maxNodes < MORE_NODES ? '' : '. Zoom into a subsystem to see the rest' }}
+              {{ truncatedText }}
               <template v-if="maxNodes < MORE_NODES" #append><v-btn variant="text" size="small" @click="maxNodes = MORE_NODES">Show more</v-btn></template>
             </v-alert>
-            <Vibe64UsageWebCanvas v-bind="canvasBindings" v-on="canvasHandlers" />
+            <Vibe64UsageWebCanvas v-bind="canvasBindings" :class="{ 'usage-view__stale': webStale }" :aria-busy="webStale ? 'true' : undefined" v-on="canvasHandlers" />
             <p v-if="mode === 'calls' && state.subsystem && webData.unresolvedTotal > webData.unresolved.length" class="usage-view__note text-body-small">
               Showing {{ webData.unresolved.length }} of {{ webData.unresolvedTotal.toLocaleString() }} unresolved calls.
             </p>
@@ -106,16 +108,18 @@
         </template>
 
         <template v-else>
+          <!-- A failed refresh of the recordings leaves what was read in place; the alert replaces the view only when nothing was read. -->
           <v-alert v-if="usage.recordings.error.value" type="error" variant="tonal" class="usage-view__banner">
             {{ usage.recordings.error.value }}
             <template #append><v-btn variant="text" size="small" @click="loadRecordings">Retry</v-btn></template>
           </v-alert>
+          <template v-if="usage.recordings.error.value && !recordings.length" />
           <div v-else-if="!recordings.length" class="usage-view__state" role="status">
             <template v-if="usage.recordings.loading.value || !usage.recordings.data.value">
               <v-skeleton-loader type="paragraph" />
             </template>
             <p v-else-if="unavailable.length" class="text-body-medium">
-              Recording not available for this project's runtimes (<code>{{ unavailable.join('`, `') }}</code>). Imports and Calls still work.
+              Recording not available for this project's runtimes (<code>{{ unavailable.join(', ') }}</code>). Imports and Calls still work.
             </p>
             <template v-else>
               <h3 class="text-title-medium">No recordings yet</h3>
@@ -133,7 +137,11 @@
           </div>
           <v-alert v-else-if="usage.result.error.value" type="error" variant="tonal" class="usage-view__banner">
             {{ usage.result.error.value }}
-            <template #append><v-btn variant="text" size="small" @click="loadResult(true)">Retry</v-btn></template>
+            <template #append>
+              <v-btn v-if="resultErrorAction === 'subsystem'" variant="text" size="small" @click="update({ subsystem: '' })">All subsystems</v-btn>
+              <v-btn v-else-if="resultErrorAction === 'refresh'" variant="text" size="small" :loading="refreshing" @click="emit('refresh')">Refresh</v-btn>
+              <v-btn v-else variant="text" size="small" @click="loadResult(true)">Retry</v-btn>
+            </template>
           </v-alert>
           <div v-else-if="!resultFresh" class="usage-view__skeleton" aria-busy="true" aria-label="Loading what ran">
             <v-skeleton-loader v-for="card in 4" :key="card" type="card" class="usage-view__skeleton-card" />
@@ -168,7 +176,7 @@
     <!-- Between phone and wide layouts the panel floats over the view: a scrim
          separates it and closes it. -->
     <div v-if="selected && !compact && !wide" class="usage-view__scrim" aria-hidden="true" @click="closePanel" />
-    <aside v-if="selected && !compact" class="usage-view__panel" :class="{ 'usage-view__panel--floating': !wide }">
+    <aside v-if="selected && !compact" ref="panel" class="usage-view__panel" :class="{ 'usage-view__panel--floating': !wide }" tabindex="-1" @keydown="onPanelKeydown">
       <Vibe64UsageFunctionPanel v-bind="panelBindings" v-on="panelHandlers" />
     </aside>
     <v-bottom-sheet v-if="compact" :model-value="Boolean(selected)" scrollable @update:model-value="!$event && closePanel()">
@@ -179,7 +187,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, shallowRef, toRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, toRef, watch } from "vue";
 import { Vibe64UsageRecordDialog } from "@local/vibe64-usage-recording/client";
 
 import Vibe64UsageEntryPicker from "./Vibe64UsageEntryPicker.vue";
@@ -241,6 +249,16 @@ const mode = computed(() => props.state.mode || "calls");
 const snapshot = computed(() => usage.snapshot.value || usage.web.data.value?.snapshot || null);
 // Before the first scan there is nothing to retry: every read needs a scan.
 const notScanned = computed(() => [usage.entries, usage.web, usage.result].some((read) => read.errorCode.value === NOT_SCANNED_CODE));
+// What can be done about a failed read: Retry only helps a failure that can pass; the others name what changes it.
+const ENTRY_NOT_FOUND_CODE = "vibe64_usage_entry_not_found";
+function errorAction(code) {
+  if (code === ENTRY_NOT_FOUND_CODE) return "entry";
+  if (code === "vibe64_usage_subsystem_not_found") return "subsystem";
+  if (/^vibe64_(genesis_call_web_|invalid_genesis_city)/u.test(code)) return "refresh";
+  return "retry";
+}
+const webErrorAction = computed(() => errorAction(usage.web.errorCode.value));
+const resultErrorAction = computed(() => errorAction(usage.result.errorCode.value));
 const busy = computed(() => [usage.web, usage.result, usage.requests].some((read) => read.loading.value));
 
 function update(patch) {
@@ -254,15 +272,33 @@ function setMode(value) {
 
 // ---------------------------------------------------------------- one function
 
+// The panel takes the focus when it opens and gives it back to what opened it when it closes (Escape closes it), so a
+// keyboard person is never left behind the scrim. Phones use a sheet, which looks after its own focus.
+const panel = ref(null);
+let panelOpener = null;
+
 function selectNode(node) {
+  if (!selected.value && !compact.value) {
+    panelOpener = globalThis.document?.activeElement || null;
+    void nextTick(() => panel.value?.focus());
+  }
   selected.value = node;
   if (node.functionId) void usage.detail.run(node.functionId);
   else usage.detail.reset();
 }
 
 function closePanel() {
+  const opener = panelOpener;
+  panelOpener = null;
   selected.value = null;
   usage.detail.reset();
+  if (opener?.isConnected) void nextTick(() => opener.focus());
+}
+
+function onPanelKeydown(event) {
+  if (event.key !== "Escape") return;
+  event.stopPropagation();
+  closePanel();
 }
 
 // ---------------------------------------------------------------- entries, Imports and Calls
@@ -270,7 +306,27 @@ function closePanel() {
 const { search, kind, exactOnly, maxNodes, loadEntries, selectEntry, loadWeb, webData, webEntry, webFresh } = useVibe64UsageEntryReads({
   props, usage, mode, compact, pickerOpen, update, closePanel
 });
+// The answer on screen: the one asked for, or, while a read for the same entry, mode and subsystem runs (Exact only,
+// Show more), the one before it dimmed, so the canvas does not blink out for a skeleton.
+const webStale = computed(() => !webFresh.value && usage.web.loading.value && Boolean(webData.value)
+  && webData.value.entry.id === props.state.entry && webData.value.mode === mode.value
+  && (webData.value.subsystemId || "") === (props.state.subsystem || ""));
+const webShown = computed(() => webFresh.value || webStale.value);
+const truncatedText = computed(() => {
+  const imports = webData.value.mode === "imports";
+  const shown = (imports ? webData.value.files : webData.value.functions)?.length || webData.value.limits.maxNodes;
+  const where = props.state.subsystem ? " of this subsystem" : maxNodes.value < MORE_NODES ? "" : ". Zoom into a subsystem to see the rest";
+  return `Showing the first ${countLabel(shown, imports ? "file" : "function")}${where}.`;
+});
 const noEntries = computed(() => notScanned.value || (!usage.entries.items.value.length && !usage.entries.loading.value && !usage.entries.error.value && !search.value && !kind.value && Boolean(usage.snapshot.value)));
+
+let moreFailed = false;
+async function loadMoreEntries() {
+  moreFailed = false;
+  await usage.entries.more();
+  moreFailed = Boolean(usage.entries.error.value);
+}
+watch([search, kind], () => { moreFailed = false; });
 
 const railBindings = computed(() => ({
   entries: usage.entries.items.value,
@@ -287,8 +343,12 @@ const railHandlers = {
   "update:search": (value) => { search.value = value; },
   "update:kind": (value) => { kind.value = value; },
   select: selectEntry,
-  more: () => usage.entries.more(),
-  retry: loadEntries,
+  more: loadMoreEntries,
+  // Retry reads again what failed: the next page when that was the failure, so the pages already read stay.
+  retry: () => {
+    if (moreFailed) return loadMoreEntries();
+    return loadEntries();
+  },
   refresh: () => emit("refresh")
 };
 
@@ -317,7 +377,7 @@ const webView = computed(() => {
       plumbing: inside.filter((node) => node.plumbing).length
     };
   }
-  const data = webFresh.value ? webData.value : null;
+  const data = webShown.value ? webData.value : null;
   if (!data) return null;
   const scoped = zoomed ? { ...data, files: inSubsystem(data.files, zoomed), functions: inSubsystem(data.functions, zoomed) } : {};
   return { subsystems: data.subsystems, groups: data.groups, crossings: data.crossings, nodes: zoomed ? webNodes(mode.value, scoped) : [], edges: data.edges || [], plumbing: 0 };
@@ -452,6 +512,8 @@ defineExpose({ compact, selected, pickerOpen, search, kind, exactOnly });
 .usage-view__state h3, .usage-view__state p { margin: 0; }
 .usage-view__skeleton { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 12px; }
 .usage-view__skeleton-card { border-radius: 12px; }
+/* The answer being replaced stays in place, dimmed and not clickable, while the new one is read. */
+.usage-view__stale { opacity: .5; pointer-events: none; }
 .usage-view__note { margin: 0; color: rgb(var(--v-theme-on-surface-variant)); }
 .usage-view__panel { min-height: 0; overflow: auto; border-left: 1px solid rgb(var(--v-theme-outline-variant)); background: rgb(var(--v-theme-surface)); }
 .usage-view__panel--floating { position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; width: min(360px, 100%); border-left: 0; border-radius: var(--v64-shape-lg) 0 0 var(--v64-shape-lg); background: rgb(var(--v-theme-surface-container-high)); box-shadow: var(--v64-elevation-3); }

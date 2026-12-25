@@ -70,6 +70,20 @@ export function inspectErdLayout(schema, layout) {
 const ERD_APPLY = Object.freeze({ operation: "database erd apply", fields: ["revision", "moves"], required: ["revision", "moves"] });
 const ERD_MOVE_FIELDS = Object.freeze(["table", "x", "y", "pinned"]);
 
+/**
+ * Why one move of an agent's batch is refused, in words that say which rule it broke, or "" when it is acceptable.
+ */
+function erdMoveRefusal({ current, move, moves, tables }) {
+  if (typeof move?.table !== "string" || !move.table) return "it needs the table's qualified name.";
+  if (!tables.has(move.table)) return "this table is not in the current schema.";
+  if (!current) return "this table has no saved position. Open the ERD first so it is positioned.";
+  if (moves.has(move.table)) return "this table appears more than once in the batch.";
+  if (!Number.isFinite(move.x) || !Number.isFinite(move.y)) return "x and y must be numbers.";
+  if (Math.abs(move.x) > 10_000_000 || Math.abs(move.y) > 10_000_000) return "x and y must be between -10000000 and 10000000.";
+  if (move.pinned !== undefined && typeof move.pinned !== "boolean") return "pinned must be true or false.";
+  return "";
+}
+
 export function moveErdLayoutTables(schema, layout, input = {}) {
   refuseUnreadFields(input, ERD_APPLY);
   if (!Number.isSafeInteger(input.revision) || input.revision < 0 || !Array.isArray(input.moves) ||
@@ -82,16 +96,9 @@ export function moveErdLayoutTables(schema, layout, input = {}) {
   for (const [index, move] of input.moves.entries()) {
     refuseUnreadFields(move, { operation: `database erd apply move ${index + 1}`, fields: ERD_MOVE_FIELDS, required: ["table", "x", "y"] });
     const current = layout.nodes.find((node) => node.table === move?.table);
-    if (
-      !current || !tables.has(move.table) || moves.has(move.table) ||
-      !Number.isFinite(move.x) || !Number.isFinite(move.y) ||
-      Math.abs(move.x) > 10_000_000 || Math.abs(move.y) > 10_000_000 ||
-      (move.pinned !== undefined && typeof move.pinned !== "boolean")
-    ) {
-      throw vibe64Error(
-        "Each move needs a distinct, positioned table from the current schema and finite x/y coordinates. Open the ERD first if it has no saved positions.",
-        "vibe64_database_erd_move_entry_invalid"
-      );
+    const reason = erdMoveRefusal({ current, move, moves, tables });
+    if (reason) {
+      throw vibe64Error(`Move ${index + 1}${move?.table ? ` (${move.table})` : ""}: ${reason}`, "vibe64_database_erd_move_entry_invalid");
     }
     if (current.pinned && move.pinned !== false && (current.x !== move.x || current.y !== move.y)) {
       throw vibe64Error(`Unpin ${move.table} explicitly before moving it.`, "vibe64_database_erd_table_pinned");

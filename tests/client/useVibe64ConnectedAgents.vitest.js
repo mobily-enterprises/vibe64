@@ -25,6 +25,24 @@ beforeEach(() => {
 });
 
 describe("Connected agents page", () => {
+  it("is loading until the first read of the lists has finished, a failed one included, and not again after", async () => {
+    let release;
+    mocks.answer = () => new Promise((resolve) => { release = resolve; });
+    const page = useVibe64ConnectedAgents();
+    expect(page.loading.value).toBe(true);
+    const reading = page.load();
+    expect(page.loading.value).toBe(true);
+    release({ agents: [], tokens: [] });
+    await reading;
+    expect(page.loading.value).toBe(false);
+
+    mocks.answer = () => { throw new Error("offline"); };
+    const failed = useVibe64ConnectedAgents();
+    await failed.load();
+    expect(failed.loading.value).toBe(false);
+    expect(failed.loadError.value).toBe("offline");
+  });
+
   it("returns to the agent with the person's answer, replacing the page so Back cannot answer again", async () => {
     mocks.answer = (url, options) => options.method === "GET"
       ? { client: "Example agent" }

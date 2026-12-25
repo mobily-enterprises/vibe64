@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { portNumbers } from "get-port";
 import { vibe64SharedModes } from "@local/vibe64-execution/server";
+import { toPort } from "./runtimeEnv.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
@@ -59,10 +60,11 @@ function resolveListenTarget({
   options = {}
 }) {
   if (hasExplicitPortOption(options) || env.PORT !== "") {
-    const port = Number(explicitOptionValue(options, "port") ?? env.PORT);
+    const fromOption = hasExplicitPortOption(options);
+    const port = fromOption ? toPort(options.port, "The port option") : toPort(env.PORT);
     return {
       host: String(explicitOptionValue(options, "host") || env.HOST).trim() || "127.0.0.1",
-      port: Number.isFinite(port) ? port : 3000,
+      port,
       transport: "tcp"
     };
   }

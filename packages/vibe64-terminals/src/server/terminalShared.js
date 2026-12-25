@@ -54,7 +54,7 @@ function codexSessionWorktreeUnavailableFailure({
       ? "Session clone was removed. Recover this session before continuing with Codex."
       : closingReason
         ? `Session is ${closingReason}. Codex cannot start while the worktree is being archived.`
-        : `Session clone directory does not exist: ${workdir}`,
+        : "This session's source folder is missing. Prepare the workspace or recover this session, then try again.",
     workdir: String(workdir || "").trim()
   });
 }

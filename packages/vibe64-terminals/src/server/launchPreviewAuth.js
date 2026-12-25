@@ -145,15 +145,18 @@ function previewIdentitySelection(input = {}, {
   const identity = requestedName && requestedName !== "default"
     ? identities.find((entry) => entry.name === requestedName)
     : identities[0];
-  const skipped = !identity && requestedName
+  // With every entry skipped, the default identity is the first skipped entry's, so say why, not "none".
+  const namedSkipped = requestedName
     ? skippedIdentities.find((entry) => String(entry?.name || "").trim().toLowerCase() === requestedName)
     : null;
+  const defaultSkipped = !requestedName || requestedName === "default" ? skippedIdentities[0] || null : null;
+  const skipped = identity ? null : namedSkipped || defaultSkipped;
   if (skipped) {
     throw vibe64Error(
       `Managed app ${previewApplicationIdentityLabel(skipped)} is skipped. ${skipped.reason} ` +
         "Rename or remove it in Dashboard > App access.",
       "vibe64_preview_identity_name_skipped",
-      { params: { identityName: requestedName } }
+      { params: { identityName: requestedName || String(skipped.name || "") } }
     );
   }
   if (!identity) {

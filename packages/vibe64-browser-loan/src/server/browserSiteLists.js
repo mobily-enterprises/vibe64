@@ -56,8 +56,12 @@ function normalizeAsking(askBeforeNewSites) {
   return askBeforeNewSites;
 }
 
+// The person is told what to do; the file and the parse error stay in the details, for the logs.
 function unreadable(file, reason) {
-  return new AppError(500, `The browser's site lists (${file}) can't be read: ${reason}`, { code: "vibe64_browser_site_lists_unreadable" });
+  return new AppError(500, "Your saved site lists can't be read. Start again with empty lists to replace them.", {
+    code: "vibe64_browser_site_lists_unreadable",
+    details: { file, reason }
+  });
 }
 
 /**

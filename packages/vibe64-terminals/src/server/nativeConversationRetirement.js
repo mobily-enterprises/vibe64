@@ -1,4 +1,5 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { readAssistantChangeoverState, readSavedClaudeConversation } from "./mainConversationContext.js";
 
 const NATIVE_CONVERSATION_BINDING_KEY = /^(codex(?:_([a-z0-9_-]+))?|claude|opencode)_conversation_id$/u;
 
@@ -26,7 +27,7 @@ function conversationRecordBindings(metadata, record, mainBindings) {
     const engineId = assistantSelection?.engineId;
     if (typeof conversationId !== "string" || !conversationId || !RECORD_ENGINES.has(engineId) ||
         bindings.some((entry) => entry.engineId === engineId && entry.conversationId === conversationId)) continue;
-    const claude = engineId === "claude" ? JSON.parse(metadata[`claude_conversation_${conversationId}`] || "null") : null;
+    const claude = engineId === "claude" ? readSavedClaudeConversation(metadata, conversationId) : null;
     const workdir = claude?.nativeWorkdir ||
       mainBindings.find((entry) => entry.engineId === engineId && !entry.retired)?.workdir || metadata.source_path || "";
     const modelProviderId = engineId === "codex" ? metadata.codex_routing_home_provider || "openai" : "";
@@ -49,7 +50,7 @@ function conversationRecordBindings(metadata, record, mainBindings) {
 function nativeConversationBindings(session, options = {}) {
   const { retiredOnly = false } = options;
   const metadata = session.metadata || {};
-  const state = JSON.parse(metadata.assistant_changeover || "null");
+  const state = readAssistantChangeoverState(metadata);
   const bindings = (state?.retiredConversations || []).map((binding) => ({
     ...binding,
     engineId: binding.assistantSelection.engineId,
@@ -78,7 +79,7 @@ function nativeConversationBindings(session, options = {}) {
     const currentIdentity = metadata.agent_identity_provider === engineId &&
       metadata.agent_identity_conversation_id === conversationId;
     const claude = engineId === "claude"
-      ? JSON.parse(metadata[`claude_conversation_${conversationId}`] || "null") : null;
+      ? readSavedClaudeConversation(metadata, conversationId) : null;
     const workdir = metadata[`${prefix}_conversation_workdir`] || claude?.nativeWorkdir ||
       (currentIdentity ? metadata.agent_identity_workdir : "") || metadata.source_path || "";
     const modelProviderId = engineId === "codex"

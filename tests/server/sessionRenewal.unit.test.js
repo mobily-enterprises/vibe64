@@ -5548,3 +5548,21 @@ test("renewal retains the routed successor through backup creation and replaceme
   assert.equal(context.calls.selectionRequests[0].requested, undefined);
   assert.equal(completed.successor.attempt, 2);
 });
+
+test("retrying a failed renewal whose original session changed is refused in words, not hidden as a server fault", async () => {
+  const seedError = new Error("Vibe64 session is reserved for an in-progress renewal: renewal-hidden");
+  seedError.code = "vibe64_session_renewal_private";
+  const context = fixture({ seedErrors: [seedError] });
+  const failed = await failedConfirmedRenewal(context, "renewal:retry-lost-predecessor");
+  // A failed renewal past its acknowledgement while the original session is no longer quiesced (it is active).
+  context.artifacts.set(OLD_SESSION_ID, JSON.stringify({ ...failed, stage: SESSION_RENEWAL_STAGE.CANCELLING }));
+  assert.equal(context.sessions.get(OLD_SESSION_ID).status, "active");
+  await assert.rejects(context.newController().retrySessionRenewal(OLD_SESSION_ID, {
+    operationKey: failed.operationKey
+  }), (error) => (
+    error.code === "vibe64_session_renewal_acknowledged_predecessor_lost" &&
+    error.statusCode === 409 &&
+    error.retryable === false &&
+    error.message === "This renewal can no longer be retried because the original session changed. Cancel the renewal and start it again."
+  ));
+});

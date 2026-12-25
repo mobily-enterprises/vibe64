@@ -212,7 +212,7 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, inject, ref } from "vue";
+import { computed, inject, ref } from "vue";
 import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
 import { Vibe64AiTaskButton, VIBE64_AI_TASKS_KEY } from "@local/vibe64-ai-tasks/client";
 import { requestVibe64AccountConnectionsDialog } from "@/lib/vibe64AccountConnectionsDialog.js";
@@ -222,6 +222,7 @@ import Vibe64TemporaryActionTerminal from "@/components/studio/Vibe64TemporaryAc
 import Vibe64SessionArchiveProblem from "@/components/studio/vibe64-session/Vibe64SessionArchiveProblem.vue";
 import { writeClipboardText } from "@/lib/clipboard.js";
 import { saveWorkNoticeHeldReason } from "@/lib/vibe64SaveWorkButton.js";
+import { defineVibe64AsyncComponent } from "@/lib/vibe64AsyncComponent.js";
 import { useVibe64BoundedSpinner } from "@/composables/useVibe64BoundedSpinner.js";
 
 // Session activity above the chat: a stopped archive, connection recovery, the
@@ -260,9 +261,14 @@ const resourceRetryBusy = ref(false);
 const reconnectSpinning = useVibe64BoundedSpinner(() => props.agentConnectionStatus === "reconnecting");
 // A missing Stack tool is fixed first; the database panel waits for it.
 const workspaceSetupToolsMissing = ref(false);
-const LocalDatabaseServer = defineAsyncComponent(() => (
-  import("@local/vibe64-database-tools/client").then((module) => module.loadLocalDatabaseServer())
-));
+// Its chunk loads with a skeleton and, when the import fails, Retry and Reload Vibe64. The package gives the component
+// itself; the async component takes a module's default.
+const LocalDatabaseServer = defineVibe64AsyncComponent({
+  label: "Local database",
+  loader: () => import("@local/vibe64-database-tools/client")
+    .then((module) => module.loadLocalDatabaseServer())
+    .then((component) => ({ default: component }))
+});
 const saveWorkCanCreatePullRequest = computed(() => githubProject.value && !sessionPullRequest.value?.number &&
   saveWorkFailure.value?.code === "vibe64_pull_request_required");
 // The notice's buttons wait while Save and Update cannot act or a session renewal runs, and say why beside them.

@@ -70,7 +70,11 @@ const plan = computed(() => personalUsePlan(props.providerId));
 .ai-personal-use__note { align-items: flex-start; display: inline-flex; gap: 6px; }
 .ai-personal-use__link {
   background: none; border: 0; color: rgb(var(--v-theme-primary)); cursor: pointer; font: inherit;
-  font-size: .875rem; min-height: 24px; padding: 0; text-decoration: underline; text-underline-offset: 2px;
+  font-size: .875rem; min-height: 24px; padding: 0; position: relative; text-decoration: underline; text-underline-offset: 2px;
+}
+/* A finger gets a 48px target around the link, whatever its text size. */
+@media (pointer: coarse) {
+  .ai-personal-use__link::after { content: ""; inset: -12px -4px; position: absolute; }
 }
 .ai-personal-use__link:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
 </style>

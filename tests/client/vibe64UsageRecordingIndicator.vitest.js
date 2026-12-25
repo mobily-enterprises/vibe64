@@ -401,3 +401,20 @@ it("reports a refused stop", async () => {
   await view.click("Stop recording");
   expect(harness.reports).toEqual([expect.objectContaining({ message: "Only the project owner can record.", severity: "error" })]);
 });
+
+it("says so when dismissing a stopped recording after Open results fails", async () => {
+  server.routes[`POST /${STARTED.id}/dismiss`] = () => { throw Object.assign(new Error("The connection dropped."), { status: 503 }); };
+  const view = await mountIndicator({ recording: STATES.stopped });
+  await view.click("Open");
+  expect(view.opened).toEqual([{ recordingId: STARTED.id }]);
+  expect(harness.reports).toEqual([expect.objectContaining({ message: "The connection dropped.", severity: "error",
+    source: "vibe64.usage-recording.dismiss" })]);
+});
+
+it("gives the indicator's action buttons 48 px touch targets on coarse pointers", () => {
+  const style = source.styles.map((block) => block.content).join("\n");
+  const coarse = /@media \(pointer: coarse\) \{([^@]*?)\n\}/u.exec(style)?.[1] || "";
+  expect(coarse).toContain(".usage-recording-indicator__action");
+  expect(coarse).toMatch(/min-width: 48px;\s*min-height: 48px;/u);
+  expect(source.template.content.match(/usage-recording-indicator__action/gu)?.length).toBeGreaterThanOrEqual(4);
+});

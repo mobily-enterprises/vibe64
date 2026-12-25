@@ -21,7 +21,7 @@
       aria-label="Project"
     >
       <button
-        v-for="tab in projectTabs"
+        v-for="(tab, index) in projectTabs"
         :key="tab.id"
         class="studio-home-shell-project-tab"
         :class="{ 'studio-home-shell-project-tab--active': projectPane === tab.id }"
@@ -31,7 +31,9 @@
         :aria-label="tab.name"
         :title="tab.name"
         :aria-selected="projectPane === tab.id ? 'true' : 'false'"
+        :tabindex="tabStop(tab, index) ? 0 : -1"
         @click="emit('select-pane', tab.id)"
+        @keydown="moveBetweenTabs($event, index)"
       >
         {{ tab.label }}
       </button>
@@ -72,7 +74,7 @@
 // phone), the lesson toggle, and the hosts that the recording indicator and Preview's toolbar fill.
 import Vibe64LessonToggle from "@/components/learning/Vibe64LessonToggle.vue";
 
-defineProps({
+const props = defineProps({
   chatCollapsed: { default: false, type: Boolean },
   chatColumnVisible: { default: false, type: Boolean },
   chatToggleIcon: { default: "", type: String },
@@ -89,6 +91,22 @@ defineProps({
   usageRecordingHostId: { default: "", type: String }
 });
 const emit = defineEmits(["select-pane", "update:chat-collapsed"]);
+
+// One tab stop for the pair, on the shown tab (the first while none is): the arrow keys, Home and End move between
+// the tabs and show the one they land on.
+const tabStop = (tab, index) => (props.projectTabs.some((candidate) => candidate.id === props.projectPane)
+  ? props.projectPane === tab.id
+  : index === 0);
+function moveBetweenTabs(event, index) {
+  const count = props.projectTabs.length;
+  const target = { ArrowRight: index + 1, ArrowDown: index + 1, ArrowLeft: index - 1, ArrowUp: index - 1, Home: 0, End: count - 1 }[event.key];
+  if (target === undefined || event.altKey || event.ctrlKey || event.metaKey || count < 2) return;
+  event.preventDefault();
+  const next = (target + count) % count;
+  const buttons = event.currentTarget.parentElement?.querySelectorAll('[role="tab"]');
+  emit("select-pane", props.projectTabs[next].id);
+  buttons?.[next]?.focus();
+}
 </script>
 
 <style scoped>

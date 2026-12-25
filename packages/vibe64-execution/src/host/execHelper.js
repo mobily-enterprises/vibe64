@@ -3,6 +3,7 @@
 // person, application or service account the request names. The modules beside
 // it import only Node built-ins and each other; a release bundles them into this
 // one file, which is installed and run on its own.
+import { constants as osConstants } from "node:os";
 import process from "node:process";
 
 import { handleStagingAccountOperation } from "./stagingAccounts.js";
@@ -205,7 +206,21 @@ async function main() {
   if (child.error) {
     throw child.error;
   }
-  process.exit(typeof child.status === "number" ? child.status : 1);
+  process.exit(commandExitCode(child, command));
+}
+
+/**
+ * The exit code for a command that ended: its own status, or `128 + signal number` (the shell's convention) for one a
+ * signal ended, with one stderr line naming the signal, so a kill is never mistaken for the command's own failure.
+ * @param {{ status: number | null, signal?: string | null }} child
+ * @param {string} command
+ */
+function commandExitCode(child, command = "") {
+  if (typeof child.status === "number") return child.status;
+  if (!child.signal) return 1;
+  process.stderr.write(`Vibe64 exec helper: ${command || "the command"} was ended by ${child.signal}.\n`);
+  const number = osConstants.signals[child.signal];
+  return typeof number === "number" ? 128 + number : 1;
 }
 
 // Last, so that every constant above exists before main() runs.
@@ -215,3 +230,5 @@ if (import.meta.main) {
     process.exit(error?.exitCode === PERSON_REFUSED_EXIT_CODE ? PERSON_REFUSED_EXIT_CODE : 2);
   });
 }
+
+export { commandExitCode };

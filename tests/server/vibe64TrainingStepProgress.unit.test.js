@@ -368,6 +368,20 @@ test("invalid, cross-attempt or full step records fail closed without writes; a 
   assert.equal((await f.owner.answer({ ...api, actor: f.actor, attemptId: attempt.attemptId, stepId: "pick-answer", selected: [1], requestId: "answer-1" })).outcome, "passed");
 });
 
+test("a step record at its last revision refuses a new result with a 409 the learner reads, writing nothing", async t => {
+  const f = await fixture(t);
+  const attempt = await f.start();
+  await f.owner.done({ ...api, actor: f.actor, attemptId: attempt.attemptId, stepId: "try-it", requestId: "done-1" });
+  const valid = JSON.parse(await readFile(f.files.stepProgress, "utf8"));
+  await writeFile(f.files.stepProgress, `${JSON.stringify({ ...valid, revision: Number.MAX_SAFE_INTEGER })}\n`);
+  const before = await readFile(f.files.stepProgress);
+  await assert.rejects(f.owner.answer({ ...api, actor: f.actor, attemptId: attempt.attemptId, stepId: "pick-answer", selected: [1], requestId: "answer-1" }), {
+    code: "VIBE64_TRAINING_STEP_REVISION_LIMIT", statusCode: 409,
+    message: "Step progress reached its revision limit. No result was written."
+  });
+  assert.deepEqual(await readFile(f.files.stepProgress), before);
+});
+
 test("a lesson in the retired version 1 format cannot be started", async t => {
   const v1 = await fixture(t, { lessonVersion: 1 });
   await assert.rejects(v1.start(), { code: "VIBE64_TRAINING_LESSON_VERSION" });

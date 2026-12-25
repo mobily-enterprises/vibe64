@@ -152,3 +152,11 @@ test("a release reads its version, lockfile and changelog only from inside the p
   assert.notEqual(version, "9.9.9", "the version was read from a package.json outside the project");
   assert.equal(version.code, "vibe64_path_outside_root");
 });
+
+test("a pyproject.toml with Windows line endings has its static version read and changed, line endings kept", async (t) => {
+  const pyproject = "[build-system]\r\nrequires = [\"setuptools\"]\r\n\r\n[project] # the package\r\nname = \"notes-client\"\r\nversion = \"1.4.2\"  # released\r\n";
+  const root = await project(t, { "python/pyproject.toml": pyproject });
+  assert.equal(await readSourceVersion({ projectRoot: root, entry: pythonEntry }), "1.4.2");
+  const change = await prepareReleaseChange({ projectRoot: root, entry: pythonEntry, version: "1.5.0", notes: "- Change.", date: "2026-10-23" });
+  assert.equal(change.files[0].after, pyproject.replace("version = \"1.4.2\"", "version = \"1.5.0\""));
+});

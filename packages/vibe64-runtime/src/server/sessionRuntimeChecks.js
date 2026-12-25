@@ -41,7 +41,7 @@ function assertSupportedSession(session = {}) {
 function assertUsableSession(session = {}) {
   if (vibe64SessionStatusIsHidden(session.status)) {
     throw vibe64Error(
-      `Vibe64 session is reserved for an in-progress renewal: ${toText(session.sessionId) || "(unknown)"}`,
+      `Vibe64 session ${toText(session.sessionName) || toText(session.sessionId) || "(unknown)"} is reserved for an in-progress renewal. Try again when the renewal has finished.`,
       "vibe64_session_renewal_private"
     );
   }

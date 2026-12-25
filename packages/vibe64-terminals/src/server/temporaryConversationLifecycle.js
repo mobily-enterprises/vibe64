@@ -87,7 +87,7 @@ function createTemporaryConversationLifecycle({
       }
       const fixRequired = task?.turn.routing === "fix";
       const requestedPreferences = fixRequired ? { mode: "fix" } : input.assistantRouting || inheritedPreferences;
-      if (requestedPreferences.mode === "auto") throw temporaryAutoModeRefusal();
+      if (requestedPreferences.mode === "auto") throw temporaryAutoModeRefusal(owner);
       if (!owner && ["senior", "junior"].includes(requestedPreferences.mode)) throw teamTemporaryModesRefusal();
       // A Custom model asked for here is resolved and checked as changing to it is (updateTemporaryConversation).
       const customOverride = requestedPreferences === input.assistantRouting && requestedPreferences.mode === "custom"
@@ -274,7 +274,9 @@ function createTemporaryConversationLifecycle({
       const record = await ctx.runtime.store.readSessionConversation(sessionId, input.conversationId);
       if (!record) return { ok: true, deleted: true };
       if (routingRequest(record)?.helper) {
-        throw new Error("The routing helper could not be closed. Retry closing this conversation to finish cleanup.");
+        throw new AppError(409, "The routing helper could not be closed. Retry closing this conversation to finish cleanup.", {
+          code: "vibe64_conversation_close_helper_busy"
+        });
       }
       return conversationRuntime.deletePersistentConversation(chatTurns.persistentConversationOptions(ctx, record));
     });

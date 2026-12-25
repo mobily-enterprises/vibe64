@@ -9,7 +9,7 @@ import {
   writeCodexAppServerIdentityMetadata
 } from "@local/vibe64-runtime/server/codexAppServerSessionBridge";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
-import { requireCompletedNativeConversationReplacement, STATE_KEY } from "./mainConversationContext.js";
+import { readAssistantChangeoverState, requireCompletedNativeConversationReplacement, STATE_KEY } from "./mainConversationContext.js";
 import { createCodexMainMessagePreparation } from "./mainConversationMessages.js";
 import { isZapHandover } from "../shared/conversationZap.js";
 import { asSentence } from "../shared/sentenceText.js";
@@ -39,7 +39,7 @@ const MAIN_CONVERSATION_PRESENTATION = Object.freeze({
 
 function requireCompletedConversationRewind(session) {
   requireCompletedNativeConversationReplacement(session);
-  const state = JSON.parse(session?.metadata?.[STATE_KEY] || "null");
+  const state = readAssistantChangeoverState(session?.metadata);
   if (state?.rewind && !state.rewind.completed) {
     throw new AppError(409, "An unfinished conversation Undo from a previous release blocks assistant work. Complete it using the previous release before upgrading.", { code: "vibe64_conversation_rewind_pending" });
   }

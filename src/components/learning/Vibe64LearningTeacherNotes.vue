@@ -11,6 +11,8 @@ const props = defineProps({
 });
 const notes = computed(() => props.learning.notes.value);
 const status = computed(() => props.learning.notesState);
+// The read failed: nothing is known about the notes, so the pane must not say there are none or invite new ones.
+const readFailed = computed(() => Boolean(status.value.error) && !notes.value);
 const editing = ref(false);
 const confirmingClear = ref(false);
 const draft = ref("");
@@ -57,6 +59,12 @@ async function clear() {
       data-test="teacher-notes-error"
     >
       {{ status.error }}
+      <v-btn
+        v-if="readFailed" variant="text" class="vibe64-teacher-notes__retry" :loading="status.loading"
+        :disabled="status.loading" data-test="teacher-notes-retry" @click="learning.readNotes()"
+      >
+        Retry
+      </v-btn>
     </v-alert>
     <template v-if="editing">
       <v-textarea
@@ -81,13 +89,16 @@ async function clear() {
     </template>
     <template v-else>
       <Vibe64LearningMarkdown v-if="notes?.text" class="vibe64-teacher-notes__text" :text="notes.text" />
-      <p v-else-if="!status.loading" class="vibe64-teacher-notes__empty" data-test="teacher-notes-empty">
+      <v-skeleton-loader
+        v-else-if="status.loading" type="paragraph" aria-label="Loading your notes" data-test="teacher-notes-loading"
+      />
+      <p v-else-if="!readFailed" class="vibe64-teacher-notes__empty" data-test="teacher-notes-empty">
         Nothing yet. Colleague adds notes as it teaches you.
       </p>
       <p v-if="notes?.text && updated" class="vibe64-teacher-notes__updated">{{ updated }}</p>
       <div class="vibe64-teacher-notes__actions">
         <v-btn
-          variant="tonal" rounded="pill" :disabled="status.loading || status.saving"
+          variant="tonal" rounded="pill" :disabled="status.loading || status.saving || readFailed"
           data-test="teacher-notes-edit" @click="edit"
         >
           {{ notes?.text ? "Edit" : "Write notes" }}

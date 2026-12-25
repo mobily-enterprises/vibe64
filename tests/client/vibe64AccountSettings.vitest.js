@@ -2,13 +2,13 @@ import { readFile } from "node:fs/promises";
 import { createRenderer, ref, ssrContextKey } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ themeChange: vi.fn() }));
+const mocks = vi.hoisted(() => ({ themeChange: vi.fn(), accountRows: [] }));
 vi.mock("vuetify", () => ({ useDisplay: () => ({ smAndDown: ref(false), xs: ref(false) }), useTheme: () => ({ change: mocks.themeChange }) }));
 vi.mock("@local/vibe64-accounts/client", async () => ({
   ...(await import("../../packages/vibe64-accounts/src/client/onboarding/aiOnboardingEvents.js")),
   AiSetup: {},
   ProviderAccountsSetup: {},
-  accountRowsForStatus: () => [],
+  accountRowsForStatus: () => mocks.accountRows,
   useVibe64Accounts: () => ({ status: ref(null), savePersonalAiProfileCommand: {}, refresh: vi.fn(), reloadLocalStatus: vi.fn() })
 }));
 
@@ -36,6 +36,7 @@ afterEach(() => {
   for (const app of apps.splice(0)) if (app._container?.__vue_app__) app.unmount();
   vi.unstubAllGlobals();
   mocks.themeChange.mockReset();
+  mocks.accountRows = [];
 });
 
 // The account settings' own setup (its template is not drawn), with the page's props.
@@ -57,6 +58,22 @@ function stubEventWindow(fields = {}) {
     }
   });
 }
+
+describe("the account button's name", () => {
+  const loaded = (rows) => {
+    mocks.accountRows = rows;
+    return mount({ accounts: { status: ref({ accounts: rows }), savePersonalAiProfileCommand: {}, refresh: vi.fn(), reloadLocalStatus: vi.fn() } });
+  };
+
+  it("says a connection needs attention, and the dot on the tab is an image with that name", async () => {
+    expect(loaded([{ id: "github", connected: false }]).accountButtonLabel).toBe("Account menu, a connection needs attention");
+    expect(await componentSource()).toMatch(/<span[^>]*vibe64-auth-settings__provider-attention"\s+role="img"\s+aria-label="Needs attention"/u);
+  });
+
+  it("stays plain while every connection is made", () => {
+    expect(loaded([{ id: "github", connected: true }]).accountButtonLabel).toBe("Account menu");
+  });
+});
 
 describe("standalone personal AI profile settings", () => {
   it("opens the account settings dialog directly on the personal profile section", () => {
@@ -230,7 +247,8 @@ describe("standalone personal AI profile settings", () => {
   // Placement rules of the menu and the dialog's phone layout, drawn only in a browser.
   it("puts Account settings and Redo onboarding in one account menu", async () => {
     const component = await componentSource();
-    expect(component).toContain('aria-label="Account menu"');
+    expect(component).toContain(':aria-label="accountButtonLabel"');
+    expect(component).toContain('"Account menu, a connection needs attention" : "Account menu"');
     expect(component).toMatch(/title="Account settings"[\s\S]*v-if="aiOnboardingAvailable"[\s\S]*title="Redo onboarding"/u);
   });
 

@@ -23,6 +23,7 @@ import {
   namedFilesChecksum,
   noReadBackCredentials,
   readCredentialText,
+  registryStatusMessage,
   runTool,
   settingsOf,
   toolEnvironment,
@@ -159,7 +160,9 @@ async function readIndex({ index, project, addressPolicy }) {
     addressPolicy
   });
   if (response.status === 404 || (response.status >= 300 && response.status < 400)) return [];
-  if (!response.ok) throw publishError("VIBE64_PUBLISH_PYPI_INDEX_FAILED", `The Python index answered ${response.status} for ${project}.`);
+  if (!response.ok) {
+    throw publishError("VIBE64_PUBLISH_PYPI_INDEX_FAILED", registryStatusMessage("The Python index", response.status, `reading ${project}`));
+  }
   return indexFiles(response);
 }
 

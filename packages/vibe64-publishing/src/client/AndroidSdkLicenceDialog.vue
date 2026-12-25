@@ -13,6 +13,8 @@ const emit = defineEmits(["update:modelValue"]);
 const licence = ref(null);
 const agreed = ref(false);
 const busy = ref(false);
+// The ~1.9 GB download is running: the dialog stays open so its failure is seen here, and no second download starts.
+const downloading = ref(false);
 const error = ref("");
 const accepted = computed(() => {
   const record = props.state?.toolchains?.androidLicence;
@@ -35,7 +37,9 @@ watch(() => props.modelValue, async (open) => {
 });
 
 async function install() {
+  if (downloading.value) return;
   busy.value = true;
+  downloading.value = true;
   error.value = "";
   try {
     if (!accepted.value) {
@@ -47,12 +51,13 @@ async function install() {
     error.value = failure.message;
   } finally {
     busy.value = false;
+    downloading.value = false;
   }
 }
 </script>
 
 <template>
-  <v-dialog :model-value="modelValue" max-width="680" scrollable @update:model-value="emit('update:modelValue', $event)">
+  <v-dialog :model-value="modelValue" max-width="680" :persistent="downloading" scrollable @update:model-value="emit('update:modelValue', $event)">
     <v-card rounded="xl">
       <v-card-title class="publish-dialog__title"><v-icon icon="$android" class="mr-2" color="success" />Android build tools</v-card-title>
       <v-card-text class="publish-licence">
@@ -70,12 +75,13 @@ async function install() {
           <v-checkbox v-if="!accepted" v-model="agreed" density="compact" hide-details label="I have read and accept the Android Software Development Kit License Agreement." />
           <v-alert v-else color="success" density="compact" variant="tonal">You accepted this licence on this computer.</v-alert>
         </template>
+        <p v-if="downloading" class="publish-licence__packages" role="status">Downloading the tools. This can take several minutes; keep this window open.</p>
         <v-alert v-if="error" class="mt-3" type="error" variant="tonal">{{ error }}</v-alert>
       </v-card-text>
       <v-card-actions class="publish-dialog__actions">
         <v-spacer />
-        <v-btn rounded="pill" variant="text" @click="emit('update:modelValue', false)">Cancel</v-btn>
-        <v-btn :disabled="!licence || !(accepted || agreed)" :loading="busy && Boolean(licence)" prepend-icon="$download" color="primary" rounded="pill" variant="flat" @click="install">
+        <v-btn :disabled="downloading" rounded="pill" variant="text" @click="emit('update:modelValue', false)">Cancel</v-btn>
+        <v-btn :disabled="!licence || !(accepted || agreed) || downloading" :loading="busy && Boolean(licence)" prepend-icon="$download" color="primary" rounded="pill" variant="flat" @click="install">
           {{ accepted ? "Download tools" : "Accept and download" }}
         </v-btn>
       </v-card-actions>

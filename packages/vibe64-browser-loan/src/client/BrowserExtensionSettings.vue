@@ -9,8 +9,8 @@ import { useBrowserExtension } from "./useBrowserLoan.js";
 // site, and where the browser is lent now. A session's top bar lends it.
 const extension = useBrowserExtension();
 const {
-  allowText, askBeforeNewSites, blockText, canLend, listErrors, loadError, loading, loan, loanError, saveError, saved, saving,
-  stopping
+  allowText, askBeforeNewSites, blockText, canLend, listErrors, listsUnreadable, loadError, loading, loan, loanError, saveError, saved,
+  saving, stopping
 } = extension;
 
 const STEPS = Object.freeze([
@@ -22,6 +22,7 @@ const STEPS = Object.freeze([
 
 const loanWords = computed(() => {
   const current = loan.value;
+  if (!current && loanError.value) return "Could not check where your browser is lent.";
   if (!current?.active) return "Your browser is not lent to any session.";
   const until = current.endsAt ? `until ${clockTime(current.endsAt)}` : "until you stop it";
   return `Lent to a session of ${current.projectSlug} ${until}.`;
@@ -41,6 +42,7 @@ const loanWords = computed(() => {
     <v-alert v-else-if="loadError" border="start" type="error" variant="tonal" role="alert">
       <p class="mb-2">{{ loadError }}</p>
       <v-btn size="small" variant="text" @click="extension.load()">Try again</v-btn>
+      <v-btn v-if="listsUnreadable" size="small" variant="text" @click="extension.startAgain()">Start with empty lists</v-btn>
     </v-alert>
     <v-alert v-else-if="!canLend" border="start" type="info" variant="tonal" data-vibe64-browser-not-lender>
       This account can't lend its browser to a session here.
@@ -113,7 +115,10 @@ const loanWords = computed(() => {
           >
             {{ stopping ? "Stopping…" : "Stop" }}
           </v-btn>
-          <v-alert v-if="loanError" class="mt-3" density="compact" type="error" variant="tonal" role="alert">{{ loanError }}</v-alert>
+          <v-alert v-if="loanError" class="mt-3" density="compact" type="error" variant="tonal" role="alert">
+            <p class="mb-2">{{ loanError }}</p>
+            <v-btn size="small" variant="text" @click="extension.readLoan()">Try again</v-btn>
+          </v-alert>
         </v-card-text>
       </v-card>
 

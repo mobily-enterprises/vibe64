@@ -410,7 +410,7 @@ test("a viewing link serves only its page's files, sandboxed to them, and nothin
     now += 16 * 60 * 1000;
     const lapsed = await get(filesRoute, { token, "*": "index.html" });
     assert.equal(lapsed.statusCode, 404, "a link lapses after 15 idle minutes");
-    assert.match(String(lapsed.payload), /link has ended/u);
+    assert.match(String(lapsed.payload), /link has ended\. Press Reload page above the page in Vibe64/u, "it names the viewer's Reload, which makes a new link");
   }, { clock: () => now });
 });
 
@@ -573,7 +573,9 @@ test("each change to a page is announced once to its project, with the page and 
     const before = published.length;
     await assert.rejects(inProject(() => pages.updatePage({ pageId: page.id, files: files("<p>x</p>"), by: alice, sessionId: "s" })), { code: "vibe64_pages_archived" });
     await assert.rejects(inProject(() => pages.updatePageData({ pageId: page.id, data: Buffer.from("not json").toString("base64"), by: alice, sessionId: "s" })),
-      { code: "vibe64_pages_refresh_invalid" });
+      { code: "vibe64_pages_data_invalid", status: 400 });
+    await assert.rejects(inProject(() => pages.updatePageData({ pageId: page.id, data: Buffer.alloc(5 * 1024 * 1024 + 1, "a").toString("base64"), by: alice, sessionId: "s" })),
+      { code: "vibe64_pages_data_invalid", status: 400, message: "A page's data.json holds at most 5 MiB." });
     assert.equal(published.length, before, "a failed update announces nothing");
 
     // Deleting the archived page tells the other Pages lists and an open viewer that it is gone.

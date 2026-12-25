@@ -41,6 +41,12 @@ const AI_TASK_MESSAGES = Object.freeze({
   }),
   progress: Object.freeze({
     activity: "Activity",
+    state: Object.freeze({
+      active: "In progress",
+      done: "Done",
+      failed: "Failed",
+      pending: "Not started yet"
+    }),
     unavailable: "Nothing is lost. The fix continues from here."
   }),
   status: Object.freeze({

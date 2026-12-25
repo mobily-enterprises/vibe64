@@ -68,3 +68,23 @@ it("says the holder's own words once the session stays busy for twelve attempts,
   await vi.advanceTimersByTimeAsync(120_000);
   expect(upload.request).toHaveBeenCalledTimes(12);
 });
+
+// Each wait is said to the caller as it begins, in the holder's own words, so the row says why it waits instead of
+// looking like an upload that is stuck.
+it.each([
+  ["refused", () => Promise.reject(Object.assign(new Error("This session is being saved. Try again when Save finishes."),
+    { code: BUSY, status: 409 })), "This session is being saved. Try again when Save finishes."],
+  ["answered", () => Promise.resolve({ ok: false, code: BUSY, error: "The workspace is being prepared. Try again when it is ready.",
+    retryable: true }), "The workspace is being prepared. Try again when it is ready."],
+  ["lost", () => Promise.reject(Object.assign(new Error("Assistant attachment could not be uploaded."), { status: 504 })),
+    "Vibe64 did not answer. Sending the file again."]
+])("tells the caller why it waits before sending a %s attachment again", async (_kind, refusal, words) => {
+  const onWaiting = vi.fn();
+  upload.request.mockImplementationOnce(refusal).mockResolvedValueOnce({ ok: true, attachmentId: "attachment-3" });
+  const sending = useVibe64AttachmentCommands().uploadAttachment("session-a", file, { onWaiting });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(onWaiting).toHaveBeenCalledExactlyOnceWith(words);
+  await vi.advanceTimersByTimeAsync(5_000);
+  await expect(sending).resolves.toEqual({ ok: true, attachmentId: "attachment-3" });
+  expect(onWaiting).toHaveBeenCalledTimes(1);
+});

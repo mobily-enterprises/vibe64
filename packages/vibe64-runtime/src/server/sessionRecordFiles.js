@@ -340,7 +340,18 @@ function createSessionRecordFiles({ state, storePaths }) {
     const ids = await conversationIdsFromPaths(sessionPaths);
     const records = await Promise.all(ids.map(async (conversationId) => {
       const text = await readTextIfExists(conversationRecordPath(sessionPaths, conversationId), sessionPaths.sessionRoot);
-      return text ? JSON.parse(text) : null;
+      if (!text) return null;
+      let record;
+      try {
+        record = JSON.parse(text);
+      } catch {
+        record = null;
+      }
+      // The refusal names the chat, so the person can tell which record to repair.
+      if (!isPlainObject(record) || typeof record.createdAt !== "string") {
+        throw vibe64Error(`Invalid vibe64 conversation record: ${conversationId}`, "vibe64_invalid_conversation_record");
+      }
+      return record;
     }));
     return records.filter(Boolean).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
   }

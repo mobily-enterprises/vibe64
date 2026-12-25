@@ -319,11 +319,16 @@ function vibe64SessionStatusIsHidden(status) {
   return HIDDEN_VIBE64_SESSION_STATUSES.has(assertVibe64SessionStatus(status));
 }
 
+// The session a renewal refusal names: its label when the caller read the session whole, else its id.
+function renewingSessionName(session = {}) {
+  return toText(session.sessionName) || toText(session.sessionId) || "(unknown)";
+}
+
 function assertNormalSessionIsReadable(session = {}) {
   const status = assertVibe64SessionStatus(session.status);
   if (HIDDEN_VIBE64_SESSION_STATUSES.has(status)) {
     throw vibe64Error(
-      `Vibe64 session is reserved for an in-progress renewal: ${toText(session.sessionId) || "(unknown)"}`,
+      `Vibe64 session ${renewingSessionName(session)} is reserved for an in-progress renewal. Try again when the renewal has finished.`,
       "vibe64_session_renewal_private"
     );
   }
@@ -334,7 +339,7 @@ function assertNormalSessionIsMutable(session = {}) {
   const readable = assertNormalSessionIsReadable(session);
   if (readable.status === VIBE64_SESSION_STATUS.RENEWAL_QUIESCED) {
     throw vibe64Error(
-      `Vibe64 session is read-only while its renewal is in progress: ${toText(session.sessionId) || "(unknown)"}`,
+      `Vibe64 session ${renewingSessionName(session)} is read-only while its renewal is in progress. Try again when the renewal has finished.`,
       "vibe64_session_renewal_quiesced"
     );
   }

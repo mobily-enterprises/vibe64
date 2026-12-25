@@ -148,14 +148,12 @@ function createSecretQuestionsService({ project, publishSessionChanged, noteMain
   /** The person's question by name, refused unless the session asked it and still waits for it. */
   function waitingQuestion(questions, name) {
     const question = questions.find((entry) => entry.name === name);
-    if (!question || question.state !== "asked") {
-      throw vibe64Error(
-        `This session isn't waiting for ${name}: its AI asks for a value before it can be given.`,
-        "vibe64_secret_question_not_asked",
-        { status: 404 }
-      );
-    }
-    return question;
+    if (question?.state === "asked") return question;
+    // A second tab, or a double submit, answers a question that was just answered: say so, so the value is not given again.
+    const message = question?.state === "given" ? `${name} was already given to this session.`
+      : question?.state === "declined" ? `${name} was already declined for this session.`
+        : `This session isn't waiting for ${name}: its AI asks for a value before it can be given.`;
+    throw vibe64Error(message, "vibe64_secret_question_not_asked", { status: 404 });
   }
 
   /** @param {string} sessionId */

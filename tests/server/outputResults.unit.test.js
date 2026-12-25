@@ -398,7 +398,7 @@ test("a run's declared downloads together are held to the run's total limit, and
       terminalSessionId: "terminal-run-too-large"
     }),
     (error) => error?.code === "vibe64_output_result_too_large" &&
-      error.message === "This run's declared downloads exceed their 512 MB total limit."
+      error.message === "The declared download \"third\" (dist/third) takes this run's declared downloads past their 512 MB total limit."
   );
   assert.deepEqual(await listOutputResults(fixture.session), []);
   assert.deepEqual((await readdir(outputResultsRoot(fixture.session))).filter((name) => name !== "index.json"), []);
@@ -432,7 +432,7 @@ for (const [name, change] of [
         terminalSessionId: "terminal-changed"
       }),
       (error) => error?.code === "vibe64_output_result_changed" &&
-        error.message === "A declared download changed while Vibe64 was snapshotting it. Run the output again."
+        error.message === "The declared download \"hello\" (dist/hello) changed while Vibe64 was snapshotting it. Run the output again."
     );
     assert.equal(changed, true, "the file changed during the copy");
     assert.deepEqual(await listOutputResults(fixture.session), []);
@@ -449,9 +449,44 @@ test("a download that takes its run past the run's total limit says so, not a pe
   const file = downloadSizeRefusal(OUTPUT_RESULT_MAX_BYTES + 1, 0);
   assert.equal(file.code, "vibe64_output_result_too_large");
   assert.equal(file.message, "A declared download exceeds the 256 MB result limit.");
+  assert.equal(
+    downloadSizeRefusal(OUTPUT_RESULT_MAX_BYTES + 1, 0, 'The declared download "big" (dist/big)').message,
+    'The declared download "big" (dist/big) exceeds the 256 MB result limit.'
+  );
   for (const runBytes of [500 * megabytes, OUTPUT_RUN_MAX_BYTES]) {
     const run = downloadSizeRefusal(20 * megabytes, runBytes);
     assert.equal(run.code, "vibe64_output_result_too_large");
-    assert.equal(run.message, "This run's declared downloads exceed their 512 MB total limit.");
+    assert.equal(run.message, "A declared download takes this run's declared downloads past their 512 MB total limit.");
   }
+});
+
+// A target that declares several downloads: the refusal says which one to fix, by its name and its path.
+test("each refusal of a declared download names the download it is about", async (t) => {
+  const fixture = await outputResultFixture(t);
+  const ordinaryPath = path.join(fixture.sourceRoot, "dist", "ordinary");
+  await writeFile(ordinaryPath, "ordinary\n");
+  await symlink(ordinaryPath, path.join(fixture.sourceRoot, "dist", "symbolic"));
+  await link(ordinaryPath, path.join(fixture.sourceRoot, "dist", "hard-linked"));
+  await writeFile(path.join(fixture.sourceRoot, "dist", "fine"), "fine\n");
+  const refusal = async (declared) => {
+    const error = await snapshotDeclaredOutputResults({
+      downloads: [download({ id: "fine", name: "fine", path: "dist/fine" }), declared],
+      outputTargetId: "build",
+      session: fixture.session,
+      terminalSessionId: `terminal-${declared.id}`
+    }).then(() => null, (failure) => failure);
+    return error?.message;
+  };
+  assert.equal(
+    await refusal(download({ id: "gone", name: "Missing report", path: "dist/missing" })),
+    'The declared download "Missing report" (dist/missing) is missing or is a symbolic link.'
+  );
+  assert.equal(
+    await refusal(download({ id: "linked", name: "Linked", path: "dist/hard-linked" })),
+    'The declared download "Linked" (dist/hard-linked) must be one ordinary, non-linked file.'
+  );
+  assert.equal(
+    await refusal(download({ id: "bad", name: "Escapes", path: "../outside" })),
+    'The declared download "Escapes" (../outside) has an invalid path.'
+  );
 });

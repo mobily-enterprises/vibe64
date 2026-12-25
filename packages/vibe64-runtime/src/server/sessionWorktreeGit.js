@@ -92,6 +92,27 @@ async function readWorktreeGitFact(worktreePath, args = [], fallback = "") {
   return result.ok ? toText(result.stdout || result.output) : fallback;
 }
 
+/**
+ * A fact a renewal proof compares with what its recovery recorded. A git command that failed or timed out is a
+ * refusal that says so (retry), never an empty fact the proof would take for a changed commit or branch.
+ * @param {string} worktreePath
+ * @param {string[]} args the git arguments
+ * @param {string} what the fact in a person's words ("commit", "branch")
+ */
+async function requireWorktreeGitFact(worktreePath, args = [], what = "state") {
+  const result = await runGit(worktreePath, args, {
+    timeout: 15_000
+  });
+  if (!result.ok) {
+    throw Object.assign(vibe64Error(
+      `Vibe64 could not read the repository's ${what} just now. Nothing was changed; try again.`,
+      "vibe64_worktree_git_fact_unreadable",
+      { details: { what }, status: 409 }
+    ), { retryable: true });
+  }
+  return toText(result.stdout || result.output);
+}
+
 function sameResolvedPath(left = "", right = "") {
   return Boolean(left && right) && path.resolve(left) === path.resolve(right);
 }
@@ -218,6 +239,7 @@ export {
   RECOVERY_UNTRACKED_ARTIFACT,
   RECOVERY_UNTRACKED_LIST_ARTIFACT,
   recoverySessionName,
+  requireWorktreeGitFact,
   recoveryWorktreePath,
   removeEmptySessionSourceFolder,
   removeSessionOwnedWorktreeDirectory,

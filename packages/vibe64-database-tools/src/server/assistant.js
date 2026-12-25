@@ -189,8 +189,10 @@ function contextLimitError(error) {
     Number.isFinite(Number(details.inputCharacters)) &&
     Number.isFinite(Number(details.maxInputCharacters))
   ) || code.endsWith("_execution_input_too_large");
+  // Only a code that means "too long" counts: any other code that merely mentions a context is a different failure,
+  // and telling the person to shorten the conversation would hide its real reason.
   return boundedInputExceeded ||
-    code.includes("context") ||
+    code === "context_length_exceeded" ||
     message.includes("context length") ||
     message.includes("maximum context") ||
     message.includes("prompt exceeds the resolved input limit");
@@ -425,6 +427,7 @@ async function runDatabaseAssistant({
 const __testables = Object.freeze({
   DATABASE_ASSISTANT_OUTPUT_SCHEMA,
   DATABASE_ASSISTANT_TURN_TIMEOUT_MS,
+  contextLimitError,
   databaseSchemaPrompt
 });
 

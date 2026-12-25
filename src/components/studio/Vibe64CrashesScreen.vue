@@ -19,7 +19,12 @@
       </template>
     </Vibe64DashboardPageHeader>
 
-    <v-alert v-if="loadError" border="start" type="error" variant="tonal">{{ loadError }}</v-alert>
+    <v-alert v-if="loadError" border="start" type="error" variant="tonal">
+      {{ loadError }}
+      <template #append>
+        <v-btn size="small" variant="text" @click="reload()">Try again</v-btn>
+      </template>
+    </v-alert>
     <v-alert v-if="actionError" border="start" type="error" variant="tonal">{{ actionError }}</v-alert>
 
     <v-skeleton-loader v-if="isInitialLoading" aria-label="Reading crashes" type="list-item-three-line@3" />
@@ -57,7 +62,10 @@
             {{ copiedId === record.id ? "Copied" : "Copy for a bug report" }}
           </v-btn>
         </header>
-        <pre v-if="record.error?.stack" class="vibe64-crashes__stack">{{ record.error.stack }}</pre>
+        <details v-if="record.error?.stack" class="vibe64-crashes__details">
+          <summary class="vibe64-crashes__summary">Technical details</summary>
+          <pre class="vibe64-crashes__stack">{{ record.error.stack }}</pre>
+        </details>
       </article>
     </template>
   </section>
@@ -70,8 +78,9 @@ import Vibe64DashboardPageHeader from "@/components/studio/Vibe64DashboardPageHe
 import { useVibe64CrashList } from "@/composables/useVibe64Crashes.js";
 import { crashBannerHeadline, crashTimeText } from "@/lib/vibe64CrashPresentation.js";
 
-// The Crashes page: each recorded crash, newest first, with its whole error and stack, who acknowledged it and
-// when, and Copy for a bug report. Only the workspace owner reads it (everyone else is told so by the server).
+// The Crashes page: each recorded crash, newest first, with its error, who acknowledged it and when, and Copy for a
+// bug report. The stack waits behind Technical details, closed; Copy for a bug report always carries it. Only the
+// workspace owner reads it (everyone else is told so by the server).
 const {
   acknowledge,
   acknowledging,
@@ -82,6 +91,7 @@ const {
   limit,
   loadError,
   records,
+  reload,
   removed,
   unacknowledged
 } = useVibe64CrashList();
@@ -173,12 +183,31 @@ function uptimeText(seconds) {
   font-weight: 600;
 }
 
+.vibe64-crashes__summary {
+  border-radius: 4px;
+  color: rgb(var(--v-theme-on-surface-variant));
+  cursor: pointer;
+  font-size: 0.875rem;
+  width: fit-content;
+}
+
+.vibe64-crashes__summary:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .vibe64-crashes__summary {
+    padding-block: 12px;
+  }
+}
+
 .vibe64-crashes__stack {
   background: rgb(var(--v-theme-surface-variant));
   border-radius: 8px;
   color: rgb(var(--v-theme-on-surface-variant));
   font-size: 0.8125rem;
-  margin: 0;
+  margin: 0.5rem 0 0;
   max-height: 24rem;
   overflow: auto;
   padding: 0.5rem 0.75rem;

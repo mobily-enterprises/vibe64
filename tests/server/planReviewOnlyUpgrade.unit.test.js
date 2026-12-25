@@ -248,3 +248,29 @@ test("each chat's saved request follows its active plan to the new revision, so 
   assert.ok(Object.keys(backups).some((name) => name.includes("before") && name.includes("assistant_routing_request")),
     Object.keys(backups).join(", "));
 });
+
+test("a saved record the upgrade refuses names the session, or the plan folder, it is in", async (t) => {
+  const systemRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-review-only-where-"));
+  t.after(() => rm(systemRoot, { recursive: true, force: true }));
+  const store = createVibe64SessionStore({ projectContextRoot: systemRoot, projectRuntimeRoot: path.join(systemRoot, "projects/project-one") });
+  const backupRoot = path.join(systemRoot, "upgrades/backups/20261205-plan-review-only");
+  const check = () => planReviewOnly.run({ systemRoot, backupRoot, report: () => {}, upgradePlanReviewOnly, apply: false });
+  await store.createSession({ sessionId: "fine", runtimeKind: "genesis" });
+  await store.writeMetadataValue("fine", "assistant_routing_request", request({}));
+  await store.createSession({ sessionId: "broken", runtimeKind: "genesis" });
+  await store.writeMetadataValue("broken", "assistant_routing_request", "{");
+  await assert.rejects(check(), (error) => {
+    assert.equal(error.message, "Saved routing request is unreadable. Inspect it before upgrading. It is in session broken.");
+    return true;
+  });
+  await store.writeMetadataValue("broken", "assistant_routing_request", request({}));
+  const helperRoot = path.join(store.paths("broken").conversationsRoot, "helper");
+  await store.writeSessionConversation("broken", "helper", { title: "Helper" });
+  await writePlan(helperRoot, PLAN);
+  await writeFile(path.join(helperRoot, "plans", "current.json"), "{");
+  await assert.rejects(check(), (error) => {
+    assert.equal(error.message,
+      `The current plan record is unreadable. Inspect it before upgrading. The upgrade read ${path.join(helperRoot, "plans")}.`);
+    return true;
+  });
+});

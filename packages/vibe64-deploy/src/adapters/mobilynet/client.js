@@ -4,6 +4,7 @@ import { performance } from "node:perf_hooks";
 
 import { Agent, fetch as undiciFetch } from "undici";
 
+import { causeOf } from "../../connectionCause.js";
 import { approvalAsked, approvalOf, approvalWords } from "./approvals.js";
 import { withReasons } from "./refusalReasons.js";
 import { prebuiltTar } from "./prebuilt.js";
@@ -245,12 +246,6 @@ function waitFor(ms, signal) {
   });
 }
 
-/** The reasons a connection gave under fetch's own "fetch failed": each address's error, where it tried several. */
-function causeOf(error) {
-  const cause = error?.cause;
-  const words = (cause?.errors ?? (cause ? [cause] : [])).map((one) => [one.code, one.address].filter(Boolean).join(" ")).filter(Boolean);
-  return words.length > 0 ? ` (${words.join(", ")})` : "";
-}
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 /** A request's signal: its time, and the caller's own when it gives one. @param {AbortSignal} timeout @param {AbortSignal} [given] */
@@ -644,12 +639,14 @@ function createMobilynetClient({
     });
     const text = await response.text();
     let parsed = null;
+    let notJson = false;
     try {
       parsed = text ? JSON.parse(text) : null;
     } catch {
+      notJson = true;
       parsed = { error: { code: `http_${response.status}`, message: "mobilynet's answer was not JSON." } };
     }
-    return { status: response.status, body: parsed, requestId: response.headers.get("request-id"), retryAfter: response.headers.get("retry-after") };
+    return { status: response.status, body: parsed, notJson, requestId: response.headers.get("request-id"), retryAfter: response.headers.get("retry-after") };
   }
 
   /**
@@ -698,6 +695,8 @@ function createMobilynetClient({
         ms: Math.round(performance.now() - started)
       });
       if (failure) throw new MobilynetError({ status: null, code: "unreachable", message: `mobilynet did not answer: ${failure.message}${causeOf(failure)}` });
+      // A proxy's or a captive page's HTML under a 2xx is no answer of mobilynet's: said so, and tried again, not handed on as one.
+      if (ok && answer.notJson) throw new MobilynetError({ status, code: `http_${status}`, message: answer.body.error.message, requestId: answer.requestId });
       if (ok) return answer.body;
       if (status === 401 && TOKEN_REFUSALS.has(code) && !refreshed && typeof credential.refresh === "function") {
         refreshed = true;

@@ -28,6 +28,15 @@ const VIBE64_ASSISTANT_SELECTION_ERROR_CODES = Object.freeze({
   UNAVAILABLE: "vibe64_assistant_selection_unavailable"
 });
 
+// What a person calls each selection field, in the words of the Models choices.
+const SELECTION_FIELD_LABELS = Object.freeze({
+  agentId: "agent",
+  engineId: "assistant",
+  modelId: "model",
+  modelProviderId: "AI provider",
+  variantId: "effort"
+});
+
 /**
  * A selection refusal the caller sees: a 409 whose details name the field or
  * catalogue revision it concerns.
@@ -59,7 +68,7 @@ function boundedIdentifier(value, field, options = {}) {
   ) {
     throw selectionError(
       VIBE64_ASSISTANT_SELECTION_ERROR_CODES.INVALID,
-      `Assistant ${field} is invalid.`,
+      `The assistant ${SELECTION_FIELD_LABELS[field] || "choice"} is not valid. Choose another in Models.`,
       { field }
     );
   }
@@ -355,7 +364,7 @@ function resolveVibe64AssistantSelection(capabilitiesValue = {}, requestedValue 
     ? toText(requested.engineId)
     : capabilities.engineId;
   if (requestedEngineId !== capabilities.engineId) {
-    unavailableSelection(`Assistant engine is unavailable: ${requestedEngineId || "(missing)"}.`, {
+    unavailableSelection(`${requestedEngineId ? `The ${requestedEngineId} assistant` : "The selected assistant"} is no longer available. Choose another model in Models.`, {
       engineId: requestedEngineId,
       field: "engineId"
     });
@@ -378,7 +387,7 @@ function resolveVibe64AssistantSelection(capabilitiesValue = {}, requestedValue 
     candidate.id === modelProviderId
   ));
   if (!modelProvider) {
-    unavailableSelection(`Assistant model provider is unavailable: ${modelProviderId || "(missing)"}.`, {
+    unavailableSelection(`${modelProviderId ? `The AI provider ${modelProviderId}` : "The selected AI provider"} is no longer available. Choose another model in Models.`, {
       field: "modelProviderId",
       modelProviderId
     });
@@ -393,7 +402,7 @@ function resolveVibe64AssistantSelection(capabilitiesValue = {}, requestedValue 
   const modelId = requestedField(requested, capabilities.defaults, "modelId");
   const model = modelProvider.models.find((candidate) => candidate.id === modelId);
   if (!model || model.status !== "available") {
-    unavailableSelection(`Assistant model is unavailable: ${modelId || "(missing)"}.`, {
+    unavailableSelection(`${model?.label || modelId || "The selected model"} is no longer available. Choose another model in Models.`, {
       field: "modelId",
       modelId,
       modelProviderId
@@ -402,14 +411,14 @@ function resolveVibe64AssistantSelection(capabilitiesValue = {}, requestedValue 
   const agentId = requestedField(requested, capabilities.defaults, "agentId");
   const agent = capabilities.agents.find((candidate) => candidate.id === agentId);
   if (!agent || !["primary", "all"].includes(agent.mode)) {
-    unavailableSelection(`Assistant agent is unavailable: ${agentId || "(missing)"}.`, {
+    unavailableSelection(`${agentId ? `The agent ${agentId}` : "The selected agent"} is no longer available. Choose another model or agent in Models.`, {
       agentId,
       field: "agentId"
     });
   }
   const variantId = requestedField(requested, capabilities.defaults, "variantId");
   if (variantId && !model.variants.some((candidate) => candidate.id === variantId)) {
-    unavailableSelection(`Assistant variant is unavailable: ${variantId}.`, {
+    unavailableSelection(`The effort ${variantId} is not available for ${model.label || modelId}. Choose another effort in Models.`, {
       field: "variantId",
       modelId,
       variantId
@@ -421,7 +430,7 @@ function resolveVibe64AssistantSelection(capabilitiesValue = {}, requestedValue 
     (agent.variantId && agent.variantId !== variantId)
   ) {
     unavailableSelection(
-      `Assistant agent ${agent.label} is not available for the selected model and variant.`,
+      `The ${agent.label} agent is not available for the selected model and effort. Choose another model or agent in Models.`,
       { agentId, field: "agentId", modelId, modelProviderId, variantId }
     );
   }

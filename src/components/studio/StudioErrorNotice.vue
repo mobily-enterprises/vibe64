@@ -63,6 +63,7 @@
       >
         <v-btn
           :append-icon="detailsOpen ? '$collapse' : '$expand'"
+          :aria-expanded="detailsOpen ? 'true' : 'false'"
           color="error"
           size="small"
           variant="text"
@@ -84,6 +85,7 @@
 
 <script setup>
 import { computed, ref } from "vue";
+import { writeClipboardText } from "@/lib/clipboard.js";
 
 defineEmits(["dismiss"]);
 
@@ -189,10 +191,10 @@ async function copyRepairCommand() {
     return;
   }
   try {
-    await navigator.clipboard.writeText(value);
+    await writeClipboardText(value);
     copyStatus.value = "Repair command copied.";
   } catch {
-    copyStatus.value = "Copy failed.";
+    copyStatus.value = "This browser would not copy. Select the command and copy it yourself.";
   }
 }
 </script>

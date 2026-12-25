@@ -66,6 +66,11 @@ test("a malformed Browser suites entry is refused with what is allowed there", (
   const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   refuses(["### Suite `e2e`: x", "- Run: `pytest`", "- Target: `test-app`", "- Workers: `4`"],
     new RegExp(escaped(`Unknown Browser suite entry: - Workers: \`4\`. Use one of: ${BROWSER_SUITES_ENTRY_FORMS.join("; ")}.`), "u"));
+  // A heading that is not the form is refused with the form, after the first suite as well as before it.
+  refuses(["### Suite `e2e`: x", "- Run: `pytest`", "- Target: `test-app`", "### Suite dusk: Laravel Dusk"],
+    /Unknown Browser suite heading: ### Suite dusk: Laravel Dusk\. Use ### Suite `id`: Label\./u);
+  refuses(["### Suite `e2e`: x", "- Run: `pytest`", "- Target: `test-app`", "### Suite `dusk`: Laravel Dusk", "# Notes"],
+    /Unknown Browser suite heading: # Notes\. Use ### Suite `id`: Label\./u);
   refuses(["### Suite `e2e`: x", "- Run: `pytest`", "- Target: `test-app`", "### Suite `e2e`: y", "- Run: `pytest`",
     "- Serves itself."], /duplicate suite id/u);
   refuses([], /needs at least one Suite or exactly `- Nothing\.`/u);

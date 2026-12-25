@@ -60,7 +60,7 @@
         />
       </div>
       <v-btn
-        :disabled="!props.sessionId"
+        :disabled="!props.sessionId || props.creatingTask"
         aria-label="New temporary AI task"
         class="vibe64-temporary-ai__new-task"
         icon="$add"
@@ -89,6 +89,8 @@ const props = defineProps({
   sessionId: { type: String, default: "" },
   repositoryBusy: Boolean,
   closingTask: Boolean,
+  // A chat is being created: "+" waits for it, so a second press cannot start another.
+  creatingTask: Boolean,
   stoppingTaskId: { type: String, default: "" }
 });
 // A tab's name says what its dots show, since the button's name is all a screen reader hears of it.
@@ -238,7 +240,10 @@ function tabName(task) {
 }
 
 @media (pointer: coarse) {
-  .vibe64-temporary-ai__tab-select {
+  .vibe64-temporary-ai__tab-select,
+  .vibe64-temporary-ai__tab-rename,
+  .vibe64-temporary-ai__tab-close,
+  .vibe64-temporary-ai__new-task {
     min-height: 3rem !important;
     min-width: 3rem !important;
   }

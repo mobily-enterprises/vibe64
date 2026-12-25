@@ -566,7 +566,12 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
       if (seamFile) await writeFile(path.join(source, "integrations.json"), seamFile);
       await page.goto(`${DASHBOARD_PATH}/integrations`);
       const showProject = page.getByRole("button", { name: "Show project", exact: true });
-      if (viewport.name !== "expanded") await showProject.click();
+      // A phone or tablet opens a Dashboard page's address, on a load or a reload, on the project side, the chat behind
+      // Show chat.
+      const projectShownAfterLoad = async (narrow = viewport.name !== "expanded") => {
+        if (narrow) await expect(page.getByRole("button", { name: "Show chat", exact: true })).toBeVisible();
+      };
+      await projectShownAfterLoad();
       const panel = page.locator(".integrations-panel");
       // The provider approves while the person is away on its page: the page checks a pending connection again when it
       // regains focus (useVibe64Integrations' refreshPendingConnection), but not while a connection or save command is
@@ -590,7 +595,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         for (const width of [...otherWidths].reverse()) {
           if (page.viewportSize()!.width !== width.width) await page.setViewportSize(width);
           await page.reload();
-          if (width.name !== "expanded") await showProject.click();
+          await projectShownAfterLoad(width.name !== "expanded");
           await expect(panel.getByRole("heading", { name: "Integrations", exact: true })).toBeVisible();
           await expectUsable(page, ".integrations-panel", width.name);
         }
@@ -778,7 +783,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(saved.registrations.bigquery.clientSecretRef).toMatch(/^env:/);
         expect(JSON.stringify(saved)).not.toContain('"clientSecret":');
         await page.reload();
-        if (viewport.name !== "expanded") await showProject.click();
+        await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("BigQuery", { exact: true }).click();
         await expect(client).toHaveValue("bigquery.apps.googleusercontent.com");
         await expect(project).toHaveValue("query-project");
@@ -873,7 +878,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           });
           expect(file.extensions).toEqual(saved.extensions);
           await page.reload();
-          if (viewport.name !== "expanded") await showProject.click();
+          await projectShownAfterLoad();
           await panel.getByRole("list", { name: "Configured integrations" }).getByText(`${provider.name} account`, { exact: true }).click();
           await expect(region).toHaveValue("Cape Town (af-south-1)");
           await expect(key).toHaveValue("env:AWS_ACCESS_KEY_ID");
@@ -956,7 +961,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(saved.registrations["google-calendar"].clientSecretRef).toBe("env:GOOGLE_CALENDAR_CLIENT_SECRET");
         expect(JSON.stringify(saved)).not.toContain('"clientSecret":');
         await page.reload();
-        if (viewport.name !== "expanded") await showProject.click();
+        await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Team calendar", { exact: true }).click();
         await expect(panel.getByRole("textbox", { name: "Display name", exact: true })).toHaveValue("Team calendar");
         if (providerBatch === "responsive") {
@@ -999,7 +1004,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           await expect(panel.getByRole("textbox", { name: "Display name", exact: true })).toHaveValue("Team calendar");
           await panel.getByRole("textbox", { name: "Search integrations", exact: true }).fill("calendar");
           await page.reload();
-          if (viewport.name !== "expanded") await showProject.click();
+          await projectShownAfterLoad();
           await expect(panel.getByRole("textbox", { name: "Display name", exact: true })).toHaveValue("Team calendar");
           await expect(panel.getByRole("textbox", { name: "Search integrations", exact: true })).toHaveValue("calendar");
           await panel.getByRole("textbox", { name: "Search integrations", exact: true }).fill("");
@@ -1528,7 +1533,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await openMenu(page).getByRole("option", { name: "Canada (CA)", exact: true }).click();
         const save = panel.getByRole("button", { name: "Save configuration" });
         await save.click(); await expect(save).toBeDisabled();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Storyblok", { exact: true }).click();
         await expect(region).toHaveValue("Canada (CA)");
         await expect(panel.getByRole("textbox", { name: "API key reference", exact: true })).toHaveValue("env:STORYBLOK_KEY");
@@ -1671,7 +1676,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await expect(save).toBeDisabled();
         expect(JSON.parse(await readFile(filePath, "utf8")).integrations.twilio.settings.region).toBe("au1");
         await page.reload();
-        if (viewport.name !== "expanded") await showProject.click();
+        await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Twilio", { exact: true }).click();
         await expect(accountSid).toHaveValue(`AC${"a".repeat(32)}`);
         await expect(apiKeySid).toHaveValue(`SK${"b".repeat(32)}`);
@@ -1728,7 +1733,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await expect(save).toBeDisabled();
         expect(JSON.parse(await readFile(filePath, "utf8")).integrations.posthog.settings.region).toBe("us");
         await page.reload();
-        if (viewport.name !== "expanded") await showProject.click();
+        await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("PostHog", { exact: true }).click();
         await expect(projectId).toHaveValue("12345");
         await expect(token).toHaveValue("env:POSTHOG_PROJECT_TOKEN");
@@ -1812,7 +1817,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect([...file.integrations.canva.scopes].sort()).toEqual(["profile:read", "design:meta:read", "design:content:read", "design:content:write", "comment:write"].sort());
         expect(file.extensions).toEqual(saved.extensions);
         await page.reload();
-        if (viewport.name === "compact") await showProject.click();
+        await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Canva", { exact: true }).click();
         await expect(client).toHaveValue("https://assistant.example/oauth/canva.json");
         await expect(callback).toHaveValue("env:CANVA_CALLBACK_URL");
@@ -1984,7 +1989,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Website inventory");
         await save.click(); await expect(save).toBeDisabled();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Website inventory", { exact: true }).click();
         await expect(account).toHaveValue("01234567-89ab-cdef-0123-456789abcdef"); await expect(key).toHaveValue("env:WIX_KEY");
         await expect(site).toHaveValue("12345678-9abc-def0-1234-56789abcdef0");
@@ -2071,7 +2076,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await key.fill("account:personal-ai"); await save.click(); await expect(save).toBeDisabled();
         expect((await read()).integrations.ai.accountMode).toBe("per-user");
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("AI", { exact: true }).click();
         await expect(model).toHaveValue(/GLM-4.7-Flash \(zai\)/); await expect(key).toHaveValue("account:personal-ai");
         await chooseModel("MiMo V2.5 Free (opencode)", /^MiMo V2.5 Free \(opencode\)/);
@@ -2129,7 +2134,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await choose("Token URL", "Cognito (auth.app.wiz.io)", "Auth0 (auth.wiz.io)");
         await expect(panel.getByText("The current Wiz v1 runner supports Cognito. Auth0 configuration can be saved, but requires a verified compatible runner before scanning.", { exact: true })).toBeVisible();
         await save.click(); await expect(save).toBeDisabled();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Workspace security", { exact: true }).click();
         await expect(endpoint).toHaveValue("Auth0 (auth.wiz.io)"); await expect(filter).toHaveValue("All findings (DISABLED)");
         await expect(policies).toHaveValue("Default vulnerabilities policy, Default IaC policy");
@@ -2182,7 +2187,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           await expect(panel.getByRole("combobox", { name: "Manage all permissions", exact: true })).toBeDisabled();
           for (const label of labels) await expect(panel.getByRole("combobox", { name: label, exact: true })).toBeDisabled();
           await save.click(); await expect(save).toBeDisabled();
-          await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+          await page.reload(); await projectShownAfterLoad();
           await panel.getByRole("list", { name: "Configured integrations" }).getByText("Shopify", { exact: true }).click();
           await expect(shop).toHaveValue("fixture-store.myshopify.com"); await expect(client).toHaveValue("fixture-shopify-client");
           await panel.getByRole("button", { name: "Assistant permissions", exact: true }).click();
@@ -2255,7 +2260,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await dismissFeedbackIfShown(page);
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Staff directory");
         await save.click(); await expect(save).toBeDisabled();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Staff directory", { exact: true }).click();
         await expect(rest).toHaveValue(file.integrations.workday.settings.restApiEndpoint);
         await expect(token).toHaveValue(file.integrations.workday.settings.tokenEndpoint);
@@ -2315,7 +2320,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "United States", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Company search", { exact: true }).click();
         await expect(project).toHaveValue("my-gcp-project"); await expect(engine).toHaveValue("company_search-1"); await expect(location).toHaveValue("United States");
         await expect(client).toHaveValue("fixture-google-client"); await expect(secret).toHaveValue("env:GEMINI_ENTERPRISE_SECRET"); await expect(callback).toHaveValue("env:GEMINI_ENTERPRISE_CALLBACK");
@@ -2372,7 +2377,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Inventory databases", { exact: true }).click();
         await expect(account).toHaveValue("https://myorg-myaccount.snowflakecomputing.com"); await expect(role).toHaveValue("Inventory & stock");
         await expect(warehouse).toHaveValue("AppCompute"); await expect(database).toHaveValue("AppData"); await expect(schema).toHaveValue("Reporting");
@@ -2464,7 +2469,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("My creator account", { exact: true }).click();
         await expect(client).toHaveValue("fixture-tiktok-key"); await expect(secret).toHaveValue("env:TIKTOK_SECRET"); await expect(callback).toHaveValue("env:TIKTOK_CALLBACK");
         await expandPanel(permissions);
@@ -2523,7 +2528,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("My LinkedIn profile", { exact: true }).click();
         await expect(client).toHaveValue("fixture-linkedin-client"); await expect(secret).toHaveValue("env:LINKEDIN_SECRET"); await expect(callback).toHaveValue("env:LINKEDIN_CALLBACK");
         await expandPanel(permissions);
@@ -2590,7 +2595,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.integrations["google-ads"].settings).toEqual({});
         expect(file.integrations["google-ads"].accountMode).toBe("per-user");
         expect(file.extensions).toEqual(saved.extensions); expect(file.integrations["google-calendar"].displayName).toBe("After CLI update");
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Ads reports", { exact: true }).click();
         await expect(mode).toHaveCount(0); await expect(developer).toHaveCount(0); await expect(manager).toHaveValue("");
         await expect(client).toHaveValue("fixture-ads.apps.googleusercontent.com"); await expect(secret).toHaveValue("env:ADS_SECRET"); await expect(callback).toHaveValue("env:ADS_CALLBACK");
@@ -2602,7 +2607,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Ads reports", { exact: true }).click();
         await expect(developer).toHaveCount(0); await expect(manager).toHaveValue("0987654321");
         file = JSON.parse(await readFile(filePath, "utf8")); expect(file.integrations["google-ads"].accountMode).toBe("assistant");
@@ -2663,7 +2668,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.integrations.salesforce.settings).toEqual({ environment: "sandbox", accountUrl: "https://fixture--uat.sandbox.my.salesforce.com" });
         expect(file.extensions).toEqual(saved.extensions); expect(file.integrations["google-calendar"].displayName).toBe("After CLI update");
         await page.reload();
-        if (viewport.name !== "expanded") await showProject.click();
+        await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Sandbox CRM", { exact: true }).click();
         await expect(account).toHaveValue("https://fixture--uat.sandbox.my.salesforce.com");
         await expect(client).toHaveValue("fixture-salesforce-client"); await expect(secret).toHaveValue("env:SALESFORCE_SECRET"); await expect(callback).toHaveValue("env:SALESFORCE_CALLBACK");
@@ -2748,7 +2753,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         file = JSON.parse(await readFile(filePath, "utf8"));
         expect(file.integrations["firebase-cloud-messaging"].accountMode).toBe("assistant");
         expect(file.extensions).toEqual(saved.extensions); expect(file.integrations["google-calendar"].displayName).toBe("After CLI update");
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("App notifications", { exact: true }).click();
         await expect(project).toHaveValue("target-project"); await expect(key).toHaveValue("env:FIREBASE_SERVICE_ACCOUNT");
         await expect(mode).toHaveValue("Include web push"); await expect(apiKey).toHaveValue(publicKey); await expect(appId).toHaveValue(webId); await expect(vapid).toHaveValue(publicVapid);
@@ -2796,7 +2801,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.integrations["dbt-semantic-layer"].accountMode).toBe("assistant");
         expect(file.integrations["dbt-semantic-layer"].settings).toEqual({ host: "team.semantic-layer.us1.dbt.com", environmentId: "9007199254740993" });
         expect(file.extensions).toEqual(saved.extensions); expect(file.integrations["google-calendar"].displayName).toBe("After CLI update");
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Warehouse metadata", { exact: true }).click();
         await expect(host).toHaveValue("team.semantic-layer.us1.dbt.com"); await expect(environment).toHaveValue("9007199254740993");
         await expect(key).toHaveValue("env:DBT_SERVICE_TOKEN"); await expect(owner).toHaveValue("Assistant access");
@@ -2862,7 +2867,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(machine.integrations["microsoft-fabric"].scopes).toEqual(["https://api.fabric.microsoft.com/.default"]);
         expect(machine.integrations["microsoft-fabric"].settings).toEqual({ tenantId: clientId, graphqlEndpoint });
         expect(machine.extensions).toEqual(saved.extensions); expect(machine.integrations["google-calendar"]).toEqual(user.integrations["google-calendar"]);
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Fabric inventory", { exact: true }).click();
         await expect(flow).toHaveValue("Service account"); await expect(callback).toHaveCount(0);
         await expect(tenant).toHaveValue(clientId); await expect(client).toHaveValue(tenantId); await expect(endpoint).toHaveValue(graphqlEndpoint);
@@ -2933,7 +2938,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(machine.registrations.databricks).toEqual({ source: "own", grantType: "client_credentials", tokenEndpointAuthMethod: "client_secret_basic",
           clientId: "assigned-service-principal", clientSecretRef: "env:DATABRICKS_SECRET" });
         expect(machine.extensions).toEqual(saved.extensions); expect(machine.integrations["google-calendar"]).toEqual(user.integrations["google-calendar"]);
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Warehouse jobs", { exact: true }).click();
         await expect(flow).toHaveValue("Service account"); await expect(callback).toHaveCount(0); await expect(client).toHaveValue("assigned-service-principal");
         await expect(workspace).toHaveValue("https://adb-123456789.7.azuredatabricks.net");
@@ -3000,7 +3005,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.integrations.lightspeed.settings).toEqual({ domainPrefix: "next-store" });
         expect(file.integrations.lightspeed.scopes).toEqual([...initial.integrations.lightspeed.scopes.filter((scope) => scope !== "customers:read"), "customers:write"]);
         expect(file.registrations.lightspeed).toEqual(initial.registrations.lightspeed); expect(file.extensions).toEqual(saved.extensions);
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Retail connection", { exact: true }).click();
         await expect(client).toHaveValue("assigned-lightspeed-client"); await expect(secret).toHaveValue("env:LIGHTSPEED_SECRET");
         await expect(callback).toHaveValue("env:LIGHTSPEED_CALLBACK"); await expect(owner).toHaveValue("Each app user's own account"); await expect(prefix).toHaveValue("next-store");
@@ -3062,7 +3067,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           expect(file.registrations[provider.id]).toEqual({ source: "own", clientId: assignedClient, clientSecretRef: secretRef, callbackUrlRef: callbackRef });
           expect(file.extensions).toEqual(saved.extensions);
           if (provider.id === "confidence-exp") expect(file.registrations["confidence-flags"].clientSecretRef).toBe("env:CONFIDENCE_FLAGS_CLIENT_SECRET");
-          await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+          await page.reload(); await projectShownAfterLoad();
           await panel.getByRole("list", { name: "Configured integrations" }).getByText(displayName, { exact: true }).click();
           await expect(client).toHaveValue(assignedClient); await expect(secret).toHaveValue(secretRef); await expect(callback).toHaveValue(callbackRef);
           await expandPanel(permissions);
@@ -3111,7 +3116,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.integrations.hex.scopes).toEqual(["openid", "profile"]);
         expect(file.registrations.hex).toEqual({ source: "own", clientId: "assigned-hex-client", clientSecretRef: "env:HEX_CLIENT_SECRET", callbackUrlRef: "env:HEX_CALLBACK_URL" });
         expect(file.extensions).toEqual(saved.extensions);
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Data assistant", { exact: true }).click();
         await expect(endpoint).toHaveValue("Standard (app.hex.tech)");
         await expect(client).toHaveValue("assigned-hex-client");
@@ -3184,7 +3189,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.registrations.amplitude).toEqual({ source: "own", clientId: "assigned-amplitude-client", clientSecretRef: "env:AMPLITUDE_CLIENT_SECRET", callbackUrlRef: "env:AMPLITUDE_CALLBACK_URL" });
         expect(file.extensions).toEqual(saved.extensions);
         await page.reload();
-        if (viewport.name !== "expanded") await showProject.click();
+        await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Amplitude", { exact: true }).click();
         await expect(region).toHaveValue("European Union");
         await expect(client).toHaveValue("assigned-amplitude-client");
@@ -3289,7 +3294,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await expect(connection.getByText("Waiting for provider approval", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Sanity", { exact: true }).click();
         await expect(client).toHaveValue("assigned-sanity-client");
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
@@ -3337,7 +3342,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await expect(connection.getByText("Waiting for provider approval", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Sentry", { exact: true }).click();
         await expect(client).toHaveValue("assigned-sentry-client");
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
@@ -3464,7 +3469,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.integrations["wordpress-com"].scopes).toEqual(["users", "sites", "stats"]);
         expect(file.registrations["wordpress-com"]).toEqual({ source: "own", clientId: "12345", clientSecretRef: "env:WORDPRESS_COM_CLIENT_SECRET", callbackUrlRef: "env:WORDPRESS_COM_CALLBACK_URL" });
         expect(file.extensions).toEqual(saved.extensions);
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("WordPress.com", { exact: true }).click();
         await expect(client).toHaveValue("12345");
         await expect(secret).toHaveValue("env:WORDPRESS_COM_CLIENT_SECRET");
@@ -3532,7 +3537,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.integrations["zoho-books"].settings).toEqual({ region: "sa", organizationId: "10234695" });
         expect(file.integrations["zoho-books"].scopes).toEqual(["ZohoBooks.settings.READ", "ZohoBooks.contacts.READ", "ZohoBooks.invoices.ALL"]);
         expect(file.integrations["zoho-books"].accountMode).toBe("per-user"); expect(file.extensions).toEqual(saved.extensions);
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Personal accounting", { exact: true }).click();
         await expect(client).toHaveValue("1000.assigned-books-client"); await expect(secret).toHaveValue("env:BOOKS_SECRET"); await expect(callback).toHaveValue("env:BOOKS_CALLBACK");
         await expect(region).toHaveValue("Saudi Arabia (.sa)"); await expect(organization).toHaveValue("10234695"); await expect(owner).toHaveValue("Each app user's own account");
@@ -3593,7 +3598,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         let file = JSON.parse(await readFile(filePath, "utf8"));
         expect(file.integrations["zoho-crm"].scopes).toEqual(["ZohoCRM.users.READ", "ZohoCRM.modules.contacts.READ", "ZohoCRM.modules.accounts.READ", "ZohoCRM.modules.deals.READ", "ZohoCRM.modules.leads.ALL"]);
         expect(file.integrations["zoho-crm"].accountMode).toBe("per-user"); expect(file.extensions).toEqual(saved.extensions);
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Personal CRM", { exact: true }).click();
         await expect(client).toHaveValue("1000.assigned-client"); await expect(secret).toHaveValue("env:ZOHO_SECRET"); await expect(callback).toHaveValue("env:ZOHO_CALLBACK");
         await expect(region).toHaveValue("Canada (.ca)"); await expect(environment).toHaveValue("Sandbox"); await expect(owner).toHaveValue("Each app user's own account");
@@ -3645,7 +3650,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         const file = JSON.parse(await readFile(filePath, "utf8"));
         expect(file.integrations.wave).toEqual({ provider: "wave", displayName: "Personal accounting", accountMode: "per-user", authentication: { method: "oauth2", registrationRef: "wave" }, scopes: ["user:read", "business:read", "invoice:read", "customer:*"] });
         expect(file.registrations.wave).toEqual(initial.registrations.wave); expect(file.extensions).toEqual(saved.extensions);
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Personal accounting", { exact: true }).click();
         await expect(client).toHaveValue("assigned-wave-client"); await expect(secret).toHaveValue("env:WAVE_SECRET");
         await expect(callback).toHaveValue("env:WAVE_CALLBACK"); await expect(owner).toHaveValue("Each app user's own account");
@@ -3716,7 +3721,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.integrations.granola.accountMode).toBe("assistant");
         expect(file.integrations.granola.displayName).toBe("Meeting research");
         expect(file.extensions).toEqual(saved.extensions);
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Meeting research", { exact: true }).click();
         await expect(key).toHaveValue("env:GRANOLA_KEY"); await expect(owner).toHaveValue("Assistant access");
         const setup = panel.getByRole("button", { name: "Set up Granola", exact: true });
@@ -3738,7 +3743,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await expect(connection.getByText("Waiting for provider approval", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Meeting research", { exact: true }).click();
         await expect(client).toHaveValue("assigned-granola-client");
         await expandPanel(setup);
@@ -3875,7 +3880,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.integrations.heygen.accountMode).toBe("assistant");
         expect(file.integrations.heygen.displayName).toBe("Video creation");
         expect(file.extensions).toEqual(saved.extensions);
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Video creation", { exact: true }).click();
         await expect(key).toHaveValue("env:HEYGEN_KEY"); await expect(owner).toHaveValue("Assistant access");
         const setup = panel.getByRole("button", { name: "Set up HeyGen", exact: true });
@@ -3897,7 +3902,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await expect(connection.getByText("Waiting for provider approval", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Video creation", { exact: true }).click();
         await expect(client).toHaveValue("assigned-heygen-client");
         await expandPanel(setup);
@@ -3927,7 +3932,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Telegram", { exact: true }).click();
         await expect(key).toHaveValue("env:TELEGRAM_BOT_TOKEN");
         const setup = panel.getByRole("button", { name: "Set up Telegram", exact: true });
@@ -3961,7 +3966,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Tally", { exact: true }).click();
         await expect(key).toHaveValue("env:TALLY_API_KEY");
         const setup = panel.getByRole("button", { name: "Set up Tally", exact: true });
@@ -4024,7 +4029,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.integrations["x-twitter"].displayName).toBe("Public social research");
         expect(file.extensions).toEqual(saved.extensions);
         expect(file.integrations["google-calendar"].displayName).toBe("After CLI update");
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Public social research", { exact: true }).click();
         await expect(key).toHaveValue("env:X_APP_BEARER_TOKEN"); await expect(owner).toHaveValue("Assistant access");
         const setup = panel.getByRole("button", { name: "Set up X (Twitter)", exact: true });
@@ -4084,7 +4089,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.integrations.semrush.accountMode).toBe("assistant");
         expect(file.integrations.semrush.displayName).toBe("Marketing research");
         expect(file.extensions).toEqual(saved.extensions);
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Marketing research", { exact: true }).click();
         await expect(key).toHaveValue("env:SEMRUSH_V4_KEY"); await expect(owner).toHaveValue("Assistant access");
         await expect(v3).toHaveValue("env:SEMRUSH_V3_KEY");
@@ -4130,7 +4135,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         const file = JSON.parse(await readFile(filePath, "utf8"));
         expect(file.integrations.xero).toEqual({ provider: "xero", displayName: "Personal accounts", accountMode: "per-user", authentication: { method: "oauth2", registrationRef: "xero" }, scopes: ["offline_access", "accounting.settings.read", "accounting.contacts.read", "accounting.reports.profitandloss.read"] });
         expect(file.registrations.xero).toEqual(initial.registrations.xero); expect(file.extensions).toEqual(saved.extensions);
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Personal accounts", { exact: true }).click();
         await expect(client).toHaveValue("assigned-xero-client"); await expect(secret).toHaveValue("env:XERO_SECRET");
         await expect(callback).toHaveValue("env:XERO_CALLBACK"); await expect(owner).toHaveValue("Each app user's own account");
@@ -4189,7 +4194,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await cluster.fill("analytics-cluster"); await user.fill("report_reader"); await save.click(); await expect(save).toBeDisabled();
         file = JSON.parse(await readFile(filePath, "utf8"));
         expect(file.integrations["amazon-redshift"].settings).toEqual({ deploymentType: "provisioned", region: "ap-northeast-3", database: "dev", clusterIdentifier: "analytics-cluster", databaseUser: "report_reader", accessKeyIdRef: "env:AWS_ACCESS_KEY_ID" });
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+        await page.reload(); await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Amazon Redshift", { exact: true }).click();
         await expect(mode).toHaveValue("Provisioned cluster"); await expect(cluster).toHaveValue("analytics-cluster"); await expect(user).toHaveValue("report_reader");
         await expect(region).toHaveValue("Osaka (ap-northeast-3)");
@@ -4270,7 +4275,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           expect(bot.registrations.slack).toEqual({ source: "own", clientId: "assigned-slack-client", clientSecretRef: "env:SLACK_SECRET", callbackUrlRef: "env:SLACK_CALLBACK" });
           expect(bot.extensions).toEqual(saved.extensions);
           await page.reload();
-          if (viewport.name !== "expanded") await showProject.click();
+          await projectShownAfterLoad();
           await panel.getByRole("list", { name: "Configured integrations" }).getByText("Team Slack", { exact: true }).click();
           await expect(actor).toHaveValue("Installed bot");
           await expect(owner).toHaveValue("Each app user's own account");
@@ -4372,7 +4377,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.registrations.twitch).toEqual({ source: "own", clientId: "assigned-twitch-client", clientSecretRef: "env:TWITCH_SECRET", callbackUrlRef: "env:TWITCH_CALLBACK" });
         expect(file.extensions).toEqual(saved.extensions);
         await page.reload();
-        if (viewport.name !== "expanded") await showProject.click();
+        await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Stream account", { exact: true }).click();
         await expect(owner).toHaveValue("Each app user's own account");
         await expect(client).toHaveValue("assigned-twitch-client");
@@ -4456,7 +4461,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.registrations.clickhouse).toBeUndefined();
         expect(file.extensions).toEqual(saved.extensions);
         await page.reload();
-        if (viewport.name !== "expanded") await showProject.click();
+        await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("ClickHouse", { exact: true }).click();
         await expect(panel.getByText("No credentials", { exact: true })).toBeVisible();
         await expect(endpoint).toHaveValue("https://warehouse.example:8443/query/");
@@ -4506,7 +4511,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(file.registrations.prestashop).toBeUndefined();
         expect(file.extensions).toEqual(saved.extensions);
         await page.reload();
-        if (viewport.name !== "expanded") await showProject.click();
+        await projectShownAfterLoad();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Merchant catalogue", { exact: true }).click();
         await expect(site).toHaveValue("https://merchant.example:8443/store/");
         await expect(key).toHaveValue("env:PRESTASHOP_WEBSERVICE_KEY");
@@ -4557,7 +4562,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           expect(file.registrations[provider.id]).toBeUndefined();
           expect(file.extensions).toEqual(saved.extensions);
           await page.reload();
-          if (viewport.name !== "expanded") await showProject.click();
+          await projectShownAfterLoad();
           await panel.getByRole("list", { name: "Configured integrations" }).getByText(provider.name, { exact: true }).click();
           await expect(site).toHaveValue("https://merchant.example:8443/store/");
           await expect(identity).toHaveValue(provider.identity);
@@ -4918,7 +4923,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
             clientSecretRef: `env:${id.toUpperCase().replaceAll("-", "_")}_SECRET`, callbackUrlRef: `env:${id.toUpperCase().replaceAll("-", "_")}_CALLBACK` });
           expect(file.extensions).toEqual(saved.extensions);
           await page.reload();
-          if (viewport.name !== "expanded") await showProject.click();
+          await projectShownAfterLoad();
           await panel.getByRole("list", { name: "Configured integrations" }).getByText(`${name} files`, { exact: true }).click();
           await expect(tenant).toHaveValue(tenants[index]);
           await expect(client).toHaveValue(`assigned-${id}-client`);

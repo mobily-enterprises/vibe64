@@ -14,7 +14,7 @@ import { PACKAGES_PAGE } from "@local/vibe64-core/shared/pageNames";
 
 import { publishingError } from "./publishingError.js";
 import { RELEASE_CHECKS, installKey } from "./releaseChecks.js";
-import { bumpVersion, recordSteps, summarizeRelease } from "./releaseRecords.js";
+import { recordSteps, summarizeRelease, versionSuggestions } from "./releaseRecords.js";
 import { createReleaseRuns } from "./releaseRuns.js";
 
 /** @typedef {ReturnType<typeof import("./state/targetsStore.js").createTargetsStore>} TargetsStore */
@@ -28,6 +28,15 @@ import { createReleaseRuns } from "./releaseRuns.js";
 /** @typedef {ReturnType<typeof import("./sessionReleaseWriter.js").createSessionReleaseWriter>} SessionReleaseWriter */
 /** @typedef {import("./types.js").PublishingPackaging} PublishingPackaging */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
+
+// Why the saved Packaging cannot be released: a section that exists but has problems is not a missing one, so it says
+// what is wrong with it.
+function packagingNotReadyMessage(packaging) {
+  const problems = (packaging?.diagnostics || []).map((entry) => String(entry?.message || "").trim()).filter(Boolean);
+  if (!problems.length) return "Add a Packaging section and Save it before releasing.";
+  const more = problems.length > 1 ? ` (and ${problems.length - 1} more)` : "";
+  return `The saved Packaging section has a problem: ${problems[0].replace(/[.\s]+$/u, "")}${more}. Fix it and Save before releasing.`;
+}
 
 /**
  * The local release flow, end to end:
@@ -216,7 +225,7 @@ function createReleaseOrchestrator({
         external: entry.versionFrom === "external",
         // A saved version no release has published yet can go out as it is.
         released: releases.some((record) => record.versions?.[entry.id] === release.versions[entry.id]),
-        suggestions: ["patch", "minor", "major"].map((kind) => ({ kind, version: bumpVersion(release.versions[entry.id], kind) }))
+        suggestions: versionSuggestions(release.versions[entry.id])
       })),
       notes: subjects.filter((subject) => !/^release\b/iu.test(subject)).slice(0, 12).map((subject) => `- ${subject}`).join("\n")
     };
@@ -230,7 +239,9 @@ function createReleaseOrchestrator({
     const baseline = await repository.baseline();
     const release = await savedRelease(baseline);
     if (!release || release.packaging.status !== "ready") {
-      throw publishingError("Packaging is not ready on the saved project.", "vibe64_publishing_saved_packaging_missing");
+      // No saved work to read says why (the baseline's own message); saved work says what its Packaging lacks.
+      const message = release ? packagingNotReadyMessage(release.packaging) : baseline.message || "Save the project before releasing.";
+      throw publishingError(message, "vibe64_publishing_saved_packaging_missing");
     }
     const entries = Object.entries(versions);
     if (!entries.length) throw publishingError("Choose at least one package version.", "vibe64_publishing_prepare_invalid");
@@ -283,7 +294,7 @@ function createReleaseOrchestrator({
     if (!baseline.supported) throw publishingError(baseline.message, "vibe64_publishing_repository_unavailable");
     const release = await savedRelease(baseline);
     if (release.packaging.status !== "ready") {
-      throw publishingError("Add a Packaging section and Save it before releasing.", "vibe64_publishing_packaging_missing");
+      throw publishingError(packagingNotReadyMessage(release.packaging), "vibe64_publishing_packaging_missing");
     }
     const all = await targets.list();
     const chosen = targetIds?.length ? all.filter((target) => targetIds.includes(target.id)) : all;

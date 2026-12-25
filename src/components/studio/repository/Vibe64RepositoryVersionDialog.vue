@@ -1,5 +1,6 @@
 <template>
   <v-dialog
+    :aria-labelledby="titleId"
     :model-value="open"
     class="vibe64-repository-version-dialog"
     fullscreen
@@ -19,7 +20,7 @@
           <span class="vibe64-repository-version-dialog__eyebrow">
             {{ selectedVersion?.isMerge ? "Merge version" : "Saved version" }}
           </span>
-          <h2>{{ selectedVersion?.message || "Saved version" }}</h2>
+          <h2 :id="titleId">{{ selectedVersion?.message || "Saved version" }}</h2>
           <div v-if="selectedVersion" class="vibe64-repository-version-dialog__meta">
             <span>
               <v-icon icon="$person" size="16" />
@@ -93,7 +94,7 @@
 
 <script setup>
 // One saved version full screen: its author, time and commit, its files and the selected file's difference.
-import { computed } from "vue";
+import { computed, useId } from "vue";
 import StudioErrorNotice from "@/components/studio/StudioErrorNotice.vue";
 import Vibe64RepositoryFileBrowser from "@/components/studio/repository/Vibe64RepositoryFileBrowser.vue";
 import { formatVersionDate } from "@/lib/vibe64RepositoryVersionLabels.js";
@@ -106,6 +107,7 @@ const props = defineProps({
   versionFiles: { required: true, type: Object }
 });
 const emit = defineEmits(["close", "load-more", "retry-files", "select-file"]);
+const titleId = `vibe64-repository-version-dialog-${useId()}`;
 
 const versionFileCountLabel = computed(() => {
   const count = Number(props.versionFiles.payload?.totalCount || 0);

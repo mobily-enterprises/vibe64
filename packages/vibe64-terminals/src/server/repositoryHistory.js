@@ -200,10 +200,19 @@ function decodeCursor(value = "") {
   }
 }
 
+/**
+ * The commit a revision names, or "" when the clone cannot resolve it (a pruned object, a shallow clone, a stale id):
+ * the caller refuses with its own plain message, never with Git's stderr.
+ */
+async function resolveCommit(context, revision, runCommand) {
+  const result = await git(context, ["rev-parse", "--verify", `${revision}^{commit}`], { required: false, runCommand });
+  return result?.ok === true ? normalizeText(output(result)) : "";
+}
+
 async function resolveSnapshot(context, cursor, runCommand) {
   const decoded = decodeCursor(cursor);
   const candidate = decoded?.snapshot || context.snapshotRef;
-  const snapshot = await gitText(context, ["rev-parse", "--verify", `${candidate}^{commit}`], { runCommand });
+  const snapshot = await resolveCommit(context, candidate, runCommand);
   if (!/^[a-f0-9]{40,64}$/u.test(snapshot)) {
     throw repositoryError("Version history could not pin a repository version.", "vibe64_repository_history_snapshot_unresolved");
   }
@@ -250,7 +259,7 @@ async function assertReachableCommit(context, commit, snapshot, runCommand) {
   snapshot = commitObjectId(snapshot, "vibe64_repository_history_snapshot_invalid");
   const resolved = commit === snapshot
     ? snapshot
-    : await gitText(context, ["rev-parse", "--verify", `${commit}^{commit}`], { runCommand });
+    : await resolveCommit(context, commit, runCommand);
   if (resolved !== commit) {
     throw repositoryError("Choose a version from this project history.", "vibe64_repository_history_commit_invalid");
   }
@@ -286,7 +295,10 @@ async function repositoryVersionFiles({
     historySnapshotCommit,
     "vibe64_repository_history_snapshot_invalid"
   );
-  const snapshot = await gitText(context, ["rev-parse", "--verify", `${requestedSnapshot}^{commit}`], { runCommand });
+  const snapshot = await resolveCommit(context, requestedSnapshot, runCommand);
+  if (!snapshot) {
+    throw repositoryError("Choose a version from this project history.", "vibe64_repository_history_snapshot_invalid");
+  }
   commit = commitObjectId(commit);
   await assertReachableCommit(context, commit, snapshot, runCommand);
   const comparison = await versionComparison(context, commit, runCommand);
@@ -325,7 +337,10 @@ async function repositoryVersionFileDiff({
     historySnapshotCommit,
     "vibe64_repository_history_snapshot_invalid"
   );
-  const snapshot = await gitText(context, ["rev-parse", "--verify", `${requestedSnapshot}^{commit}`], { runCommand });
+  const snapshot = await resolveCommit(context, requestedSnapshot, runCommand);
+  if (!snapshot) {
+    throw repositoryError("Choose a version from this project history.", "vibe64_repository_history_snapshot_invalid");
+  }
   commit = commitObjectId(commit);
   await assertReachableCommit(context, commit, snapshot, runCommand);
   const comparison = await versionComparison(context, commit, runCommand);

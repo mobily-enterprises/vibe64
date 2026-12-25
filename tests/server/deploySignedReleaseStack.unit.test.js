@@ -89,7 +89,7 @@ test("a malformed Signed release line is refused at its line, naming the fix", (
   ], 6, /Service `web`: a signed release is the whole Deployment's: put `- Signed release` above the first ### heading\./u);
   // Only the line alone may leave out the steps.
   assert.throws(() => parseVibe64DeploymentLines(["- Runtimes: `nodejs`", LINE]),
-    /## Deployment needs at least one command or exactly `- Nothing\.`\./u);
+    /`- Signed release` stands alone as the whole ## Deployment, or sits beside the commands that publish Staging.*remove the other entries, or add those commands\./u);
 });
 
 test("the deploy engine's Plan refuses a Production the Stack releases as a signed release, naming it, whatever else the Deployment says", () => {

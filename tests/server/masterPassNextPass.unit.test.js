@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { access } from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
 import { fixture, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import { completePlan, finish, noticeTexts, planWith, startPlan, tickItems } from "../fixtures/assistantPlanFlow.js";
-import { readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { planDirectory, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { runningMasterPass } from "../../packages/vibe64-terminals/src/server/masterPassRecord.js";
 import { nextMasterPass } from "../../packages/vibe64-terminals/src/server/masterPassNextPass.js";
 import { eventually } from "./eventually.js";
@@ -127,4 +129,24 @@ test("a request of the person's under way as the pass is saved: the next pass st
   assert.deepEqual([f.state().task, runningMasterPass(f.state())], ["master-pass", true]);
   assert.equal(f.sends.at(-1).input.displayMessage, "Start the Master pass's next pass: Test pass.");
   assert.ok(noticeTexts(f).includes(NEXT_LINE), noticeTexts(f).join("\n"));
+});
+
+test("a Master pass's next pass that could not start says so in the chat and stays owed for the next turn end", async (t) => {
+  let broken = false;
+  const { f, saves } = await reviewPlanOfMasterPass(t, {
+    status: () => {
+      if (broken) throw new Error("Genesis did not answer in time.");
+      return runStatus(["settled", "to-do"]);
+    }
+  });
+  const sent = f.sends.length;
+  broken = true;
+  await finish(f, "complete");
+  await eventually(() => saves.length === 1 && noticeTexts(f).some((text) => /could not start/u.test(text)),
+    "the chat says the next pass did not start");
+  assert.ok(noticeTexts(f).includes(
+    "The Master pass's next pass could not start: Genesis did not answer in time. It is tried again when the next turn ends."
+  ), noticeTexts(f).join("\n"));
+  assert.equal(f.sends.length, sent, "nothing started");
+  await access(path.join(planDirectory(f.context), "master-pass-next.json"));
 });

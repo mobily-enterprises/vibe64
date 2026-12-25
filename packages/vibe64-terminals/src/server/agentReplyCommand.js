@@ -63,7 +63,8 @@ import http from "node:http";
 ${agentControlIdentitySource(controlFilePath)}
 const args = process.argv.slice(2);
 const usage = ${JSON.stringify(REPLY_USAGE)};
-if (!args.length || ["--help", "-h", "help"].includes(args[0])) {
+// "help" alone asks for the usage; a reply that merely starts with the word is still a reply.
+if (!args.length || ["--help", "-h"].includes(args[0]) || (args.length === 1 && args[0] === "help")) {
   console.log(usage);
   process.exit(0);
 }

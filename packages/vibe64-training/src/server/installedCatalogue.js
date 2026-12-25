@@ -214,7 +214,7 @@ function createInstalledTrainingCatalogue({ systemRoot }) {
 
   async function save(catalogue, entry) {
     if (catalogue.revision === Number.MAX_SAFE_INTEGER) {
-      throw new Error("Installed catalogue reached its revision limit. No change was written.");
+      throw causedFailure("Installed catalogue reached its revision limit. No change was written.", "VIBE64_TRAINING_CATALOGUE_REVISION_LIMIT", 409);
     }
     const next = { ...catalogue, revision: catalogue.revision + 1 };
     if (Buffer.byteLength(`${JSON.stringify(next, null, 2)}\n`) > MAX_BYTES) {

@@ -281,6 +281,29 @@ describe("approval queue reader", () => {
     expect(document.title).toBe("Hello Node");
   });
 
+  // Every chat's session host keeps a reader on the one tab: the title counts what waits in all of them, and one reader
+  // loading with nothing waiting, or going away, never takes another's count off it.
+  it("counts the messages waiting in every open chat in the one tab title", async () => {
+    vi.stubGlobal("document", { title: "Hello Node" });
+    const chat = (entries) => ref({ ok: true, owner: true, viewer: tony, ownerName: "Tony", entries });
+    mocks.data = chat([waiting(), waiting({ id: "approval-2" })]);
+    const first = reader({ sessionId: "session-1" });
+    mocks.data = chat([]);
+    const second = reader({ sessionId: "session-2" });
+    await nextTick();
+    expect(document.title).toBe("(2) Hello Node");
+    mocks.data = chat([waiting({ id: "approval-3" })]);
+    const third = reader({ sessionId: "session-3" });
+    await nextTick();
+    expect(document.title).toBe("(3) Hello Node");
+    second.scope.stop();
+    expect(document.title).toBe("(3) Hello Node");
+    first.scope.stop();
+    expect(document.title).toBe("(1) Hello Node");
+    third.scope.stop();
+    expect(document.title).toBe("Hello Node");
+  });
+
   // Review on another session's snackbar selected that session, then revealed the approvals of the host that showed the
   // snackbar, which had just become hidden: the reviewed chat's messages were never brought into view.
   it("reveals the reviewed chat's messages in that chat's own host, wherever Review was pressed", async () => {

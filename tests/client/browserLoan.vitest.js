@@ -301,7 +301,8 @@ it("the banner says whose browser until when, waiting or connected, and the newe
 
   member.status.value = { active: false };
   await Vue.nextTick();
-  expect(memberView.all("v-alert"), "the banner clears when the loan ends").toHaveLength(0);
+  expect(memberView.all("v-alert").map((alert) => alert.props["aria-label"]), "the banner clears when the loan ends").toEqual([undefined]);
+  expect(memberView.text(memberView.all("v-alert")[0])).toBe("The browser loan has ended.");
 });
 
 it("Lend waits for the extension, which then asks in the browser; the dialog closes once the extension is connected", async () => {
@@ -491,7 +492,8 @@ it("the banner announces only whether the extension is connected and when the lo
   expect(view.text(live()[0])).not.toMatch(/eval/u);
   member.status.value = { active: false };
   await Vue.nextTick();
-  expect(view.all("v-alert")).toHaveLength(0);
+  const [ended] = view.all("v-alert");
+  expect(Object.hasOwn(ended.props, "data-vibe64-browser-ended"), "only the visible ended line is left of the banner").toBe(true);
   expect(live(), "the live region outlives the banner, to say it ended").toHaveLength(1);
   expect(view.text(live()[0])).toMatch(/ended/u);
 });
@@ -740,4 +742,109 @@ it("Your browser shows the newest loan read: an older answer that comes last is 
   await settle();
   await Vue.nextTick();
   expect(view.text()).toMatch(/Lent to a session of shop until you stop it\./u);
+});
+
+it("a loan that ends leaves a visible, dismissible line saying why, in the banner's own place", async () => {
+  const member = browserLoan({ status: { ...LOAN } });
+  const view = mount(Banner, { browserLoan: member });
+  expect(view.all("v-alert")).toHaveLength(1);
+  for (const [reason, words] of [
+    ["expired", "The browser loan ended: it ran out of time."],
+    ["disconnected", "The browser loan ended: the browser disconnected."],
+    ["editor-restart", "The browser loan ended: the editor restarted."],
+    ["session-archived", "The browser loan ended: the session was archived."],
+    ["stopped", "The browser loan ended: it was stopped."]
+  ]) {
+    member.status.value = { ...LOAN };
+    await Vue.nextTick();
+    member.status.value = { active: false, canLend: true, lastEnd: { reason, at: "2026-12-03T14:00:00Z" } };
+    await Vue.nextTick();
+    expect(view.all("v-alert"), reason).toHaveLength(1);
+    expect(view.text(view.all("v-alert")[0]), reason).toBe(words);
+  }
+  member.status.value = { ...LOAN };
+  await Vue.nextTick();
+  member.status.value = { active: false };
+  await Vue.nextTick();
+  expect(view.text(view.all("v-alert")[0]), "someone who may not lend is not told the reason").toBe("The browser loan has ended.");
+  const [line] = view.all("v-alert");
+  expect(line.props.closable).toBe(true);
+  line.props["onClick:close"]();
+  await Vue.nextTick();
+  expect(view.all("v-alert"), "dismissed").toHaveLength(0);
+});
+
+it("a session that was never lent shows no ended line", async () => {
+  const view = mount(Banner, { browserLoan: browserLoan({ status: { active: false, canLend: true, lastEnd: { reason: "expired", at: "2026-12-03T14:00:00Z" } } }) });
+  expect(view.all("v-alert")).toHaveLength(0);
+});
+
+it("a banner that could not check keeps the reason a sentence of its own, whatever it ends with", async () => {
+  const member = browserLoan({ status: null });
+  member.loadError.value = "Failed to fetch";
+  const view = mount(Banner, { browserLoan: member });
+  expect(view.text()).toContain("to this session: Failed to fetch. It tries again every 30 seconds.");
+  member.loadError.value = "The editor did not answer.";
+  await Vue.nextTick();
+  expect(view.text()).toContain("to this session: The editor did not answer. It tries again every 30 seconds.");
+});
+
+it("Saved. goes as soon as a list or the asking switch is edited again, and shows again if the edit is undone", async () => {
+  const { view } = await yourBrowser({ answers: {
+    "PUT /api/vibe64/browser-loan/site-lists": (body) => ({ ...LISTS, ...body })
+  } });
+  await view.button("Save").props.onClick();
+  await Vue.nextTick();
+  expect(view.text()).toMatch(/Saved\./u);
+  textareas(view)[0].props["onUpdate:modelValue"]("shop.example");
+  await Vue.nextTick();
+  expect(view.text()).not.toMatch(/Saved\./u);
+  textareas(view)[0].props["onUpdate:modelValue"]("");
+  await Vue.nextTick();
+  expect(view.text()).toMatch(/Saved\./u);
+  view.all("v-switch")[0].props["onUpdate:modelValue"](false);
+  await Vue.nextTick();
+  expect(view.text()).not.toMatch(/Saved\./u);
+});
+
+it("Your browser does not say 'not lent' when the loan could not be read, and offers Try again", async () => {
+  let failing = true;
+  const { view } = await yourBrowser({ answers: {
+    "GET /api/vibe64/browser-loan": () => (failing ? { ok: false, error: "The editor did not answer." } : { active: false })
+  } });
+  expect(view.text()).toContain("Could not check where your browser is lent.");
+  expect(view.text()).toContain("The editor did not answer.");
+  expect(view.text()).not.toMatch(/not lent to any session/u);
+  failing = false;
+  await view.button("Try again").props.onClick();
+  await Vue.nextTick();
+  expect(view.text()).toContain("Your browser is not lent to any session.");
+  expect(view.text()).not.toContain("The editor did not answer.");
+  expect(view.button("Try again")).toBeUndefined();
+});
+
+it("unreadable saved site lists offer to start again with empty ones, and Save then replaces them", async () => {
+  const { view, requests } = await yourBrowser({ answers: {
+    "GET /api/vibe64/browser-loan/site-lists": { ok: false, code: "vibe64_browser_site_lists_unreadable",
+      error: "Your saved site lists can't be read. Start again with empty lists to replace them." },
+    "PUT /api/vibe64/browser-loan/site-lists": (body) => ({ ...body, canLend: true })
+  } });
+  expect(view.text()).toContain("Your saved site lists can't be read.");
+  expect(textareas(view)).toHaveLength(0);
+  expect(view.button("Try again")).toBeTruthy();
+  await view.button("Start with empty lists").props.onClick();
+  await Vue.nextTick();
+  expect(textareas(view)).toHaveLength(2);
+  expect(textareas(view)[1].props.modelValue).toBe("");
+  expect(view.text()).not.toContain("can't be read");
+  await view.button("Save").props.onClick();
+  await Vue.nextTick();
+  expect(requests.at(-1)).toEqual({ key: "PUT /api/vibe64/browser-loan/site-lists", body: { allow: [], block: [], askBeforeNewSites: true } });
+  expect(view.text()).toMatch(/Saved\./u);
+});
+
+it("any other failed read of the site lists offers no way to start again empty", async () => {
+  const { view } = await yourBrowser({ answers: { "GET /api/vibe64/browser-loan/site-lists": { ok: false, error: "The editor did not answer." } } });
+  expect(view.button("Try again")).toBeTruthy();
+  expect(view.button("Start with empty lists")).toBeUndefined();
 });

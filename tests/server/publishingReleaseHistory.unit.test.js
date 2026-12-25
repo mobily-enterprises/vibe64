@@ -7,6 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
 import { createReleaseHistoryStore } from "../../packages/vibe64-publishing/src/server/state/releaseHistoryStore.js";
 
@@ -14,7 +15,7 @@ test("a resumed release lists above the dry runs made since it first started", a
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-publishing-history-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   let clock = Date.parse("2026-10-23T10:00:00.000Z");
-  const history = createReleaseHistoryStore({ runtimeRoot: root, now: () => new Date(clock += 60_000).toISOString() });
+  const history = createReleaseHistoryStore({ runtimeRoot: root, now: () => new Date(clock += 60_000).toISOString(), logger: silentLogger });
   const release = await history.create({ kind: "release" });
   await history.update(release.id, (record) => ({ ...record, status: "failed" }));
   const dryRun = await history.create({ kind: "dry-run" });
@@ -30,11 +31,11 @@ async function recordReads(t, recordCount) {
   t.after(() => rm(root, { recursive: true, force: true }));
   let clock = Date.parse("2026-10-23T10:00:00.000Z");
   const now = () => new Date(clock += 60_000).toISOString();
-  const writer = createReleaseHistoryStore({ runtimeRoot: root, now });
+  const writer = createReleaseHistoryStore({ runtimeRoot: root, now, logger: silentLogger });
   for (let index = 0; index < recordCount; index += 1) {
     await writer.create({ kind: "dry-run", status: "succeeded" });
   }
-  const history = createReleaseHistoryStore({ runtimeRoot: root, now });
+  const history = createReleaseHistoryStore({ runtimeRoot: root, now, logger: silentLogger });
   const releases = path.join(root, "releases");
   const originalReadFile = fs.readFile;
   let reads = 0;

@@ -73,6 +73,14 @@ function noLessonWhenUnusable(error) {
 const LEARNERS_FOLDER = "learners";
 
 /**
+ * The learning state has used its last revision: a refusal the learner reads, saying what was not written.
+ * @param {string} unwritten
+ */
+function revisionLimit(unwritten) {
+  return failure(`Learning state reached its revision limit. ${unwritten}`, "VIBE64_TRAINING_STATE_REVISION_LIMIT", 409);
+}
+
+/**
  * Callers derive actor from fresh authentication and admit a new start against
  * the course lock. This internal store neither authenticates objects nor owns
  * release enablement, project effects, grading or arbitrary state patches.
@@ -459,15 +467,11 @@ function createTrainingLearnerState({
           409
         );
       }
-      if (state.revision === Number.MAX_SAFE_INTEGER) {
-        throw new Error("Learning state reached its revision limit. Resume the saved attempt; no new reservation was written.");
-      }
+      if (state.revision === Number.MAX_SAFE_INTEGER) throw revisionLimit("Resume the saved attempt; no new reservation was written.");
       let attempts = state.progress.attempts;
       if (attempt) {
         if (attempt.requestIds.length >= MAX_REQUEST_IDS) {
-          throw new Error(
-            "This attempt reached its 64 distinct reservation-request limit. Resume the saved attempt; no retry identity was removed."
-          );
+          throw failure("This attempt reached its 64 distinct reservation-request limit. Resume the saved attempt; no retry identity was removed.", "VIBE64_TRAINING_RESERVE_REQUEST_LIMIT", 409);
         }
         attempt = { ...attempt, requestIds: [...attempt.requestIds, requestId] };
         attempts = attempts.map(value => value.attemptId === attempt.attemptId ? attempt : value);
@@ -547,7 +551,7 @@ function createTrainingLearnerState({
         if (expectedRevision !== state.revision) {
           throw failure("Learning state changed. Read it before ending the same attempt.", "VIBE64_TRAINING_STATE_REVISION_CONFLICT", 409, { messageCode: "VIBE64_TRAINING_END_REVISION_CHANGED" });
         }
-        if (state.revision === Number.MAX_SAFE_INTEGER) throw new Error("Learning state reached its revision limit. No attempt was ended.");
+        if (state.revision === Number.MAX_SAFE_INTEGER) throw revisionLimit("No attempt was ended.");
         const lesson = await verifyActiveLesson(state.progress, { admissionOnly: reason !== "finished" });
         const previous = state.progress.attempts.find(value => value.attemptId === attemptId);
         let { completedLessons } = state.progress;

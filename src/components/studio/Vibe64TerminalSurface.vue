@@ -97,7 +97,7 @@
             ref="expansionToggle"
             :aria-controls="bodyId"
             :aria-expanded="String(surfaceExpanded)"
-            :aria-label="surfaceExpanded ? undefined : `Show ${title} details`"
+            :aria-label="surfaceExpanded ? undefined : `Expand ${title} details`"
             size="small"
             variant="text"
             @click="toggleExpanded"

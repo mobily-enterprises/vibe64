@@ -26,16 +26,16 @@
       />
 
       <button
-        aria-label="Show preview controls"
+        :aria-label="`Show preview controls: ${terminalIndicatorLabel}`"
         class="vibe64-launch-controls__mobile-expand"
         type="button"
         title="Show preview controls"
         @click="expandPreviewToolbar"
       >
         <span
+          aria-hidden="true"
           class="vibe64-launch-controls__status-dot"
           :class="`vibe64-launch-controls__status-dot--${terminalIndicatorState}`"
-          :aria-label="terminalIndicatorLabel"
           :title="terminalIndicatorLabel"
         />
         <v-icon icon="$moreHoriz" size="18" />
@@ -528,7 +528,11 @@ const previewNavVisible = computed(() => Boolean(props.embeddedPreview && previe
 .vibe64-launch-controls__mobile-expand:hover,
 .vibe64-launch-controls__mobile-expand:focus-visible {
   background: rgba(var(--v-theme-primary), 0.14);
-  outline: none;
+}
+
+.vibe64-launch-controls__mobile-expand:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
 }
 
 .vibe64-launch-controls__mobile-expand .vibe64-launch-controls__status-dot {
@@ -660,6 +664,20 @@ const previewNavVisible = computed(() => Boolean(props.embeddedPreview && previe
   .vibe64-launch-controls__position-button,
   .vibe64-launch-controls__mobile-collapse-button {
     display: inline-flex;
+  }
+}
+
+/* A finger needs a larger target than the compact 28px address-bar buttons: Reload, Stop and Restart sit side by side. */
+@media (pointer: coarse) {
+  .vibe64-launch-controls__toolbar :deep(.v-btn--icon.v-btn--size-small) {
+    height: 2.75rem;
+    min-width: 2.75rem;
+    width: 2.75rem;
+  }
+
+  .vibe64-launch-controls__mobile-expand {
+    height: 2.75rem;
+    min-width: 3.4rem;
   }
 }
 

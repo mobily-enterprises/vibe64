@@ -146,7 +146,13 @@ function useVibe64FileAreaCommands({
   // The open folder's path, as the coding agent reaches it.
   function copyLocation() {
     return command(async () => {
-      await writeClipboardText(fileAreaAiPath(browser.location.value, browser.directory.value));
+      try {
+        await writeClipboardText(fileAreaAiPath(browser.location.value, browser.directory.value));
+      } catch {
+        // The browser's own refusal is for its developers: the person is told what to do instead.
+        feedback.error(null, "This browser would not copy the AI path. Allow this page to use the clipboard, then try again, or select the path and copy it yourself.");
+        return;
+      }
       feedback.success("AI path copied.");
     });
   }

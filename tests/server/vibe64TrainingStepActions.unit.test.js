@@ -206,7 +206,8 @@ test("lesson.read projects steps, notes, visuals and results without the choice 
   assert.deepEqual(api.completion, { lessonCode: "STEPS-ONE", lessonHash: api.lesson.hash, required: 3, passed: 0, completed: false });
   assert.equal(api.reader, null);
   assert.deepEqual(api.page, { index: 0, count: 1 });
-  await assert.rejects(f.execute("lesson.read", { attemptId: attempt.attemptId, page: 1 }), { code: "ACTION_VALIDATION_FAILED" });
+  await assert.rejects(f.execute("lesson.read", { attemptId: attempt.attemptId, page: 1 }),
+    { code: "ACTION_VALIDATION_FAILED", message: "Page 2 is not in this lesson, which has 1 page." });
   await assert.rejects(f.execute("lesson.read", { attemptId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }), { code: "VIBE64_TRAINING_ATTEMPT_MISSING" });
   f.auth.user = { uid: 43, username: "bob", role: "member" };
   await assert.rejects(f.execute("lesson.read", { attemptId: attempt.attemptId }), { code: "VIBE64_TRAINING_ATTEMPT_MISSING" },

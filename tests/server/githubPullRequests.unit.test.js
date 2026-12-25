@@ -429,6 +429,23 @@ test("GitHub races and unconfirmed writes remain explicit failures and are not r
   }
 });
 
+test("a write GitHub refused says so in GitHub's words; only a timeout or server error is unconfirmed; a rate limit says to wait", async () => {
+  const refused = (status, message) => ({ ok: false, stderr: `gh: ${message} (HTTP ${status})`, stdout: JSON.stringify({ message, status: String(status) }) });
+  for (const [response, expected, code] of [
+    [refused(405, "Pull Request is not mergeable"), /^GitHub refused this request: Pull Request is not mergeable$/u, "vibe64_github_pull_requests_failed"],
+    [refused(422, "Validation Failed"), /^GitHub refused this request: Validation Failed$/u, "vibe64_github_pull_requests_failed"],
+    [refused(500, "Server Error"), /Server Error The result could not be confirmed/u, "vibe64_pull_request_result_unconfirmed"],
+    [refused(403, "API rate limit exceeded for user ID 1."), /^GitHub's rate limit was reached\. Wait a few minutes and try again\.$/u, "vibe64_github_rate_limited"],
+    [{ ok: false, stderr: "gh: You have exceeded a secondary rate limit (HTTP 403)", stdout: "" }, /rate limit was reached/u, "vibe64_github_rate_limited"],
+    [{ ok: false, stderr: "gh: Validation Failed: a permission note (HTTP 422)", stdout: JSON.stringify({ message: "Validation Failed" }) },
+      /^GitHub refused this request: Validation Failed$/u, "vibe64_github_pull_requests_failed"]
+  ]) {
+    const f = fixture([readPr({ ...mergeablePr, isDraft: false }), response]);
+    await assert.rejects(githubPullRequests(project, { operation: "merge", number: 7, review, mergeMethod: "merge", vibe64User: user }, f.options),
+      (error) => expected.test(error.message) && error.code === code);
+  }
+});
+
 test("PR mutation routes bind the action, project, number and identity to the authenticated request", async () => {
   await withRouteProject(async ({ apiRouteBase, projectContext }) => {
     const app = testRouteApp();

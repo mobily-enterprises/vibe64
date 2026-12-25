@@ -111,3 +111,14 @@ test("a sideload key that keytool cannot open is reported as not opening, not as
   });
   assert.equal(gathered.phone.message, "The sideload key or its password does not open.");
 });
+
+test("checks still running on the saved commit are told apart from checks that failed", () => {
+  const running = result({ verification: { commit: COMMIT, status: "running" } });
+  assert.deepEqual(failed(running), ["verification-passed"]);
+  assert.equal(
+    running.checks.find(({ id }) => id === "verification-passed").message,
+    "The project's checks are still running on the saved commit. Wait for them to finish."
+  );
+  const failedChecks = result({ verification: { commit: COMMIT, status: "failed" } });
+  assert.equal(failedChecks.checks.find(({ id }) => id === "verification-passed").message, "The project's checks did not pass on the saved commit.");
+});

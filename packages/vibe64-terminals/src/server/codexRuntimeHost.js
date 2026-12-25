@@ -1,3 +1,4 @@
+import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server/sessionStore";
 import path from "node:path";
 import { codexRuntimeContext } from "@local/studio-terminal-core/server/codexRuntimeContext";
@@ -31,6 +32,19 @@ const CODEX_APP_SERVER_PROVIDER_TRANSIENT_ENV_KEYS = new Set([
   "VIBE64_CODEX_GIT_COMMAND_SOCKET",
   "VIBE64_CODEX_GIT_COMMAND_TOKEN"
 ]);
+
+/**
+ * A refusal of the Codex account's storage (codexToolHomeResult's failure) as the error that keeps its code, a 409
+ * status and its mark that no retry repairs it, so a caller refuses instead of failing or offering a retry.
+ * @param {{ error?: string, code?: string, retryable?: boolean }} failure
+ */
+function codexAccountUnavailableError(failure) {
+  const error = new AppError(409, normalizeText(failure?.error) || "Codex account storage is not available. Connect Codex to continue.", {
+    code: normalizeText(failure?.code) || "vibe64_codex_account_unavailable"
+  });
+  error.retryable = failure?.retryable === true;
+  return error;
+}
 
 function codexAgentSettingsFromSession(session = {}) {
   const metadata = session.metadata || {};
@@ -355,7 +369,7 @@ function createCodexSessionRuntimeHost({
           })
         };
     const selectedHome = await codexToolHomeResult(session);
-    if (selectedHome.ok === false) throw new Error(selectedHome.error);
+    if (selectedHome.ok === false) throw codexAccountUnavailableError(selectedHome);
     toolHomeSource = selectedHome.toolHomeSource;
     const expectedRuntimeDir = codexAppServerRuntimeDir(codexRuntimeForTerminalEnv({ toolHomeSource }).providerOptions);
     const metadataRuntimeDir = normalizeText(metadata.agent_transport_runtime_dir);
@@ -440,6 +454,6 @@ function createCodexSessionRuntimeHost({
 }
 
 export {
-  createCodexRuntimeHost, createCodexSessionRuntimeHost, codexAgentSettingsFromSession, codexSelectedModelProviderId,
-  codexThreadModelProvider
+  codexAccountUnavailableError, createCodexRuntimeHost, createCodexSessionRuntimeHost, codexAgentSettingsFromSession,
+  codexSelectedModelProviderId, codexThreadModelProvider
 };

@@ -212,9 +212,12 @@ test("changed declared bytes and unrecorded snapshot files cannot be accepted", 
 test("draft lessons, unknown lessons and another content hash are not teachable", async t => {
   const f = await fixture(t);
   const { pin, bundle } = f.installed;
-  await assert.rejects(() => f.reader.readLesson({ ...pin, lessonCode: "LESSON-02", lessonHash: bundle.lessons[1].hash }), /draft and cannot be taught/u);
+  // Both are refusals the learner reads (409 with their code), never a hidden 500.
+  await assert.rejects(() => f.reader.readLesson({ ...pin, lessonCode: "LESSON-02", lessonHash: bundle.lessons[1].hash }),
+    { code: "VIBE64_TRAINING_LESSON_DRAFT", statusCode: 409, message: /draft and cannot be taught\. Choose a published lesson\./u });
   await assert.rejects(() => f.reader.readLesson({ ...pin, lessonCode: "UNKNOWN", lessonHash: bundle.lessons[0].hash }), /not declared/u);
-  await assert.rejects(() => f.reader.readLesson({ ...pin, lessonCode: "LESSON-01", lessonHash: "f".repeat(64) }), /content hash changed/u);
+  await assert.rejects(() => f.reader.readLesson({ ...pin, lessonCode: "LESSON-01", lessonHash: "f".repeat(64) }),
+    { code: "VIBE64_TRAINING_LESSON_CHANGED", statusCode: 409, message: /content hash changed\. Resume its exact pinned revision or explicitly start a new attempt\./u });
 });
 
 test("missing and corrupt snapshots fail actionably without creation or repair", async t => {
@@ -878,15 +881,18 @@ test("title projection ignores edited live source and refuses a tampered exact i
   assert.deepEqual(await treeState(f.systemRoot), before);
 });
 
-test("canonical title projection refuses missing, ambiguous, oversized or wrong-pin display metadata", async t => {
+// A lesson whose display metadata is missing, ambiguous, oversized or of another pin never shows that title and is
+// not offered to start: it is named by its code among the course's unusable lessons, and the rest of the list stays.
+test("canonical title projection never shows missing, ambiguous, oversized or wrong-pin display metadata", async t => {
   const f = await fixture(t);
   const { catalogue } = await titleCatalogue(f);
   const original = await catalogue.readCatalogue({ includeLessonTitles: true });
-  for (const change of [
-    entry => { entry.lessonTitles = []; },
-    entry => { entry.lessonTitles.push({ ...entry.lessonTitles[0] }); },
-    entry => { entry.lessonTitles[0].title = "x".repeat(257); },
-    entry => { entry.lessonTitles[0].hash = "0".repeat(64); }
+  const byCode = code => ({ code, title: code });
+  for (const [change, lessons, unusableLessons] of [
+    [entry => { entry.lessonTitles = []; }, [], [byCode("LESSON-01"), byCode("LESSON-02")]],
+    [entry => { entry.lessonTitles.push({ ...entry.lessonTitles[0] }); }, [["LESSON-02", "Draft"]], [byCode("LESSON-01")]],
+    [entry => { entry.lessonTitles[0].title = "x".repeat(257); }, [["LESSON-02", "Draft"]], [byCode("LESSON-01")]],
+    [entry => { entry.lessonTitles[0].hash = "0".repeat(64); }, [["LESSON-02", "Draft"]], [byCode("LESSON-01")]]
   ]) {
     const result = structuredClone(original);
     change(result.courses[0]);
@@ -894,7 +900,9 @@ test("canonical title projection refuses missing, ambiguous, oversized or wrong-
       assert.deepEqual(options, { includeLessonTitles: true });
       return result;
     } });
-    await assert.rejects(() => execute(), /training operation could not complete/u);
+    const listed = (await execute()).courses[0];
+    assert.deepEqual([listed.lessons.map(lesson => [lesson.code, lesson.title]), listed.unusableLessons], [lessons, unusableLessons]);
+    assert.doesNotMatch(JSON.stringify(listed), /x{257}/u);
   }
 });
 

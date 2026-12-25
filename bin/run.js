@@ -6,6 +6,7 @@ import process from "node:process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isEntrypointExecution } from "./cliEntrypoint.js";
+import { STARTUP_USAGE, startupArgumentRefusalText, startupTargetArg } from "./startupArguments.js";
 const RUNNER_ENTRYPOINT = fileURLToPath(import.meta.url);
 const MODULE_DIR = path.dirname(RUNNER_ENTRYPOINT);
 const SERVER_ENTRYPOINT = path.join(MODULE_DIR, "server.js");
@@ -347,6 +348,19 @@ function launcherProblem({
   return "";
 }
 
+/**
+ * Why the arguments for the server cannot start it, in plain words with the usage, or "". Checked before a terminal
+ * window opens, so a mistyped argument is told here, in the person's own terminal.
+ */
+function launcherArgumentsProblem(args = process.argv.slice(2)) {
+  try {
+    startupTargetArg(args);
+    return "";
+  } catch (error) {
+    return startupArgumentRefusalText(error) || error.message;
+  }
+}
+
 async function runLauncher({
   cwd = process.cwd(),
   env = process.env,
@@ -387,7 +401,12 @@ if (isDirectCliExecution()) {
       .then(({ runSessionTimelineCli }) => runSessionTimelineCli(process.argv.slice(3), { env: process.env })),
     training: () => import("@local/vibe64-training/server/cli").then(({ runTrainingCli }) => runTrainingCli(process.argv.slice(3)))
   };
-  const problem = launcherProblem();
+  const startupArgs = process.argv.slice(2);
+  if (!Object.hasOwn(subcommands, startupArgs[0]) && startupArgs.some((arg) => arg === "--help" || arg === "-h")) {
+    console.log(STARTUP_USAGE);
+    process.exit(0);
+  }
+  const problem = launcherProblem() || (Object.hasOwn(subcommands, startupArgs[0]) ? "" : launcherArgumentsProblem(startupArgs));
   if (problem) {
     console.error(problem);
     process.exit(1);
@@ -406,6 +425,7 @@ export {
   isDirectCliExecution,
   isWslEnvironment,
   launchInNewTerminal,
+  launcherArgumentsProblem,
   launcherProblem,
   quoteShellArg,
   runLauncher,

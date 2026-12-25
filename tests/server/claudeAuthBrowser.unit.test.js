@@ -61,6 +61,47 @@ test("claude-auth-browser refuses every link that is not Claude's own, writing n
       return true;
     }, name);
   }
-  await assert.rejects(openLink(GOOD, ""), (error) => /unsupported sign-in link/u.test(error.stderr), "no handoff destination");
   assert.deepEqual(await readdir(folder), [], "a refused link leaves no handoff file");
+});
+
+test("claude-auth-browser names a missing handoff location as such, not as a bad link", async () => {
+  await assert.rejects(openLink(GOOD, ""), (error) => {
+    assert.notEqual(error.code, 0);
+    assert.equal(error.stderr, "VIBE64_CLAUDE_AUTH_HANDOFF is not set: this helper only works when Claude's sign-in is started from Vibe64, which names the file to hand the link over in.\n");
+    return true;
+  });
+});
+
+test("claude-auth-browser refuses an argument that is no link with one line, not a stack trace", async (t) => {
+  const folder = await handoffFolder(t);
+  await assert.rejects(openLink("not a link", path.join(folder, "handoff.json")), (error) => {
+    assert.notEqual(error.code, 0);
+    assert.equal(error.stderr, "Claude returned an unsupported sign-in link.\n");
+    return true;
+  });
+  assert.deepEqual(await readdir(folder), [], "a refused link leaves no handoff file");
+});
+
+test("claude-auth-browser names a missing handoff setting, a missing link and a link that is not a URL, each on stderr without a stack", async (t) => {
+  const folder = await handoffFolder(t);
+  const destination = path.join(folder, "handoff.json");
+  await assert.rejects(openLink(GOOD, ""), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stderr, /VIBE64_CLAUDE_AUTH_HANDOFF is not set/u);
+    assert.doesNotMatch(error.stderr, /unsupported sign-in link|\n\s+at /u);
+    return true;
+  }, "no handoff destination");
+  await assert.rejects(run(process.execPath, [SCRIPT], { env: { PATH: process.env.PATH, VIBE64_CLAUDE_AUTH_HANDOFF: destination } }), (error) => {
+    assert.equal(error.code, 2);
+    assert.match(error.stderr, /usage: claude-auth-browser <sign-in link>/u);
+    assert.doesNotMatch(error.stderr, /Invalid URL|\n\s+at /u);
+    return true;
+  }, "no link");
+  await assert.rejects(openLink("not a link", destination), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stderr, /Claude returned an unsupported sign-in link\./u);
+    assert.doesNotMatch(error.stderr, /Invalid URL|\n\s+at /u);
+    return true;
+  }, "not a URL");
+  assert.deepEqual(await readdir(folder), [], "nothing is written");
 });

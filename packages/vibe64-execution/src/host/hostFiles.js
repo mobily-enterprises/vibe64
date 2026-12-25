@@ -12,6 +12,7 @@ import {
   mkdirSync,
   opendirSync,
   openSync,
+  readlinkSync,
   readSync,
   realpathSync,
   statSync
@@ -31,7 +32,8 @@ function openRootOwnedDirectory(directoryPath = "", uid = 0) {
   try {
     const stats = fstatSync(descriptor);
     if (!stats.isDirectory() || stats.uid !== uid || (stats.mode & 0o022) !== 0) {
-      throw new Error("A Vibe64 registry is not a directory only root can change.");
+      throw new Error(`Vibe64 refused ${directoryPath}: it is not a directory only root can change `
+        + `(it must be a real folder owned by user ${uid} that group and others cannot write to).`);
     }
   } catch (error) {
     closeSync(descriptor);
@@ -94,6 +96,16 @@ function openDirectoryBelow(directory = "", parts = []) {
   return descriptor;
 }
 
+// A file named in a refusal, as its folder's path and its name: the folder is whatever the open descriptor now is
+// (never its content), or the bare name when the system cannot say.
+function describeOpened(directory, name = "") {
+  try {
+    return path.join(readlinkSync(`/proc/self/fd/${directory}`), name);
+  } catch {
+    return name;
+  }
+}
+
 // Reads one regular file of `uid` from a directory root holds open: never
 // through a link, never waiting on a FIFO, never more than maxBytes, and never
 // repeating what it read in an error.
@@ -102,7 +114,8 @@ function readOwnedFile(directory, name = "", { maxBytes = 0, othersMayWrite = tr
   try {
     const stats = fstatSync(descriptor);
     if (!stats.isFile() || stats.uid !== uid || (!othersMayWrite && (stats.mode & 0o022) !== 0)) {
-      throw Object.assign(new Error("Vibe64 exec helper refused a file that is not its owner's regular file."), {
+      throw Object.assign(new Error(`Vibe64 exec helper refused a file that is not its owner's regular file: ${describeOpened(directory, name)} `
+        + `(it must be a regular file owned by user ${uid}${othersMayWrite ? "" : " that group and others cannot write to"}).`), {
         code: "EVIBE64UNSAFEFILE"
       });
     }
@@ -114,7 +127,8 @@ function readOwnedFile(directory, name = "", { maxBytes = 0, othersMayWrite = tr
       length += read;
     }
     if (length > maxBytes) {
-      throw Object.assign(new Error("Vibe64 exec helper refused a file that is too large."), { code: "EVIBE64UNSAFEFILE" });
+      throw Object.assign(new Error(`Vibe64 exec helper refused a file that is too large: ${describeOpened(directory, name)} (at most ${maxBytes} bytes).`),
+        { code: "EVIBE64UNSAFEFILE" });
     }
     return buffer.toString("utf8", 0, length);
   } finally {

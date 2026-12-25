@@ -5,6 +5,20 @@ import { deployError } from "./failures.js";
 const LEASE_SECONDS = 600;
 
 /**
+ * When the holder took the lease, as a phrase: `since 09:41 UTC` (with the date when it was not today), or `a moment ago`
+ * when the provider gave no time or one that is no time.
+ * @param {unknown} since an ISO time
+ * @param {Date} [now]
+ */
+function sinceWords(since, now = new Date()) {
+  const at = since ? new Date(String(since)) : null;
+  if (!at || Number.isNaN(at.getTime())) return "a moment ago";
+  const iso = at.toISOString();
+  const today = iso.slice(0, 10) === now.toISOString().slice(0, 10);
+  return `since ${today ? "" : `${iso.slice(0, 10)} `}${iso.slice(11, 16)} UTC`;
+}
+
+/**
  * The lease a Deploy holds, where the adapter takes leases: taken, or refused naming who holds it and since when.
  * @param {any} adapter @param {any} record @param {string} holder such as "Vibe64 on my-workstation"
  */
@@ -15,8 +29,7 @@ async function takeDeployLease(adapter, record, holder) {
   } catch (error) {
     if (error?.code !== "lease_held") throw error;
     const held = error.details ?? {};
-    const since = held.since ? new Date(held.since).toISOString().slice(11, 16) : "a moment ago";
-    throw deployError("production_deploy_lease_held", `Another ${held.holder ?? "Vibe64"} is deploying this since ${since} UTC; try again when it finishes.`, 409, held);
+    throw deployError("production_deploy_lease_held", `Another ${held.holder ?? "Vibe64"} is deploying this ${sinceWords(held.since)}; try again when it finishes.`, 409, held);
   }
 }
 

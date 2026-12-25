@@ -48,9 +48,15 @@ function structuredConnection(endpoint, dialect) {
   const user = toText(endpoint.username);
   const password = String(endpoint.password ?? "");
   const port = Number(endpoint.port);
-  if (!host || !database || !user || !Number.isInteger(port) || port < 1 || port > 65535) {
+  const missing = [
+    [host, "host"],
+    [database, "database name"],
+    [user, "user"],
+    [Number.isInteger(port) && port >= 1 && port <= 65535, "port (a number from 1 to 65535)"]
+  ].filter(([value]) => !value).map(([, name]) => name);
+  if (missing.length) {
     throw vibe64Error(
-      "The session database configuration is incomplete.",
+      `The database ${missing.length > 1 ? "settings are" : "setting is"} missing: ${missing.join(", ")}. Set ${missing.length > 1 ? "them" : "it"} in the project's Env (or the database server settings), then reopen Database.`,
       "vibe64_session_database_configuration_incomplete"
     );
   }
@@ -77,7 +83,7 @@ function resolveDatabaseConnection(endpoint = {}) {
         !Array.isArray(roots) || roots.some((root) => !absolutePath(root)) ||
         Object.keys(endpoint).some((name) => !["kind", "database", "readOnly", "roots"].includes(name))) {
       throw vibe64Error(
-        "SQLite requires an absolute filename and explicit access mode.",
+        "The SQLite database needs the full path of its file. Check the database setting in the project's Env.",
         "vibe64_session_database_sqlite_invalid"
       );
     }
@@ -96,7 +102,7 @@ function resolveDatabaseConnection(endpoint = {}) {
     const protocol = urlProtocol(connectionUrl);
     if (!dialect.urlProtocols.includes(protocol) || Object.keys(endpoint).some((name) => !["kind", "url"].includes(name))) {
       throw vibe64Error(
-        "The canonical database-tool URL does not match its declared database kind.",
+        "The database address doesn't match the selected database type. Check the address in the project's Env.",
         "vibe64_session_database_url_kind_mismatch"
       );
     }
@@ -109,7 +115,7 @@ function resolveDatabaseConnection(endpoint = {}) {
     "username"
   ].includes(name))) {
     throw vibe64Error(
-      "The canonical database-tool connection contains unsupported fields.",
+      "The database settings contain a field Vibe64 doesn't use. Check the project's Env.",
       "vibe64_session_database_connection_invalid"
     );
   }
@@ -118,7 +124,7 @@ function resolveDatabaseConnection(endpoint = {}) {
     : toText(endpoint.database);
   if (!name) {
     throw vibe64Error(
-      "The session database name is missing.",
+      "The database name is missing. Add it to the database address, or set the database name, in the project's Env.",
       "vibe64_session_database_name_missing"
     );
   }

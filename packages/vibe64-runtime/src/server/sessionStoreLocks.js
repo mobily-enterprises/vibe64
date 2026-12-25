@@ -71,7 +71,7 @@ function createSessionStoreLocks({ state, storePaths }) {
         waitMs: SESSION_MUTATION_LOCK_WAIT_MS
       });
       if (!release) {
-        throw vibe64Error(timeoutMessage, timeoutCode);
+        throw vibe64Error(`${timeoutMessage.replace(/\.$/u, "")}. Another change is still running; try again in a moment.`, timeoutCode);
       }
       try {
         return await operation();

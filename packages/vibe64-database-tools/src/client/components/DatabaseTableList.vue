@@ -9,6 +9,7 @@
         <button
           v-for="table in group.tables"
           :key="table.qualifiedName"
+          :aria-current="selectedTableName === table.qualifiedName ? 'true' : undefined"
           :class="{ 'database-workspace__table-button--active': selectedTableName === table.qualifiedName }"
           class="database-workspace__table-button"
           :disabled="running"
@@ -19,11 +20,15 @@
           <v-icon :icon="table.kind.includes('view') ? '$tableView' : '$table'" size="15" />
           <span>
             <strong>{{ table.name }}</strong>
-            <small>{{ table.kind }} · {{ table.columns.length }} fields</small>
+            <small>{{ table.kind }} · {{ countText(table.columns.length, "field") }}</small>
           </span>
         </button>
       </template>
-      <p v-if="filteredSchemas.length === 0" class="database-workspace__empty-copy">No matching tables or views.</p>
+      <p v-if="filteredSchemas.length === 0 && !hasTables" class="database-workspace__empty-copy">This database has no tables yet. Refresh the schema after creating some, or create them in Data with SQL.</p>
+      <div v-else-if="filteredSchemas.length === 0 && search.trim()" class="database-workspace__empty-copy">
+        <p>No tables or views match “{{ search.trim() }}”.</p>
+        <v-btn size="small" type="button" variant="text" @click="emit('clear-search')">Clear search</v-btn>
+      </div>
     </div>
 
     <section v-if="selectedTable" class="database-workspace__table-detail">
@@ -51,6 +56,7 @@
 
 <script setup>
 import { computed, ref, watch } from "vue";
+import { countText } from "../databaseText.js";
 const props = defineProps({
   active: { type: Boolean, default: true },
   schema: { type: Object, required: true },
@@ -60,9 +66,10 @@ const props = defineProps({
   running: { type: Boolean, default: false },
   interactiveColumns: { type: Boolean, default: false }
 });
-const emit = defineEmits(["select-table", "select-column"]);
+const emit = defineEmits(["clear-search", "select-table", "select-column"]);
 const tableList = ref(null);
 const selectedTable = computed(() => props.schema.tables.find((table) => table.qualifiedName === props.selectedTableName));
+const hasTables = computed(() => (props.schema.tables || []).length > 0);
 const filteredSchemas = computed(() => {
   const search = (props.search || "").trim().toLowerCase();
   return (props.schema.schemas || []).map((group) => ({

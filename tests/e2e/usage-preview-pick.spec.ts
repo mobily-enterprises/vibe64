@@ -242,7 +242,7 @@ async function openPreview(page: Page, phone: boolean, { controls = false } = {}
   await page.goto(DEVELOPMENT_PATH);
   if (phone) {
     await page.getByRole("button", { name: "Show project", exact: true }).click();
-    if (controls) await page.getByRole("button", { name: "Show preview controls", exact: true }).click();
+    if (controls) await page.getByRole("button", { name: "Show preview controls" }).click();
   }
   const app = page.frameLocator(".vibe64-launch-controls__preview-frame");
   await expect(app.getByRole("heading", { name: "Sessions" })).toBeVisible({ timeout: 20_000 });
@@ -319,7 +319,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         expect(await page.locator(".studio-home-shell-heading").evaluate((heading) => heading.scrollWidth - heading.clientWidth)).toBe(0);
         await expect(page.locator("#studio-home-shell-usage-recording-strip").getByRole("button", { name: "Stop recording" })).toBeInViewport();
       });
-      await page.getByRole("button", { name: "Show preview controls", exact: true }).click();
+      await page.getByRole("button", { name: "Show preview controls" }).click();
       await expect(page.getByRole("button", { name: "Pick element", exact: true })).toBeVisible();
       await capture(page, `${viewport.width}-recording-preview-controls`);
       await page.getByRole("button", { name: "Collapse preview controls", exact: true }).click();

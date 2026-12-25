@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { captureProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
+import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { assertValidVibe64SessionId } from "@local/vibe64-runtime/server/sessionStore";
@@ -24,6 +25,8 @@ const RUNNING_PREPARATION_WAIT_MS = 20 * 60_000;
  * whose restart is refused stops, saying why (`restartPreviewAfterSetup`).
  * @param {object} dependencies
  * @param {ServiceSessionAccess} dependencies.sessionAccess
+ * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} [dependencies.logger] says when a prepared session's
+ *   connected copies could not be synced
  * @param {ProjectService} dependencies.project
  * @param {TerminalSessionChangedPublishers} dependencies.publishSessionChanged
  * @param {(sessionId: string, setup: { finishedAt: string }) => Promise<object>} dependencies.restartPreviewAfterSetup the
@@ -33,6 +36,7 @@ const RUNNING_PREPARATION_WAIT_MS = 20 * 60_000;
  */
 function createServiceWorkspacePreparation({
   sessionAccess,
+  logger = null,
   project,
   publishSessionChanged,
   restartPreviewAfterSetup,
@@ -73,7 +77,21 @@ function createServiceWorkspacePreparation({
     const context = await sessionAccess.sessionContext(sessionId, input);
     if (await workspaceSetup.isPrepared(context)) {
       // A save in a connected copy reaches the session's swapped packages at once, after a restart too.
-      await workspaceSetup.keepConnectedInSync(context).catch(() => {});
+      await workspaceSetup.keepConnectedInSync(context).catch((error) => {
+        // The Preview then keeps running the older code: the line says why, and the session still answers prepared.
+        if (logger) {
+          logOperationalEvent(logger, "warn", {
+            component: "vibe64.workspace-setup",
+            event: "vibe64.workspace-setup.connected-sync-failed",
+            sessionId,
+            error: error?.message || String(error)
+          }, "A prepared session's connected copies could not be synced into its packages.");
+        }
+        vibe64SessionDebugLog("server.terminals.workspaceSetup.connectedSync.error", {
+          error: vibe64SessionDebugError(error),
+          sessionId
+        });
+      });
       return { completion: null, state: context.session.workspaceSetup };
     }
     return prepareWorkspaceSetup(sessionId, { ...options, publish: true });

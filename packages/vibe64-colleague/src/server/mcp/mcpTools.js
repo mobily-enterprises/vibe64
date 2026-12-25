@@ -220,11 +220,14 @@ function createMcpTools({
       run(call, ACTIONS.SESSION_WORK_INSPECT, { sessionId }, { projectSlug })
     ]);
     const observation = observed.status === "fulfilled" ? observed.value : null;
+    // Why a reading failed (a refusal's own message), so the agent can say whether to retry or tell the person.
+    const unreadable = [observed, work].find(reading => reading.status === "rejected");
     return {
       sessionId,
       name: vibe64SessionDisplayTitle(session),
       state: observation ? chatState(observation) : "unknown",
       ...(observation?.error ? { error: observation.error } : {}),
+      ...(unreadable ? { readError: failureReason(unreadable.reason) } : {}),
       ...(observation?.needsUser ? { needsUser: true } : {}),
       ...(observation?.waitsFor ? { waitsFor: observation.waitsFor } : {}),
       ...(observation?.details?.planPaused ? { paused: true } : {}),
@@ -535,7 +538,8 @@ function createMcpTools({
       }),
       annotations: { readOnlyHint: true },
       async run(call, args) {
-        const seconds = Number.isInteger(args.timeoutSeconds) ? args.timeoutSeconds : 300;
+        // The schema's 1..600 bound is advertised, not enforced by the MCP server: 0 would be a busy poll, a huge value a held slot.
+        const seconds = Number.isInteger(args.timeoutSeconds) ? Math.min(600, Math.max(1, args.timeoutSeconds)) : 300;
         return { events: await watches.next(call.session, { timeoutMs: seconds * 1000, signal: call.signal }) };
       }
     },

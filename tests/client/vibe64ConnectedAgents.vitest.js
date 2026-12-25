@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { createSSRApp, h } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { createVuetify } from "vuetify";
@@ -148,6 +149,48 @@ describe("the agents that act for the person", () => {
     expect(mocks.clipboard).toHaveBeenLastCalledWith("v64pat_secret");
     expect(token).not.toContain("Copied");
     expect(token).toContain("This browser would not copy. Select the token and copy it yourself.");
+  });
+});
+
+describe("while the lists are read, and when they cannot be", () => {
+  it("says no token exists yet, once the lists are read and there are none", async () => {
+    const html = text(await render());
+    expect(html).toContain("No agent acts for you yet.");
+    expect(html).toContain("No token has been created yet.");
+    expect(html).not.toContain("Reading your connected agents");
+  });
+
+  it("offers Try again beside a failed read, without claiming that there are no agents or tokens", async () => {
+    answers[`GET ${API}`] = () => {
+      throw new Error("");
+    };
+    const html = await render();
+    expect(text(html)).toContain("Your connected agents could not load.");
+    expect(html).toContain('data-test="connected-agents-retry"');
+    expect(text(html)).toContain("Try again");
+    expect(text(html)).not.toContain("No agent acts for you yet.");
+    expect(text(html)).not.toContain("No token has been created yet.");
+  });
+
+  it("Try again reads the lists again and shows what they hold", async () => {
+    let failing = true;
+    answers[`GET ${API}`] = () => {
+      if (failing) throw new Error("");
+      return { agents: [{ grantId: "g1", clientName: "Claude Code", createdAt: null, lastUsedAt: null }], tokens: [] };
+    };
+    const html = await render(async (page) => {
+      failing = false;
+      await page.load();
+    });
+    expect(text(html)).toContain("Claude Code");
+    expect(html).not.toContain('data-test="connected-agents-retry"');
+  });
+
+  it("draws a placeholder for each list, not the empty lines, until the first read finishes", async () => {
+    const source = await readFile(new URL("../../src/components/studio/Vibe64ConnectedAgents.vue", import.meta.url), "utf8");
+    expect(source).toMatch(/<v-skeleton-loader v-if="loading"[^>]*Reading your connected agents/u);
+    expect(source).toMatch(/<v-skeleton-loader v-if="loading"[^>]*Reading your tokens/u);
+    expect(source).toContain('<v-list v-else-if="agents.length"');
   });
 });
 

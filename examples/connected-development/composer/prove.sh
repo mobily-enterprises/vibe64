@@ -37,32 +37,32 @@ node "$adapter" apply .development/connected.json
 node "$adapter" apply .development/connected.json
 node "$adapter" proof .development/connected.json
 out="$(php bin/app.php)"; echo "app prints: $out"
-[ "$out" = "library 1.0.0 + local change" ] || { echo "FAIL: app did not use the connected source"; exit 1; }
-[ -L vendor/acme/library ] || { echo "FAIL: vendor/acme/library is not a link to the connected checkout"; exit 1; }
-[ "$before" = "$(sha256sum composer.json composer.lock)" ] || { echo "FAIL: tracked composer.json/composer.lock changed"; exit 1; }
+[ "$out" = "library 1.0.0 + local change" ] || { echo "FAIL: app did not use the connected source" >&2; exit 1; }
+[ -L vendor/acme/library ] || { echo "FAIL: vendor/acme/library is not a link to the connected checkout" >&2; exit 1; }
+[ "$before" = "$(sha256sum composer.json composer.lock)" ] || { echo "FAIL: tracked composer.json/composer.lock changed" >&2; exit 1; }
 # Read first: inside [ ] a git status that failed read as a clean tree.
 changes="$(git status --porcelain)"
-[ -z "$changes" ] || { echo "FAIL: working tree not clean:"; printf '%s\n' "$changes"; exit 1; }
+[ -z "$changes" ] || { echo "FAIL: working tree not clean:" >&2; printf '%s\n' "$changes" >&2; exit 1; }
 # Save: the connected copy now declares 1.1.0. Until the registry publishes it, Save moves nothing.
 sed -i 's/"version": "1.0.0"/"version": "1.1.0"/' "$work/library/composer.json"
 node "$here/../vibe64-adapter.mjs" bump .development/connected.json | tee "$work/bump-unpublished.log"
-[ "$before" = "$(sha256sum composer.json composer.lock)" ] || { echo "FAIL: Save moved the project to an unpublished version"; exit 1; }
+[ "$before" = "$(sha256sum composer.json composer.lock)" ] || { echo "FAIL: Save moved the project to an unpublished version" >&2; exit 1; }
 # Once 1.1.0 is published, Save moves the tracked manifest and lock to exactly it, and the swap holds.
 publish "$work/library" "$work/registry/acme-library-1.1.0.zip"
 node "$here/../vibe64-adapter.mjs" bump .development/connected.json | tee "$work/bump-published.log"
-grep -qx '\[Connected\] Library: Staging and Production now use the published acme/library 1.1.0.' "$work/bump-published.log" || { echo "FAIL: no bump line"; exit 1; }
+grep -qx '\[Connected\] Library: Staging and Production now use the published acme/library 1.1.0.' "$work/bump-published.log" || { echo "FAIL: no bump line" >&2; exit 1; }
 node -e 'const fs = require("fs"); const manifest = JSON.parse(fs.readFileSync("composer.json", "utf8"));
 const locked = JSON.parse(fs.readFileSync("composer.lock", "utf8")).packages.find(entry => entry.name === "acme/library");
 if (manifest.require["acme/library"] !== "1.1.0" || locked.version !== "1.1.0" || locked.dist.type !== "zip") process.exit(1);
 console.log(`tracked: requires ${manifest.require["acme/library"]}, locks ${locked.version} from the ${locked.dist.type} registry`);' \
-  || { echo "FAIL: composer.json/composer.lock do not name the published 1.1.0"; exit 1; }
-[ "$(git status --porcelain)" = "$(printf ' M composer.json\n M composer.lock')" ] || { echo "FAIL: Save changed more than composer.json and composer.lock:"; git status --porcelain; exit 1; }
+  || { echo "FAIL: composer.json/composer.lock do not name the published 1.1.0" >&2; exit 1; }
+[ "$(git status --porcelain)" = "$(printf ' M composer.json\n M composer.lock')" ] || { echo "FAIL: Save changed more than composer.json and composer.lock:" >&2; git status --porcelain >&2; exit 1; }
 node "$adapter" proof .development/connected.json
-[ "$(php bin/app.php)" = "library 1.0.0 + local change" ] || { echo "FAIL: the bump undid the connection"; exit 1; }
+[ "$(php bin/app.php)" = "library 1.0.0 + local change" ] || { echo "FAIL: the bump undid the connection" >&2; exit 1; }
 # Undo the connection as an ordinary `composer install` would: the published package in place of the link.
 rm vendor/acme/library && cp -R "$here/library" vendor/acme/library
-if node "$adapter" proof .development/connected.json 2>"$work/refused.log"; then echo "FAIL: the proof passed with the connection undone"; exit 1; fi
+if node "$adapter" proof .development/connected.json 2>"$work/refused.log"; then echo "FAIL: the proof passed with the connection undone" >&2; exit 1; fi
 # Refused for this reason: a crash of the proof itself would also exit nonzero.
-grep -q 'is not a link to the connected copy' "$work/refused.log" || { echo "FAIL: the proof was refused for another reason:"; cat "$work/refused.log"; exit 1; }
+grep -q 'is not a link to the connected copy' "$work/refused.log" || { echo "FAIL: the proof was refused for another reason:" >&2; cat "$work/refused.log" >&2; exit 1; }
 echo "proof refused: $(tail -n1 "$work/refused.log")"
 echo "PASS composer"

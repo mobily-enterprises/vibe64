@@ -116,3 +116,18 @@ test("vibe64 timeline lists the timelines, finds each session's project and refu
     }
   });
 });
+
+test("vibe64 timeline --project that matches nothing says so and names the projects there are, not an empty state folder", async () => {
+  await withStateRoot(async (stateRoot) => {
+    const typo = await run(["--state-root", stateRoot, "--project", "shpo"]);
+    assert.equal(typo.status, 1, "a project that is not there is not a successful answer");
+    assert.equal(typo.stdout, "");
+    assert.equal(typo.stderr, `No session timelines for project shpo under ${stateRoot}. Projects with timelines: blog, shop.\n`);
+    const typoAsJson = await run(["--state-root", stateRoot, "--project", "shpo", "--json"]);
+    assert.equal(typoAsJson.status, 1);
+    assert.equal(typoAsJson.stdout, "");
+    const shop = await run(["--state-root", stateRoot, "--project", "shop"]);
+    assert.equal(shop.status, 0);
+    assert.equal(shop.lines.length, 1);
+  });
+});

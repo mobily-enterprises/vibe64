@@ -20,9 +20,14 @@ vi.mock("@/components/studio/vibe64-session/Vibe64SessionArchiveProblem.vue", ()
 vi.mock("@/components/learning/Vibe64LessonSheet.vue", () => ({ default: { render: () => null } }));
 vi.mock("@jskit-ai/assistant-core/client/conversation", () => ({ LongTextPreviewBlocks: { render: () => null } }));
 vi.mock("@local/vibe64-ai-tasks/client", () => ({ VIBE64_AI_TASKS_KEY: Symbol("aiTasks") }));
+// The panel loads Files through the app's recoverable async component, whose load a server render does not wait for: here
+// it is Vue's own, which the render awaits.
+vi.mock("@/lib/vibe64AsyncComponent.js", async () => {
+  const { defineAsyncComponent } = await import("vue");
+  return { defineVibe64AsyncComponent: ({ loader }) => defineAsyncComponent(async () => (await loader()).default) };
+});
 vi.mock("@/components/studio/vibe64-session/Vibe64SessionFiles.vue", async () => {
   const { h: render } = await import("vue");
-  // __esModule: the panel loads Files with defineAsyncComponent, which takes the module's default only from an ES module.
   return { __esModule: true,
     default: { props: { active: Boolean }, setup: (props) => () => render("div", { "data-files-active": String(props.active) }) } };
 });

@@ -131,6 +131,9 @@ function useVibe64OutputPreview({ outputs, outputTerminal, projectSlug }) {
   });
   const launchBrowser = createLaunchBrowserOpener();
   watch(readyPreviewAction, (action) => launchBrowser.showReady(action));
+  watch(previewState, (state) => {
+    if (["failed", "stopped"].includes(state)) launchBrowser.fail(previewMessage.value);
+  });
   watch(sessionId, () => launchBrowser.abandon());
   const terminalPreviewRequiresProxy = computed(() => launchPreviewRequiresProxy({
     ...(activeTerminal.value?.metadata || {}),

@@ -16,7 +16,7 @@ git -c user.name=proof -c user.email=proof@example.com commit -qm baseline
 ( cd "$work/library" && npm pack --silent --offline --pack-destination "$work" >/dev/null )
 mkdir -p node_modules/@example/library
 tar -xzf "$work/example-library-1.0.0.tgz" -C node_modules/@example/library --strip-components=1
-[ "$(node index.js)" = "library 1.0.0" ] || { echo "FAIL: the published copy is not installed"; exit 1; }
+[ "$(node index.js)" = "library 1.0.0" ] || { echo "FAIL: the published copy is not installed" >&2; exit 1; }
 sed -i 's/library 1.0.0/library 1.0.0 + local change/' "$work/library/index.js"
 echo "Not published." > "$work/library/notes.md"
 mkdir -p .development
@@ -25,13 +25,13 @@ node "$adapter" apply .development/connected.json
 node "$adapter" apply .development/connected.json
 node "$adapter" proof .development/connected.json
 out="$(node index.js)"; echo "app prints: $out"
-[ "$out" = "library 1.0.0 + local change" ] || { echo "FAIL: app did not use the connected source"; exit 1; }
-[ ! -L node_modules/@example/library ] || { echo "FAIL: the installed package is a link"; exit 1; }
-[ ! -e node_modules/@example/library/notes.md ] || { echo "FAIL: a file npm does not publish was copied"; exit 1; }
+[ "$out" = "library 1.0.0 + local change" ] || { echo "FAIL: app did not use the connected source" >&2; exit 1; }
+[ ! -L node_modules/@example/library ] || { echo "FAIL: the installed package is a link" >&2; exit 1; }
+[ ! -e node_modules/@example/library/notes.md ] || { echo "FAIL: a file npm does not publish was copied" >&2; exit 1; }
 # Read first: inside [ ] a git status that failed read as a clean tree.
 changes="$(git status --porcelain)"
-[ -z "$changes" ] || { echo "FAIL: tracked files changed:"; printf '%s\n' "$changes"; exit 1; }
+[ -z "$changes" ] || { echo "FAIL: tracked files changed:" >&2; printf '%s\n' "$changes" >&2; exit 1; }
 echo "export const marker = 'published again';" > node_modules/@example/library/index.js
-if node "$adapter" proof .development/connected.json 2>"$work/refused.log"; then echo "FAIL: the proof passed with the swap undone"; exit 1; fi
+if node "$adapter" proof .development/connected.json 2>"$work/refused.log"; then echo "FAIL: the proof passed with the swap undone" >&2; exit 1; fi
 echo "proof refused: $(tail -n1 "$work/refused.log")"
 echo "PASS npm"

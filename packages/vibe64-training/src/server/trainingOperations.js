@@ -10,6 +10,7 @@ import {
   preparedResult,
   signedInLearner,
   toCourseInstallError,
+  toCourseListError,
   toTrainingOperationError
 } from "./trainingResults.js";
 import { text } from "./actionSchemas.js";
@@ -40,10 +41,12 @@ function toCourseCreationError(cause) {
 // disabled course, another lesson in progress with its details, an incomplete
 // lesson, the archive limit, a pinned session, a practice project, session or
 // setup that no longer matches its attempt, or a request already used for
-// another lesson.
+// another lesson. A refusal from the session or project owner that preparation
+// carries on (its own `vibe64_` code, or the preparation's) reports its own
+// message too.
 const LESSON_REFUSAL = new RegExp(
   "^(VIBE64_TRAINING_(COURSE_(PREVIEW|UNAVAILABLE)|LESSON_|PRACTICE_|ATTEMPT_MISSING|STATE_REVISION|SETUP_CHANGED|" +
-    "SESSION_(MISSING|CONFLICT)|PROJECT_MISSING|EXERCISE_|REQUEST_)|vibe64_project_pinned)",
+    "SESSION_(MISSING|CONFLICT)|PROJECT_MISSING|EXERCISE_|REQUEST_|PREPARATION_FAILED)|vibe64_)",
   "u"
 );
 
@@ -55,6 +58,22 @@ const LESSON_REFUSAL = new RegExp(
 function toLessonError(cause) {
   if (cause.statusCode < 500 && LESSON_REFUSAL.test(cause.code || "")) return cause;
   return toTrainingOperationError(cause);
+}
+
+/**
+ * The catalogue's title for one exact lesson pin, and whether it is exactly one bounded title.
+ * @param {{ lessonTitles?: object[] }} entry
+ * @param {{ topicId: string, release: string }} topic
+ * @param {{ code: string, hash: string }} lesson
+ */
+function lessonTitleOf(entry, topic, lesson) {
+  const matches = (entry.lessonTitles || []).filter(value => value.topicId === topic.topicId &&
+    value.topicRelease === topic.release && value.code === lesson.code && value.hash === lesson.hash);
+  const title = matches[0]?.title;
+  return {
+    title,
+    bounded: matches.length === 1 && typeof title === "string" && title.length >= text.minLength && title.length <= text.maxLength
+  };
 }
 
 /**
@@ -161,7 +180,8 @@ function createTrainingOperations({
     const courses = [];
     for (const entry of result.courses) {
       // A lesson this person cannot take here (its places are not this
-      // installation's, or not open to them) is left out, as is a topic left empty.
+      // installation's, or not open to them) is left out, as is a topic left
+      // empty (below, once lessons without a bounded title are left out too).
       const lessons = [];
       const unusable = [];
       for (const topic of entry.lock.topics) {
@@ -171,8 +191,7 @@ function createTrainingOperations({
           else if (listed) lessons.push({ topic, lesson });
         }
       }
-      const topics = entry.lock.topics.filter(topic => lessons.some(item => item.topic === topic));
-      courses.push({ entry, topics, lessons, unusable });
+      courses.push({ entry, lessons, unusable });
     }
     return {
       ok: true,
@@ -181,36 +200,43 @@ function createTrainingOperations({
       // readable-check: allow method-probe - optional operation: a catalogue without custom courses does not offer them
       canCreateCourses: actor.role === "owner" && typeof catalogue.createCourse === "function",
       canTryPreviews: actor.role === "owner",
-      courses: courses.map(({ entry, topics, lessons, unusable }) => ({
-        ...pick(entry.course, ["courseId", "release", "title", "status", "orientation"]),
-        enabled: entry.enabled,
-        topics: topics.map(topic => ({
-          topicId: topic.topicId,
-          release: topic.release,
-          title: (entry.topicTitles || []).find(value => value.topicId === topic.topicId && value.release === topic.release)?.title ||
-            topic.topicId
-        })),
-        lessons: lessons.map(({ topic, lesson }) => {
-          const matches = (entry.lessonTitles || []).filter(value => value.topicId === topic.topicId &&
-            value.topicRelease === topic.release && value.code === lesson.code && value.hash === lesson.hash);
-          const title = matches[0]?.title;
-          if (matches.length !== 1 || typeof title !== "string" || title.length < text.minLength || title.length > text.maxLength) {
-            throw new Error("The installed catalogue did not return one bounded title for this exact lesson pin.");
-          }
-          return {
+      courses: courses.map(({ entry, lessons, unusable }) => {
+        // One lesson without exactly one bounded title must not hide every course: it is named by its code instead.
+        const titled = lessons.map(({ topic, lesson }) => ({ topic, lesson, ...lessonTitleOf(entry, topic, lesson) }));
+        const listable = titled.filter(item => item.bounded);
+        const untitled = titled.filter(item => !item.bounded);
+        const topics = entry.lock.topics.filter(topic => listable.some(item => item.topic === topic));
+        for (const { topic, lesson } of untitled) {
+          logger.warn(
+            { courseId: entry.course.courseId, topicId: topic.topicId, lessonCode: lesson.code },
+            "The installed catalogue did not return one bounded title for this exact lesson pin; the lesson is listed by its code."
+          );
+        }
+        return {
+          ...pick(entry.course, ["courseId", "release", "title", "status", "orientation"]),
+          enabled: entry.enabled,
+          topics: topics.map(topic => ({
+            topicId: topic.topicId,
+            release: topic.release,
+            title: (entry.topicTitles || []).find(value => value.topicId === topic.topicId && value.release === topic.release)?.title ||
+              topic.topicId
+          })),
+          lessons: listable.map(({ topic, lesson, title }) => ({
             ...pick(lesson, ["code", "hash", "status", "required"]),
             title,
             topicId: topic.topicId,
             topicRelease: topic.release
-          };
-        }),
-        // Installed lessons this version of Vibe64 cannot teach, by title.
-        unusableLessons: unusable.map(({ topic, lesson }) => ({
-          code: lesson.code,
-          title: (entry.lessonTitles || []).find(value => value.topicId === topic.topicId && value.topicRelease === topic.release &&
-            value.code === lesson.code && value.hash === lesson.hash)?.title || lesson.code
-        }))
-      }))
+          })),
+          // Installed lessons this version of Vibe64 cannot teach, and ones whose title the catalogue cannot give, by title.
+          unusableLessons: [
+            ...unusable.map(({ topic, lesson }) => ({
+              code: lesson.code,
+              title: lessonTitleOf(entry, topic, lesson).title || lesson.code
+            })),
+            ...untitled.map(({ lesson }) => ({ code: lesson.code, title: lesson.code }))
+          ]
+        };
+      })
     };
   }
 
@@ -355,7 +381,7 @@ function createTrainingOperations({
    * @param {object} context
    */
   function listAvailableCourses(input, context) {
-    return runForLearner(listAvailableCoursesForLearner, input, context, toCourseInstallError);
+    return runForLearner(listAvailableCoursesForLearner, input, context, toCourseListError);
   }
 
   /**

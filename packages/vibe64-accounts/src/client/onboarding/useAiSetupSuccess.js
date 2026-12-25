@@ -56,6 +56,8 @@ function useAiSetupSuccess({ setup, learning, screen, chosen, outcome, verifying
     try {
       const { selection = outcome.value.colleague, error = "" } = await setup.selectForColleague(chosen.value);
       outcome.value = { ...outcome.value, colleague: selection, error };
+    } catch (error) {
+      outcome.value = { ...outcome.value, error: error?.message || "Colleague couldn't switch models." };
     } finally {
       verifying.value = false;
     }

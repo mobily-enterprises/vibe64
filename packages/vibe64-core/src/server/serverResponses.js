@@ -126,6 +126,15 @@ function vibe64StatusCode(response, options = {}) {
     code === "vibe64_project_source_lock_timeout" ||
     code === "vibe64_development_database_scope_busy" ||
     code === "vibe64_project_session_policy_lock_timeout" ||
+    // A session's own lock held by another operation: busy, and trying again works.
+    code === "vibe64_session_mutation_lock_timeout" ||
+    code === "vibe64_session_archive_lock_timeout" ||
+    code === "vibe64_session_renewal_state_lock_timeout" ||
+    code === "vibe64_session_renewal_transition_lock_timeout" ||
+    // Conflicts with a project that exists, is reserved or is being deleted (studioProjectRecords.js).
+    code === "vibe64_project_slug_exists" ||
+    code === "vibe64_project_slug_reserved" ||
+    code === "vibe64_project_deleting" ||
     code === "vibe64_session_creation_limit" ||
     code === "vibe64_workspace_setup_retry_not_available" ||
     code === "vibe64_workspace_setup_running" ||

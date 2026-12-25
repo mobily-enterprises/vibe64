@@ -875,7 +875,12 @@ describe("ProjectSettingsPanel AI behaviour", () => {
       await failedRead.catch(() => {});
       await nextTick();
       expect(fixture.sessionPanel.promptHintPolicy.value.ready).toBe(false);
-      expect(findField(fixture.container, "Project settings").props.message).toBe("Settings refresh failed.");
+      // The forms stay (with any draft in them): the failure is a retryable alert above them, not a replacement page.
+      expect(findField(fixture.container, "Project settings")).toBeNull();
+      expect(findField(fixture.container, "Engineering profile")).not.toBeNull();
+      const alert = findNode(fixture.container, (node) => node.props?.["data-test"] === "project-settings-load-error");
+      expect(nodeText(alert)).toContain("Settings refresh failed.");
+      expect(findButton(alert, "Retry")).not.toBeNull();
 
       const beforeRetry = fixture.requests.length;
       await fixture.projectChanged();
@@ -1130,11 +1135,13 @@ describe("ProjectSettingsPanel AI behaviour", () => {
       fixture.requests.at(-1).reject(new Error("Engineering canonical read failed."));
       await saving;
       await nextTick();
-      const notice = findField(fixture.container, "Project settings");
-      expect(notice.props.message).toBe("Engineering canonical read failed.");
+      // The forms stay mounted; the failure is a retryable alert above them, not a replacement page.
+      expect(findField(fixture.container, "Project settings")).toBeNull();
+      const notice = findNode(fixture.container, (node) => node.props?.["data-test"] === "project-settings-load-error");
+      expect(nodeText(notice)).toContain("Engineering canonical read failed.");
       expect(fixture.queryClient.isMutating()).toBe(0);
       const beforeRetry = fixture.requests.length;
-      retrying = notice.props.onRetry();
+      retrying = findButton(notice, "Retry").props.onClick();
       await nextTick();
       expect(fixture.requests.slice(beforeRetry).map(({ url }) => url))
         .toEqual([PROJECT_SETTINGS_ENDPOINT, ENGINEERING_ENDPOINT]);
@@ -1328,12 +1335,14 @@ describe("ProjectSettingsPanel AI behaviour", () => {
       fixture.requests.at(-1).reject(new Error("Collaboration canonical read failed."));
       await saving;
       await nextTick();
-      const notice = findField(fixture.container, "Project settings");
-      expect(notice.props.message).toBe("Collaboration canonical read failed.");
+      // The forms stay mounted; the failure is a retryable alert above them, not a replacement page.
+      expect(findField(fixture.container, "Project settings")).toBeNull();
+      const notice = findNode(fixture.container, (node) => node.props?.["data-test"] === "project-settings-load-error");
+      expect(nodeText(notice)).toContain("Collaboration canonical read failed.");
       expect(fixture.queryClient.isMutating()).toBe(0);
 
       const beforeRetry = fixture.requests.length;
-      retrying = notice.props.onRetry();
+      retrying = findButton(notice, "Retry").props.onClick();
       await nextTick();
       expect(fixture.requests.slice(beforeRetry).map(({ url }) => url))
         .toEqual([PROJECT_SETTINGS_ENDPOINT, ENGINEERING_ENDPOINT]);

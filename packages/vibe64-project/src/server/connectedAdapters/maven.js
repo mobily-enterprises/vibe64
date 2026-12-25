@@ -13,7 +13,7 @@ import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { readdirBeneath, readFileBeneath, realPathBeneath, statBeneath } from "@local/vibe64-execution/server/filesBeneath";
-import { notInEffect, notUsed } from "./adapterResults.js";
+import { connectedCopyRoot, notInEffect, notUsed } from "./adapterResults.js";
 import { commandFailure, commandFailureReason, commandLines } from "./commandOutput.js";
 import {
   readDerivedFile,
@@ -180,13 +180,13 @@ const NO_PROJECT = "The session source has no pom.xml, so no Maven build uses it
 async function requireProjects({ connections, sessionSourceRoot }) {
   const consumer = await realpath(sessionSourceRoot);
   for (const entry of connections) {
+    const source = await connectedCopyRoot(entry, "maven");
     if (!(await isMavenProject(entry.sourceRoot))) {
       throw vibe64Error(
         `Connected ${entry.name}: ${entry.sourceRoot} has no pom.xml, so Maven cannot install it.`,
         "vibe64_connected_maven_not_maven"
       );
     }
-    const source = await realpath(entry.sourceRoot);
     if (source === consumer || source.startsWith(`${consumer}${path.sep}`) || consumer.startsWith(`${source}${path.sep}`)) {
       throw vibe64Error(
         `Connected ${entry.name}: ${entry.sourceRoot} overlaps the session source, so Maven would read one project's .mvn for the other.`,

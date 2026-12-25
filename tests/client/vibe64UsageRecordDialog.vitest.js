@@ -134,6 +134,7 @@ async function openDialog(ready = targetsListed) {
   const view = {
     events,
     open,
+    nodes,
     text: () => textOf(host).replace(/\s+/gu, " "),
     kind,
     radio: (label) => kind("radio").find((node) => node.props.label === label),
@@ -269,4 +270,34 @@ it("keeps the target list and its error, not the empty guidance, when targets ca
   expect(view.text()).toContain("This session's Output targets cannot be read.");
   expect(view.text()).not.toContain("Nothing to record yet");
   expect(view.button("Start recording").props.disabled).toBe(true);
+});
+
+it("offers Try again after the targets cannot be read, and lists them once the read works", async () => {
+  let answers = 0;
+  configureHttpWebClient({
+    request(path) {
+      if (path.endsWith("/current")) return Promise.resolve({ recording: null, serverTime: new Date().toISOString() });
+      answers += 1;
+      return answers === 1
+        ? Promise.reject(Object.assign(new Error("The connection dropped."), { status: 503 }))
+        : Promise.resolve({ targets: TARGETS });
+    }
+  });
+  const view = await openDialog((opened) => expect(opened.text()).toContain("The connection dropped."));
+  expect(view.kind("radio")).toEqual([]);
+  expect(view.button("Try again")).toBeTruthy();
+  await view.click("Try again", (reloaded) => expect(reloaded.kind("radio").length).toBeGreaterThan(0));
+  expect(view.text()).not.toContain("The connection dropped.");
+  expect(view.button("Try again")).toBeUndefined();
+  expect(view.button("Start recording").props.disabled).toBe(false);
+});
+
+it("names the target group and ties a disabled target's reason to its option", async () => {
+  const view = await openDialog();
+  expect(view.kind("radio-group")[0].props["aria-label"]).toBe("What to record");
+  const blocked = view.radio("Run Build docs");
+  const reason = view.nodes((node) => node.props?.id === blocked.props["aria-describedby"]);
+  expect(reason).toHaveLength(1);
+  expect(textOf(reason[0])).toContain("Recording not available for `go`");
+  expect(view.radio("Run List sessions").props["aria-describedby"]).toBeUndefined();
 });

@@ -39,18 +39,30 @@ function passesInPlansRequest(raw) {
 
 /**
  * A routing upgrade's transform that converts Main chat's and each temporary chat's saved routing request with
- * `convert` (the saved text in, the new text out), leaving every other value as it is.
+ * `convert` (the saved text in, the new text out), leaving every other value as it is. A request `convert` refuses
+ * stops the upgrade with the session and the chat it belongs to, so the operator knows which record to inspect.
  * @param {(raw: string) => string} convert
  */
 function routingRequestChanges(convert) {
-  const changedValues = (values) => values.assistant_routing_request
-    ? { assistant_routing_request: convert(values.assistant_routing_request) }
+  const convertedAt = (raw, sessionId, chat) => {
+    try {
+      return convert(raw);
+    } catch (cause) {
+      const where = [sessionId ? `session ${sessionId}` : "", chat].filter(Boolean).join(", ");
+      throw new Error(`${cause.message} It is in ${where}.`, { cause });
+    }
+  };
+  const changedValues = (values, sessionId, chat) => values.assistant_routing_request
+    ? { assistant_routing_request: convertedAt(values.assistant_routing_request, sessionId, chat) }
     : {};
-  return ({ metadata = {}, conversations = [] }) => ({
-    metadata: changedValues(metadata),
+  return ({ sessionId = "", metadata = {}, conversations = [] }) => ({
+    metadata: changedValues(metadata, sessionId, "Main chat"),
     conversations: conversations.map((record) => !record.routingMetadata ? record : {
       ...record,
-      routingMetadata: { ...record.routingMetadata, ...changedValues(record.routingMetadata) }
+      routingMetadata: {
+        ...record.routingMetadata,
+        ...changedValues(record.routingMetadata, sessionId, `chat ${record.conversationId || "(unnamed)"}`)
+      }
     })
   });
 }

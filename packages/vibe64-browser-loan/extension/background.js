@@ -32,6 +32,10 @@ const PROBE_WORLD = "vibe64-field-probe";
 const PROBE_GROUP = "vibe64-field-probe";
 // The close code the workspace's relay sends an extension whose protocol it no longer speaks, with its sentence.
 const CLOSE_OUTDATED = 4426;
+// The others it ends a pairing with: a code it does not accept, no hello in time, and a failure of its own.
+const CLOSE_NOT_PAIRED = 4403;
+const CLOSE_NO_HELLO = 4408;
+const CLOSE_INTERNAL_ERROR = 1011;
 
 // A refusal goes back to the workspace as { reason, message }: the reason is one of these codes, the message a
 // plain sentence the AI can read.
@@ -54,6 +58,8 @@ const PAIRING_ERRORS = Object.freeze({
   "timed-out": `The workspace did not answer within ${READY_TIMEOUT_MS / 1000} seconds.`,
   "bad-ready": "The workspace's answer did not say when the loan ends.",
   closed: "The workspace closed the connection.",
+  "not-accepted": "The workspace did not accept this code. A code works once, and only while the loan lasts: lend again from the Vibe64 editor.",
+  "no-hello": "The workspace did not hear from the extension in time. Lend again from the Vibe64 editor.",
   "outdated-extension": "The workspace no longer speaks to this version of the extension. Download the Vibe64 browser extension again."
 });
 
@@ -768,8 +774,14 @@ export function createExtension({ chrome, WebSocket, clock = globalThis }) {
       await stop("outdated-extension");
     } else if (current.ready) {
       await stop("socket-closed");
+    } else if (event?.code === CLOSE_NOT_PAIRED) {
+      await failPairing(current, "not-accepted");
+    } else if (event?.code === CLOSE_NO_HELLO) {
+      await failPairing(current, "no-hello");
     } else {
-      await failPairing(current, "closed");
+      // Any other close that ends a pairing may say why in words (the workspace's own reason, as for an outdated extension).
+      const said = typeof event?.reason === "string" ? event.reason.trim() : "";
+      await failPairing(current, "closed", event?.code === CLOSE_INTERNAL_ERROR && said ? said : PAIRING_ERRORS.closed);
     }
   }
 

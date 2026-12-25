@@ -112,6 +112,7 @@ function useAiTaskHost({
   });
 
   return reactive({
+    acting: tasks.acting,
     cancel: tasks.cancel,
     cancelRequested: tasks.cancelRequested,
     check: tasks.check,

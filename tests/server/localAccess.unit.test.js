@@ -49,6 +49,14 @@ test("a TCP server lets in only requests that carry this start's access key", as
     const refused = await fetch(`${origin}/app`, { redirect: "manual" });
     assert.equal(refused.status, 403);
     assert.equal((await refused.json()).errors[0].code, "vibe64_local_access_required");
+    // A browser opening the address without the key (a bookmark, a restarted browser) reads a page, not JSON.
+    const browser = await fetch(`${origin}/app`, { headers: { accept: "text/html,application/xhtml+xml" }, redirect: "manual" });
+    assert.equal(browser.status, 403);
+    assert.match(browser.headers.get("content-type"), /^text\/html/u);
+    const browserPage = await browser.text();
+    assert.match(browserPage, /Open Vibe64 from the address it printed when it started\./u);
+    assert.doesNotMatch(browserPage, /vibe64_local_access_required|"ok"/u);
+    assert.equal((await fetch(`${origin}/api/anything`, { headers: { accept: "application/json" } })).status, 403);
     const wrongKey = await fetch(`${origin}/app`, { headers: { cookie: `${cookieName}=${"x".repeat(token.length)}` }, redirect: "manual" });
     assert.equal(wrongKey.status, 403);
     assert.equal((await fetch(`${origin}/api/health`)).status, 200, "health stays open for start-up checks");

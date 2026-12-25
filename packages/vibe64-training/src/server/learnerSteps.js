@@ -112,7 +112,9 @@ function createLearnerSteps({
       const { revision: stepRevision, ...entry } = await readAttemptSteps(paths, attempt, lesson);
       const result = await operation(structuredClone(entry), { lesson, attempt, revision: stepRevision, learnerId: paths.learner.id });
       if (!result?.entry) return { revision: stepRevision, entry, value: result?.value };
-      if (stepRevision === Number.MAX_SAFE_INTEGER) throw new Error("Step progress reached its revision limit. No result was written.");
+      if (stepRevision === Number.MAX_SAFE_INTEGER) {
+        throw failure("Step progress reached its revision limit. No result was written.", "VIBE64_TRAINING_STEP_REVISION_LIMIT", 409);
+      }
       const next = {
         schemaVersion: 3,
         learnerId: paths.learner.id,

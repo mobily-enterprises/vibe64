@@ -953,13 +953,16 @@ describe("useVibe64Learning controller", () => {
       expect(order).toHaveLength(4);
       expect(report).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Teach me") }));
 
-      // The server's refusal comes back as { ok: false, error } and is reported the same way.
+      // The server's refusal comes back as { ok: false, error } and is reported in its own words, with what to do next.
       accepted = { ok: false, error: "The conversation is busy." };
       report.mockClear();
       learning.teachMe("quiz");
       await flush();
       expect(order).toHaveLength(6);
-      expect(report).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Teach me") }));
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({
+        message: "The conversation is busy. Open Colleague and ask it to teach this step."
+      }));
 
       // Another signed-in person's Colleague never sends this person's request.
       actor = "someone-else";
@@ -1120,6 +1123,23 @@ describe("Learning reader", () => {
       byTest(view.root, "learning-teach-me").props.onClick();
       expect(learning.colleagueRequest.value).toMatchObject({ stepId: "tick", message: VIBE64_LEARNING_TEACH_MESSAGE });
       expect(learning.open, "the step moves to the Lesson pane beside Colleague").toBe(false);
+    } finally { view.app.unmount(); }
+  });
+
+  it("names every step button, so a narrow step row is not a row of unnamed buttons", async () => {
+    const { learning } = controller();
+    learning.setViewer("member");
+    await learning.show({ attemptId: ATTEMPT, stepId: "quiz" });
+    const view = await mountReader(learning);
+    try {
+      const stepButtons = allNodes(view.root).filter(node => node.props?.["data-step-id"]);
+      expect(stepButtons).toHaveLength(4);
+      stepButtons.forEach((button, position) => {
+        const title = lessonResult().lesson.steps[position].title;
+        expect(button.props["aria-label"]).toMatch(new RegExp(`^Step ${position + 1}: ${title}, \\S`, "u"));
+      });
+      expect(stepButtons[0].props["aria-label"], "an optional step says so").toMatch(/Optional$/u);
+      expect(stepButtons[1].props["aria-label"]).toContain(LearningLib.STEP_STATUS_LABELS[learning.stepStatus("quiz")]);
     } finally { view.app.unmount(); }
   });
 
@@ -1535,6 +1555,65 @@ describe("Courses overlay", () => {
     expect(learning.state.actorKey).toBe("");
     expect(bodyClasses.has("vibe64-learn-mode"), "leaving the host clears the yellow bar").toBe(false);
   });
+
+  it("keeps Tab inside the Courses layer and gives focus back to what opened it", async () => {
+    const route = Vue.reactive({ path: "/app", fullPath: "/app", params: {} });
+    const router = { currentRoute: { get value() { return route; } }, push: vi.fn(async () => {}) };
+    const { learning } = controller({ mode: () => ({ ...LEARN, on: false }), router });
+    const HostKeys = await import("../../src/lib/vibe64AssistantHost.js");
+    const LearnerEvents = await import("../../packages/vibe64-training/src/shared/learnerEvents.js");
+    const stub = tag => ({ default: { setup: () => () => Vue.h(tag) } });
+    const overlay = compiledUi(path.resolve("src/components/learning/Vibe64LearningOverlay.vue"), {
+      vue: Vue,
+      "vue-router": { useRoute: () => route, useRouter: () => ({ replace: vi.fn(async () => {}) }) },
+      "@/lib/vibe64ProjectScope.js": { projectSlugFromRoute: value => String(value?.params?.slug || "") },
+      "@/lib/vibe64Learning.js": LearningLib,
+      "@jskit-ai/realtime/client/composables/useRealtimeEvent": { useRealtimeEvent: () => {} },
+      "@local/vibe64-training/client/guide-overlay": { default: { render: () => Vue.h("aside") } },
+      "@local/vibe64-training/shared/learner-events": LearnerEvents,
+      "@/lib/vibe64AssistantHost.js": HostKeys,
+      "@/composables/useVibe64Learning.js": { useVibe64Learning: () => learning },
+      "@/composables/useVibe64LearningCourses.js": { useVibe64LearningCourses: () => ({ learningResource: { data: Vue.ref({ ok: true }), reload: vi.fn() } }) },
+      "./Vibe64LearningCourses.vue": stub("section"),
+      "./Vibe64LearningAttempts.vue": stub("section"),
+      "./Vibe64LearningTeacherNotes.vue": stub("aside")
+    });
+    const opener = { focus: vi.fn() };
+    const page = { activeElement: opener, body: { classList: { toggle() {}, remove() {} } } };
+    vi.stubGlobal("document", page);
+    const root = { children: [] };
+    const app = createTreeRenderer().createApp({ render: () => Vue.h(overlay) });
+    app.provide(HostKeys.VIBE64_ASSISTANT_VIEWER_KEY, Vue.ref({ actorKey: "member" }));
+    for (const tag of ["v-btn", "v-snackbar", ...WIDGETS]) app.component(tag, widget);
+    app.mount(root);
+    try {
+      await flush();
+      await learning.openCourses();
+      await flush();
+      const layer = allNodes(root).find(node => node.props?.role === "dialog" && node.props["aria-label"] === "Courses");
+      const [first, last] = [{ focus: vi.fn() }, { focus: vi.fn() }];
+      layer.querySelectorAll = () => [first, last];
+      layer.contains = element => element === layer || element === first || element === last;
+      const press = (active, shiftKey) => {
+        page.activeElement = active;
+        const event = { key: "Tab", shiftKey, defaultPrevented: false, preventDefault: vi.fn() };
+        layer.props.onKeydown(event);
+        return event.preventDefault;
+      };
+      expect(press(last, false), "Tab from the last control wraps to the first").toHaveBeenCalledOnce();
+      expect(first.focus).toHaveBeenCalledOnce();
+      expect(press(first, true), "Shift+Tab from the first control wraps to the last").toHaveBeenCalledOnce();
+      expect(last.focus).toHaveBeenCalledOnce();
+      expect(press(first, false), "Tab between controls is left alone").not.toHaveBeenCalled();
+      expect(press(layer, true), "Shift+Tab from the layer itself stays inside").toHaveBeenCalledOnce();
+      expect(press({ focus() {} }, false), "Tab from outside the layer comes back in").toHaveBeenCalledOnce();
+
+      expect(opener.focus).not.toHaveBeenCalled();
+      learning.closeCourses();
+      await flush();
+      expect(opener.focus, "closing returns focus to what opened Courses").toHaveBeenCalledOnce();
+    } finally { app.unmount(); vi.unstubAllGlobals(); }
+  });
 });
 
 describe("Courses → In progress and Archived", () => {
@@ -1543,7 +1622,7 @@ describe("Courses → In progress and Archived", () => {
       vue: Vue });
     const root = { children: [] };
     const app = createTreeRenderer().createApp({ render: () => Vue.h(panel, { learning, archived }) });
-    for (const tag of ["v-btn", "v-alert", "v-progress-circular"]) app.component(tag, widget);
+    for (const tag of ["v-btn", "v-alert", "v-progress-circular", "v-skeleton-loader"]) app.component(tag, widget);
     app.mount(root);
     await flush();
     return { app, root };
@@ -1583,6 +1662,85 @@ describe("Courses → In progress and Archived", () => {
     try {
       expect(byTest(view.root, "learning-attempts-loading")).toBeTruthy();
       expect(textOf(view.root)).toContain("Loading your lesson…");
+    } finally { view.app.unmount(); }
+  });
+
+  it("offers Retry when the first read fails, keeps the list out of the way, and shows the list once a retry answers", async () => {
+    for (const archived of [false, true]) {
+      let failing = true;
+      const { learning } = controller({ practice: () => {
+        if (failing) throw new Error("You are offline.");
+        return list;
+      } });
+      learning.setViewer("member");
+      const view = await mountAttempts(learning, archived);
+      try {
+        expect(textOf(byTest(view.root, "learning-attempts-error"))).toContain("You are offline.");
+        const retry = byTest(view.root, "learning-attempts-retry");
+        expect(retry, "a failed first read offers a retry").toBeTruthy();
+        expect(textOf(retry)).toContain("Retry");
+        expect(byTest(view.root, "learning-progress-empty"), "no claim that nothing is in progress").toBeUndefined();
+        expect(byTest(view.root, "learning-archived-empty")).toBeUndefined();
+        expect(allNodes(view.root).some(node => node.tag === "ul"), "no empty list under the error").toBe(false);
+        failing = false;
+        retry.props.onClick();
+        await flush();
+        expect(byTest(view.root, "learning-attempts-error"), "the error goes when the retry answers").toBeUndefined();
+        expect(textOf(view.root)).toContain(archived ? "Set yourself up" : "Orientation");
+      } finally { view.app.unmount(); }
+    }
+  });
+
+  it("shows the wait as a row-shaped skeleton that is announced, not a spinner", async () => {
+    const { learning } = controller({ practice: () => list });
+    const view = await mountAttempts({ practice: learning.practice, state: learning.state, readPractice: vi.fn() }, true);
+    try {
+      const loading = byTest(view.root, "learning-attempts-loading");
+      expect(loading.props.role).toBe("status");
+      expect(allNodes(loading).some(node => node.props?.type === "list-item-two-line")).toBe(true);
+      expect(allNodes(view.root).some(node => node.props?.indeterminate !== undefined), "no spinner").toBe(false);
+      expect(textOf(loading)).toContain("Loading archived lessons…");
+    } finally { view.app.unmount(); }
+  });
+
+  it("announces a second press, offers Cancel, and disarms on Cancel, Escape and after a short time", async () => {
+    vi.useFakeTimers();
+    const { learning } = controller({ practice: () => list });
+    learning.setViewer("member");
+    await learning.readPractice();
+    const actions = { openCurrent: vi.fn(), restart: vi.fn(), deleteAttempt: vi.fn() };
+    const view = await mountAttempts({ ...actions, practice: learning.practice, state: learning.state, readPractice: vi.fn() }, false);
+    try {
+      const note = () => byTest(view.root, "learning-attempts-armed");
+      expect(note().props["aria-live"], "the announcement region is always there").toBe("polite");
+      expect(textOf(note()).trim()).toBe("");
+      expect(byTest(view.root, "learning-attempts-cancel")).toBeUndefined();
+      await byTest(view.root, "learning-progress-delete").props.onClick();
+      await flush();
+      expect(textOf(note())).toMatch(/Press Delete for good again to delete .*Orientation.*or choose Cancel/u);
+      expect(textOf(byTest(view.root, "learning-attempts-cancel"))).toContain("Cancel");
+      byTest(view.root, "learning-attempts-cancel").props.onClick();
+      await flush();
+      expect(textOf(byTest(view.root, "learning-progress-delete"))).not.toContain("Delete for good");
+      expect(textOf(note()).trim()).toBe("");
+      expect(actions.deleteAttempt).not.toHaveBeenCalled();
+
+      await byTest(view.root, "learning-progress-restart").props.onClick();
+      await flush();
+      expect(textOf(note())).toMatch(/Press Archive and restart again/u);
+      const prevented = vi.fn();
+      allNodes(view.root).find(node => node.props?.["data-test"] === "learning-progress").props.onKeydown({ key: "Escape", preventDefault: prevented });
+      await flush();
+      expect(prevented, "Escape disarms and does not also close Courses").toHaveBeenCalledOnce();
+      expect(textOf(byTest(view.root, "learning-progress-restart"))).not.toContain("Archive and restart");
+
+      await byTest(view.root, "learning-progress-delete").props.onClick();
+      await flush();
+      expect(textOf(byTest(view.root, "learning-progress-delete"))).toContain("Delete for good");
+      vi.advanceTimersByTime(10_000);
+      await flush();
+      expect(textOf(byTest(view.root, "learning-progress-delete")), "armed no longer after a while").not.toContain("Delete for good");
+      expect(actions.deleteAttempt).not.toHaveBeenCalled();
     } finally { view.app.unmount(); }
   });
 
@@ -2257,11 +2415,14 @@ describe("Learning route hold", () => {
     const root = { children: [] };
     const app = createTreeRenderer().createApp({ render: () => Vue.h(hold, null, { default: () => Vue.h("main", { "data-test": "page" }) }) });
     app.provide(HostKeys.VIBE64_ASSISTANT_VIEWER_KEY, viewer);
+    app.component("v-skeleton-loader", widget);
     app.mount(root);
     try {
+      expect(allNodes(root).some(node => node.props?.role === "status" && node.props["aria-label"]), "a placeholder shows while the mode is read").toBe(true);
       learning.setViewer("member");
       await flush();
       expect(byTest(root, "page"), "the practice page shows in Learn").toBeTruthy();
+      expect(allNodes(root).some(node => node.props?.role === "status"), "no placeholder once the page shows").toBe(false);
       // A session-list refresh is in flight, and another tab's switch already had a detail refused.
       let aborted = false;
       const refresh = queryClient.fetchQuery({ queryKey: sessionsKey, staleTime: 0, queryFn: ({ signal }) => new Promise((_resolve, reject) => {
@@ -2276,6 +2437,7 @@ describe("Learning route hold", () => {
       await flush();
       expect(learning.state.modeBusy).toBe("set");
       expect(byTest(root, "page"), "held while L switches").toBeUndefined();
+      expect(allNodes(root).some(node => node.props?.role === "status"), "a placeholder stands in while L switches").toBe(true);
       await refresh.catch(() => null);
       expect(aborted, "the refresh in flight is cancelled").toBe(true);
       expect(queryClient.getQueryState(sessionsKey)).toMatchObject({ data: { sessions: ["kept"] }, error: null, status: "success" });

@@ -88,6 +88,12 @@ function useAiTaskConversation({
     await messages.send({ retryMessageId, attachmentOwner: prompt });
   }
 
+  /** Reads a conversation that failed to restore again; the chat shows its loading placeholder while it reads. */
+  function retryLoad() {
+    record.restoreError.value = "";
+    return record.restore();
+  }
+
   async function stop() {
     if (stopping.value || !task.value) return;
     stopping.value = true;
@@ -144,6 +150,7 @@ function useAiTaskConversation({
     inputDisabled,
     loadError,
     modeSession,
+    retryLoad,
     routingRequest,
     send,
     stop,

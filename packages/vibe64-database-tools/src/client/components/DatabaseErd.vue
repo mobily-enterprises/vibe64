@@ -117,6 +117,11 @@
         </template>
         <MiniMap pannable zoomable />
       </VueFlow>
+      <div v-if="!schema.tables?.length" class="database-erd__empty" role="status">
+        <strong>No tables yet</strong>
+        <span>Create some with SQL in Data, then Refresh schema.</span>
+        <v-btn size="small" variant="tonal" @click="emit('open-data')">Open Data</v-btn>
+      </div>
       <div v-if="layoutPending && diagramReady" class="database-erd__notice" role="status">Arranging tables…</div>
       <div v-else-if="layoutError" class="database-erd__notice" role="alert">{{ layoutError }} <v-btn size="x-small" variant="text" @click="rebuild()">Retry</v-btn></div>
       <div v-else-if="obstructedCount" class="database-erd__notice" role="status">Some connections could not be routed around tables. Move tables or focus on a smaller group, then reset positions.</div>
@@ -137,7 +142,7 @@
           <v-btn size="small" variant="tonal" @click="setFocus(selectedRelationship.sourceTable)">Focus child table</v-btn>
         </template>
         <template v-else-if="selectedNode">
-          <p>{{ selectedNode.data.table.columns.length }} columns · {{ incomingCount }} incoming · {{ outgoingCount }} outgoing</p>
+          <p>{{ countText(selectedNode.data.table.columns.length, 'column') }} · {{ incomingCount }} incoming · {{ outgoingCount }} outgoing</p>
           <div class="database-erd__inspector-actions">
             <v-btn size="small" variant="tonal" @click="setFocus(selectedNode.id)">Focus on this table</v-btn>
             <v-btn size="small" variant="text" @click="emit('select-table', selectedNode.data.table)">Open data</v-btn>
@@ -149,8 +154,8 @@
     </div>
     <v-dialog v-model="viewDialog" :attach="erdRoot" max-width="440">
       <v-card title="Save diagram view">
-        <v-card-text><v-text-field v-model="viewName" label="View name" maxlength="80" autofocus :hint="matchingView ? 'This replaces the saved view with the same name.' : 'Includes positions, pins, groups, focus, columns and zoom.'" persistent-hint @keydown.enter.prevent="saveView" /></v-card-text>
-        <v-card-actions><v-spacer /><v-btn @click="viewDialog = false">Cancel</v-btn><v-btn :disabled="!viewName.trim() || (!matchingView && views.length >= 20)" @click="saveView">Save view</v-btn></v-card-actions>
+        <v-card-text><v-text-field v-model="viewName" label="View name" maxlength="80" autofocus :error="viewLimitReached" :hint="viewDialogHint" persistent-hint @keydown.enter.prevent="saveView" /></v-card-text>
+        <v-card-actions><v-spacer /><v-btn @click="viewDialog = false">Cancel</v-btn><v-btn :disabled="!viewName.trim() || viewLimitReached" @click="saveView">Save view</v-btn></v-card-actions>
       </v-card>
     </v-dialog>
     <v-dialog v-model="groupDialog" :attach="erdRoot" max-width="520">
@@ -176,6 +181,7 @@ import { MiniMap } from "@vue-flow/minimap";
 import DatabaseErdEdge from "./DatabaseErdEdge.vue";
 import DatabaseErdNode from "./DatabaseErdNode.vue";
 import { hasElementFunction } from "../browser.js";
+import { countText } from "../databaseText.js";
 import { useDatabaseErd } from "../composables/useDatabaseErd.js";
 import { erdCardinality, erdLayoutGroups, erdSearch } from "../../shared/erdModel.js";
 
@@ -187,7 +193,7 @@ const props = defineProps({
   layout: { default: () => ({ nodes: [] }), type: Object },
   schema: { default: () => ({ relationships: [], tables: [] }), type: Object }
 });
-const emit = defineEmits(["save-layout", "select-table", "inspect-table"]);
+const emit = defineEmits(["save-layout", "select-table", "inspect-table", "open-data"]);
 const erdRoot = ref(null);
 const optionsOpen = ref(false);
 const savedViewsOpen = ref(false);
@@ -271,11 +277,16 @@ const automaticGroups = computed(() => erdLayoutGroups(nodes.value, relationship
 const groupItems = computed(() => [
   { title: "All tables", value: "" },
   ...groups.value.map((group) => ({ title: group.name, value: group.id })),
-  ...automaticGroups.value.map((group) => ({ title: `Around ${tableName(group.id.slice("erd-auto:".length))} (${group.tables.length} tables)`, value: group.id })),
+  ...automaticGroups.value.map((group) => ({ title: `Around ${tableName(group.id.slice("erd-auto:".length))} (${countText(group.tables.length, "table")})`, value: group.id })),
   { title: "All tables with relationships", value: "erd-related" },
   ...(disconnectedCount.value ? [{ title: "Tables without relationships", value: "erd-disconnected" }] : [])
 ]);
 const matchingView = computed(() => views.value.find((view) => view.name.toLowerCase() === viewName.value.trim().toLowerCase()));
+const viewLimitReached = computed(() => !matchingView.value && views.value.length >= 20);
+const viewDialogHint = computed(() => {
+  if (viewLimitReached.value) return "You have 20 saved views, the most allowed. Delete one or reuse a name.";
+  return matchingView.value ? "This replaces the saved view with the same name." : "Includes positions, pins, groups, focus, columns and zoom.";
+});
 
 watch([() => props.focusRequest, () => nodes.value.length, layoutPending], ([request, count, pending]) => openFocusRequest(request, count, pending), { flush: "post" });
 
@@ -297,7 +308,7 @@ async function removeGroup() {
   await deleteGroup(editingGroup.value);
 }
 function saveView() {
-  if (!viewName.value.trim() || (!matchingView.value && views.value.length >= 20)) return;
+  if (!viewName.value.trim() || viewLimitReached.value) return;
   viewDialog.value = false;
   storeView(viewName.value.trim(), matchingView.value?.id);
 }
@@ -361,6 +372,7 @@ onBeforeUnmount(() => {
 .database-erd__canvas :deep(.vue-flow__minimap) { background: rgb(var(--v-theme-surface)); border: 1px solid rgba(var(--v-theme-on-surface), 0.2); border-radius: 10px; }
 .database-erd__canvas :deep(.vue-flow__minimap-mask) { fill: rgba(var(--v-theme-surface), 0.7); }
 .database-erd__canvas :deep(.vue-flow__minimap-node) { fill: rgba(var(--v-theme-on-surface), 0.35); }
+.database-erd__empty { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; background: rgb(var(--v-theme-surface)); text-align: center; }
 .database-erd__notice { position: absolute; bottom: 10px; left: 10px; max-width: min(520px, 75%); padding: 8px 12px; background: rgb(var(--v-theme-surface)); border: 1px solid rgba(var(--v-theme-on-surface), 0.2); border-radius: 8px; font-size: 12px; }
 .database-erd__inspector { position: absolute; top: 10px; right: 10px; width: 290px; max-width: calc(100% - 20px); max-height: calc(100% - 20px); overflow: auto; padding: 14px; font-size: 12px; }
 .database-erd__inspector-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

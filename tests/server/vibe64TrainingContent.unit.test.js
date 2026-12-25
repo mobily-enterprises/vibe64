@@ -446,6 +446,21 @@ async function operatorFixture(t) {
   return { ...f, git, owner, course, coursePath, lockPath, systemRoot: path.join(owner, "system"), outputs, run };
 }
 
+test("the training CLI says every command for --help or an unknown one, and names the file that is not valid JSON", async t => {
+  const f = await operatorFixture(t);
+  const commands = ["validate", "bundle", "install-topic", "installed-courses", "enable-course", "disable-course", "remove-course", "publish-manifest"];
+  const printed = [];
+  assert.equal(await runTrainingCli(["--help"], { write: text => printed.push(text) }), 0);
+  for (const command of commands) assert.match(printed[0], new RegExp(`\\b${command}\\b`, "u"));
+  for (const args of [[], ["publish-manifst"]]) {
+    await assert.rejects(() => runTrainingCli(args, { write() {} }), error => commands.every(command => error.message.includes(command)));
+  }
+  const broken = path.join(f.owner, "broken.json");
+  await writeFile(broken, "{ \"courseId\": }");
+  await assert.rejects(f.run("enable-course", broken, f.lockPath, f.systemRoot, "0"), error => error.message.includes(broken) && /not valid JSON/u.test(error.message));
+  await assert.rejects(f.run("publish-manifest", broken, f.root), error => error.message.includes(broken) && /not valid JSON/u.test(error.message));
+});
+
 test("operator CLI separately installs exact committed content and enables, disables or removes with fresh catalogue CAS", async t => {
   const f = await operatorFixture(t);
   const courseBefore = await readFile(f.coursePath), lockBefore = await readFile(f.lockPath);

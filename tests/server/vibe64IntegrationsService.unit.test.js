@@ -786,6 +786,20 @@ test("n8n client registration saves private Env before public source and rejects
   assert.equal(JSON.stringify(incomplete).includes("private-created-secret"), false);
   assert.match(incomplete.error, /Recover that client/);
   assert.equal(posts.length, 2);
+  // A refusal's own words reach the person, so they learn why local setup stopped; a plain fault's words stay out.
+  const refused = await fixture(t, { integrationDiscoveryFetch: fetchImpl, saveRegistrationEnv: async () => {
+    throw Object.assign(new Error("Env values are too large to save."), { code: "vibe64_env_too_large", statusCode: 422 });
+  } });
+  const refusedResult = await refused.service.registerOAuthIntegration(input);
+  assert.equal(refusedResult.code, "vibe64_integration_registration_incomplete");
+  assert.match(refusedResult.error, /Env values are too large to save\. Inspect Env for/u);
+  const crashed = await fixture(t, { integrationDiscoveryFetch: fetchImpl, saveRegistrationEnv: async () => {
+    throw new Error("EACCES: permission denied, open '/srv/host/private.env'");
+  } });
+  const crashedResult = await crashed.service.registerOAuthIntegration(input);
+  assert.equal(crashedResult.code, "vibe64_integration_registration_incomplete");
+  assert.equal(crashedResult.error.includes("/srv/host"), false);
+  assert.equal(posts.length, 4);
 });
 
 test("n8n registration uses real project Env and nested session locking", async (t) => {

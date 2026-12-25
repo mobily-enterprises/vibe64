@@ -127,7 +127,7 @@ it("Add writes the Stack in the chosen session, then starts the AI task there, a
     ["POST", "/api/vibe64/sessions/s2/ai-tasks", { kind: "add-service", input: { kind: "postgresql", resourceId: "database" } }]
   ]);
   expect(calls.at(-1), "the rows are read again after Add").toEqual(["GET", "/api/vibe64/sessions/s2/stack/service-choices", undefined]);
-  expect(dialog.resultMessage).toBe("Added `database` (postgresql) to genesis/stack.md in Reports. Next: the AI connects your app to it.");
+  expect(dialog.resultMessage).toBe("Added database (postgresql) to genesis/stack.md in Reports. Next: the AI connects your app to it.");
   expect(added).toHaveBeenCalledWith({ sessionId: "s2", added: expect.objectContaining({ id: "database" }), needsAi: false,
     task: { id: "task-1", kind: "add-service" } });
 });

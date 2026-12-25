@@ -1,5 +1,5 @@
 <template>
-  <section class="database-workspace__results">
+  <section :aria-busy="running && queryResult ? 'true' : undefined" :class="{ 'database-workspace__results--running': running && queryResult }" class="database-workspace__results">
     <header>
       <div>
         <strong>{{ resultTitle }}</strong>
@@ -16,6 +16,7 @@
         placeholder="Find in results…"
         variant="outlined"
       />
+      <v-progress-linear v-if="running && queryResult" aria-label="Running the query" class="database-workspace__running-bar" indeterminate />
     </header>
 
     <div v-if="running && !queryResult" class="database-workspace__result-skeleton" role="status">
@@ -45,6 +46,7 @@
             >
               <button
                 v-if="cellMetadata(queryResult, entry.index, columnIndex).editable"
+                :title="displayValue(value)"
                 :aria-label="`Edit ${resultColumnLabel(queryResult.columns[columnIndex])}: ${displayValue(value)}`"
                 class="database-workspace__cell-editor"
                 type="button"
@@ -53,13 +55,15 @@
                 <span :class="{ 'database-workspace__null': value === null }">{{ displayValue(value) }}</span>
                 <v-icon icon="$edit" size="15" />
               </button>
-              <span v-else :class="{ 'database-workspace__null': value === null }">{{ displayValue(value) }}</span>
+              <span v-else :class="{ 'database-workspace__null': value === null }" :title="displayValue(value)">{{ displayValue(value) }}</span>
             </td>
             <td class="database-workspace__row-actions">
               <v-btn
                 :disabled="!rowDeleteIdentity(queryResult, entry.index)"
+                aria-label="Delete source row"
+                class="database-workspace__touch-target"
                 icon="$delete"
-                size="x-small"
+                size="small"
                 title="Delete source row"
                 type="button"
                 variant="text"
@@ -69,13 +73,17 @@
           </tr>
         </tbody>
       </table>
-      <p v-if="filteredResultRows.length === 0" class="database-workspace__empty-copy">No result rows match this search.</p>
+      <p v-if="!queryResult.rows?.length" class="database-workspace__empty-copy">The query returned no rows.</p>
+      <div v-else-if="filteredResultRows.length === 0" class="database-workspace__empty-copy">
+        <p>No result rows match this search.</p>
+        <v-btn size="small" type="button" variant="text" @click="search = ''">Clear search</v-btn>
+      </div>
     </div>
 
     <div v-else-if="queryResult?.kind === 'command'" class="database-workspace__command-result">
       <v-icon icon="$checkCircle" color="success" size="32" />
       <strong>{{ queryResult.command || "Statement" }} completed</strong>
-      <span>{{ queryResult.affectedRows }} affected rows · {{ queryResult.durationMs }} ms</span>
+      <span>{{ countText(queryResult.affectedRows, "affected row") }} · {{ queryResult.durationMs }} ms</span>
       <p v-for="warning in queryResult.warnings" :key="warning">{{ warning }}</p>
       <v-btn
         :aria-busy="refreshing ? 'true' : undefined"
@@ -102,7 +110,7 @@
 <script setup>
 import { computed } from "vue";
 
-import { displayValue } from "../databaseText.js";
+import { countText, displayValue } from "../databaseText.js";
 import { cellMetadata, rowDeleteIdentity } from "../queryResultCells.js";
 
 const props = defineProps({
@@ -124,9 +132,9 @@ const resultTitle = computed(() => {
   if (!props.queryResult) return "Results";
   if (props.queryResult.kind === "command") return "Statement complete";
   if (props.queryResult.fullRowCount == null && props.queryResult.rowCountMoreThan != null) {
-    return `More than ${props.queryResult.rowCountMoreThan} rows`;
+    return `More than ${countText(props.queryResult.rowCountMoreThan, "row")}`;
   }
-  return `${props.queryResult.fullRowCount ?? props.queryResult.rows?.length ?? 0} rows`;
+  return countText(props.queryResult.fullRowCount ?? props.queryResult.rows?.length ?? 0, "row");
 });
 const resultEditHint = computed(() => {
   if (props.queryResult?.kind !== "result-set") return "";
@@ -166,10 +174,12 @@ function cellTitle(rowIndex, columnIndex) {
 
 <style scoped>
 .database-workspace__results { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; overflow: hidden; }
-.database-workspace__results > header { display: flex; gap: 1rem; align-items: center; justify-content: space-between; min-height: 3.1rem; padding: 0.45rem 0.75rem; border-bottom: 1px solid rgb(var(--v-theme-outline-variant)); }
+.database-workspace__results > header { position: relative; display: flex; gap: 1rem; align-items: center; justify-content: space-between; min-height: 3.1rem; padding: 0.45rem 0.75rem; border-bottom: 1px solid rgb(var(--v-theme-outline-variant)); }
 .database-workspace__results > header > div { min-width: 0; }
 .database-workspace__results > header strong, .database-workspace__results > header span { display: block; }
 .database-workspace__results > header span { overflow: hidden; color: rgba(var(--v-theme-on-surface), 0.55); font-size: 0.66rem; text-overflow: ellipsis; white-space: nowrap; }
+.database-workspace__running-bar { position: absolute; right: 0; bottom: 0; left: 0; }
+.database-workspace__results--running .database-workspace__table-wrap { opacity: 0.55; }
 .database-workspace__results > header .v-text-field { max-width: 15rem; }
 .database-workspace__table-wrap { min-height: 0; overflow: auto; }
 .database-workspace__table-wrap table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.72rem; }
@@ -179,6 +189,7 @@ function cellTitle(rowIndex, columnIndex) {
 .database-workspace__table-wrap thead th small { color: rgba(var(--v-theme-on-surface), 0.48); font-size: 0.58rem; font-weight: 400; }
 .database-workspace__row-number { position: sticky; z-index: 1; left: 0; width: 3rem; background: rgb(var(--v-theme-surface-container-low)); color: rgba(var(--v-theme-on-surface), 0.48); text-align: right !important; }
 .database-workspace__row-actions { width: 4rem; text-align: center !important; }
+@media (pointer: coarse) { .database-workspace__touch-target.v-btn { width: 48px; height: 48px; } }
 .database-workspace__cell--editable { padding: 0 !important; }
 .database-workspace__cell-editor { display: grid; width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; gap: 0.45rem; align-items: center; padding: 0.42rem 0.6rem; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .database-workspace__cell-editor:hover { background: rgba(var(--v-theme-primary), 0.1); }

@@ -644,6 +644,31 @@ it("staging payment reviews are owner-only and tied to the staging release", asy
   expect(mocks.setup).not.toHaveBeenCalled();
 });
 
+it("says why a payment read was refused after the guidance, and keeps the catalogue write's wording alone", async () => {
+  const { selected, model } = fixture();
+  const published = payload("payments");
+  published.configuration.integrations.stripe = { provider: "stripe", accountMode: "shared", authentication: { method: "api-key", secretRef: "env:STRIPE_KEY" } };
+  published.configuration.extensions.payments = { version: 1, environments: { live: { integrationId: "stripe", providerAccountId: "acct_fixture", webhookSecretRef: "env:WEBHOOK", returnUrlRef: "env:RETURN" } }, plans: {} };
+  mocks.resource.data.value = published;
+  selected.value = "stripe";
+  await nextTick();
+  const inspect = "The application could not inspect payments. Check its payment command, configuration and Env, then retry.";
+  const history = "Billing history could not load. Check the application's payment command and provider access, then use View billing history to retry.";
+  mocks.setup.mockRejectedValueOnce(new Error("Stripe key rejected."));
+  await model.runPaymentOperation({ operation: "payments-readiness", paymentEnvironment: "live" });
+  expect(model.paymentError.value).toBe(`${inspect} Reason: Stripe key rejected.`);
+  mocks.setup.mockRejectedValueOnce(new Error("Account not found."));
+  await model.runPaymentOperation({ operation: "payments-history", paymentEnvironment: "live", subjectId: "customer-a", collection: "transactions" });
+  expect(model.paymentError.value).toBe(`${history} Reason: Account not found.`);
+  mocks.setup.mockRejectedValueOnce(new Error(""));
+  await model.runPaymentOperation({ operation: "payments-readiness", paymentEnvironment: "live" });
+  expect(model.paymentError.value).toBe(inspect);
+  mocks.setup.mockResolvedValueOnce({ status: "payments", paymentEnvironment: "live", review: { reviewId: "review", pending: false, drift: [] } });
+  await model.runPaymentOperation({ operation: "payments-preview", paymentEnvironment: "live" });
+  mocks.setup.mockRejectedValueOnce(new Error("Provider timed out."));
+  await model.runPaymentOperation({ operation: "payments-publish", paymentEnvironment: "live", reviewId: "review" });
+  expect(model.paymentError.value).toBe("Applying the catalogue did not finish cleanly. Check the application's pending provider operation before applying again; changes may already exist.");
+});
 
 it.each(["inactive", "per-user", "suspended"])("connection refresh preserves the %s guard", async (unavailable) => {
   const { selected, context, model } = fixture();

@@ -14,6 +14,8 @@ const RELEASE_ID = /^r-\d{8}-\d{6}-[0-9a-f]{6}$/u;
 const LOG_LIMIT = 400;
 const LINE_LIMIT = 2000;
 
+/** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
+
 /**
  * A release the history does not hold. Its code answers 404; each sentence has its own messageCode.
  */
@@ -30,8 +32,9 @@ function releaseId(at) {
  * @param {object} dependencies
  * @param {string} dependencies.runtimeRoot
  * @param {() => string} [dependencies.now]
+ * @param {RuntimeLogger} dependencies.logger where a record that cannot be read is said
  */
-function createReleaseHistoryStore({ runtimeRoot, now = () => new Date().toISOString() }) {
+function createReleaseHistoryStore({ runtimeRoot, now = () => new Date().toISOString(), logger }) {
   if (!path.isAbsolute(runtimeRoot || "")) throw new TypeError("The release history needs the project's publishing folder.");
   const directory = path.join(runtimeRoot, "releases");
   const exclusive = serialized();
@@ -39,6 +42,8 @@ function createReleaseHistoryStore({ runtimeRoot, now = () => new Date().toISOSt
   // its folder's only writer in this process, so a list reads only the records
   // it has not seen yet; read(id) still reads the file, log included.
   const known = new Map();
+  // The records that could not be read, so a list says each once while it goes on without it.
+  const unreadable = new Set();
   const remember = ({ log: _log, ...record }) => {
     // A copy: the caller may go on changing the record it was given.
     known.set(record.id, structuredClone(record));
@@ -107,7 +112,16 @@ function createReleaseHistoryStore({ runtimeRoot, now = () => new Date().toISOSt
     }
     for (const id of ids) {
       if (known.has(id)) continue;
-      const record = await readJsonFile(fileOf(id), () => null);
+      let record = null;
+      try {
+        record = await readJsonFile(fileOf(id), () => null);
+        unreadable.delete(id);
+      } catch (error) {
+        // One damaged record (a truncated file) must not take the whole history, and every release with it, away.
+        if (!unreadable.has(id)) logger.warn({ error, releaseId: id }, "A release record could not be read; the history lists the others.");
+        unreadable.add(id);
+        continue;
+      }
       // A write that finished while this read was pending is newer.
       if (record?.contract === RELEASE_RECORD_CONTRACT && !known.has(id)) remember(record);
     }

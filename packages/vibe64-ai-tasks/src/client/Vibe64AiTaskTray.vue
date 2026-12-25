@@ -8,7 +8,14 @@
     type="button"
     @click="tasks.show($event.currentTarget)"
   >
-    <v-progress-circular v-if="tasks.projection.glyph === 'working'" indeterminate size="16" width="2" aria-hidden="true" />
+    <v-progress-circular
+      v-if="tasks.projection.glyph === 'working'"
+      aria-hidden="true"
+      :indeterminate="!reducedMotion"
+      :model-value="reducedMotion ? 60 : undefined"
+      size="16"
+      width="2"
+    />
     <v-icon v-else :icon="glyphIcons[tasks.projection.glyph]" size="18" aria-hidden="true" />
     <span class="vibe64-ai-task-tray__label">{{ tasks.projection.tray }}</span>
   </button>
@@ -17,8 +24,10 @@
 <script setup>
 import { inject } from "vue";
 import { VIBE64_AI_TASKS_KEY } from "./aiTaskKey.js";
+import { useReducedMotion } from "./useReducedMotion.js";
 
 const tasks = /** @type {import("./useAiTaskHost.js").AiTaskHost} */ (inject(VIBE64_AI_TASKS_KEY));
+const reducedMotion = useReducedMotion();
 const glyphIcons = {
   attention: "$errorFilled",
   done: "$checkCircleFilled",

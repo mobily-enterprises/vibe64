@@ -17,6 +17,7 @@ import { createColleagueFocusBinding } from "./colleagueFocusBinding.js";
 import { createColleagueNavigation, navigateColleagueBrowser } from "./colleagueNavigation.js";
 import { watchColleagueLearningRequests } from "./colleagueLearningRequests.js";
 import { createColleagueModel } from "./colleagueModel.js";
+import { HISTORY_UNCONFIRMED_DELIVERY_NOTE, composerNotice, historyConversationLabel } from "./colleagueText.js";
 import { isColleagueBinding, useColleagueConversation } from "./useColleagueConversation.js";
 import { useColleagueFreshStart } from "./useColleagueFreshStart.js";
 import { useColleagueHistory } from "./useColleagueHistory.js";
@@ -181,6 +182,9 @@ const { conversation, working, voiceSession, staleVoice, voicePreview, bodyVisib
   onMessageSubmit: messageId => emit("message-submit", messageId), onVoiceVisual: visual => emit("voice-visual", visual),
   isMounted, reportFailure, openLink: followLink
 });
+/** What the composer says about a failure: the turn's, a refused read in the server's words, or a dropped connection. */
+const notice = computed(() => composerNotice({ turnError: turnError.value, productError: productError.value,
+  connectionError: connectionError.value, conversationError: adapter.value.conversation.error }));
 // A screen reader reads the launcher's name, never what is inside it: the launcher says it is working in its
 // description, so its name (Open, Minimize, Reopen …) stays the one people and voice commands use.
 const workingDescriptionId = `vibe64-colleague-working-${useId()}`;
@@ -224,8 +228,8 @@ const colleagueModel = createColleagueModel({ product, productError, refresh, re
   sendMessage, reopenConversation, focusConversationComposer, readFocus: () => props.focus });
 const colleagueModels = useVibe64ColleagueModel();
 let unregisterModel = null;
-const { watchDetails, operationDetails, watches, operations, assignments, watchControlCount, changeWatch, openOperationTarget,
-  prepareOperationRecovery } = useColleagueWatchesAndOperations({ product, draft, requestColleague, refresh, reportFailure,
+const { watchDetails, operationDetails, changingWatches, watches, operations, assignments, watchControlCount, changeWatch,
+  openOperationTarget, prepareOperationRecovery } = useColleagueWatchesAndOperations({ product, draft, requestColleague, refresh, reportFailure,
   navigate: target => props.navigate(target) });
 watch(open, value => { if (value) void refresh(); });
 watch(actorKey, () => {
@@ -374,8 +378,12 @@ onBeforeUnmount(() => {
                 @keydown.tab="$event.defaultPrevented && $event.stopPropagation()"
               >
                 <template #input-start>
-                  <span v-if="turnError && turnError !== adapter.conversation.error" class="text-body-small text-error" role="alert">{{ turnError }}</span>
-                  <span v-else-if="connectionError && connectionError !== adapter.conversation.error" class="text-body-small" role="status" :title="connectionError">Reconnecting…</span>
+                  <span v-if="notice?.kind === 'turn'" class="text-body-small text-error" role="alert">{{ notice.text }}</span>
+                  <span v-else-if="notice?.kind === 'refused'" class="vibe64-colleague__refusal text-body-small text-error" role="alert" data-test="colleague-refusal">
+                    <span>{{ notice.text }}</span>
+                    <v-btn size="small" variant="text" @click="refresh()">Try again</v-btn>
+                  </span>
+                  <span v-else-if="notice" class="text-body-small" role="status" :title="connectionError">{{ notice.text }}</span>
                 </template>
                 <template #footer>
                   <div class="vibe64-colleague__composer-actions">
@@ -434,7 +442,7 @@ onBeforeUnmount(() => {
   </Teleport>
   <ColleagueWatchesDialog
     v-model="watchDetails" :activator="watchButton?.$el || modelButton?.$el" :fullscreen="xs"
-    :watches="watches" :assignments="assignments" @change-watch="changeWatch"
+    :watches="watches" :assignments="assignments" :changing-watches="changingWatches" @change-watch="changeWatch"
   />
   <ColleagueOperationsDialog
     v-model="operationDetails" :activator="operationButton?.$el || modelButton?.$el" :fullscreen="xs"
@@ -449,15 +457,16 @@ onBeforeUnmount(() => {
     <div class="vibe64-colleague__history">
       <p>Read-only history. Unconfirmed words are annotations, not accepted messages.</p>
       <p v-if="historyError" role="alert">{{ historyError }}</p>
-      <v-skeleton-loader v-if="historyLoading && !historyId" type="list-item-two-line@3" aria-label="Loading previous conversations" />
+      <v-btn v-if="historyError && !historyId && !historyConversations.length && !historyLoading" variant="tonal" data-test="colleague-history-retry" @click="loadHistory()">Try again</v-btn>
+      <v-skeleton-loader v-if="historyLoading && !historyId && !historyConversations.length" type="list-item-two-line@3" aria-label="Loading previous conversations" />
       <template v-if="!historyId">
         <v-btn variant="tonal" :disabled="freshBusy || Boolean(freshBlocked)" @click="showFreshConfirmation">Start fresh</v-btn>
         <p v-if="freshBlocked" role="status">{{ freshBlocked }}</p>
         <v-btn v-for="item in historyConversations" :key="item.conversationId" variant="text" :disabled="historyLoading" @click="readHistoryPage(item.conversationId)">
-          {{ item.archivedAt }} · {{ item.unconfirmedCount }} unconfirmed
+          {{ historyConversationLabel(item) }}
         </v-btn>
         <p v-if="!historyLoading && !historyConversations.length && !historyError">No previous conversations.</p>
-        <v-btn v-if="historyHasMore" :disabled="historyLoading" @click="loadHistory({ more: true })">More conversations</v-btn>
+        <v-btn v-if="historyHasMore" :disabled="historyLoading" :loading="historyLoading" @click="loadHistory({ more: true })">More conversations</v-btn>
       </template>
       <template v-else>
         <v-btn :disabled="historyLoading" @click="loadHistory()">All previous conversations</v-btn>
@@ -477,7 +486,7 @@ onBeforeUnmount(() => {
         <div v-for="message in historyUnconfirmed" :key="message.messageId" class="vibe64-colleague__history-annotation">
           <strong>Unconfirmed · client-reported words</strong><p>{{ message.text }}</p>
         </div>
-        <p v-if="historyUnconfirmedDelivery">Delivery of {{ historyUnconfirmedDelivery.messageId }} remains unconfirmed.</p>
+        <p v-if="historyUnconfirmedDelivery">{{ HISTORY_UNCONFIRMED_DELIVERY_NOTE }}</p>
       </template>
     </div>
   </ConversationDialog>
@@ -502,6 +511,12 @@ onBeforeUnmount(() => {
 .vibe64-colleague__composer-actions, .vibe64-colleague__delivery { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .vibe64-colleague__composer-actions { width: 100%; flex-wrap: wrap; }
 .vibe64-colleague__delivery { margin-inline-start: auto; flex-shrink: 0; }
+.vibe64-colleague__refusal { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+/* A touch screen gets the 48px hit area the composer's small buttons lack; Stop and Send stay a gap apart. */
+@media (pointer: coarse) {
+  .vibe64-colleague__composer-actions .v-btn { min-width: 48px; min-height: 48px; }
+  .vibe64-colleague__composer-actions, .vibe64-colleague__delivery { gap: 8px; }
+}
 .vibe64-colleague__voice-tools { display: flex; min-width: 0; }
 .vibe64-colleague__launcher { flex: 0 0 48px; touch-action: none; user-select: none; -webkit-touch-callout: none; }
 .vibe64-colleague__launcher--listening { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }

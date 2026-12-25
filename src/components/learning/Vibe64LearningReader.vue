@@ -46,6 +46,13 @@ function onScroll() {
 }
 onBeforeUnmount(() => clearTimeout(scrollTimer));
 
+// One step's status in words: its required status, or Done / Optional for an optional one.
+function stepStatusText(value) {
+  const status = props.learning.stepStatus(value.id);
+  if (value.required) return STEP_STATUS_LABELS[status];
+  return status === "passed" ? "Done" : "Optional";
+}
+
 // The phone step row follows the current step (Next, Previous, a restored place).
 const stepList = ref(null);
 watch([() => step.value?.id, () => props.visible], async ([, shown]) => {
@@ -77,12 +84,13 @@ watch([() => step.value?.id, () => props.visible], async ([, shown]) => {
                 class="vibe64-learning-reader__step"
                 :class="[`is-${learning.stepStatus(value.id)}`, { 'is-current': value.id === step?.id }]"
                 :aria-current="value.id === step?.id ? 'step' : undefined"
+                :aria-label="`Step ${position + 1}: ${value.title}, ${stepStatusText(value)}`"
                 :data-step-id="value.id"
                 @click="learning.selectStep(value.id)"
               >
                 <span class="vibe64-learning-reader__step-mark" aria-hidden="true">{{ learning.stepStatus(value.id) === 'passed' ? '✓' : position + 1 }}</span>
                 <span class="vibe64-learning-reader__step-title">{{ value.title }}</span>
-                <span class="vibe64-learning-reader__step-status">{{ value.required ? STEP_STATUS_LABELS[learning.stepStatus(value.id)] : learning.stepStatus(value.id) === 'passed' ? 'Done' : 'Optional' }}</span>
+                <span class="vibe64-learning-reader__step-status">{{ stepStatusText(value) }}</span>
               </button>
             </li>
           </ol>
@@ -173,7 +181,10 @@ watch([() => step.value?.id, () => props.visible], async ([, shown]) => {
   .vibe64-learning-reader__steps { border-inline-end: 0; border-bottom: 1px solid rgb(var(--v-theme-outline-variant)); padding: var(--v64-space-2, 8px) var(--v64-space-3, 12px); }
   .vibe64-learning-reader__steps ol { display: flex; overflow-x: auto; margin: var(--v64-space-2, 8px) 0 0; }
   .vibe64-learning-reader__step { grid-template-columns: 28px; min-width: 48px; justify-items: center; }
-  .vibe64-learning-reader__step-title, .vibe64-learning-reader__step-status { display: none; }
+  /* Hidden from sight only: the button's name (aria-label) carries them. */
+  .vibe64-learning-reader__step-title, .vibe64-learning-reader__step-status {
+    block-size: 1px; clip-path: inset(50%); inline-size: 1px; margin: -1px; overflow: hidden; position: absolute; white-space: nowrap;
+  }
   /* Phone: completion and its buttons share one short row. */
   .vibe64-learning-reader__summary { align-items: center; display: flex; flex-wrap: wrap; gap: 4px var(--v64-space-2, 8px); margin-top: var(--v64-space-2, 8px); }
   .vibe64-learning-reader__complete { font-size: 0.875rem; }

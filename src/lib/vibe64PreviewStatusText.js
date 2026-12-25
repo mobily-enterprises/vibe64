@@ -153,7 +153,7 @@ function launchPreviewStatusText({
     return `Retrying preview status (attempt ${count}).`;
   }
   if (error) {
-    return `Preview status request failed (attempt ${count}).`;
+    return `Preview's status could not be read (attempt ${count}).`;
   }
   if (loading) {
     return `Checking preview status (attempt ${count}).`;

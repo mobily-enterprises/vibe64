@@ -325,3 +325,24 @@ test("a custom connection whose script is a folder blocks setup with its own dia
     assert.equal(blocked.diagnostics.at(-1).message, "Custom connection script must be a project file: tooling/custom-script.");
   });
 });
+
+// A script the connection list names but the project does not hold read as the filesystem's own words, with the
+// session's absolute path in them.
+test("a custom connection whose script is not in the project blocks setup, naming the script and what to do", async () => {
+  await withTemporaryRoot(async target => {
+    const { root, connection, input, session } = await fixture(target);
+    await writeFile(path.join(root, "vibe64.connections.json"), JSON.stringify({
+      repositories: [{ ...connection, type: "custom", script: "scripts/connect.sh" }]
+    }));
+    const runner = { label: "Custom source", argv: ["node"], runtimeRequirements: ["nodejs"], workdir: "." };
+    await materializeConnectedDevelopmentInputs({ ...input, inspection: { ...input.inspection, defaultPackageType: "" } });
+    const blocked = await inspectConnectedWorkspaceSetup({ session,
+      setup: { status: "ready", recipeHash: "ordinary", diagnostics: [], steps: [] },
+      inspection: { ...input.inspection, steps: [], customRunner: runner } });
+    assert.equal(blocked.status, "blocked");
+    assert.equal(blocked.diagnostics.at(-1).code, "vibe64_connected_custom_script_missing");
+    assert.equal(blocked.diagnostics.at(-1).message,
+      "Custom connection script scripts/connect.sh does not exist in the project. Add it, or choose another script.");
+    assert.doesNotMatch(JSON.stringify(blocked.diagnostics), /ENOENT|lstat/u);
+  });
+});

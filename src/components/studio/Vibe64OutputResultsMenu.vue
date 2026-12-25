@@ -8,7 +8,6 @@
       <v-btn
         v-bind="menuProps"
         :aria-label="outputResultsLabel"
-        :disabled="outputResults.length < 1 && !outputExecution.error"
         icon="$download"
         size="small"
         :title="outputResultsLabel"
@@ -32,6 +31,10 @@
       >
         {{ outputExecution.error.message }}
       </v-alert>
+
+      <p v-if="outputResults.length < 1 && !outputExecution.error" class="vibe64-launch-controls__results-empty">
+        No build results yet. A finished build's downloads appear here.
+      </p>
 
       <v-list v-if="outputResults.length" density="comfortable">
         <v-list-item
@@ -78,15 +81,25 @@ const outputResultsLabel = computed(() => {
   return outputExecution.value.error ? "Build results need attention" : "No build results yet";
 });
 
+// The unit is chosen from the rounded value, so 1,048,575 bytes reads "1.0 MB", never "1024.0 KB".
+function outputResultSize(bytes) {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  const units = ["KB", "MB", "GB"];
+  let value = bytes;
+  let unit = -1;
+  do {
+    value /= 1024;
+    unit += 1;
+  } while (unit < units.length - 1 && Number(value.toFixed(1)) >= 1024);
+  return `${value.toFixed(1)} ${units[unit]}`;
+}
+
 function outputResultSubtitle(result = {}) {
-  const bytes = Number(result.size || 0);
-  const size = bytes >= 1024 * 1024
-    ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-    : bytes >= 1024
-      ? `${(bytes / 1024).toFixed(1)} KB`
-      : `${bytes} B`;
+  const size = outputResultSize(Number(result.size || 0));
   const digest = String(result.sha256 || "");
-  return `${size} · SHA-256 ${digest.slice(0, 12)}…`;
+  return digest ? `${size} · SHA-256 ${digest.slice(0, 12)}…` : size;
 }
 </script>
 
@@ -94,6 +107,11 @@ function outputResultSubtitle(result = {}) {
 .vibe64-launch-controls__results-card {
   max-width: min(30rem, calc(100vw - 1.5rem));
   min-width: min(22rem, calc(100vw - 1.5rem));
+}
+
+.vibe64-launch-controls__results-empty {
+  margin: 0;
+  padding: 0 1rem 1rem;
 }
 
 .vibe64-launch-controls__results-error {

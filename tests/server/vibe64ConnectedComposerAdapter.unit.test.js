@@ -426,3 +426,27 @@ test("composer: at the locked version, the copy is compared with the commit comp
   await writeFile(path.join(fixture.library, "composer.json"), `${JSON.stringify({ name: "acme/library", version: "1.1.0", type: "library" }, null, 2)}\n`);
   assert.deepEqual(await composerAdapter.locked(lifecycle(fixture, gitOnly)), [{ ...locked, connected: "1.1.0" }]);
 });
+
+// A conflicted or half-written lock reached the person as the JSON parser's own words, with no file named.
+test("composer: a composer.lock that is not JSON is refused by name, and status says what Staging and Production could not be read", async t => {
+  const fixture = await composerFixture(t);
+  const runCommand = fakeToolchain(fixture.app, []);
+  await writeFile(path.join(fixture.app, "composer.lock"), "<<<<<<< HEAD\n{}\n");
+  const refused = await step(fixture, "apply", runCommand);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, "vibe64_connected_composer_manifest_invalid");
+  assert.equal(refused.error, "composer.lock is not valid JSON. Restore it, or prepare the workspace again.");
+  const proof = await status(fixture);
+  assert.equal(proof.inEffect, false);
+  assert.equal(proof.reason, "composer.lock is not valid JSON. Restore it, or prepare the workspace again.");
+  assert.equal(proof.publishedError, "What Staging and Production use could not be read: composer.lock is not valid JSON. Restore it, or prepare the workspace again.");
+  assert.doesNotMatch(JSON.stringify(proof), /Unexpected token|position/u);
+});
+
+test("composer: a derived lock that is not JSON is refused by name in the proof", async t => {
+  const fixture = await composerFixture(t);
+  const runCommand = fakeToolchain(fixture.app, []);
+  assert.equal((await step(fixture, "apply", runCommand)).ok, true);
+  await writeFile(path.join(fixture.app, "composer.connected.lock"), "{ not json");
+  assert.equal((await status(fixture)).reason, "composer.connected.lock is not valid JSON. Restore it, or prepare the workspace again.");
+});

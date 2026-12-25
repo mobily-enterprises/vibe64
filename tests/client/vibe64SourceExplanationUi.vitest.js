@@ -406,4 +406,14 @@ describe("embedded explanation document", () => {
     expect(stopped).toContain('Generation stopped.');
     expect(stopped).toMatch(/<button[^>]*>Retry<\/button>/u);
   });
+
+  // The document says why its Retry is unavailable in the editor's own words for the connection, not a default.
+  it("says the editor's reason beside the disabled Retry of a failed explanation", async () => {
+    const reason = "Codex is signed out. Sign in to it in Connections, then choose Retry.";
+    const html = await renderExplanationPanel({ embedded: true, assistantAvailable: false, assistantUnavailableMessage: reason,
+      explanation: { ...cachedExplanation, body: '', status: 'failed' } });
+    expect(html).toContain('Generation failed.');
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Retry<\/button>/u);
+    expect(html).toMatch(new RegExp(`data-source-explanation-unavailable[^>]*>\\s*${reason.replaceAll('.', '\\.')}\\s*<`, "u"));
+  });
 });

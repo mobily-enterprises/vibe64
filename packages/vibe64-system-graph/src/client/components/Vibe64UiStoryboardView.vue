@@ -5,7 +5,7 @@
       <div class="ui-storyboard__heading">
         <h2>Architecture</h2>
         <p v-if="refreshProgress" role="status">{{ refreshProgress.message }} · {{ refreshProgress.elapsedSeconds }}s</p>
-        <p v-else-if="usageState.view === 'map'">{{ uiIds.length }} pages / screens / scenes · {{ engineIds.length - (externalCount ? 1 : 0) }} subsystems<span v-if="externalCount"> · {{ externalCount }} external packages</span> <span v-if="coverage && coverage !== 'complete'">· {{ coverage }} page discovery</span><span v-if="architecture?.ui?.capabilities?.operationUses === 'unconfigured'" title="This project has no UI-call discovery configured. Missing arrows do not prove there are no calls."> · UI calls not analysed</span></p>
+        <p v-else-if="usageState.view === 'map'">{{ uiIds.length }} pages / screens / scenes · {{ subsystemCount }} subsystem{{ subsystemCount === 1 ? '' : 's' }}<span v-if="externalCount"> · {{ externalCount }} external package{{ externalCount === 1 ? '' : 's' }}</span> <span v-if="coverage && coverage !== 'complete'">· {{ coverage }} page discovery</span><span v-if="architecture?.ui?.capabilities?.operationUses === 'unconfigured'" title="This project has no UI-call discovery configured. Missing arrows do not prove there are no calls."> · UI calls not analysed</span></p>
       </div>
       <v-btn-toggle :model-value="usageState.view" class="ui-storyboard__views" mandatory divided rounded="pill" color="primary" variant="outlined" density="compact" role="group" aria-label="Architecture view" @update:model-value="setArchitectureView">
         <v-btn value="map">Map</v-btn>
@@ -33,7 +33,7 @@
         </v-menu>
       </div>
     </header>
-    <div v-show="usageState.view === 'map'" ref="canvas" class="ui-storyboard__canvas" tabindex="-1" @keydown.esc.capture="expandedSubsystemId && ($event.preventDefault(), $event.stopPropagation(), previousView($event))" @wheel.capture="zoomWheel" @touchstart.capture="startPinch" @touchmove.capture="movePinch" @touchend.capture="endPinch" @touchcancel.capture="endPinch">
+    <div v-show="usageState.view === 'map'" ref="canvas" class="ui-storyboard__canvas" tabindex="-1" @keydown.esc.capture="expandedSubsystemId && ($event.preventDefault(), $event.stopPropagation(), previousView($event))" @keydown.capture="selectNodeFromKeyboard" @wheel.capture="zoomWheel" @touchstart.capture="startPinch" @touchmove.capture="movePinch" @touchend.capture="endPinch" @touchcancel.capture="endPinch">
       <v-alert v-if="error && error !== dismissedError" class="ui-storyboard__error" type="error" variant="tonal" closable @click:close="dismissedError = error">{{ error }}<details v-if="refreshOutput"><summary>Command output</summary><pre style="white-space: pre-wrap; overflow-wrap: anywhere">{{ refreshOutput }}</pre></details></v-alert>
       <v-alert v-if="!refreshing && architecture?.diagnostics?.some(item => item.code === 'ARCHITECTURE_UI_STALE')" class="ui-storyboard__error" type="info" variant="tonal">UI map needs refresh. <v-btn size="small" variant="text" :loading="refreshing" @click="refresh">Re-scan project</v-btn></v-alert>
       <VueFlow
@@ -47,7 +47,7 @@
         </template>
         <template #node-external-dependencies="{ data }">
           <aside class="external-dependencies" aria-label="External dependencies">
-            <header><h2>External dependencies</h2><p>{{ data.packages.length }} packages · Available throughout the project</p></header>
+            <header><h2>External dependencies</h2><p>{{ data.packages.length }} package{{ data.packages.length === 1 ? '' : 's' }} · Available throughout the project</p></header>
             <ul>
               <li v-for="pkg in data.packages" :key="pkg.id"><button type="button" class="nodrag nopan" :data-package-id="pkg.id" :aria-label="`View ${pkg.title} public interface`" :title="pkg.title" @click.stop="expandedSubsystemId = pkg.id">{{ pkg.title }}</button></li>
             </ul>
@@ -92,11 +92,14 @@
         </template>
       </VueFlow>
       <Vibe64SubsystemInspector v-if="outline?.owner.opaque" :outline="outline" @close="closeDetail" @inspect="emit('inspect-file', $event)" />
-      <div v-if="!contentCount" class="ui-storyboard__empty" role="status">
-        <h3>{{ error ? 'Architecture could not be loaded' : loading ? 'Loading architecture…' : 'Architecture needs evidence' }}</h3>
+      <div v-if="!contentCount" class="ui-storyboard__empty" role="status" :aria-busy="loading || refreshing ? 'true' : undefined">
+        <div v-if="loading && !error" class="ui-storyboard__skeleton" aria-label="Loading architecture"><div class="subsystem-zoom__skeleton" /><div class="subsystem-zoom__skeleton" /><div class="subsystem-zoom__skeleton" /></div>
+        <h3>{{ error ? 'Architecture could not be loaded' : loading ? 'Loading architecture…' : refreshing ? 'Scanning the project…' : 'Architecture needs evidence' }}</h3>
         <p v-if="error">{{ error }}</p>
-        <p v-else-if="!loading">{{ coverage === 'complete' ? 'The configured inspector found no UI entry points.' : 'Re-scan project to create the project index. Check Genesis subsystem declarations and Stack inspection settings if it remains empty.' }}</p>
+        <p v-else-if="refreshing">{{ refreshProgress ? `${refreshProgress.message} · ${refreshProgress.elapsedSeconds}s` : 'The project index is being created.' }}</p>
+        <p v-else-if="!loading">{{ coverage === 'complete' ? 'The configured inspector found no UI entry points.' : 'Re-scan the project to create its index. Check Genesis subsystem declarations and Stack inspection settings if it remains empty.' }}</p>
         <v-btn v-if="error" size="small" variant="tonal" :disabled="loading" @click="reload">Retry loading</v-btn>
+        <v-btn v-else-if="!loading && !refreshing" size="small" variant="tonal" @click="refresh">Re-scan project</v-btn>
       </div>
       <div v-else-if="!expandedSubsystemId" class="ui-storyboard__legend">Drag empty space to pan · Zoom into a subsystem to explore · Use ⠿ to arrange <span>Entry points emphasised · Supporting directories subdued</span></div>
       <div v-if="entryWarning" class="ui-storyboard__notice" role="status">{{ entryWarning }}</div>
@@ -146,10 +149,11 @@ const compact = ref(false);
 const {
   expandedSubsystemId, outline, retainedOutline, layoutPositions, fileRequest, retainedFileRequest, programId, currentProgram, retainedProgram, parentProgram,
   nodes, edges, showCalls, selectedPageId, visibleEdges, uiIds, engineIds, externalCount, contentCount,
-  closeDetail, openProgram, openFile, updateFileLocation, previousView, showSubsystem, toggleCalls, selectNode, clearSelection, startDrag, rearrangeSubsystem, moveSubsystem,
+  closeDetail, openProgram, openFile, updateFileLocation, previousView, showSubsystem, toggleCalls, selectNode, selectNodeFromKeyboard, clearSelection, startDrag, rearrangeSubsystem, moveSubsystem,
   zoomWheel, startPinch, movePinch, endPinch, zoomControl, viewportChanged, fit, initialize, fitIfPending, fitWhenMapShown
 } = useVibe64ArchitectureCanvas({ props, architecture, usageState, canvas });
 const coverage = computed(() => architecture.value?.ui?.capabilities?.pages);
+const subsystemCount = computed(() => engineIds.value.length - (externalCount.value ? 1 : 0));
 const entryWarning = computed(() => architecture.value?.layoutDiagnostic || architecture.value?.entryPointDiagnostic || ((architecture.value?.layout?.groups || []).flatMap(group => group.subsystems).some(member => !(architecture.value?.subsystems || []).some(owner => !owner.opaque && owner.root === member.root)) ? 'Some declared architecture roots are not indexed. Re-scan project or correct their Stack paths.' : (architecture.value?.entryPoints || []).some(entry => entry.resolution !== 'resolved') ? 'Some declared entry files are not indexed. Re-scan project or correct their Stack paths.' : ''));
 
 function showUsageForDetail(owner) {
@@ -187,11 +191,10 @@ function showUsageForDetail(owner) {
 @media (prefers-reduced-motion: reduce) { .subsystem-zoom__skeleton { animation: none; } }
 .subsystem-zoom { display: flex; flex-direction: column; max-height: calc(100cqh - 48px); background: rgb(var(--v-theme-surface-container-lowest)); border: 1px solid rgba(var(--v-theme-subsystem), 0.6); border-radius: 14px; color: rgb(var(--v-theme-on-surface)); overflow: hidden; box-shadow: 0 10px 36px rgba(var(--v-theme-shadow), 0.07); }
 .subsystem-zoom__body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
-.subsystem-zoom__breadcrumbs { position: relative; display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 48px; padding: 10px 56px 10px 18px; background: rgb(var(--v-theme-surface-container-low)); border-bottom: 1px solid rgb(var(--v-theme-outline-variant)); font-size: 12px; }
-.subsystem-zoom__breadcrumbs button { color: rgb(var(--v-theme-subsystem)); cursor: pointer; border-radius: 4px; padding: 5px 3px; }
+.subsystem-zoom__breadcrumbs { position: relative; display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 48px; padding: 2px 56px 2px 18px; background: rgb(var(--v-theme-surface-container-low)); border-bottom: 1px solid rgb(var(--v-theme-outline-variant)); font-size: 12px; }
+.subsystem-zoom__breadcrumbs button { min-height: 44px; min-width: 44px; color: rgb(var(--v-theme-subsystem)); cursor: pointer; border-radius: 4px; padding: 5px 8px; }
 .subsystem-zoom__breadcrumbs button:hover { background: rgba(var(--v-theme-subsystem), 0.08); }
 .subsystem-zoom__breadcrumbs button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); }
-.subsystem-zoom__breadcrumbs .subsystem-zoom__previous { min-height: 44px; padding: 5px 8px; }
 .subsystem-zoom__breadcrumbs .subsystem-zoom__close { position: absolute; top: 2px; right: 4px; width: 44px; height: 44px; padding: 0; font-size: 24px; }
 .subsystem-zoom__navigation-hint { flex: none; margin: 0; padding: 3px 18px; font-size: 11px; line-height: 16px; color: rgb(var(--v-theme-on-surface-variant)); border-bottom: 1px solid rgb(var(--v-theme-outline-variant)); }
 .subsystem-zoom__file { height: min(720px, 75vh); min-height: 0; overflow: hidden; }
@@ -200,6 +203,8 @@ function showUsageForDetail(owner) {
 .ui-storyboard__error { position: absolute; z-index: 12; top: 12px; left: 12px; max-width: min(520px, calc(100% - 24px)); flex: none; font-size: 12px; }
 .ui-storyboard__empty { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 8px; text-align: center; padding: 24px; pointer-events: none; }
 .ui-storyboard__empty button { pointer-events: auto; }
+.ui-storyboard__skeleton { display: flex; flex-direction: column; gap: 6px; width: min(420px, 100%); margin-bottom: 8px; }
+.ui-storyboard__skeleton .subsystem-zoom__skeleton { margin: 0; }
 .ui-storyboard__empty h3 { margin: 0 0 8px; font-size: 20px; }
 .ui-storyboard__empty p { max-width: 420px; margin: 0; font-size: 14px; }
 .external-dependencies { width: 100%; height: 100%; border: 1px solid rgb(var(--v-theme-outline-variant)); border-radius: 10px; background: rgb(var(--v-theme-surface-container)); color: rgb(var(--v-theme-on-surface)); overflow: hidden; }

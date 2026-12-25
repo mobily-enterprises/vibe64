@@ -56,7 +56,15 @@ watch(() => links.value.map((link) => link.path).join("\n"), () => {
           :project-slug="link.projectSlug"
         />
         <v-btn
-          :disabled="!answers[link.path]?.page"
+          v-if="answers[link.path]?.retryable"
+          variant="text"
+          data-test="page-link-card-retry"
+          @click="readPageLink(link)"
+        >
+          Retry
+        </v-btn>
+        <v-btn
+          :disabled="!answers[link.path]?.page && !answers[link.path]?.retryable"
           color="primary"
           variant="tonal"
           data-test="page-link-card-open"

@@ -285,6 +285,13 @@ function parseDeployment(lines, deploymentPath) {
     result.sandboxAllowances = [...new Set(result.services.flatMap((service) => service.sandboxAllowances))].sort();
   } else {
     if (result.steps.length === 0) {
+      const standing = seen.has("production") ? "- Production: managed by" : seen.has("signed-release") ? "- Signed release" : "";
+      if (standing) {
+        invalid(
+          deploymentPath,
+          `\`${standing}\` stands alone as the whole ## Deployment, or sits beside the commands that publish Staging (Prepare, Build and a final Serve): remove the other entries, or add those commands.`
+        );
+      }
       invalid(deploymentPath, "## Deployment needs at least one command or exactly `- Nothing.`.");
     }
     const serveSteps = result.steps.filter(({ role }) => role === "serve");

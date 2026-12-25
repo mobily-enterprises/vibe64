@@ -8,13 +8,40 @@ import { createJskitClientBootstrapPlugin } from "@jskit-ai/kernel/client/vite";
 import { testConcurrency } from "@jskit-ai/jskit-catalog/test-budget";
 import { MCP_PUBLIC_PATHS } from "@local/vibe64-colleague/server/mcp";
 
-function toPositiveInt(value, fallback) {
-  const parsed = Number.parseInt(String(value || "").trim(), 10);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+// A port left unset is the default; one that is set must be a whole port number, so a typo is refused by name instead of
+// starting the page on a port the person did not choose.
+function devPortFrom(value, fallback) {
+  const text = String(value || "").trim();
+  if (!text) {
+    return fallback;
+  }
+  const port = /^\d+$/u.test(text) ? Number.parseInt(text, 10) : 0;
+  if (port < 1 || port > 65535) {
+    throw new Error(`VITE_DEV_PORT must be a port number from 1 to 65535, but it is "${text}". Fix it or unset it to use ${fallback}.`);
+  }
+  return port;
 }
 
-const devPort = toPositiveInt(process.env.VITE_DEV_PORT, 5173);
-const developmentPackages = JSON.parse(process.env.VIBE64_DEVELOPMENT_LOCAL_PACKAGES || "[]");
+// The development launcher gives the package names it composed as a JSON list.
+function developmentPackagesFrom(value) {
+  const text = String(value || "").trim();
+  if (!text) {
+    return [];
+  }
+  let names = null;
+  try {
+    names = JSON.parse(text);
+  } catch {
+    names = null;
+  }
+  if (!Array.isArray(names) || names.some((name) => typeof name !== "string")) {
+    throw new Error(`VIBE64_DEVELOPMENT_LOCAL_PACKAGES must be a JSON list of package names, for example ["@local/vibe64-core"], but it is: ${text.slice(0, 80)}`);
+  }
+  return names;
+}
+
+const devPort = devPortFrom(process.env.VITE_DEV_PORT, 5173);
+const developmentPackages = developmentPackagesFrom(process.env.VIBE64_DEVELOPMENT_LOCAL_PACKAGES);
 const apiProxyTarget = String(process.env.VITE_API_PROXY_TARGET || "").trim() || "http://localhost:3000";
 // A server started with PORT needs its start's access key; the same
 // VIBE64_LOCAL_ACCESS_TOKEN given to both lets this proxy send it.

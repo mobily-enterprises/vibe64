@@ -1,6 +1,6 @@
 // The pages a Preview answers while it has no app to show, in one design: the starting page while its app starts or
-// restarts, the waking page while a sleeping Preview someone opened wakes, and the page a sleeping Preview refuses a
-// page load without its access with, which says to open it from the editor (launchPreviewForwarding.js).
+// restarts, the waking page while a sleeping Preview someone opened wakes, and the page a Preview, asleep or running,
+// refuses a page load without its access with, which says to open it from the editor (launchPreviewForwarding.js).
 //
 // Each is one HTML document with nothing fetched: its style, its mark (a moon turning sun inside a breathing ring) and
 // its script are inline, in light and dark, still under reduced motion, and its words sit in a polite live region.
@@ -10,8 +10,10 @@
 //
 // The starting page asks for its own address once a second and reloads when the answer is no longer 503, so it stays
 // still until then; a redirect stays unfollowed: one to another origin would read as a network error, and it is an
-// answer. The waking page keeps the waking protocol: every WAKING_POLL_MS it asks for its own address; while the answer
-// carries PREVIEW_WAKING_HEADER it stays, and an answer whose root says `data-state="failed"` is a wake that failed,
+// answer. Its words move on by time as the waking page's do: after SLOW_AFTER_SECONDS it says it is still starting,
+// after FAILED_AFTER_SECONDS that the app may have stopped, with Try again, and it keeps asking. The waking page
+// keeps the waking protocol: every WAKING_POLL_MS it asks for its own address; while the answer carries
+// PREVIEW_WAKING_HEADER it stays, and an answer whose root says `data-state="failed"` is a wake that failed,
 // which it shows with Try again and stops asking; the first answer without the header below 500 is the Preview, and
 // it reloads into it; a failed request, or a 5xx without the header, is asked again. It asks nothing while the tab is
 // hidden. Its words move on by time: after SLOW_AFTER_SECONDS it says it is still waking, after FAILED_AFTER_SECONDS
@@ -26,6 +28,8 @@ const CHECK_HEADERS = `{ Accept: "text/html", ${JSON.stringify(PREVIEW_CHECK_HEA
 
 const STARTING_HEADING = "Starting preview.";
 const STARTING_DETAIL = "This page carries on by itself once it is ready.";
+const STARTING_SLOW_DETAIL = "Still starting. Big apps can take a minute.";
+const STARTING_LATE_DETAIL = "The app may have stopped. Look at its output in the editor's Preview, or try again.";
 const WAKING_DETAIL = "This takes a few seconds. This page carries on by itself.";
 const SLOW_DETAIL = "Still waking. Big apps can take a minute.";
 const LATE_HEADING = "This is taking longer than it should.";
@@ -34,6 +38,7 @@ const WAKE_FAILED_HEADING = "This Preview could not wake up.";
 const WAKE_FAILED_DETAIL = "Try again, or start it from the editor's Preview.";
 const OPEN_FROM_EDITOR_HEADING = "Open this Preview from the editor";
 const OPEN_FROM_EDITOR_DETAIL = "This Preview is asleep, and this browser has no access to it. Opening it from the editor wakes it.";
+const OPEN_FROM_EDITOR_AWAKE_DETAIL = "This browser has no access to this Preview. Opening it from the editor lets it in.";
 const WAKING_POLL_MS = 1500;
 const SLOW_AFTER_SECONDS = 45;
 const FAILED_AFTER_SECONDS = 300;
@@ -86,15 +91,31 @@ const RAYS = Array.from({ length: 8 }, (_, index) => {
 
 const MARK = `<svg class="mark" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><defs><mask id="crescent"><rect width="96" height="96" fill="#fff"/><circle class="shade" cx="58" cy="40" r="17" fill="#000"/></mask></defs><circle class="ring" cx="48" cy="48" r="44"/><g class="rays">${RAYS}</g><circle class="body" cx="48" cy="48" r="18" mask="url(#crescent)"/></svg>`;
 
-const STARTING_SCRIPT = `
-    const wait = () => setTimeout(check, 1000);
-    const check = () => fetch(location.href, {
-      cache: "no-store",
-      headers: ${CHECK_HEADERS},
-      redirect: "manual"
-    }).then((response) => response.status === 503 ? wait() : location.reload(), wait);
-    wait();
-`;
+// SETTINGS is replaced by its JSON, which holds only numbers and this module's own words.
+const STARTING_SCRIPT = `(() => {
+  "use strict";
+  const settings = SETTINGS;
+  const heading = document.getElementById("waiting-heading");
+  const detail = document.getElementById("waiting-detail");
+  const retry = document.getElementById("waiting-retry");
+  const words = { heading: heading.textContent, detail: detail.textContent };
+  const show = (element, text) => { if (element.textContent !== text) element.textContent = text; };
+  const render = () => {
+    const seconds = performance.now() / 1000;
+    const late = seconds >= settings.lateAfterSeconds;
+    show(heading, late ? settings.lateHeading : words.heading);
+    show(detail, late ? settings.lateDetail : seconds >= settings.slowAfterSeconds ? settings.slowDetail : words.detail);
+    retry.hidden = !late;
+  };
+  const wait = () => { render(); setTimeout(check, 1000); };
+  const check = () => fetch(location.href, {
+    cache: "no-store",
+    headers: ${CHECK_HEADERS},
+    redirect: "manual"
+  }).then((response) => response.status === 503 ? wait() : location.reload(), wait);
+  retry.addEventListener("click", () => location.reload());
+  wait();
+})();`;
 
 // SETTINGS is replaced by its JSON, which holds only numbers and this module's own words.
 const WAKING_SCRIPT = `(() => {
@@ -192,13 +213,22 @@ ${script ? `<script>${script}</script>\n` : ""}</body>
 /**
  * What a page request gets while the app can't be reached, such as while it starts or in the gap of a development
  * server's restart. The editor requests the frame only when Preview becomes ready, so nothing else would replace this
- * page: it checks its own address once a second and reloads when the answer is no longer this 503.
+ * page: it checks its own address once a second and reloads when the answer is no longer this 503. An app that went
+ * away for good is told by time: the page says it is slow, then that the app may have stopped, with Try again.
  */
 function previewStartingHtml() {
+  const settings = {
+    lateAfterSeconds: FAILED_AFTER_SECONDS,
+    lateDetail: STARTING_LATE_DETAIL,
+    lateHeading: LATE_HEADING,
+    slowAfterSeconds: SLOW_AFTER_SECONDS,
+    slowDetail: STARTING_SLOW_DETAIL
+  };
   return previewWaitingPageHtml({
     detail: STARTING_DETAIL,
     heading: STARTING_HEADING,
-    script: STARTING_SCRIPT,
+    retry: true,
+    script: STARTING_SCRIPT.replace("SETTINGS", () => JSON.stringify(settings)),
     title: "Starting preview"
   });
 }
@@ -232,13 +262,14 @@ function previewWakingHtml({ label = "", failed = false } = {}) {
 }
 
 /**
- * What a page load without a sleeping Preview's access gets: the way in, which is the editor that shows the Preview,
- * linked when the Preview knows its origin (`editorOrigin`). It waits for nothing and wakes nothing.
- * @param {{ editorOrigin?: string }} [options]
+ * What a page load without a Preview's access gets: the way in, which is the editor that shows the Preview, linked
+ * when the Preview knows its origin (`editorOrigin`). It waits for nothing and wakes nothing. A sleeping Preview's
+ * says opening it wakes it; a running one's (`asleep` false) says only that this browser has no access.
+ * @param {{ editorOrigin?: string, asleep?: boolean }} [options]
  */
-function previewOpenFromEditorHtml({ editorOrigin = "" } = {}) {
+function previewOpenFromEditorHtml({ editorOrigin = "", asleep = true } = {}) {
   return previewWaitingPageHtml({
-    detail: OPEN_FROM_EDITOR_DETAIL,
+    detail: asleep ? OPEN_FROM_EDITOR_DETAIL : OPEN_FROM_EDITOR_AWAKE_DETAIL,
     heading: OPEN_FROM_EDITOR_HEADING,
     link: editorOrigin ? { href: `${editorOrigin}/`, label: "Open the editor" } : null,
     state: "refused",

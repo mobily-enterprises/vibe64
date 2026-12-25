@@ -2,6 +2,7 @@
   <Vibe64SourceExplanationDocument
     v-if="embedded"
     :assistant-available="assistantAvailable"
+    :assistant-unavailable-message="assistantUnavailableMessage"
     :busy="busy"
     :closing="closing"
     :explanation="explanation"

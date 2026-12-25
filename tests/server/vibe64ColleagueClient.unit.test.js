@@ -14,6 +14,7 @@ import { conversationTurnsFromMessages } from "@jskit-ai/assistant-core/shared/c
 import * as realtimeComposables from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { createColleagueFocusBinding } from "../../packages/vibe64-colleague/src/client/colleagueFocusBinding.js";
 import { watchColleagueLearningRequests } from "../../packages/vibe64-colleague/src/client/colleagueLearningRequests.js";
+import { HISTORY_UNCONFIRMED_DELIVERY_NOTE, composerNotice, historyConversationLabel } from "../../packages/vibe64-colleague/src/client/colleagueText.js";
 import { createColleagueModel } from "../../packages/vibe64-colleague/src/client/colleagueModel.js";
 import { useColleagueFreshStart } from "../../packages/vibe64-colleague/src/client/useColleagueFreshStart.js";
 import { useColleagueHistory } from "../../packages/vibe64-colleague/src/client/useColleagueHistory.js";
@@ -1135,6 +1136,7 @@ function mount(t, request, props = vue.reactive({ name: "Colleague" }), viewer =
   const imports = {
     "./colleagueFocusBinding.js": { createColleagueFocusBinding },
     "./colleagueLearningRequests.js": { watchColleagueLearningRequests },
+    "./colleagueText.js": { HISTORY_UNCONFIRMED_DELIVERY_NOTE, composerNotice, historyConversationLabel },
     "@local/vibe64-training/shared/learner-events": { VIBE64_TRAINING_LEARNER_CHANGED_EVENT: "vibe64.training.learner.changed" },
     "@local/vibe64-core/shared/pageRandomUUID": { pageRandomUUID },
     "/src/lib/vibe64ColleagueModelBridge.js": { useVibe64ColleagueModel: () => ({ register: () => () => {} }) },

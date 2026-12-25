@@ -1,4 +1,5 @@
 import { createRenderer, createSSRApp, h, ssrContextKey } from "vue";
+import { allNodes, compileClientRender, createTreeRenderer } from "./helpers/compiledComponent.js";
 import { renderToString } from "vue/server-renderer";
 import { createVuetify } from "vuetify";
 import { afterEach, expect, it, vi } from "vitest";
@@ -104,4 +105,34 @@ it("is one compact row on a wide pane and two short lines on a narrow one, never
   expect(style).not.toMatch(/align-items: stretch|flex-direction: column|@media/u);
   // Two 40px lines and tight padding: about 104px tall in a 510px pane.
   expect(style).toMatch(/\.runtime-config-add-form__row \{[^}]*padding: var\(--v64-space-2, 8px\) var\(--v64-space-3, 12px\);/u);
+});
+
+it("adds when Enter is pressed in Key or Value, as Add does, and never for another key, without a key or while unavailable", () => {
+  // The client render function of the template, with each Vuetify element left as a plain node carrying its listeners.
+  const Rendered = compileClientRender({ ...RuntimeConfigAddForm },
+    new URL("../../src/components/studio/RuntimeConfigAddForm.vue", import.meta.url).pathname, "RuntimeConfigAddForm.vue");
+  function press(props, label, key) {
+    const added = [];
+    const root = { children: [], parent: null, props: {}, tag: "root" };
+    const view = createTreeRenderer().createApp({ render: () => h(Rendered, { ...props, onAdd: (entry) => added.push(entry) }) });
+    view.config.warnHandler = (message) => {
+      if (!/Failed to resolve component: v-/u.test(message)) throw new Error(`Unexpected Vue warning: ${message}`);
+    };
+    view.provide(ssrContextKey, { modules: new Set() });
+    view.mount(root);
+    try {
+      const field = allNodes(root).find((node) => node.props?.label === label);
+      let prevented = false;
+      field.props.onKeydown({ key, preventDefault() { prevented = true; } });
+      return { added, prevented };
+    } finally { view.unmount(); }
+  }
+  const entry = { key: " API_TOKEN ", value: "abc", secret: true };
+  for (const label of ["Key", "Value"]) {
+    expect(press({ modelValue: entry }, label, "Enter")).toEqual({ added: [{ key: "API_TOKEN", value: "abc", secret: true }], prevented: true });
+  }
+  expect(press({ modelValue: entry }, "Key", "a").added).toEqual([]);
+  expect(press({ modelValue: { ...entry, key: "  " } }, "Value", "Enter").added).toEqual([]);
+  expect(press({ modelValue: entry, disabled: true }, "Key", "Enter").added).toEqual([]);
+  expect(press({ modelValue: entry, busy: true }, "Key", "Enter").added).toEqual([]);
 });

@@ -7,6 +7,8 @@ import {
   PREVIEW_BRIDGE_VERSION,
   PREVIEW_DIAGNOSTICS_REQUEST_MESSAGE_TYPE,
   PREVIEW_DIAGNOSTICS_RESPONSE_MESSAGE_TYPE,
+  PREVIEW_IDENTITY_REQUEST_MESSAGE_TYPE,
+  PREVIEW_IDENTITY_RESPONSE_MESSAGE_TYPE,
   PREVIEW_INTERACTION_MESSAGE_TYPE,
   PREVIEW_PICK_RESULT_MESSAGE_TYPE,
   PREVIEW_PICK_START_MESSAGE_TYPE,
@@ -92,7 +94,8 @@ class FakeWebSocket {
 }
 
 function bridgePage({
-  debug = false, locatorSource = "", parentOrigins = [EDITOR_ORIGIN], recording = null, visibilityState = "visible"
+  debug = false, fetchAnswer = null, locatorSource = "", parentOrigins = [EDITOR_ORIGIN], recording = null,
+  visibilityState = "visible"
 } = {}) {
   const messages = [];
   // The page's presence beacons and its repeating timers, which the test runs by hand.
@@ -127,6 +130,7 @@ function bridgePage({
     },
     fetch: async (input, init = {}) => {
       fetches.push({ url: String(input?.url || input), headers: new Headers(init?.headers || input?.headers || {}) });
+      if (fetchAnswer) return fetchAnswer(String(input?.url || input));
       return { status: 200, statusText: "OK", url: String(input), headers: new Headers(),
         clone() { return { headers: new Headers(), body: null, text: async () => "" }; } };
     },
@@ -680,4 +684,42 @@ test("the network log is also held to a size, dropping the oldest entries once i
   assert.equal(network.droppedEntryCount, 60 - network.entries.length);
   assert.match(network.entries.at(-1).url, /\/api\/notes\/59\//u, "the newest entry is kept");
   assert.doesNotMatch(network.entries[0].url, /\/api\/notes\/0\//u, "the oldest is the one dropped");
+});
+
+async function identityExchangeFailure(answer) {
+  const page = bridgePage({ fetchAnswer: () => answer });
+  page.post({ grant: "signed-grant", requestId: "request-1", type: PREVIEW_IDENTITY_REQUEST_MESSAGE_TYPE });
+  for (let turn = 0; turn < 5; turn += 1) await nextTask();
+  const [failure] = JSON.parse(JSON.stringify(page.of(PREVIEW_IDENTITY_RESPONSE_MESSAGE_TYPE)));
+  return failure;
+}
+
+test("a Preview identity exchange refused in plain text keeps the proxy's words and status for the editor", async () => {
+  const refused = await identityExchangeFailure({
+    headers: new Headers({ "content-type": "text/plain; charset=utf-8" }),
+    ok: false,
+    status: 403,
+    text: async () => "Launch preview token is missing or invalid."
+  });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error, "Launch preview token is missing or invalid.");
+  assert.equal(refused.status, 403);
+  assert.equal(refused.code, "vibe64_preview_identity_exchange_failed");
+
+  const page = await identityExchangeFailure({
+    headers: new Headers({ "content-type": "text/html" }),
+    ok: false,
+    status: 502,
+    text: async () => "<html><body>Bad gateway</body></html>"
+  });
+  assert.equal(page.error, "Preview identity exchange failed.", "a page's markup is never shown as the refusal");
+  assert.equal(page.status, 502);
+
+  const json = await identityExchangeFailure({
+    headers: new Headers({ "content-type": "application/json" }),
+    ok: false,
+    status: 409,
+    text: async () => JSON.stringify({ code: "vibe64_preview_identity_grant_replayed", error: "Already used.", ok: false })
+  });
+  assert.deepEqual([json.code, json.error, json.status], ["vibe64_preview_identity_grant_replayed", "Already used.", 409]);
 });

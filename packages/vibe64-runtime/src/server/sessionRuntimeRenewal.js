@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { pathExists, vibe64Error } from "@local/vibe64-core/server/core";
+import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import {
   managedSessionSourcePath,
   sessionSourcePath
@@ -156,11 +157,23 @@ async function createRenewalSession(runtime, {
       );
     }
   } catch (error) {
-    await removeSuccessorFiles(runtime, session.sessionId, expectedSourcePath);
-    await runtime.store.removeRenewalPendingSession({
-      renewalId,
-      sessionId: session.sessionId
-    });
+    // What made the successor fail is what the person must read: a cleanup that fails too is logged, never thrown over it.
+    try {
+      await removeSuccessorFiles(runtime, session.sessionId, expectedSourcePath);
+      await runtime.store.removeRenewalPendingSession({
+        renewalId,
+        sessionId: session.sessionId
+      });
+    } catch (cleanupError) {
+      if (runtime.logger) {
+        logOperationalEvent(runtime.logger, "warn", {
+          component: "vibe64.session_renewal",
+          error: String(cleanupError?.message || cleanupError),
+          event: "vibe64.session_renewal.successor_cleanup_failed",
+          sessionId: session.sessionId
+        }, "A renewal successor that could not be created could not be fully removed either; the creation failure is the one reported.");
+      }
+    }
     throw error;
   }
   return runtime.sessionViewForRenewal(session);

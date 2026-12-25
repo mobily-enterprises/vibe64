@@ -205,9 +205,9 @@ async function readSourceEditorExplanationCleanupRecords(context = {}) {
       parsed = JSON.parse(text);
     } catch {
       throw sourceEditorError(
-        `This session's source explanation helper ledger (${SOURCE_EDITOR_EXPLANATION_CLEANUP_FILE}) is unreadable; it was left unchanged.`,
+        "Explanations are unavailable in this session because its helper list is damaged. Ask the workspace owner to repair or remove it, or start a new session.",
         "vibe64_source_explanation_ledger_invalid",
-        {},
+        { file: SOURCE_EDITOR_EXPLANATION_CLEANUP_FILE },
         409
       );
     }
@@ -409,7 +409,7 @@ async function readSourceEditorExplanationRecord(context = {}, explanationId = "
 } = {}) {
   const record = explanationChats.get(sourceEditorExplanationMemoryKey(context, explanationId));
   if (!record) {
-    throw sourceEditorError("Source explanation was not found.", "vibe64_source_explanation_not_found", {
+    throw sourceEditorError("Source explanation was not found. Explain the code again to start a new one.", "vibe64_source_explanation_not_found", {
       explanationId
     }, 404);
   }

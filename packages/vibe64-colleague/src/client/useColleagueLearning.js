@@ -38,7 +38,8 @@ function useColleagueLearning({ learningController, xs, shown, toggleConversatio
   const stepButton = computed(() => learningStep.value && {
     class: ["vibe64-colleague__step-button", { "vibe64-colleague__step-button--passed": learningStep.value.passed }],
     variant: "flat", rounded: "pill", height: 32, "data-test": "colleague-current-step",
-    "aria-label": `Show the current lesson step: ${learningStep.value.title}`,
+    // The name starts with the visible text ("Step 2/5"), so voice control and screen readers match what is on screen.
+    "aria-label": `Step ${learningStep.value.position}/${learningStep.value.total}: show the current lesson step, ${learningStep.value.title}`,
     title: `Current lesson step: ${learningStep.value.title}`
   });
   /**

@@ -43,6 +43,10 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 const SOURCE_EDITOR_CONFLICT_CODE = "vibe64_source_editor_conflict";
 // What the person reads for the server's own failure, and for a path that went away under the editor.
 const SOURCE_EDITOR_FAILED = "Source editor operation failed.";
+// What the person reads when the disk or the workspace's quota is full: a retry fails the same way until space is freed.
+const SOURCE_EDITOR_NO_SPACE = "There is no space left to finish this. Free some space and try again.";
+const SOURCE_EDITOR_NO_SPACE_CODE = "vibe64_source_editor_no_space";
+const SOURCE_EDITOR_NO_SPACE_CODES = new Set(["ENOSPC", "EDQUOT"]);
 const SOURCE_EDITOR_PATH_GONE = "That file or folder is no longer in the session's source. Refresh and try again.";
 
 const SOURCE_EDITOR_SEARCH_RESULT_LIMIT = 120;
@@ -187,8 +191,9 @@ async function streamSourceEditorOperation(operation, { emit }) {
 /**
  * The refusal a source editor failure is answered with, as a response or a stream's error event, which cannot leave it
  * to the framework's 500: a refusal keeps its words, and its own status or 400; a path that is gone (ENOENT, ENOTDIR) is
- * a 404 in `pathGone`'s words; the server's own fault (vibe64ServerFault: a read the disk refused, a crash) is logged
- * and answered 500 in the editor's words, since its message may name the host's paths.
+ * a 404 in `pathGone`'s words; a full disk (ENOSPC, EDQUOT) is a 409 that says to free space; the server's own fault
+ * (vibe64ServerFault: a read the disk refused, a crash) is logged and answered 500 in the editor's words, since its
+ * message may name the host's paths.
  * @param {unknown} error
  * @param {{ pathGone?: string }} [options]
  */
@@ -196,7 +201,8 @@ function sourceEditorErrorResponse(error, { pathGone = SOURCE_EDITOR_PATH_GONE }
   const failure = /** @type {any} */ (error);
   const refusal = isMissingPathError(failure)
     ? sourceEditorError(pathGone, "vibe64_source_editor_path_missing", {}, 404)
-    : vibe64ServerFault(failure) ? sourceEditorFault(failure) : failure;
+    : SOURCE_EDITOR_NO_SPACE_CODES.has(failure?.code) ? sourceEditorNoSpace(failure)
+      : vibe64ServerFault(failure) ? sourceEditorFault(failure) : failure;
   return {
     ...vibe64ErrorResponse(refusal, {
       fallbackCode: "vibe64_source_editor_failed",
@@ -211,6 +217,12 @@ function sourceEditorErrorResponse(error, { pathGone = SOURCE_EDITOR_PATH_GONE }
 function sourceEditorFault(error) {
   vibe64SessionDebugLog("server.sourceEditor.fault", { error: vibe64SessionDebugError(error) }, { level: "warn" });
   return sourceEditorError(SOURCE_EDITOR_FAILED, "vibe64_source_editor_failed", {}, 500);
+}
+
+/** A full disk or an exhausted quota (ENOSPC, EDQUOT), logged with its words, as the refusal that says what to do. @param {unknown} error */
+function sourceEditorNoSpace(error) {
+  vibe64SessionDebugLog("server.sourceEditor.noSpace", { error: vibe64SessionDebugError(error) }, { level: "warn" });
+  return sourceEditorError(SOURCE_EDITOR_NO_SPACE, SOURCE_EDITOR_NO_SPACE_CODE, {}, 409);
 }
 
 function publicSourceEditorPolicy(policy = {}) {

@@ -382,6 +382,16 @@ async function refusePullRequestWithoutOwnWork({ project, projectRecord, session
 }
 
 /**
+ * The refusal for a Git actor that could not be recorded: its own sentence and code (no enabled OS username, no
+ * signed-in person), so the client shows a refusal and can branch on the code.
+ * @param {{ error?: string, code?: string }} failure
+ * @param {string} fallback
+ */
+function actorRefusal(failure, fallback) {
+  return vibe64Error(failure?.error || fallback, failure?.code || "vibe64_session_work_actor_unavailable");
+}
+
+/**
  * A session's work in its repository and its connected copies: the work execution, saving and its
  * recovery, updates, pull requests, the session source and its exclusive reads, and the Git command
  * actor.
@@ -684,9 +694,7 @@ function createServiceSessionWork({
           threadId: "",
           vibe64User: input.vibe64User || null
         });
-        if (recorded?.ok === false) {
-          throw new Error(recorded.error || "Your GitHub identity is unavailable.");
-        }
+        if (recorded?.ok === false) throw actorRefusal(recorded, "Your GitHub identity is unavailable.");
       }
       return source;
     }, { operation: "session-source-create" });
@@ -761,16 +769,13 @@ function createServiceSessionWork({
   }
 
   async function createSessionPullRequest(sessionId, input = {}) {
-    if (
-      typeof input.title !== "string" || !input.title.trim() || input.title.length > 256 ||
-      (input.body != null && (typeof input.body !== "string" || input.body.length > 65536)) ||
-      (input.draft != null && typeof input.draft !== "boolean")
-    ) {
-      throw vibe64Error(
-        "Enter a pull request title and a description of up to 65,536 characters.",
-        "vibe64_session_pull_request_input_invalid"
-      );
-    }
+    // Each refusal names its own field and limit, so the person knows what to change.
+    const refusal = typeof input.title !== "string" || !input.title.trim() ? "Enter a pull request title."
+      : input.title.length > 256 ? `Keep the pull request title to 256 characters: it has ${input.title.length}.`
+        : input.body != null && (typeof input.body !== "string" || input.body.length > 65536)
+          ? "Keep the pull request description to 65,536 characters."
+          : input.draft != null && typeof input.draft !== "boolean" ? "Say whether the pull request is a draft or not." : "";
+    if (refusal) throw vibe64Error(refusal, "vibe64_session_pull_request_input_invalid");
     return upkeepAfter(sessionId, input, runSessionRepositoryWrite(sessionId, input, { operation: "create-pull-request" }, async (context) => {
       const { runtime } = context;
       let session = context.session;
@@ -800,9 +805,7 @@ function createServiceSessionWork({
         threadId: session.metadata?.agent_identity_conversation_id || "",
         vibe64User: input.vibe64User || null
       });
-      if (recorded?.ok === false) {
-        throw new Error(recorded.error || "Your GitHub identity is unavailable.");
-      }
+      if (recorded?.ok === false) throw actorRefusal(recorded, "Your GitHub identity is unavailable.");
       session = recorded?.session || await runtime.getSessionWithoutSource(sessionId);
       const { execution } = await sessionWorkExecution(sessionId, { ...context, session }, "create-pull-request");
       await prepareSessionPullRequestBranch({
@@ -997,6 +1000,9 @@ function createServiceSessionWork({
   });
 }
 
+const __testables = Object.freeze({ actorRefusal });
+
 export {
-  createServiceSessionWork
+  createServiceSessionWork,
+  __testables
 };

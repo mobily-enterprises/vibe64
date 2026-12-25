@@ -1,6 +1,14 @@
 <template>
   <div class="ai-task-chat">
-    <p v-if="!task" class="ai-task-chat__loading" role="status">{{ conversation.loadError.value || WORDS.chat.loading }}</p>
+    <div v-if="!task" class="ai-task-chat__loading">
+      <v-alert v-if="conversation.loadError.value" density="compact" type="error" variant="tonal">
+        {{ conversation.loadError.value }}
+        <div class="ai-task-chat__load-retry">
+          <v-btn size="small" variant="text" @click="conversation.retryLoad()">{{ WORDS.chat.retry }}</v-btn>
+        </div>
+      </v-alert>
+      <v-skeleton-loader v-else :aria-label="WORDS.chat.loading" aria-busy="true" role="status" type="article" />
+    </div>
     <AssistantConversationElement v-else :adapter="transcript">
       <template #attachments="{ items }">
         <Vibe64ConversationAttachments :items="items" :session-id="sessionId" />
@@ -198,7 +206,8 @@ const WORDS = {
     composerLabel: "Message the AI",
     draftFailed: "Draft not saved; check the error and retry.",
     ended: "This conversation has ended.",
-    loading: "Loading the conversation…"
+    loading: "Loading the conversation…",
+    retry: "Try again"
   }
 };
 // composer: the composer that takes preview screenshots and diagnostics while this chat is shown, or null.
@@ -250,10 +259,16 @@ function focusSend() {
 }
 
 .ai-task-chat__loading {
-  align-self: center;
-  color: rgba(var(--v-theme-on-surface), 0.72);
-  justify-self: center;
+  align-self: start;
+  justify-self: stretch;
   margin: 0;
+  padding: 0.75rem;
+}
+
+.ai-task-chat__load-retry {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.25rem;
 }
 
 .ai-task-chat__composer {

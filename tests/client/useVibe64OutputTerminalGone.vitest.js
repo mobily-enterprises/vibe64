@@ -163,3 +163,18 @@ describe("a run that leaves the status", () => {
     expect(terminal.terminalStatus.value).toBe("");
   });
 });
+
+describe("an exited run's subtitle", () => {
+  it.each([
+    [null, "Exited"],
+    [undefined, "Exited"],
+    [0, "Exited"],
+    [2, "Exited with code 2"]
+  ])("says %s as %j", async (exitCode, words) => {
+    const output = mount();
+    await attach();
+    terminal.terminalExitCode.value = exitCode ?? null;
+    terminal.terminalStatus.value = "exited";
+    expect(output.terminalSubtitle.value).toBe(words);
+  });
+});

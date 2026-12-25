@@ -16,7 +16,7 @@ import {
   createVibe64SessionStore
 } from "@local/vibe64-runtime/server/sessionStore";
 import { Vibe64SessionRuntime } from "@local/vibe64-runtime/server/runtime";
-import { renewalSourceStagePath } from "@local/vibe64-runtime/server/sessionWorktreeGit";
+import { renewalSourceStagePath, requireWorktreeGitFact } from "@local/vibe64-runtime/server/sessionWorktreeGit";
 import {
   managedSessionSourceRoot,
   projectRuntimeRoot,
@@ -1098,4 +1098,15 @@ test("renewal archive publication resumes after every closing-tree write boundar
       });
     });
   }
+});
+
+test("a git fact renewal could not read is a retryable refusal, never an empty fact that reads as a changed commit", async (t) => {
+  const folder = await mkdtemp(path.join(tmpdir(), "vibe64-renewal-git-fact-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await assert.rejects(requireWorktreeGitFact(folder, ["rev-parse", "--verify", "HEAD"], "commit"), (error) => (
+    error.code === "vibe64_worktree_git_fact_unreadable" &&
+    error.retryable === true &&
+    error.statusCode === 409 &&
+    error.message === "Vibe64 could not read the repository's commit just now. Nothing was changed; try again."
+  ));
 });

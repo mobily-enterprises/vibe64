@@ -34,6 +34,23 @@ function useIntegrationCommand(method, options) {
 }
 
 /**
+ * What a refused payment operation says: the fixed guidance for what to check, then, for a read, the reason the
+ * application gave. A write (publish, recover) keeps its guidance alone: changes may already exist, so it says so.
+ * @param {string} operation
+ * @param {unknown} failure
+ */
+function paymentFailureText(operation, failure) {
+  if (["payments-publish", "payments-recover"].includes(operation)) {
+    return "Applying the catalogue did not finish cleanly. Check the application's pending provider operation before applying again; changes may already exist.";
+  }
+  const guidance = operation === "payments-history"
+    ? "Billing history could not load. Check the application's payment command and provider access, then use View billing history to retry."
+    : "The application could not inspect payments. Check its payment command, configuration and Env, then retry.";
+  const reason = String(failure?.message || "").trim().slice(0, 300);
+  return reason ? `${guidance} Reason: ${reason}` : guidance;
+}
+
+/**
  * The Integrations page's configuration draft, saving and each integration's application connection.
  * @param {import("vue").Ref<import("@/composables/useVibe64SessionToolPane.js").Vibe64DashboardContext & {
  *   integrationEnvironment: "development" | "staging",
@@ -212,12 +229,10 @@ export function useVibe64Integrations(context, selectedId) {
       const result = await setupCommand.run({ path: `${path.value}/${encodeURIComponent(selectedId.value)}/setup`,
         body: { operation, paymentEnvironment, ...(operation === "payments-history" ? { subjectId, collection, after: after ?? null } : {}), ...(staging.value ? { stagingReleaseId: stagingReleaseId.value } : {}), ...(["payments-publish", "payments-recover"].includes(operation) ? { reviewId } : {}), ...(operation === "payments-recover" ? { providerId } : {}) } });
       if (!disposed && key === connectionKey.value && !dirty.value) paymentResult.value = result;
-    } catch {
+    } catch (failure) {
       if (!disposed && key === connectionKey.value) {
         paymentResult.value = null;
-        paymentError.value = ["payments-publish", "payments-recover"].includes(operation)
-          ? "Applying the catalogue did not finish cleanly. Check the application's pending provider operation before applying again; changes may already exist."
-          : "The application could not inspect payments. Check its payment command, configuration and Env, then retry.";
+        paymentError.value = paymentFailureText(operation, failure);
       }
     }
   }

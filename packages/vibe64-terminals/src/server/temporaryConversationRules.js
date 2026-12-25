@@ -66,11 +66,20 @@ function numberedConversations(records) {
   });
 }
 
+const TEXT_FIELD_MAX_LENGTH = 100_000;
+
 function presentation(input = {}) {
   const result = {};
   for (const key of textFields) {
     if (!Object.hasOwn(input, key)) continue;
-    if (typeof input[key] !== "string" || input[key].length > 100_000) {
+    // A name's own, shorter limit is checked below, once its white space is collapsed.
+    if (key === "draft" && typeof input[key] === "string" && input[key].length > TEXT_FIELD_MAX_LENGTH) {
+      throw new AppError(400, "A chat draft can be at most 100,000 characters.", {
+        code: "vibe64_conversation_field_too_long",
+        params: { field: key, max: TEXT_FIELD_MAX_LENGTH }
+      });
+    }
+    if (typeof input[key] !== "string") {
       throw new AppError(400, `Invalid conversation ${key}.`, { code: "vibe64_conversation_field_invalid", params: { field: key } });
     }
     result[key] = input[key];
@@ -176,9 +185,12 @@ function requireSuccess(result) {
 }
 
 const teamTemporaryModesRefusal = () => new AppError(403, "Senior and Junior are for the workspace owner. Choose Fix it with AI or Custom.", { code: "vibe64_assistant_owner_required" });
-const temporaryAutoModeRefusal = () => new AppError(400, "Temporary chats use Senior or Junior. Auto is available in Main chat only.", {
-  code: "vibe64_temporary_chat_auto_unavailable"
-});
+// It names the modes this person may pick: Senior and Junior are the workspace owner's only.
+const temporaryAutoModeRefusal = (owner) => new AppError(
+  400,
+  `Auto is available in Main chat only. Choose ${owner ? "Senior or Junior" : "Fix it with AI or Custom"}.`,
+  { code: "vibe64_temporary_chat_auto_unavailable" }
+);
 const conversationClosingRefusal = () => new AppError(409, "This conversation is closing.", { code: "vibe64_conversation_closing" });
 
 export {

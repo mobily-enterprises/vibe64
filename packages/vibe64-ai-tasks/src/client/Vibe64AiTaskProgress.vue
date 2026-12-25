@@ -5,10 +5,13 @@
         v-for="step in projection.steps"
         :key="step.label"
         class="ai-task-progress__step"
+        :aria-current="step.state === 'active' ? 'step' : undefined"
         :class="`ai-task-progress__step--${step.state}`"
       >
         <v-icon :icon="stepIcons[step.state]" size="18" aria-hidden="true" />
         <span class="ai-task-progress__label">{{ step.label }}</span>
+        <!-- The icon and its colour are not read out: the state is said in words. -->
+        <span class="ai-task-progress__state">{{ WORDS.progress.state[step.state] }}</span>
         <span v-if="step.attempt" class="ai-task-progress__attempt">{{ step.attempt }}</span>
       </li>
     </ol>
@@ -95,6 +98,7 @@ const activity = computed(() => [...props.task.log, ...props.commentary].sort((a
 }
 
 .ai-task-progress__step {
+  position: relative;
   align-items: center;
   column-gap: 0.625rem;
   display: grid;
@@ -112,6 +116,15 @@ const activity = computed(() => [...props.task.log, ...props.commentary].sort((a
 }
 
 .ai-task-progress__step--pending .ai-task-progress__label { color: inherit; }
+
+.ai-task-progress__state {
+  block-size: 1px;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+}
 
 .ai-task-progress__attempt {
   color: rgba(var(--v-theme-on-surface), 0.7);

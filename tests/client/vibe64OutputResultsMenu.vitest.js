@@ -1,6 +1,6 @@
 // The build results menu: its button shows only when there are results, a failed build's error, or a target that offers
-// downloads; its label counts the results or says why there are none; each result shows its size in B, KB or MB and the
-// first 12 characters of its SHA-256.
+// downloads; its label counts the results or says why there are none; each result shows its size in B, KB, MB or GB and
+// the first 12 characters of its SHA-256 when it has one.
 import { ref } from "vue";
 import { describe, expect, it, vi } from "vitest";
 // Vuetify's components are imported by name from their own modules: each is replaced with a plain stand-in.
@@ -39,11 +39,17 @@ describe("the build results button", () => {
     expect(html).not.toContain("<button");
   });
 
-  it("is shown, disabled and saying there are none yet, for a target that offers downloads", async () => {
+  it("is shown, enabled and saying inside the menu that there are none yet, for a target that offers downloads", async () => {
     const html = await render({ targets: [{ id: "app", downloads: [{ name: "app.zip" }] }] });
     expect(html).toContain("Build results");
     expect(html).toContain("No build results yet");
-    expect(html).toMatch(/<button[^>]*disabled/u);
+    expect(html).toContain("No build results yet. A finished build&#39;s downloads appear here.");
+    expect(html).not.toMatch(/<button[^>]*disabled/u);
+  });
+
+  it("does not say there are none yet when it has results or a build's error", async () => {
+    expect(await render({ results: [result(10)] })).not.toContain("appear here");
+    expect(await render({ error: { message: "Build exited with code 2" } })).not.toContain("appear here");
   });
 
   it("counts the results it has", async () => {
@@ -69,13 +75,23 @@ describe("a result's subtitle", () => {
     [1023, "1023 B"],
     [1024, "1.0 KB"],
     [2048, "2.0 KB"],
-    [1024 * 1024 - 1, "1024.0 KB"],
+    [1024 * 1024 - 1, "1.0 MB"],
+    [1024 * 1024 - 52, "1023.9 KB"],
     [1024 * 1024, "1.0 MB"],
-    [3 * 1024 * 1024, "3.0 MB"]
+    [3 * 1024 * 1024, "3.0 MB"],
+    [1024 ** 3 - 1, "1.0 GB"],
+    [2 * 1024 ** 3, "2.0 GB"]
   ])("for %s bytes reads %s and the first 12 characters of the digest", async (size, text) => {
     const html = await render({ results: [result(size)] });
     expect(html).toContain(`<i>${text} · SHA-256 0123456789ab…</i>`);
     expect(html).not.toContain("0123456789abc");
+  });
+
+  it("leaves out the digest part when the result has no SHA-256", async () => {
+    const html = await render({ results: [result(2048, { sha256: "" }), result(1, { sha256: undefined })] });
+    expect(html).toContain("<i>2.0 KB</i>");
+    expect(html).toContain("<i>1 B</i>");
+    expect(html).not.toContain("SHA-256");
   });
 
   it("lists each result with its name", async () => {

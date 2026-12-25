@@ -184,7 +184,7 @@ function createLearnerPreparation({
         );
       }
       if (state.revision === Number.MAX_SAFE_INTEGER) {
-        throw new Error("Learning state reached its revision limit. No preparation change was written.");
+        throw failure("Learning state reached its revision limit. No preparation change was written.", "VIBE64_TRAINING_STATE_REVISION_LIMIT", 409);
       }
       validatePreparation(next, attemptId);
       const progress = {

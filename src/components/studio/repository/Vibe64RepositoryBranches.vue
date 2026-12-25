@@ -65,18 +65,23 @@
       Load more branches
     </v-btn>
 
-    <v-dialog v-model="detailOpen" max-width="48rem" scrollable>
+    <v-dialog v-model="detailOpen" :aria-labelledby="detailTitleId" max-width="48rem" scrollable>
       <v-card v-if="selected" class="vibe64-branches__detail" rounded="xl">
         <v-card-title class="vibe64-branches__detail-title">
           <span class="vibe64-branches__detail-copy">
-            <strong class="text-title-large">{{ selected.name }}</strong>
+            <strong :id="detailTitleId" class="text-title-large">{{ selected.name }}</strong>
             <small class="text-body-small">{{ aheadBehindWords(selected) }}</small>
           </span>
           <v-btn aria-label="Close branch" icon="$close" title="Close" variant="text" @click="detailOpen = false" />
         </v-card-title>
         <v-card-text class="vibe64-branches__detail-body">
           <v-skeleton-loader v-if="compare.isInitialLoading.value" type="list-item-two-line@3" />
-          <v-alert v-else-if="compare.loadError.value" type="error" variant="tonal">{{ compare.loadError.value }}</v-alert>
+          <v-alert v-else-if="compare.loadError.value" type="error" variant="tonal">
+            {{ compare.loadError.value }}
+            <template #append>
+              <v-btn variant="text" @click="compare.reload()">Try again</v-btn>
+            </template>
+          </v-alert>
           <template v-else-if="compared">
             <h3 class="text-title-small">Commits {{ base }} lacks</h3>
             <p v-if="!compared.commits.length" class="text-body-medium">None: {{ base }} has every commit of this branch.</p>
@@ -100,17 +105,21 @@
           <v-alert v-if="bringInRefusal" class="mt-3" type="error" variant="tonal">{{ bringInRefusal }}</v-alert>
         </v-card-text>
         <v-card-actions v-if="bringInShown" class="vibe64-branches__detail-actions">
-          <v-btn
-            v-pending="bringingIn"
-            color="primary"
-            :disabled="!bringInReady"
-            :title="bringInReady ? '' : 'Wait for the session’s current repository operation to finish.'"
-            prepend-icon="$merge"
-            variant="flat"
-            @click="bringIn"
-          >
-            {{ bringingIn ? "Bringing in…" : `Bring ${selected.name} into this session` }}
-          </v-btn>
+          <p v-if="bringInWaitReason" :id="bringInWaitId" class="vibe64-branches__wait text-body-small">{{ bringInWaitReason }}</p>
+          <!-- A disabled button shows no tooltip, so its wrapper carries the title. -->
+          <span :title="bringInWaitReason || undefined">
+            <v-btn
+              v-pending="bringingIn"
+              :aria-describedby="bringInWaitReason ? bringInWaitId : undefined"
+              color="primary"
+              :disabled="!bringInReady"
+              prepend-icon="$merge"
+              variant="flat"
+              @click="bringIn"
+            >
+              {{ bringingIn ? "Bringing in…" : `Bring ${selected.name} into this session` }}
+            </v-btn>
+          </span>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -122,7 +131,7 @@
 // the open session's branch (the project's branch with none open), searched and paged on the server. A branch opens
 // to its own commits and the files it changes; with a session open, one that has commits the session lacks can be
 // brought in, through the session's Update.
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
 import { usePagedCollection } from "@jskit-ai/http-web/client/composables/usePagedCollection";
 import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
@@ -205,6 +214,12 @@ const compared = computed(() => compare.data.value?.branch === selected.value?.n
 // Bring in, with a session open (whose context carries its Update), a branch that has commits the session lacks.
 const bringInShown = computed(() => sessionOpen.value && Number(selected.value?.ahead) > 0);
 const bringInReady = computed(() => !bringingIn.value && !props.dashboardContext.sourceOperationsSuspended);
+// Why Bring in waits, said on the screen: a disabled button never shows its tooltip.
+const bringInWaitReason = computed(() => !bringingIn.value && props.dashboardContext.sourceOperationsSuspended
+  ? "Wait for the session’s current repository operation to finish."
+  : "");
+const detailTitleId = `vibe64-branch-detail-${useId()}`;
+const bringInWaitId = `vibe64-branch-bring-in-wait-${useId()}`;
 
 function countWords(count, side) {
   return `${count.toLocaleString()} ${count === 1 ? "commit" : "commits"} ${side}`;
@@ -352,8 +367,15 @@ onBeforeUnmount(() => {
 
 .vibe64-branches__detail-actions {
   border-top: 1px solid rgb(var(--v-theme-outline-variant));
+  flex-wrap: wrap;
   justify-content: flex-end;
   padding: 0.75rem 1.25rem;
+}
+
+.vibe64-branches__wait {
+  color: rgb(var(--v-theme-on-surface-variant));
+  flex: 1 1 14rem;
+  margin: 0;
 }
 
 @media (max-width: 600px) {

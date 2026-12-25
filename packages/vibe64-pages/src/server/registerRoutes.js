@@ -51,7 +51,7 @@ function plainRefusal(reply, status, message) {
   }).send(message);
 }
 
-const LINK_ENDED = "This page link has ended. Open the page again from Vibe64's Pages list.";
+const LINK_ENDED = "This page link has ended. Press Reload page above the page in Vibe64, or open the page again from its Pages list.";
 
 /**
  * The project members' page routes, through the project access check, and

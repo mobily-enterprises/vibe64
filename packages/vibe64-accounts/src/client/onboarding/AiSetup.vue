@@ -86,7 +86,6 @@ const manageOpen = ref(false);
 const managedCard = ref(null);
 
 const busy = computed(() => setupBusy.value || routingBusy.value || verifying.value || manager.busy.value);
-const loaded = computed(() => setup.loaded.value);
 const loadError = computed(() => setup.loadError.value);
 // The overview's provider cards, provided for each card's own part.
 const setupCards = provideAiSetupCards(useAiSetupCards({
@@ -94,7 +93,7 @@ const setupCards = provideAiSetupCards(useAiSetupCards({
 }));
 const {
   cards, cardTool, checkingTools, checkTools, currentMarks, currentNames, expandedId, mainAi, mainCard, noToolHere,
-  orderedCards, otherRows, ownerRoles, ownerSenior, readyHere
+  orderedCards, otherRows, overviewSettling, ownerRoles, ownerSenior, readyHere
 } = setupCards;
 const learning = useVibe64Learning();
 const {
@@ -258,57 +257,64 @@ defineExpose({ busy, doneLabel, screen, skippable, tourOffered, wasSetUp, choose
           </p>
           <p v-if="noToolHere" class="ai-onboarding__lede">No AI tool is on this computer yet. Install the one your AI needs first.</p>
         </header>
-        <div v-if="wasSetUp && currentMarks.length" class="aio-current" role="group" aria-label="Currently using">
-          <span class="aio-current__marks">
-            <AiOnboardingMark v-for="card in currentMarks" :key="card.id" :provider="{ ...card, crown: false }" :size="36" />
-          </span>
-          <span class="aio-current__text">
-            <span class="aio-current__label">{{ mainCard ? "Currently using" : "Connected" }}</span>
-            <span class="aio-current__value">
-              {{ mainAi ? `Main AI: ${mainAi.label}` : currentNames.join(", ") }}
+        <div v-if="overviewSettling" class="aio-settling" role="status" aria-label="Reading your AI setup">
+          <v-skeleton-loader class="aio-settling__current" type="list-item-avatar-two-line" />
+          <v-skeleton-loader v-for="n in 3" :key="n" class="aio-settling__card" type="list-item-avatar-two-line, paragraph, button" />
+        </div>
+        <template v-else>
+          <div v-if="wasSetUp && currentMarks.length" class="aio-current" role="group" aria-label="Currently using">
+            <span class="aio-current__marks">
+              <AiOnboardingMark v-for="card in currentMarks" :key="card.id" :provider="{ ...card, crown: false }" :size="36" />
             </span>
-          </span>
-          <v-btn
-            v-if="mainCard" color="primary" variant="flat" size="large" :disabled="verifying && chosen?.id !== mainCard.id" :loading="verifying && chosen?.id === mainCard.id"
-            class="aio-current__keep" @click="keep(mainCard)"
-          >
-            Keep using {{ mainCard.name }}
-          </v-btn>
-          <span v-else class="aio-current__hint">
-            <v-icon icon="$arrowdown" size="18" aria-hidden="true" />Choose a main AI below. We recommend Claude.
-          </span>
-        </div>
-        <AiTeamSetupCard
-          v-if="teamCardState" ref="teamCard" :state="teamCardState" :key-connected="deepseekInClaude" :busy="teamBusy"
-          :error="teamError" :summary="teamSummary" @add="startTeamSetup" @snooze="snoozeTeam" @review="openModels('nonOwner')"
-        />
-        <v-alert v-if="loadError" type="error" variant="tonal" class="mb-6">
-          We couldn't check your current AI connections.
-          <template #append><v-btn variant="text" @click="setup.reload()">Try again</v-btn></template>
-        </v-alert>
-        <AiWaitStatus :active="verifying" :label="verifyLabel" class="mb-6" />
-        <div v-if="readyHere" class="aio-current aio-ready-here" role="group" aria-label="Ready on this computer">
-          <v-icon icon="$checkCircleFilled" class="aio-ready-here__icon" aria-hidden="true" />
-          <span class="aio-current__text">
-            <span class="aio-current__label">Ready on this computer</span>
-            <span class="aio-current__value">{{ cardTool(readyHere).name }}</span>
-          </span>
-          <v-btn color="primary" variant="tonal" size="large" append-icon="$arrowForward" class="aio-current__keep" @click="connect(readyHere)">
-            Use {{ readyHere.name }}
-          </v-btn>
-        </div>
-        <div class="ai-onboarding__cards">
-          <AiSetupProviderCard
-            v-for="(card, index) in orderedCards" :key="card.id" :card="card" :index="index" :verifying="verifying"
-            :loading="!loaded && !loadError" @connect="connect" @make-main="makeMainAi" @manage="openManage"
-          >
+            <span class="aio-current__text">
+              <span class="aio-current__label">{{ mainCard ? "Currently using" : "Connected" }}</span>
+              <span class="aio-current__value">
+                {{ mainAi ? `Main AI: ${mainAi.label}` : currentNames.join(", ") }}
+              </span>
+            </span>
+            <v-btn
+              v-if="mainCard" color="primary" variant="flat" size="large" :disabled="verifying && chosen?.id !== mainCard.id" :loading="verifying && chosen?.id === mainCard.id"
+              class="aio-current__keep" @click="keep(mainCard)"
+            >
+              Keep using {{ mainCard.name }}
+            </v-btn>
+            <span v-else class="aio-current__hint">
+              <v-icon icon="$arrowdown" size="18" aria-hidden="true" />Choose a main AI below. We recommend Claude.
+            </span>
+          </div>
+          <AiTeamSetupCard
+            v-if="teamCardState" ref="teamCard" :state="teamCardState" :key-connected="deepseekInClaude" :busy="teamBusy"
+            :error="teamError" :summary="teamSummary" @add="startTeamSetup" @snooze="snoozeTeam" @review="openModels('nonOwner')"
+          />
+          <v-alert v-if="loadError" type="error" variant="tonal" class="mb-6">
+            We couldn't check your current AI connections.
+            <span class="aio-load-error">{{ loadError }}</span>
+            <template #append><v-btn variant="text" @click="setup.reload()">Try again</v-btn></template>
+          </v-alert>
+          <AiWaitStatus :active="verifying" :label="verifyLabel" class="mb-6" />
+          <div v-if="readyHere" class="aio-current aio-ready-here" role="group" aria-label="Ready on this computer">
+            <v-icon icon="$checkCircleFilled" class="aio-ready-here__icon" aria-hidden="true" />
+            <span class="aio-current__text">
+              <span class="aio-current__label">Ready on this computer</span>
+              <span class="aio-current__value">{{ cardTool(readyHere).name }}</span>
+            </span>
+            <v-btn color="primary" variant="tonal" size="large" append-icon="$arrowForward" class="aio-current__keep" @click="connect(readyHere)">
+              Use {{ readyHere.name }}
+            </v-btn>
+          </div>
+          <div class="ai-onboarding__cards">
+            <AiSetupProviderCard
+              v-for="(card, index) in orderedCards" :key="card.id" :card="card" :index="index" :verifying="verifying"
+              @connect="connect" @make-main="makeMainAi" @manage="openManage"
+            >
+              <template #connection-access="scope"><slot name="connection-access" v-bind="scope" /></template>
+            </AiSetupProviderCard>
+          </div>
+          <AiSetupModelsSummary v-if="canConfigure && wasSetUp && modelsSummary.length" :rows="modelsSummary" @open="openModels()" />
+          <AiSetupAdvanced v-if="showAdvanced" :other-rows="otherRows">
             <template #connection-access="scope"><slot name="connection-access" v-bind="scope" /></template>
-          </AiSetupProviderCard>
-        </div>
-        <AiSetupModelsSummary v-if="canConfigure && wasSetUp && modelsSummary.length" :rows="modelsSummary" @open="openModels()" />
-        <AiSetupAdvanced v-if="showAdvanced" :other-rows="otherRows">
-          <template #connection-access="scope"><slot name="connection-access" v-bind="scope" /></template>
-        </AiSetupAdvanced>
+          </AiSetupAdvanced>
+        </template>
         <p class="ai-onboarding__footnote">Prices are set by each provider and can change. You pay them directly; Vibe64 never resells AI.</p>
         <v-btn v-if="xs && skippable" block variant="text" class="mt-4" @click="close('later')">Set up later</v-btn>
       </section>
@@ -506,10 +512,16 @@ defineExpose({ busy, doneLabel, screen, skippable, tourOffered, wasSetUp, choose
 .aio-current__text { display: grid; flex: 1 1 12rem; }
 .aio-current__label { color: rgb(var(--v-theme-on-surface-variant)); font: var(--v64-type-label-md); letter-spacing: 0.06em; text-transform: uppercase; }
 .aio-current__value { font: var(--v64-type-title-md); }
+.aio-load-error { display: block; overflow-wrap: anywhere; }
 .aio-current__hint { align-items: center; color: rgb(var(--v-theme-primary)); display: inline-flex; font: var(--v64-type-label-lg); gap: var(--v64-space-1); }
 
 /* Provider cards: one column, Claude first. */
 .ai-onboarding__cards { display: grid; gap: var(--v64-space-4); }
+/* Until the overview knows what it shows: the summary and the cards in their shape, in their places. */
+.aio-settling { display: grid; gap: var(--v64-space-4); }
+.aio-settling__current { border: 1px solid rgb(var(--v-theme-outline-variant)); border-radius: var(--v64-shape-lg);
+  margin: calc(var(--v64-space-2) * -1) 0 var(--v64-space-2); }
+.aio-settling__card { border: 1px solid rgb(var(--v-theme-outline-variant)); border-radius: var(--v64-shape-lg); min-height: 14rem; }
 .aio-ready-here { margin-top: 0; }
 .aio-ready-here__icon { color: rgb(var(--v-theme-success)); }
 

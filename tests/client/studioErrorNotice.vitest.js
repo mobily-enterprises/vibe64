@@ -1,6 +1,8 @@
 // The error notice's own words: its title falls back from the title to the code to a general line, its message and
 // details come from the props or the error object in a fixed order, and Copy says whether the repair command was copied.
-import { createRenderer, ssrContextKey } from "vue";
+import { createRenderer, createSSRApp, h, ssrContextKey } from "vue";
+import { renderToString } from "vue/server-renderer";
+import { createVuetify } from "vuetify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import StudioErrorNotice from "../../src/components/studio/StudioErrorNotice.vue";
 
@@ -84,6 +86,15 @@ describe("the details", () => {
   });
 });
 
+describe("Details", () => {
+  it("is a toggle that says it is collapsed until opened", async () => {
+    const app = createSSRApp({ render: () => h(StudioErrorNotice, { details: "stack text" }) });
+    app.use(createVuetify());
+    const html = await renderToString(app);
+    expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*>(?:(?!<\/button>)[\s\S])*Details/u);
+  });
+});
+
 describe("Copy repair command", () => {
   function clipboard(writeText) {
     vi.stubGlobal("navigator", { clipboard: { writeText } });
@@ -107,18 +118,32 @@ describe("Copy repair command", () => {
     expect(writeText).toHaveBeenCalledWith("make fix");
   });
 
-  it("says the copy failed when the clipboard refuses, and never says it was copied", async () => {
+  const WOULD_NOT_COPY = "This browser would not copy. Select the command and copy it yourself.";
+
+  it("says what to do when the clipboard refuses, and never says it was copied", async () => {
     clipboard(vi.fn(async () => { throw new Error("Denied"); }));
     const notice = mount({ repairCommand: "npm run repair" });
     await notice.copyRepairCommand();
-    expect(notice.copyStatus).toBe("Copy failed.");
+    expect(notice.copyStatus).toBe(WOULD_NOT_COPY);
   });
 
-  it("says the copy failed when there is no clipboard", async () => {
+  it("says what to do when there is no clipboard and the page cannot copy either", async () => {
     vi.stubGlobal("navigator", {});
     const notice = mount({ repairCommand: "npm run repair" });
     await notice.copyRepairCommand();
-    expect(notice.copyStatus).toBe("Copy failed.");
+    expect(notice.copyStatus).toBe(WOULD_NOT_COPY);
+  });
+
+  it("copies through the page's copy command where the browser offers no clipboard (an insecure address)", async () => {
+    vi.stubGlobal("navigator", {});
+    const field = { remove: vi.fn(), select: vi.fn(), setAttribute() {}, style: {} };
+    const execCommand = vi.fn(() => true);
+    vi.stubGlobal("document", { body: { append: vi.fn() }, createElement: () => field, execCommand });
+    const notice = mount({ repairCommand: "npm run repair" });
+    await notice.copyRepairCommand();
+    expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(field.value).toBe("npm run repair");
+    expect(notice.copyStatus).toBe("Repair command copied.");
   });
 
   it("copies nothing without a command", async () => {

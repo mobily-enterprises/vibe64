@@ -46,11 +46,13 @@
         >
           <v-btn
             v-if="fact.href"
+            :aria-label="`Open ${fact.label} in a new tab`"
             :href="fact.href"
             target="_blank"
             rel="noreferrer"
             icon="$openInNew"
             size="x-small"
+            :title="`Open ${fact.label} in a new tab`"
             variant="text"
           />
           <v-btn

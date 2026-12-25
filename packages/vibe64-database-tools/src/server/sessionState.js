@@ -21,6 +21,9 @@ const HISTORY_SQL_BYTES = 1024 * 1024;
 const SNIPPET_SQL_BYTES = 512 * 1024;
 const SNIPPETS_SQL_BYTES = 4 * 1024 * 1024;
 const LAYOUT_NODE_LIMIT = 2_000;
+// The layout holds a person's table positions, so a damaged one is refused, never reset, with how to start over.
+const ERD_LAYOUT_LABEL = "The database ERD layout";
+const ERD_LAYOUT_REMEDY = `Delete the session's ${ERD_LAYOUT_ARTIFACT_PATH} to start the layout over.`;
 const writes = createKeyedQueue();
 
 function actorIdentity(vibe64User) {
@@ -43,7 +46,7 @@ function workspaceArtifactPath(vibe64User) {
   return `database/workspace-${actorKey(vibe64User)}.json`;
 }
 
-function parseArtifact(value = "", label = "Database state") {
+function parseArtifact(value = "", label = "Database state", remedy = "") {
   const source = String(value || "").trim();
   if (!source) {
     return null;
@@ -52,7 +55,7 @@ function parseArtifact(value = "", label = "Database state") {
     return JSON.parse(source);
   } catch {
     throw vibe64Error(
-      `${label} is damaged and could not be read.`,
+      `${label} is damaged and could not be read.${remedy ? ` ${remedy}` : ""}`,
       "vibe64_database_session_state_invalid"
     );
   }
@@ -63,10 +66,16 @@ function parseArtifact(value = "", label = "Database state") {
  * @param {string} sessionId
  */
 async function readSchemaSnapshot(store, sessionId) {
-  return parseArtifact(
-    await store.readArtifact(sessionId, SCHEMA_ARTIFACT_PATH),
-    "The refreshed database schema"
-  );
+  try {
+    return parseArtifact(
+      await store.readArtifact(sessionId, SCHEMA_ARTIFACT_PATH),
+      "The refreshed database schema"
+    );
+  } catch (error) {
+    // The snapshot is a cache the caller rebuilds from the database, so a damaged one counts as a missing one.
+    if (error?.code === "vibe64_database_session_state_invalid") return null;
+    throw error;
+  }
 }
 
 /**
@@ -275,7 +284,8 @@ function normalizedLayout(value = null) {
 async function readErdLayout(store, sessionId) {
   return normalizedLayout(parseArtifact(
     await store.readArtifact(sessionId, ERD_LAYOUT_ARTIFACT_PATH),
-    "The database ERD layout"
+    ERD_LAYOUT_LABEL,
+    ERD_LAYOUT_REMEDY
   ));
 }
 
@@ -294,7 +304,7 @@ async function saveErdLayout(store, sessionId, layout, options = {}) {
     throw vibe64Error("The ERD layout is too large.", "vibe64_database_erd_layout_too_large");
   }
   return writes.run(`${sessionId}\u0000${ERD_LAYOUT_ARTIFACT_PATH}`, async () => {
-    const previous = parseArtifact(await store.readArtifact(sessionId, ERD_LAYOUT_ARTIFACT_PATH), "The database ERD layout");
+    const previous = parseArtifact(await store.readArtifact(sessionId, ERD_LAYOUT_ARTIFACT_PATH), ERD_LAYOUT_LABEL, ERD_LAYOUT_REMEDY);
     if (expectedRevision !== undefined && expectedRevision !== (previous?.revision || 0)) {
       throw vibe64Error(conflictMessage, "vibe64_database_erd_layout_conflict");
     }

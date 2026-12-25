@@ -587,3 +587,45 @@ test("a lesson in a retired format, or needing screens this person lacks here, r
     { code: "VIBE64_TRAINING_LESSON_UNAVAILABLE_HERE", statusCode: 422 });
   assert.deepEqual(f.calls.filter(([name]) => name !== "lesson"), [], "no reservation, mode or project effect");
 });
+
+test("a saved preparation failure keeps a refusal's own words and gives only unexpected failures the generic text", async t => {
+  const refused = await fixture(t);
+  const words = "Workspace setup no longer matches this exercise session. Use its existing setup recovery, then resume the same lesson.";
+  refused.owners.sessions.createSession = async () => { throw new AppError(409, words, { code: "VIBE64_TRAINING_SETUP_CHANGED" }); };
+  await assert.rejects(createTrainingService(refused.owners).prepareLesson({ actor, attemptId }), { code: "VIBE64_TRAINING_SETUP_CHANGED" });
+  assert.equal(refused.failure.message, words, "a reload or a second tab reads the same recovery text");
+
+  const unexpected = await fixture(t);
+  unexpected.owners.sessions.createSession = async () => { throw new Error("EACCES /private/path"); };
+  await assert.rejects(createTrainingService(unexpected.owners).prepareLesson({ actor, attemptId }), /EACCES/u);
+  assert.match(unexpected.failure.message, /^Exercise preparation could not finish\. Resume the same lesson/u);
+  assert.doesNotMatch(unexpected.failure.message, /private/u);
+});
+
+test("a setup follow-up that stays busy waits between tries, logs, and leaves the attempt asking for Resume", async t => {
+  const f = await fixture(t);
+  const warnings = [];
+  const retryMs = 20;
+  f.owners.terminals.waitForWorkspaceSetup = () => Promise.resolve();
+  const recorded = Promise.withResolvers();
+  const record = f.owners.learners.recordPreparationFailure;
+  f.owners.learners.recordPreparationFailure = async input => { try { return await record(input); } finally { recorded.resolve(); } };
+  const lockedAt = [];
+  const lock = f.owners.learners.runPreparationExclusive;
+  f.owners.learners.runPreparationExclusive = async (...args) => {
+    lockedAt.push(performance.now());
+    // The first call is the start itself; every follow-up try finds the barrier held.
+    if (lockedAt.length > 1) throw Object.assign(new Error("A preparation holds this attempt."), { code: "VIBE64_TRAINING_PREPARATION_BUSY", statusCode: 409 });
+    return lock(...args);
+  };
+  const service = createTrainingService({ ...f.owners, followUpRetryMs: retryMs, logger: { warn: (...args) => warnings.push(args) } });
+  await service.startLesson({ actor, ...pin.course, lessonCode: pin.lesson.code, expectedRevision: 0, requestId: "start-busy" });
+  await recorded.promise;
+  assert.equal(lockedAt.length, 4, "the start, then three follow-up tries");
+  for (let index = 2; index < lockedAt.length; index++) {
+    assert.ok(lockedAt[index] - lockedAt[index - 1] >= retryMs - 5, "each retry waits for the barrier to clear");
+  }
+  assert.deepEqual({ stage: f.failure.stage, code: f.failure.code }, { stage: "setup", code: "VIBE64_TRAINING_PREPARATION_BUSY" });
+  assert.match(f.failure.message, /Press Resume to continue the same lesson\./u);
+  assert.ok(warnings.length >= 1, "the final failure is logged");
+});

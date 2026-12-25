@@ -48,7 +48,9 @@ function pyprojectVersionLine(text) {
   const lines = text.split("\n");
   let inProject = false;
   for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
+    // A file saved with Windows line endings: each line is read without its carriage return, which stays where it is.
+    const ending = lines[index].endsWith("\r") ? "\r" : "";
+    const line = ending ? lines[index].slice(0, -1) : lines[index];
     const table = /^\s*\[([^\]]+)\]\s*(?:#.*)?$/u.exec(line);
     if (table) {
       inProject = table[1].trim() === "project";
@@ -56,7 +58,7 @@ function pyprojectVersionLine(text) {
     }
     if (!inProject) continue;
     const match = /^(\s*version\s*=\s*)(["'])([^"']+)\2(.*)$/u.exec(line);
-    if (match) return { index, prefix: match[1], quote: match[2], version: match[3], rest: match[4], lines };
+    if (match) return { index, prefix: match[1], quote: match[2], version: match[3], rest: `${match[4]}${ending}`, lines };
     if (/^\s*dynamic\s*=.*["']version["']/u.test(line)) {
       throw publishError(
         "VIBE64_PUBLISH_PREPARE_VERSION_DYNAMIC",

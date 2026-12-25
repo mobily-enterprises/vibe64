@@ -100,7 +100,7 @@ function sourceEditorStructuredAnswer(value = "", options = {}) {
       envelope = JSON.parse(value);
     } catch {
       throw sourceEditorError(
-        "The assistant returned an invalid structured explanation.",
+        "The assistant's answer could not be used. Try again, or regenerate the explanation.",
         code,
         {},
         502
@@ -113,7 +113,7 @@ function sourceEditorStructuredAnswer(value = "", options = {}) {
     : "";
   if (!answer || answer.length > maxChars) {
     throw sourceEditorError(
-      "The assistant returned an invalid structured explanation.",
+      "The assistant's answer could not be used. Try again, or regenerate the explanation.",
       code,
       { maxChars },
       502

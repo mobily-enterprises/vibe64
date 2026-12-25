@@ -9,7 +9,7 @@ aside: false
 import { withBase } from "vitepress";
 </script>
 
-<main class="vibe-marketing vibe-supported">
+<div class="vibe-marketing vibe-supported">
 <section class="vibe-integrations-hero">
 <h1>Bring the stack your project needs</h1>
 <p>
@@ -72,4 +72,4 @@ credentials, runtimes, processes, ports, previews, and browser binaries.
 </article>
 </div>
 </section>
-</main>
+</div>

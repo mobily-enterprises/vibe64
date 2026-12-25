@@ -28,24 +28,24 @@ node "$adapter" proof .development/connected.json
 # Run the app through Bundler as normal: `bundle exec` reads the local
 # `gemfile` setting Vibe64 wrote.
 out="$(bundle exec ruby app.rb)"; echo "bundle exec ruby app.rb prints: $out"
-[ "$out" = "library 1.0.0 + local change" ] || { echo "FAIL: bundle exec did not use the connected source"; exit 1; }
+[ "$out" = "library 1.0.0 + local change" ] || { echo "FAIL: bundle exec did not use the connected source" >&2; exit 1; }
 # A launch outside the bundle CLI selects the derived Gemfile explicitly.
 out="$(BUNDLE_GEMFILE="$PWD/Gemfile.connected" ruby app.rb)"; echo "BUNDLE_GEMFILE=Gemfile.connected ruby app.rb prints: $out"
-[ "$out" = "library 1.0.0 + local change" ] || { echo "FAIL: BUNDLE_GEMFILE launch did not use the connected source"; exit 1; }
+[ "$out" = "library 1.0.0 + local change" ] || { echo "FAIL: BUNDLE_GEMFILE launch did not use the connected source" >&2; exit 1; }
 # Documented limitation: plain `ruby app.rb` ignores .bundle/config's gemfile
 # and uses the tracked Gemfile.lock (the published gem, not installed here).
 # Plain ruby must fail on the missing published gem: a Ruby that runs it fine, or fails otherwise, is not the limitation.
-if out="$(ruby app.rb 2>&1)"; then echo "FAIL: plain ruby app.rb ran, so the limitation no longer holds: $out"; exit 1; fi
-printf '%s\n' "$out" | grep -q 'acme_library' || { echo "FAIL: plain ruby app.rb failed, but not on the published gem: $out"; exit 1; }
+if out="$(ruby app.rb 2>&1)"; then echo "FAIL: plain ruby app.rb ran, so the limitation no longer holds: $out" >&2; exit 1; fi
+printf '%s\n' "$out" | grep -q 'acme_library' || { echo "FAIL: plain ruby app.rb failed, but not on the published gem: $out" >&2; exit 1; }
 echo "plain ruby app.rb (limitation) uses the tracked lock: $(printf '%s\n' "$out" | head -1)"
-[ "$before" = "$(sha256sum Gemfile Gemfile.lock)" ] || { echo "FAIL: tracked Gemfile/Gemfile.lock changed"; exit 1; }
+[ "$before" = "$(sha256sum Gemfile Gemfile.lock)" ] || { echo "FAIL: tracked Gemfile/Gemfile.lock changed" >&2; exit 1; }
 # Read first: inside [ ] a git status that failed read as a clean tree.
 changes="$(git status --porcelain)"
-[ -z "$changes" ] || { echo "FAIL: working tree not clean:"; printf '%s\n' "$changes"; exit 1; }
+[ -z "$changes" ] || { echo "FAIL: working tree not clean:" >&2; printf '%s\n' "$changes" >&2; exit 1; }
 # Undo the connection: drop the local setting, so bundle exec uses the tracked Gemfile again.
 bundle config unset --local gemfile
-if node "$adapter" proof .development/connected.json 2>"$work/refused.log"; then echo "FAIL: the proof passed with the connection undone"; exit 1; fi
+if node "$adapter" proof .development/connected.json 2>"$work/refused.log"; then echo "FAIL: the proof passed with the connection undone" >&2; exit 1; fi
 # Refused for this reason: a crash of the proof itself would also exit nonzero.
-grep -q 'does not select Gemfile.connected' "$work/refused.log" || { echo "FAIL: the proof was refused for another reason:"; cat "$work/refused.log"; exit 1; }
+grep -q 'does not select Gemfile.connected' "$work/refused.log" || { echo "FAIL: the proof was refused for another reason:" >&2; cat "$work/refused.log" >&2; exit 1; }
 echo "proof refused: $(tail -n1 "$work/refused.log")"
 echo "PASS bundler"

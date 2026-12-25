@@ -102,13 +102,14 @@ useRealtimeEvent({ event: "connect", onEvent: refresh });
   <section class="vibe64-pages-list" data-test="pages-list">
     <div class="vibe64-pages-list__toolbar">
       <v-tabs v-model="tab" color="primary" density="compact" aria-label="Current and archived pages">
-        <v-tab value="current" data-test="pages-tab-current">Current ({{ current.length }})</v-tab>
-        <v-tab value="archived" data-test="pages-tab-archived">Archived ({{ archived.length }})</v-tab>
+        <v-tab value="current" data-test="pages-tab-current">Current<template v-if="loaded"> ({{ current.length }})</template></v-tab>
+        <v-tab value="archived" data-test="pages-tab-archived">Archived<template v-if="loaded"> ({{ archived.length }})</template></v-tab>
       </v-tabs>
       <v-btn icon="$refresh" :loading="loading" aria-label="Refresh pages" title="Refresh" variant="text" @click="refresh" />
     </div>
     <v-alert v-if="error" density="compact" type="error" variant="tonal" role="alert">{{ error }}</v-alert>
-    <p v-if="loaded && !shown.length" class="vibe64-pages-list__empty text-body-medium" data-test="pages-empty">
+    <v-skeleton-loader v-if="!loaded && !error" type="table-row@3" data-test="pages-loading" />
+    <p v-else-if="loaded && !shown.length" class="vibe64-pages-list__empty text-body-medium" data-test="pages-empty">
       <template v-if="tab === 'archived'">No archived pages.</template>
       <template v-else>
         No pages yet. Ask the AI in the chat to make one, for example:

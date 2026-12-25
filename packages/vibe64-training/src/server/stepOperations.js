@@ -212,10 +212,12 @@ function createTrainingStepOperations({
     const count = pageBodies(projected, lesson.notesText);
     const index = input.page ?? 0;
     if (index >= count) {
-      throw conflictFailure(`This lesson has ${count} page(s).`, "ACTION_VALIDATION_FAILED", 400, {
-        messageCode: "VIBE64_TRAINING_LESSON_PAGE_INVALID",
-        messageParams: { count }
-      });
+      throw conflictFailure(
+        `Page ${index + 1} is not in this lesson, which has ${count} ${count === 1 ? "page" : "pages"}.`,
+        "ACTION_VALIDATION_FAILED",
+        400,
+        { messageCode: "VIBE64_TRAINING_LESSON_PAGE_INVALID", messageParams: { count, page: index + 1 } }
+      );
     }
     for (const step of projected) if (step.bodyPage !== index) delete step.bodyText;
     const progress = await steps.read({ actor, attemptId: attempt.attemptId });

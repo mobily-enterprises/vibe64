@@ -139,8 +139,11 @@ function createTemporaryConversationRecords({ sessionAgent, publishConversation 
     const selected = selectedContext(ctx, record);
     const preferences = assistantRoutingFromMetadata(selected.session.metadata);
     const decisions = await sessionAgent.inspectAssistantPurposes({ ...preferences, temporaryChat: true }, selected);
-    const autoUnavailable = { available: false, message: "Auto is available in Main chat only. Choose Senior or Junior." };
-    return JSON.parse(JSON.stringify({ ...decisions, auto: autoUnavailable, review: autoUnavailable }, (key, value) =>
+    // The modes a person may pick differ by who they are (owners: Senior or Junior; team members: Fix it with AI or
+    // Custom), so these sentences point at the others on offer rather than naming which.
+    const autoUnavailable = { available: false, message: "Auto is available in Main chat only. Pick one of the other modes." };
+    const reviewUnavailable = { available: false, message: "Review is available in Main chat only. Pick one of the other modes." };
+    return JSON.parse(JSON.stringify({ ...decisions, auto: autoUnavailable, review: reviewUnavailable }, (key, value) =>
       ["connectionIdentity", "routerConnectionIdentity"].includes(key) ? undefined : value));
   }
 

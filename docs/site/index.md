@@ -9,10 +9,10 @@ aside: false
 import { withBase } from "vitepress";
 </script>
 
-<main class="vibe-marketing vibe-home">
+<div class="vibe-marketing vibe-home">
 <section class="vibe-hero">
 <div class="vibe-hero__inner">
-<div class="vibe-mode-pill" aria-label="Vibe64 principles">
+<div class="vibe-mode-pill" role="group" aria-label="Vibe64 principles">
 <span>Safe workspace</span>
 <span>Project context</span>
 <em>Checked</em>
@@ -158,4 +158,4 @@ Vibe64 decides whether this host can run them safely.
 </div>
 </div>
 </section>
-</main>
+</div>

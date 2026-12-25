@@ -163,7 +163,10 @@ function createRetainedConversationHelper({
         prompt: JSON.stringify(data)
       }, options);
       if (response?.ok !== true || ["starting", "inProgress", "failed", "interrupted", "cancelled"].includes(response.status)) {
-        throw new Error(response?.error || "The Helper did not finish.");
+        const ended = { cancelled: "was cancelled", failed: "failed", interrupted: "was interrupted" }[response?.status] || "did not finish";
+        throw new AppError(409, response?.error || `The Helper ${ended}. Try again.`, {
+          code: response?.code || "vibe64_retained_helper_unfinished"
+        });
       }
       responseText = response.text;
     } catch (error) {

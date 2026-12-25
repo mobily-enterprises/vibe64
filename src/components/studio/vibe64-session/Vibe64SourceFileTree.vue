@@ -26,6 +26,7 @@
         <button
           v-else
           class="vibe64-source-tree__button vibe64-source-tree__button--directory"
+          :aria-expanded="directoryExpandable(child) ? String(directoryOpen(child)) : undefined"
           :title="child.path || child.name || 'source'"
           type="button"
           @click="toggleDirectory(child)"
@@ -398,5 +399,17 @@ function showMore() {
   flex: 0 0 14px;
   height: 14px;
   width: 14px;
+}
+
+/* A finger needs a larger target than a pointer: rows and their actions button reach 3rem on touch screens. */
+@media (pointer: coarse) {
+  .vibe64-source-tree__button {
+    min-height: 3rem;
+  }
+
+  .vibe64-source-tree__menu-button {
+    min-block-size: 3rem;
+    min-inline-size: 3rem;
+  }
 }
 </style>

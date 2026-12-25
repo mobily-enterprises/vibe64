@@ -231,7 +231,7 @@ async function readLedger(systemRoot) {
   try {
     ledger = JSON.parse(read.text);
   } catch {
-    throw new Error("State upgrade ledger is not valid JSON; inspect it before retrying.");
+    throw new Error(`State upgrade ledger is not valid JSON (${ledgerFile(systemRoot)}); inspect it before retrying, or restore it from a backup.`);
   }
   const entries = Array.isArray(ledger?.applied) ? ledger.applied : null;
   const begun = entries && begunEntry(entries.at(-1)) ? entries.at(-1) : null;
@@ -240,9 +240,15 @@ async function readLedger(systemRoot) {
       applied.some((entry, index) => entry?.id !== upgrades[index]?.id || !ledgerTime(entry?.completedAt) ||
         Object.hasOwn(entry, "begunAt")) ||
       (begun && begun.id !== upgrades[applied.length].id)) {
-    throw new Error("State upgrade ledger has unsupported, unordered, or newer history; refusing to upgrade or downgrade.");
+    throw new Error("State upgrade ledger has unsupported, unordered, or newer history; refusing to upgrade or downgrade " +
+      `(${ledgerFile(systemRoot)}). This state was probably written by a newer release: run that release, or restore the ledger from a backup.`);
   }
   return { version: 1, applied: [...applied], begun: begun ? { id: begun.id, begunAt: begun.begunAt } : null };
+}
+
+/** The ledger's file, as the refusals about it name it. */
+function ledgerFile(systemRoot) {
+  return path.join(ledgerFolder(systemRoot), "applied.json");
 }
 
 /** Writes the ledger readLedger read, with its begun entry, if any, last. */

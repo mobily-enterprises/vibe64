@@ -2,6 +2,11 @@ import { computed, markRaw, nextTick, onBeforeUnmount, ref, shallowRef, toRaw, u
 import { architectureOverview, subsystemOutline } from '../architectureModel.js';
 import { adaptViewport, arrangedMapNodes, easedViewport, readingNodes, readingWidth, touchDistance } from '../architectureCanvas.js';
 
+/** Whether the person asked the system for less motion: the camera then arrives at once instead of sweeping there. */
+function prefersReducedMotion() {
+  return globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 /** A camera move that needs nothing done when it arrives. */
 function ignoreArrival() {}
 
@@ -69,6 +74,14 @@ export function useVibe64ArchitectureCanvas({ props, architecture, usageState, c
   }
   function stopZoomMotion() { cancelAnimationFrame(zoomFrame); zoomFrame = undefined; zoomMotion = undefined; }
   function moveCamera(viewport, { semantic = false, done = ignoreArrival }) {
+    if (prefersReducedMotion()) {
+      stopZoomMotion();
+      if (!flow || !props.active) return;
+      void flow.setViewport(viewport, { duration: 0 });
+      if (semantic) viewportChanged(viewport);
+      done();
+      return;
+    }
     zoomMotion = { viewport, semantic, done };
     if (!zoomFrame) { zoomTime = undefined; zoomFrame = requestAnimationFrame(animateZoom); }
   }
@@ -242,6 +255,19 @@ export function useVibe64ArchitectureCanvas({ props, architecture, usageState, c
       gestureTarget = undefined;
       enterSubsystem(node, flow.getViewport());
     }
+  }
+  /**
+   * Enter or Space on a focused node opens it, like a click: Vue Flow's own key handling only selects it. Keys pressed in
+   * a control inside the node (Show usage, a grip) keep that control's own behaviour.
+   */
+  function selectNodeFromKeyboard(event) {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const element = event.target.closest('.vue-flow__node');
+    if (element !== event.target) return;
+    const node = nodes.value.find(entry => entry.id === element.dataset.id);
+    if (!node) return;
+    event.preventDefault();
+    selectNode({ node, event });
   }
   function clearSelection() { selectedPageId.value = ''; }
   function startDrag() { dragging = true; }
@@ -491,6 +517,7 @@ export function useVibe64ArchitectureCanvas({ props, architecture, usageState, c
     showSubsystem,
     toggleCalls,
     selectNode,
+    selectNodeFromKeyboard,
     clearSelection,
     startDrag,
     rearrangeSubsystem,

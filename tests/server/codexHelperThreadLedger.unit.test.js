@@ -504,3 +504,14 @@ test("helper ownership ledger bounds record inventory before parsing it", async 
     assert.match(listed.failures[0].error, /exceeds 1024 records/u);
   });
 });
+
+test("a helper record in an unsupported shape is refused as permanent, saying it needs repair, never offered as a retry", () => {
+  const root = path.join(os.tmpdir(), "vibe64-helper-ledger-shape");
+  for (const executionProfile of [{ ...helperProfile(), extra: true }, { ...helperProfile(), limits: "not an object" }]) {
+    assert.throws(() => ownershipRecord(root, { executionProfile }), (error) => {
+      assert.equal(error.retryable, false, error.message);
+      assert.match(error.message, /Repair or remove the saved helper record/u);
+      return true;
+    });
+  }
+});

@@ -2909,6 +2909,7 @@ test("OpenCode startup retries an unverified observation stop without restarting
 for (const [label, failure, expected] of [
   ["timeout", `GENESIS_HOOK_FAILURE ${JSON.stringify({ scope: "turn", outcome: "timeout", elapsedMs: 5005, timeoutMs: 5000, code: null, signal: "SIGTERM", stderr: "" })}`, /Genesis turn hook timed out after 5\.0s \(signal SIGTERM\)/u],
   ["nonzero exit", `GENESIS_HOOK_FAILURE ${JSON.stringify({ scope: "session", outcome: "failed", elapsedMs: 92, timeoutMs: 5000, code: 7, signal: null, stderr: "Project resolver configuration is invalid." })}`, /Genesis session hook failed after 0\.1s \(exit\/code 7\)/u],
+  ["failure without timing", `GENESIS_HOOK_FAILURE ${JSON.stringify({ scope: "turn", outcome: "failed", code: 3, signal: null, stderr: "Resolver stopped." })}`, /Genesis turn hook failed \(exit\/code 3\)\./u],
   ["missing executable", `GENESIS_HOOK_FAILURE ${JSON.stringify({ scope: "turn", outcome: "unavailable", elapsedMs: 2, timeoutMs: 5000, code: "ENOENT", signal: null, stderr: "" })}`, /Genesis executable was unavailable/u],
   ["legacy hook", "Command failed: genesis hook turn --project-root /workspace/source at genericNodeError (node:child_process:998:22) at Plugin.trigger (/$bunfs/root/chunk.js:1:5)", /timeout is unconfirmed/u]
 ]) {
@@ -2924,7 +2925,7 @@ for (const [label, failure, expected] of [
     assert.match(notice, expected);
     assert.match(notice, /Saved project changes remain/u);
     assert.match(notice, /send your message again/u);
-    assert.doesNotMatch(notice, /Plugin\.trigger|\$bunfs|GENESIS_HOOK_FAILURE|Go to AI Accounts/u);
+    assert.doesNotMatch(notice, /Plugin\.trigger|\$bunfs|GENESIS_HOOK_FAILURE|Go to AI Accounts|unknown/u);
     if (label === "nonzero exit") assert.match(notice, /Project resolver configuration is invalid\./u);
   });
 }

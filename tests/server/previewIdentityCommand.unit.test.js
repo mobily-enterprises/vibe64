@@ -187,6 +187,28 @@ test("preview identity command response preserves structured application failure
   });
 });
 
+test("an application's own refusal reaches the person when it sends no cookie list", () => {
+  for (const cookies of [{ setCookie: null }, {}]) {
+    assert.deepEqual(normalizePreviewIdentityCommandResponse({
+      error: "No such user",
+      ok: false,
+      protocol: PREVIEW_IDENTITY_COMMAND_PROTOCOL,
+      requestId: "request-1",
+      ...cookies
+    }, {
+      operation: "login-as",
+      requestId: "request-1"
+    }), {
+      code: "vibe64_preview_identity_application_rejected",
+      error: "No such user",
+      ok: false,
+      setCookie: [],
+      signedOut: false,
+      statusCode: 400
+    });
+  }
+});
+
 function failingRunner(result, env = {}) {
   return createPreviewIdentityCommandRunner({
     capability: capability(),

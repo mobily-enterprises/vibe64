@@ -57,7 +57,15 @@
           <Vibe64SessionSaveTarget v-if="saveWorkTarget" :target="saveWorkTarget" />
           <p v-if="sessionPullRequest" class="text-body-small mt-1 mb-0">PR #{{ sessionPullRequest.number }} · {{ sessionPullRequest.headBranch }} → {{ sessionPullRequest.baseBranch }}</p>
         </v-sheet>
-        <p v-else-if="!saveWorkReview" role="status">Refresh repository status to review the destination.</p>
+        <div v-else-if="!saveWorkReview" class="d-flex align-center flex-wrap ga-2" role="status">
+          <span>The repository status has not been read yet, and Save needs it to show where it saves.</span>
+          <v-btn
+            :aria-busy="checkingStatus ? 'true' : undefined" :disabled="checkingStatus || sourceOperationsSuspended"
+            size="small" variant="tonal" @click="checkRepositoryStatus"
+          >
+            {{ checkingStatus ? "Checking…" : "Check repository status" }}
+          </v-btn>
+        </div>
         <p class="text-body-small mt-3 mb-0">Save open file edits first.</p>
         <p v-if="agentActive" role="status" class="text-body-medium mt-3 mb-0">The AI is still working. Save now, including its unfinished changes?</p>
         <p v-if="saveWorkNeedsPullRequest" role="status" class="text-body-small mt-2">A pull request is required.</p>
@@ -93,7 +101,7 @@
 </template>
 
 <script setup>
-import { computed, inject } from "vue";
+import { computed, inject, ref } from "vue";
 import { VIBE64_AI_TASKS_KEY } from "@local/vibe64-ai-tasks/client";
 import Vibe64SessionSaveTarget from "./Vibe64SessionSaveTarget.vue";
 import { vibe64SessionSaveTarget } from "@/lib/vibe64SessionSaveTarget.js";
@@ -111,7 +119,7 @@ const {
   agentActive, applyResolvedUpdate, cancelSaveWork, confirmSaveWork, contextFullFailure, createPullRequestOpen,
   githubProject, props, resolvedUpdateReview, retryContextFull, saveWorkConfirmOpen,
   saveWorkDisabled, saveWorkReview, saveWorkSending, saveWorkTitle,
-  selectSessionTool, sessionPullRequest, sourceOperationsSuspended, updateWorkDisabled
+  selectSessionTool, sessionId, sessionPullRequest, sourceOperationsSuspended, updateWorkDisabled
 } = view;
 /** @type {import("@local/vibe64-ai-tasks/client/types").AiTaskHost} */
 const aiTasks = inject(VIBE64_AI_TASKS_KEY);
@@ -124,6 +132,15 @@ function confirmResolvedUpdate() {
   const { reviewId } = resolvedUpdateReview.value;
   resolvedUpdateReview.value = null;
   void aiTasks.check({ reviewedConflictId: reviewId });
+}
+const checkingStatus = ref(false);
+// The same check the session header's Save offers, for a destination not read yet.
+async function checkRepositoryStatus() {
+  if (checkingStatus.value) return;
+  checkingStatus.value = true;
+  try {
+    await props.sessionToolbar.refreshRepositoryState(sessionId.value);
+  } finally { checkingStatus.value = false; }
 }
 // The reviewed destination, said as the session tab's info says it.
 const saveWorkTarget = computed(() => vibe64SessionSaveTarget(saveWorkReview.value, props.projectContext));

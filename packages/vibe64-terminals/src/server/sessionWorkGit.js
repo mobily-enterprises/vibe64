@@ -91,9 +91,18 @@ function repositoryContext(session = {}, project = {}) {
     !baseCommit ||
     (mode === PROJECT_REPOSITORY_MODE_LOCAL_SOURCE && !standaloneSourceRoot)
   ) {
+    const missing = [
+      [mode, "repository mode"],
+      [branch, "branch"],
+      [worktreePath, "session source"],
+      [sessionId, "session id"],
+      [baseCommit, "starting version (base commit)"],
+      [mode !== PROJECT_REPOSITORY_MODE_LOCAL_SOURCE || standaloneSourceRoot, "project folder"]
+    ].filter(([value]) => !value).map(([, name]) => name);
     throw saveError(
-      "Session Save requires a complete repository mode, branch, session source, base commit, and authority.",
-      "vibe64_session_save_context_incomplete"
+      `This session's record is incomplete (missing: ${missing.join(", ")}), so its work cannot be read. Recover or recreate the session.`,
+      "vibe64_session_save_context_incomplete",
+      { missing }
     );
   }
   const remoteUrl = mode === PROJECT_REPOSITORY_MODE_GITHUB
@@ -630,7 +639,8 @@ function derivedArtifactsKeptProgress(kept, operation) {
   return {
     code: kept.code,
     kind: operation === "Save" ? "publish" : "update",
-    message: `Genesis could not regenerate the project diagrams, so this ${operation} kept the ones it had. ${kept.message}`,
+    // Genesis's own error text goes to the log (logDerivedArtifactsKept), not to the person.
+    message: `Genesis could not regenerate the project diagrams, so this ${operation} kept the ones it had. If they look out of date, run Prepare workspace or ask Fix it with AI.`,
     stage: "derived-artifacts-kept"
   };
 }

@@ -35,10 +35,11 @@ const PROFILE_REQUEST_KEYS = Object.freeze([
   "summary"
 ]);
 
+// A saved record in a shape it cannot be read in stays that way however often it is read, so it is never retryable.
 function ledgerError(message, code) {
-  const error = new Error(message);
+  const error = new Error(`${message} Repair or remove the saved helper record.`);
   error.code = code;
-  error.retryable = true;
+  error.retryable = false;
   return error;
 }
 

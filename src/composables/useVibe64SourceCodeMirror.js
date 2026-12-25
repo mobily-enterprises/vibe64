@@ -176,6 +176,8 @@ function useVibe64SourceCodeMirror({
         sourcePathClickExtension,
         languageCompartment.of(languageExtension(selectedPath)),
         lineWrappingCompartment.of(sourceEditorLineWrappingExtension(selectedPath)),
+        // The editable text area is announced by the file it holds; another file starts a new state, with its own name.
+        EditorView.contentAttributes.of({ "aria-label": selectedPath ? `Editing ${selectedPath}` : "Source editor" }),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged || resettingEditor) {
             return;

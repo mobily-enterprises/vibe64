@@ -71,12 +71,21 @@ test("a Deploy's lease is taken by the deployment, and a held one is refused nam
   const held = (details) => ({ lease: { take: async () => { throw Object.assign(new Error("held"), { code: "lease_held", details }); } } });
   await assert.rejects(takeDeployLease(held({ holder: "Vibe64 on desk", since: "2026-11-20T09:41:00.000Z" }), record, "x"), (error) => {
     assert.deepEqual([error.code, error.status], ["production_deploy_lease_held", 409]);
-    assert.equal(error.message, "Another Vibe64 on desk is deploying this since 09:41 UTC; try again when it finishes.");
+    assert.equal(error.message, "Another Vibe64 on desk is deploying this since 2026-11-20 09:41 UTC; try again when it finishes.", "an earlier day's lease names its date");
     assert.equal(error.details.holder, "Vibe64 on desk");
     return true;
   });
   await assert.rejects(takeDeployLease(held(undefined), record, "x"), {
-    message: "Another Vibe64 is deploying this since a moment ago UTC; try again when it finishes."
+    message: "Another Vibe64 is deploying this a moment ago; try again when it finishes."
+  });
+  // A time that is no time never throws a RangeError over the refusal; today's lease needs no date.
+  await assert.rejects(takeDeployLease(held({ holder: "Vibe64 on desk", since: "not a time" }), record, "x"), {
+    code: "production_deploy_lease_held", status: 409,
+    message: "Another Vibe64 on desk is deploying this a moment ago; try again when it finishes."
+  });
+  const justNow = new Date().toISOString();
+  await assert.rejects(takeDeployLease(held({ since: justNow }), record, "x"), {
+    message: `Another Vibe64 is deploying this since ${justNow.slice(11, 16)} UTC; try again when it finishes.`
   });
   const broken = { lease: { take: async () => { throw Object.assign(new Error("no answer"), { code: "unreachable" }); } } };
   await assert.rejects(takeDeployLease(broken, record, "x"), { code: "unreachable", message: "no answer" });

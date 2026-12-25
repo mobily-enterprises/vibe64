@@ -15,6 +15,8 @@ const {
   loadError, nativeLoadError, refreshAllAccounts, refreshingAll
 } = injectAiConnectionManager();
 const open = ref(false);
+// Nothing is left to add: said here, since the disabled button cannot open the dialog that says it.
+const allConnected = computed(() => !canAddConnection.value && !accountsInitialLoading.value && !loadError.value && !nativeLoadError.value);
 const summary = computed(() => {
   const count = configuredAiRows.value.length;
   const parts = [count ? `${count} ${count === 1 ? "connection" : "connections"}` : "Exact connections and refresh"];
@@ -54,6 +56,8 @@ const summary = computed(() => {
             Refresh
           </v-btn>
         </div>
+
+        <p v-if="allConnected" class="ai-advanced__note">All available connections are configured. Use Manage to update them.</p>
 
         <div v-if="accountsInitialLoading" aria-busy="true" aria-label="Loading AI accounts" class="ai-advanced__loading">
           <v-skeleton-loader v-for="index in 2" :key="index" type="list-item-avatar-two-line" />
@@ -149,6 +153,7 @@ const summary = computed(() => {
   margin: 0;
   text-transform: uppercase;
 }
+.ai-advanced__note { color: rgb(var(--v-theme-on-surface-variant)); font: var(--v64-type-body-md); margin: 0 0 var(--v64-space-3); }
 .ai-advanced__group-note { color: rgb(var(--v-theme-on-surface-variant)); font: var(--v64-type-body-md); margin: calc(var(--v64-space-2) * -1) 0 0; }
 .ai-advanced__error p { margin: var(--v64-space-1) 0 var(--v64-space-3); }
 

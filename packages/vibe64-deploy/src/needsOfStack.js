@@ -9,6 +9,7 @@
 // bindings for its kind, and resourceKindIsDatabase).
 import { buildLeadsOf } from "./builds.js";
 import { NEED_KINDS, STACK_FIX, needsProblem } from "./needs.js";
+import { sentence } from "./report.js";
 
 /** A refusal of the Stack, as the page and the deploy show it. */
 function problem(code, message) {
@@ -68,7 +69,7 @@ function needsOfStack(deployment, { preferredAlternative, resourceKindIsDatabase
     };
   }
   if (deployment.status !== "ready") {
-    const why = deployment.diagnostics?.[0]?.message || "it isn't valid";
+    const why = sentence(deployment.diagnostics?.[0]?.message || "it isn't valid");
     const line = deployment.diagnostics?.[0]?.line;
     return {
       needs: null,

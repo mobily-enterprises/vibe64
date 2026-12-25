@@ -225,6 +225,10 @@ test("a sign-in refusal right after Vibe64 continued from one is refused again; 
   assert.equal(turnInterruptionAccountWait("sign-in", "", { connected: true }), "The AI still says it isn't signed in, although AI " +
     "Accounts shows the account connected. Sign in to it again in AI Accounts, and Vibe64 continues this turn, or choose Continue to try again now.");
   assert.equal(turnInterruptionAccountWait("sign-in"), "Sign in to the AI account again in AI Accounts, and Vibe64 continues this turn.");
+  // No error text to quote: the wait is the Vibe64 sentence alone, never one that begins with a stray full stop.
+  assert.equal(turnInterruptionAccountWait("account"), "Vibe64 continues this turn once an AI account you can use is set in AI Accounts.");
+  assert.equal(turnInterruptionAccountWait("account", "", { goal: true }), "Vibe64 continues the goal once an AI account you can use is set in AI Accounts.");
+  assert.equal(turnInterruptionAccountWait("account", "Your plan ended."), "Your plan ended. Vibe64 continues this turn once an AI account you can use is set in AI Accounts.");
   // The loop rule's stop names the sign-in.
   assert.equal(interruptionNotice(signIn, "loop").text, "The AI account needs signing in again at 05:32 UTC: Not logged in · Please run /login.\n" +
     "Not resumed: stopped: the AI account was signed out three times in a row while it ran.");

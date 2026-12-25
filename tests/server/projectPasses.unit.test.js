@@ -398,6 +398,22 @@ test("stored suggestion records keep only their times, and unreadable ones are r
   await assert.rejects(readProjectPassRecords(stateRoot), { code: "vibe64_project_passes_invalid" });
 });
 
+test("an unreadable suggestions file does not stop the Passes list, and Later or Dismiss writes it afresh", async (t) => {
+  const f = await project(t, { lastRuns: Object.fromEntries(GENESIS_PASSES.map(({ id }) => [id, ago(1)])), files: () => 0, commits: () => 0, fullTestSuitePassedAt: ago(1) });
+  const file = path.join(f.stateRoot, "settings", "pass-suggestions.json");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, "{\"passes\": ");
+  const listed = await f.read();
+  assert.equal(listed.ok, true, JSON.stringify(listed));
+  assert.equal(listed.passes.length, GENESIS_PASSES.length);
+  const dismissed = await f.passes.changePassRecommendation("session-1", { passId: GENESIS_PASSES[0].id, action: "dismiss" });
+  assert.equal(dismissed.ok, true, JSON.stringify(dismissed));
+  assert.equal(dismissed.passes[0].dismissed, true);
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(file, "utf8")).passes), [GENESIS_PASSES[0].id]);
+  await writeFile(file, "{");
+  await assert.rejects(readProjectPassRecords(f.stateRoot), /settings\/pass-suggestions\.json.*Remove that file/u);
+});
+
 test("files are counted in the session source: those changed since a commit, or every file in HEAD", async (t) => {
   const { source, start, head } = await changedSource(t);
   assert.equal(await countChangedFiles(source, start), 40);

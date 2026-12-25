@@ -181,6 +181,7 @@ test('Stripe payment configuration persists and catalogue publication requires r
     world.readinessFails = true;
     await payment.getByRole('button', { name: 'Check sandbox readiness', exact: true }).click();
     await expect(payment).toContainText('The application could not inspect payments.');
+    await expect(payment).toContainText('Reason: Readiness unavailable.');
     await expect(readiness).toHaveCount(0);
     world.readinessFails = false;
     await payment.getByRole('button', { name: 'Check sandbox readiness', exact: true }).click();
@@ -334,6 +335,7 @@ test('billing history pages, recovers from a failed read and keeps its account a
     world.historyFails = true;
     await billingHistory.getByRole('button', { name: 'View sandbox billing history', exact: true }).click();
     await expect(billingHistory).toContainText('Billing history could not load');
+    await expect(billingHistory).toContainText('Reason: History unavailable.');
     await expect(billingHistory).not.toContainText('txn_1');
     world.historyFails = false;
     await billingHistory.getByRole('button', { name: 'View sandbox billing history', exact: true }).click();

@@ -147,6 +147,13 @@ const availableCourses = computed(() => props.availableResult?.ok === true && Ar
 // The newer catalogue release offered as this installed card's update.
 const updateFor = course => availableCourses.value.find(value => value.courseId === course.courseId &&
   value.updateFrom === course.release && value.installed === "not-installed") || null;
+// Why the update offered on this installed card failed, shown on the card itself where Update was pressed.
+const updateFailure = course => {
+  const update = updateFor(course);
+  const state = props.installState;
+  return update && state?.phase === "failed" && state.courseId === course.courseId && state.release === update.release
+    ? state.message || "The update could not be installed. Try again." : "";
+};
 const showCatalogue = computed(() => Boolean(props.availableResult || props.availableLoading || props.availableError));
 // Only the workspace owner installs or updates courses (available.list canInstall).
 const canInstall = computed(() => props.availableResult?.ok === true && props.availableResult.canInstall === true);
@@ -226,7 +233,7 @@ const uniqueLessonCount = computed(() => new Set(summaries.value.flatMap(({ cour
       </div>
       <v-btn
         class="tlp-hero__refresh" variant="tonal" rounded="pill" :prepend-icon="icons.refresh"
-        :disabled="busy || catalogueLoading || learningLoading" @click="emit('refresh')"
+        :loading="catalogueLoading || learningLoading" :disabled="busy || catalogueLoading || learningLoading" @click="emit('refresh')"
       >
         Refresh courses
       </v-btn>
@@ -248,7 +255,7 @@ const uniqueLessonCount = computed(() => new Set(summaries.value.flatMap(({ cour
       <div class="tlp-saved__glow" aria-hidden="true" />
       <TrainingProgressRing
         v-if="completion" class="tlp-saved__ring" :value="completion.passed" :max="completion.required" :size="96" :stroke="10"
-        :label="`${completion.passed} of ${completion.required} required steps done`"
+        :label="`${completion.passed} of ${plural(completion.required, 'required step')} done`"
       >
         <span class="tlp-saved__ring-value"><strong>{{ completion.passed }}</strong> of {{ completion.required }}<small>required done</small></span>
       </TrainingProgressRing>
@@ -261,7 +268,7 @@ const uniqueLessonCount = computed(() => new Set(summaries.value.flatMap(({ cour
         </p>
         <p v-if="completion" class="tlp-saved__status">
           <v-icon v-if="completion.completed" :icon="icons.checkCircle" size="18" color="success" />
-          {{ completion.passed }} of {{ completion.required }} required steps done. {{ completion.completed ? 'This lesson is complete.' : 'Continue the remaining steps.' }}
+          {{ completion.passed }} of {{ plural(completion.required, 'required step') }} done. {{ completion.completed ? 'This lesson is complete.' : 'Continue the remaining steps.' }}
         </p>
         <p v-else class="tlp-saved__status">Saved attempt retained. Completion has not been reported.</p>
         <p v-if="learningResult.activeSummaryCurrent === false" class="tlp-note tlp-note--warn">The saved summary needs reconciliation. Continue lesson rechecks this same attempt; reading it does not repair it.</p>
@@ -311,6 +318,12 @@ const uniqueLessonCount = computed(() => new Set(summaries.value.flatMap(({ cour
       <p v-else>No courses are installed. Ask the owner to install and enable a course; this page cannot install one.</p>
     </div>
 
+    <div v-if="courses.length && (savedAttempt || (startUnconfirmed && !startFeedback) || !canStart)" class="training-lesson-picker__start">
+      <p v-if="startUnconfirmed && !startFeedback" class="tlp-note tlp-note--warn"><v-icon :icon="icons.info" size="20" /><span>The last lesson start was not confirmed. Use Retry lesson start to repeat that same request.</span></p>
+      <p v-if="!canStart" class="tlp-note"><v-icon :icon="icons.info" size="20" /><span>Starting lessons is unavailable in this installation.</span></p>
+      <p v-if="savedAttempt" class="tlp-note"><v-icon :icon="icons.info" size="20" /><span>A lesson is in progress. Starting a different one first asks to archive it.</span></p>
+    </div>
+
     <TrainingCoursePage
       v-if="openCourse"
       :course="openCourse.course"
@@ -351,26 +364,30 @@ const uniqueLessonCount = computed(() => new Set(summaries.value.flatMap(({ cour
             <div class="tlp-card__progress">
               <TrainingProgressRing
                 :value="progress.completed" :max="progress.total" :size="48" :stroke="5"
-                :label="`${course.title}: ${progress.completed} of ${progress.total} lessons complete`"
+                :label="`${course.title}: ${progress.completed} of ${plural(progress.total, 'lesson')} complete`"
               />
               <div>
-                <p class="tlp-card__count">{{ progress.completed }} of {{ progress.total }} lessons complete</p>
+                <p class="tlp-card__count">{{ progress.completed }} of {{ plural(progress.total, 'lesson') }} complete</p>
                 <p v-if="progress.next && !progress.activeHere" class="tlp-card__next">Next: {{ progress.next.title }}</p>
                 <p v-else-if="previewCourse(course) && !canTryPreviews && !progress.activeHere" class="tlp-card__next tlp-card__preview-note">{{ previewNote }}</p>
               </div>
             </div>
             <TrainingStartFeedback v-if="feedbackFor(key)" :feedback="feedbackFor(key)" />
+            <p v-if="updateFailure(course)" class="tlp-card__failure" role="alert">
+              <v-icon :icon="icons.info" size="18" /><span>{{ updateFailure(course) }}</span>
+            </p>
           </div>
           <div class="tlp-card__actions">
             <v-btn
               v-if="progress.activeHere" color="primary" variant="flat" rounded="pill" :prepend-icon="icons.play"
-              :disabled="!resumeEnabled" @click="requestResume"
+              :aria-label="`Continue lesson: ${course.title}`" :disabled="!resumeEnabled" @click="requestResume"
             >
               Continue lesson
             </v-btn>
             <v-btn
               v-else-if="progress.next" color="primary" variant="flat" rounded="pill"
               :prepend-icon="startingHere(course, progress.next) ? undefined : icons.play"
+              :aria-label="startingHere(course, progress.next) ? undefined : `Start lesson: ${course.title}`"
               :readonly="startingHere(course, progress.next)" :disabled="!startPossible && !startingHere(course, progress.next)"
               @click="startLesson(course, progress.next)"
             >
@@ -380,11 +397,12 @@ const uniqueLessonCount = computed(() => new Set(summaries.value.flatMap(({ cour
             <v-btn
               v-if="canInstall && updateFor(course)" variant="tonal" rounded="pill" :prepend-icon="icons.update"
               :loading="installState?.phase === 'installing' && installState.courseId === course.courseId"
+              :aria-label="`${updateFailure(course) ? 'Retry update' : 'Update'}: ${course.title}`"
               :disabled="busy" @click="requestInstall({ courseId: course.courseId, release: updateFor(course).release })"
             >
-              Update
+              {{ updateFailure(course) ? 'Retry update' : 'Update' }}
             </v-btn>
-            <v-btn variant="text" rounded="pill" :append-icon="icons.arrowRight" @click="openCourseKey = key">View course</v-btn>
+            <v-btn variant="text" rounded="pill" :append-icon="icons.arrowRight" :aria-label="`View course: ${course.title}`" @click="openCourseKey = key">View course</v-btn>
           </div>
         </article>
         <div v-if="canCreateCourses && !creating" class="tlp-new" :style="{ '--tlp-index': summaries.length }">
@@ -401,11 +419,6 @@ const uniqueLessonCount = computed(() => new Set(summaries.value.flatMap(({ cour
         @install="requestInstall" @view="viewInstalled" @refresh="emit('refresh')"
       />
     </template>
-    <div v-if="courses.length && (savedAttempt || (startUnconfirmed && !startFeedback) || !canStart)" class="training-lesson-picker__start">
-      <p v-if="savedAttempt" class="tlp-note"><v-icon :icon="icons.info" size="20" /><span>A lesson is in progress. Starting a different one first asks to archive it.</span></p>
-      <p v-else-if="startUnconfirmed && !startFeedback" class="tlp-note tlp-note--warn"><v-icon :icon="icons.info" size="20" /><span>The last lesson start was not confirmed. Use Retry lesson start to repeat that same request.</span></p>
-      <p v-else-if="!canStart" class="tlp-note"><v-icon :icon="icons.info" size="20" /><span>Starting lessons is unavailable in this installation.</span></p>
-    </div>
 
     <details v-if="history.length" class="tlp-history training-lesson-picker__history">
       <summary><v-icon :icon="icons.history" size="20" /><span>Saved lesson history ({{ history.length }})</span><v-icon class="tlp-chevron" :icon="icons.chevronDown" size="18" /></summary>
@@ -475,6 +488,7 @@ const uniqueLessonCount = computed(() => new Set(summaries.value.flatMap(({ cour
   background: rgb(var(--v-theme-surface-container)); color: rgb(var(--v-theme-on-surface-variant)); font: var(--v64-type-body-md);
 }
 .tlp-note :deep(.v-icon), .tlp-note :deep(.v-progress-circular) { flex: none; margin-top: 1px; }
+.training-lesson-picker__start { display: flex; flex-direction: column; gap: var(--v64-space-2, 8px); }
 .tlp-note--warn { background: var(--v64-learning-container); color: var(--v64-on-learning-container); }
 
 /* Saved lesson hero */
@@ -571,6 +585,7 @@ details[open] > summary .tlp-chevron { transform: rotate(180deg); }
 .tlp-card__progress :deep(.training-progress-ring__content) { font: var(--v64-type-label-md); }
 .tlp-card__count { margin: 0; font: var(--v64-type-label-lg); }
 .tlp-card__next { margin: 2px 0 0; font: var(--v64-type-body-md); color: rgb(var(--v-theme-on-surface-variant)); }
+.tlp-card__failure { display: flex; align-items: flex-start; gap: var(--v64-space-2, 8px); margin: var(--v64-space-2, 8px) 0 0; font: var(--v64-type-body-md); color: rgb(var(--v-theme-error)); overflow-wrap: anywhere; }
 .tlp-card__spinner { margin-right: var(--v64-space-2, 8px); }
 .tlp-card__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--v64-space-2, 8px); padding: var(--v64-space-2, 8px) var(--v64-space-4, 16px) var(--v64-space-4, 16px); }
 

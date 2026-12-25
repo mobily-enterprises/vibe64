@@ -207,9 +207,10 @@ async function assertCodexAuthGenerationCurrent(capturedSignature = "", options 
   }
   const authStatus = await readCodexAuthStatus(systemRoot);
   if (authStatus?.status === "reconnecting") {
-    const error = new Error(authStatus.message || CODEX_AUTH_RECONNECTING_MESSAGE);
+    const error = new Error(`${authStatus.message || CODEX_AUTH_RECONNECTING_MESSAGE} Try again when it finishes.`);
     error.code = authStatus.code || CODEX_AUTH_RECONNECTING_CODE;
-    error.retryable = false;
+    // The sign-in finishes by itself: sending again in a moment works.
+    error.retryable = true;
     throw error;
   }
   if (authStatus?.status === "reconnect_required") {
@@ -222,9 +223,10 @@ async function assertCodexAuthGenerationCurrent(capturedSignature = "", options 
     toText(capturedSignature) &&
     toText(capturedSignature) !== currentSignature
   ) {
-    const error = new Error("Codex authentication changed while the app-server was starting.");
+    const error = new Error("Codex sign-in changed while the assistant was starting. Send your message again.");
     error.code = "vibe64_codex_auth_generation_changed";
-    error.retryable = false;
+    // The new sign-in is current on the next start.
+    error.retryable = true;
     throw error;
   }
   return currentSignature;

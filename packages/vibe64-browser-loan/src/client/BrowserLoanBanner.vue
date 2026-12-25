@@ -26,15 +26,34 @@ const until = computed(() => {
 });
 // A first read that failed says so: the banner is how everyone in the session learns the browser is lent.
 const unchecked = computed(() => !props.browserLoan.status.value && props.browserLoan.loadError.value);
+// The reason as the end of a sentence of its own, whatever punctuation it came with ("Failed to fetch", "It failed.").
+const uncheckedReason = computed(() => String(unchecked.value || "").replace(/[\s.!?]+$/u, ""));
 const stopping = computed(() => props.browserLoan.busy.value === "stop");
 // Only this browser's page has the code Lend answered, and only until the extension connects.
 const canPaste = computed(() => Boolean(loan.value && !loan.value.connected && props.browserLoan.pairing.value?.code));
 const retrying = computed(() => props.browserLoan.loading.value);
 // Whether this banner has shown a loan, so its end is announced and a session never lent says nothing.
 const shown = ref(false);
+// A loan that ended leaves a line saying so and why, until it is dismissed or the browser is lent here again.
+const dismissed = ref(false);
 watch(loan, (current) => {
-  if (current) shown.value = true;
+  if (!current) return;
+  shown.value = true;
+  dismissed.value = false;
 }, { immediate: true });
+// Why a loan ended (the server's lastEnd, which only someone who may lend is told), as the end of "The browser loan ended: ".
+const END_REASONS = Object.freeze({
+  stopped: "it was stopped.",
+  expired: "it ran out of time.",
+  disconnected: "the browser disconnected.",
+  "editor-restart": "the editor restarted.",
+  "session-archived": "the session was archived."
+});
+const ended = computed(() => {
+  if (loan.value || !shown.value || dismissed.value || !props.browserLoan.status.value) return "";
+  const why = END_REASONS[props.browserLoan.status.value.lastEnd?.reason];
+  return why ? `The browser loan ended: ${why}` : "The browser loan has ended.";
+});
 const announced = computed(() => {
   if (loan.value) return `Lent browser: ${loan.value.connected ? "Connected" : "Waiting for the extension"}.`;
   return shown.value ? "The browser loan has ended." : "";
@@ -110,6 +129,19 @@ const newest = computed(() => {
     </div>
   </v-alert>
   <v-alert
+    v-else-if="ended"
+    class="vibe64-browser-banner"
+    :closable="true"
+    close-label="Dismiss"
+    density="compact"
+    type="info"
+    variant="tonal"
+    data-vibe64-browser-ended
+    @click:close="dismissed = true"
+  >
+    {{ ended }}
+  </v-alert>
+  <v-alert
     v-else-if="unchecked"
     class="vibe64-browser-banner"
     density="compact"
@@ -120,7 +152,7 @@ const newest = computed(() => {
   >
     <div class="vibe64-browser-banner__row">
       <div class="vibe64-browser-banner__words text-body-medium">
-        Vibe64 couldn't check whether a browser is lent to this session: {{ unchecked }} It tries again every 30 seconds.
+        Vibe64 couldn't check whether a browser is lent to this session: {{ uncheckedReason }}. It tries again every 30 seconds.
       </div>
       <div class="vibe64-browser-banner__actions">
         <v-btn v-pending="retrying" size="small" variant="text" data-vibe64-browser-retry @click="browserLoan.load()">

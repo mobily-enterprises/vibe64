@@ -268,7 +268,11 @@ test("preparation uses the persistent cross-process user lock and refuses revisi
   progress.revision = Number.MAX_SAFE_INTEGER;
   await f.write("progress.json", progress, f.paths.root);
   const overflowBefore = await treeState(f.systemRoot);
-  await assert.rejects(() => f.state.beginPreparation({ ...input, expectedRevision: Number.MAX_SAFE_INTEGER }), /revision limit/u);
+  // The last revision is a refusal the learner reads (its code, 409 and what was not written), never a hidden 500.
+  await assert.rejects(() => f.state.beginPreparation({ ...input, expectedRevision: Number.MAX_SAFE_INTEGER }), {
+    code: "VIBE64_TRAINING_STATE_REVISION_LIMIT", statusCode: 409,
+    message: "Learning state reached its revision limit. No preparation change was written."
+  });
   assert.deepEqual(await treeState(f.systemRoot), overflowBefore);
 });
 

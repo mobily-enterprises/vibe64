@@ -26,7 +26,7 @@ function openCodeMessageError(message = {}) {
     try {
       const diagnostic = JSON.parse(hook[1]);
       const scope = ["session", "turn"].includes(diagnostic.scope) ? diagnostic.scope : "context";
-      const seconds = Number.isFinite(diagnostic.elapsedMs) ? (diagnostic.elapsedMs / 1000).toFixed(1) : "unknown";
+      const afterSeconds = Number.isFinite(diagnostic.elapsedMs) ? ` after ${(diagnostic.elapsedMs / 1000).toFixed(1)}s` : "";
       let reason = "failed";
       if (diagnostic.outcome === "timeout") reason = "timed out";
       else if (diagnostic.outcome === "unavailable") reason = "could not start because the Genesis executable was unavailable";
@@ -35,7 +35,7 @@ function openCodeMessageError(message = {}) {
         diagnostic.signal ? `signal ${String(diagnostic.signal).slice(0, 30)}` : ""
       ].filter(Boolean).join(", ");
       return [
-        `Project guidance could not load: the Genesis ${scope} hook ${reason} after ${seconds}s${detail ? ` (${detail})` : ""}.`,
+        `Project guidance could not load: the Genesis ${scope} hook ${reason}${afterSeconds}${detail ? ` (${detail})` : ""}.`,
         toText(diagnostic.stderr).slice(0, 1500) || "The command returned no diagnostic output.",
         "The assistant stopped before it could continue. Check the project's Genesis hook and installed runtime, then send your message again."
       ].join("\n\n");

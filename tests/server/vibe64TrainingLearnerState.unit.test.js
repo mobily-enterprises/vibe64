@@ -251,9 +251,27 @@ test("persistent per-user lock excludes competing writes and retry identities st
   const active = { ...first.active, progressRevision: 64 };
   await fs.writeFile(f.paths.active, JSON.stringify(active));
   const bounded = await treeState(f.paths.root);
-  await assert.rejects(() => f.reserve({ requestId: "start-65", expectedRevision: 64 }), /64 distinct reservation-request limit/u);
+  // A limit the learner can act on is a refusal the caller reads (code, 409 and the way on), never a hidden 500.
+  await assert.rejects(() => f.reserve({ requestId: "start-65", expectedRevision: 64 }), {
+    code: "VIBE64_TRAINING_RESERVE_REQUEST_LIMIT", statusCode: 409,
+    message: "This attempt reached its 64 distinct reservation-request limit. Resume the saved attempt; no retry identity was removed."
+  });
   assert.deepEqual(await treeState(f.paths.root), bounded);
   assert.equal((await f.reserve()).replayed, true);
+  const last = Number.MAX_SAFE_INTEGER;
+  await fs.writeFile(f.paths.progress, JSON.stringify({ ...progress, revision: last }));
+  await fs.writeFile(f.paths.active, JSON.stringify({ ...active, progressRevision: last }));
+  const exhausted = await treeState(f.paths.root);
+  await assert.rejects(() => f.reserve({ requestId: "start-66", expectedRevision: last }), {
+    code: "VIBE64_TRAINING_STATE_REVISION_LIMIT", statusCode: 409,
+    message: "Learning state reached its revision limit. Resume the saved attempt; no new reservation was written."
+  });
+  await assert.rejects(() => f.state.endAttempt({ actor: f.actor, attemptId: first.attempt.attemptId, requestId: "end-1",
+    expectedRevision: last, reason: "archived" }), {
+    code: "VIBE64_TRAINING_STATE_REVISION_LIMIT", statusCode: 409,
+    message: "Learning state reached its revision limit. No attempt was ended."
+  });
+  assert.deepEqual(await treeState(f.paths.root), exhausted);
 });
 
 test("malformed, unsupported, cross-learner and conflicting records fail closed without repair", async t => {

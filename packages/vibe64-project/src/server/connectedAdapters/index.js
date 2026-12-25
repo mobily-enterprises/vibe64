@@ -173,7 +173,7 @@ async function runConnectedAdapterStep({ action, repository, repositories, sessi
  * Git questions of `locked` (has the copy changed since the published commit); proofs never get it.
  * @param {{ repositories: Array<object>, sessionSourceRoot: string, runCommand?: Function | null }} input
  * A connection nothing installs is `unused`, its reason the sentence status shows.
- * @returns {Promise<Array<{ name: string, repository: string, type: string, sourceRoot: string, inEffect: boolean, unused: boolean, reason: string, published: Array<object> }>>}
+ * @returns {Promise<Array<{ name: string, repository: string, type: string, sourceRoot: string, inEffect: boolean, unused: boolean, reason: string, published: Array<object>, publishedError?: string }>>}
  */
 async function inspectConnectedAdapters({ repositories, sessionSourceRoot, runCommand = null }) {
   const results = [];
@@ -186,8 +186,13 @@ async function inspectConnectedAdapters({ repositories, sessionSourceRoot, runCo
     } catch (error) {
       proof = { inEffect: false, reason: String(error?.message || error) };
     }
-    const published = await lockedVersions(connection, adapterContext({ connection, repositories, sessionSourceRoot, runCommand }))
-      .catch(() => []);
+    let published = [];
+    let publishedError = "";
+    try {
+      published = await lockedVersions(connection, adapterContext({ connection, repositories, sessionSourceRoot, runCommand }));
+    } catch (error) {
+      publishedError = `What Staging and Production use could not be read: ${String(error?.message || error).replace(/\.$/u, "")}.`;
+    }
     results.push({
       name: connection.name,
       repository: connection.repository,
@@ -196,7 +201,8 @@ async function inspectConnectedAdapters({ repositories, sessionSourceRoot, runCo
       inEffect: proof.inEffect === true,
       unused: proof.inEffect !== true && proof.unused === true,
       reason: proof.inEffect === true ? "" : proof.unused === true ? unusedText(connection, String(proof.reason || "")) : String(proof.reason || ""),
-      published
+      published,
+      ...(publishedError ? { publishedError } : {})
     });
   }
   return results;

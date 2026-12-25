@@ -21,7 +21,9 @@ const passphrase = ref("");
 const working = ref(false);
 const error = ref("");
 
-const locked = computed(() => !props.state?.keys?.unlocked);
+// Set once this dialog has unlocked the keys, so a release that then fails does not ask for the passphrase again.
+const unlockedHere = ref(false);
+const locked = computed(() => !props.state?.keys?.unlocked && !unlockedHere.value);
 const needsKeys = computed(() => Boolean(props.state?.keys?.exists));
 const labels = computed(() => Object.fromEntries((props.state?.destinations || []).map((entry) => [entry.id, entry.label])));
 const packageLabel = computed(() => packageLabeller(props.state?.packaging?.packages || []));
@@ -38,6 +40,7 @@ watch(() => props.modelValue, (open) => {
     passphrase.value = "";
     error.value = "";
     understood.value = [];
+    unlockedHere.value = false;
   }
 });
 
@@ -49,6 +52,7 @@ async function publish() {
     if (needsKeys.value && locked.value) {
       await props.call("/keys/unlock", { body: { passphrase: passphrase.value }, refreshAfter: false });
       passphrase.value = "";
+      unlockedHere.value = true;
     }
     const acknowledged = [...props.acknowledged, ...understood.value.filter((id) => !props.acknowledged.includes(id))];
     const body = { planHash: props.plan.planHash, targetIds: props.targetIds, acknowledged };
@@ -58,7 +62,7 @@ async function publish() {
     emit("update:modelValue", false);
   } catch (failure) {
     error.value = failure.message;
-    if (failure.code === "VIBE64_PUBLISH_CONFIRMATION_PLAN_CHANGED") emit("plan-changed");
+    if (failure.code === "VIBE64_PUBLISH_CONFIRMATION_PLAN_CHANGED") emit("plan-changed", failure.message);
   } finally {
     working.value = false;
   }
@@ -108,7 +112,7 @@ async function publish() {
           autocomplete="current-password"
           class="mt-4"
           hide-details="auto"
-          hint="Your keys stay unlocked for 15 minutes."
+          hint="At least 12 characters. Your keys stay unlocked for 15 minutes."
           label="Publishing keys passphrase"
           persistent-hint
           type="password"

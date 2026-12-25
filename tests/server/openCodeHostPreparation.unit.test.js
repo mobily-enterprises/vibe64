@@ -64,3 +64,14 @@ test("an OpenCode connection with a malformed billing endpoint is refused", () =
     );
   }
 });
+
+// c119 F5: a missing service data root was a bare TypeError, a 500 with no words the person could act on.
+test("OpenCode without a service data root is refused with a code and a sentence, not a TypeError", () => {
+  const preparation = hostPreparation();
+  assert.throws(
+    () => preparation.sharedRoots(),
+    (error) => error?.name === "AppError" && error.status === 409 &&
+      error.code === "vibe64_opencode_service_data_root_missing" &&
+      /OpenCode cannot start/u.test(error.message)
+  );
+});

@@ -149,12 +149,16 @@ export async function githubIssues(project, input = {}, options = {}) {
        (input.limit != null && (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 20)))) {
     throw vibe64Error("Choose a valid catalogue page of up to 20 entries.", "vibe64_issue_catalogue_page_invalid");
   }
-  if (!["open", "closed", "all"].includes(state) || search.length > 200 ||
-      (cursor !== null && (typeof cursor !== "string" || cursor.length > 500)) ||
-      (operation === "state" && !["open", "closed"].includes(input.state)) ||
-      (["comment", "edit-comment"].includes(operation) &&
-        (typeof input.body !== "string" || !input.body.trim() || input.body.length > 65536))) {
-    throw vibe64Error("Check the issue filters or comment and try again.", "vibe64_issue_input_invalid");
+  const refuseInput = (message) => vibe64Error(message, "vibe64_issue_input_invalid");
+  if (!["open", "closed", "all"].includes(state)) throw refuseInput("Choose open, closed or all issues.");
+  if (search.length > 200) throw refuseInput("Search for up to 200 characters.");
+  if (cursor !== null && (typeof cursor !== "string" || cursor.length > 500)) {
+    throw refuseInput("That page of issues is not valid. Refresh the list and try again.");
+  }
+  if (operation === "state" && !["open", "closed"].includes(input.state)) throw refuseInput("An issue can only be set to open or closed.");
+  if (["comment", "edit-comment"].includes(operation)) {
+    if (typeof input.body !== "string" || !input.body.trim()) throw refuseInput("Write a comment before posting.");
+    if (input.body.length > 65536) throw refuseInput("A comment holds at most 65,536 characters. Shorten it and try again.");
   }
   if (["create", "edit"].includes(operation) && (typeof input.title !== "string" || !input.title.trim() || input.title.length > 256 ||
       (operation === "edit" && typeof input.body !== "string") ||
@@ -251,32 +255,31 @@ export async function githubIssues(project, input = {}, options = {}) {
     return { ok: true, issue: { number: created.number, url: created.html_url } };
   }
   if (operation === "list") {
-    if (/^#?\d+$/u.test(search)) {
-      const issueNumber = Number(search.replace(/^#/u, ""));
-      if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) {
-        throw vibe64Error("Choose a valid issue number.", "vibe64_issue_number_invalid");
-      }
+    // A search that is only a number names an issue and is also ordinary text (a year, an error code): the
+    // numbered issue comes first on the first page, then the issues whose title or body mention the number.
+    let numbered = null;
+    // GitHub's text search already counts the numbered issue when its own title or body mention the number.
+    let numberedMentionsItself = false;
+    // A number that cannot name an issue (0, or above 2^53) is searched as text only.
+    const issueNumber = /^#?\d+$/u.test(search) ? Number(search.replace(/^#/u, "")) : 0;
+    if (Number.isSafeInteger(issueNumber) && issueNumber >= 1) {
       const found = await api(`repos/${fullName}/issues/${issueNumber}`, undefined, "GET", { allowNotFound: true });
       const matches = found && !found.pull_request && (state === "all" || found.state === state) &&
         selectedLabels.every((label) => found.labels.some((item) => item.name.toLowerCase() === label.toLowerCase()));
-      const issues = matches ? [{
-        number: found.number,
-        title: found.title,
-        url: found.html_url,
-        state: found.state.toUpperCase(),
-        updatedAt: found.updated_at,
-        author: { login: found.user?.login || "" },
-        comments: { totalCount: found.comments },
-        labels: { totalCount: found.labels.length, nodes: found.labels }
-      }] : [];
-      return {
-        ok: true,
-        repository: fullName,
-        issues,
-        total: issues.length,
-        pageInfo: { hasNextPage: false, endCursor: null },
-        searchLimit: null
-      };
+      if (matches) {
+        numbered = {
+          number: found.number,
+          title: found.title,
+          url: found.html_url,
+          state: found.state.toUpperCase(),
+          updatedAt: found.updated_at,
+          author: { login: found.user?.login || "" },
+          comments: { totalCount: found.comments },
+          labels: { totalCount: found.labels.length, nodes: found.labels }
+        };
+        numberedMentionsItself = new RegExp(`(?<![\\p{L}\\p{N}])${issueNumber}(?![\\p{L}\\p{N}])`, "u")
+          .test(`${found.title || ""}\n${found.body || ""}`);
+      }
     }
     // Search text is a literal phrase, never a user-supplied repository qualifier.
     const phrase = search.replace(/["\\\r\n]/gu, " ").trim();
@@ -320,11 +323,14 @@ export async function githubIssues(project, input = {}, options = {}) {
       list = result.data?.search;
     }
     if (!Array.isArray(list?.nodes)) throw vibe64Error("GitHub returned an unreadable issue list.", "vibe64_github_issue_list_unreadable");
+    const listed = list.nodes.filter((issue) => issue?.number);
+    const matched = listed.filter((issue) => issue.number !== numbered?.number);
+    const countedByGithub = numberedMentionsItself || matched.length < listed.length;
     return {
       ok: true,
       repository: fullName,
-      issues: list.nodes.filter((issue) => issue?.number),
-      total: useSearch ? list.issueCount : list.totalCount,
+      issues: numbered && !cursor ? [numbered, ...matched] : matched,
+      total: (useSearch ? list.issueCount : list.totalCount) + (numbered && !countedByGithub ? 1 : 0),
       pageInfo: list.pageInfo,
       searchLimit: useSearch ? 1000 : null
     };

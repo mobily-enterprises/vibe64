@@ -160,6 +160,17 @@ async function mainBranchBehind(runCommand, context, savedBranch, sessionHead, o
   return { branch: main, behind: Number.isSafeInteger(behind) && behind > 0 ? behind : 0 };
 }
 
+const HISTORY_REVIEW_PATHS = 100;
+
+/**
+ * The files a history-rewrite review lists: the first 100, with how many files there are in all, so the review can
+ * say how many it does not list.
+ * @param {string[]} paths
+ */
+function historyReviewPaths(paths = []) {
+  return { changedPathCount: paths.length, changedPaths: paths.slice(0, HISTORY_REVIEW_PATHS) };
+}
+
 async function checkSessionUpdatesDirect({
   commandOptions = {},
   operationId = crypto.randomUUID(),
@@ -202,13 +213,13 @@ async function checkSessionUpdatesDirect({
     canonicalCommit,
     sessionHead,
     worktreeTree,
-    changedPaths: (await changedPathsBetween(
+    ...historyReviewPaths(await changedPathsBetween(
       runCommand,
       context,
       context.baseCommit,
       worktreeTree,
       { commandOptions, project }
-    )).slice(0, 100)
+    ))
   } : null;
   const [{ ahead, behind }, canonicalTree] = await Promise.all([
     countAheadBehind(runCommand, context, canonicalCommit, sessionHead, { commandOptions, project }),
@@ -637,9 +648,18 @@ async function readBranchCommit(runCommand, context, branch, operationId, option
       required: false
     });
     if (fetched?.ok !== true) {
+      const gitSaid = String(fetched?.stderr || fetched?.error || "").trim();
+      if (!gitSaid || /couldn't find remote ref/iu.test(gitSaid)) {
+        throw saveError(
+          `Vibe64 couldn't read branch ${branch} from the project's repository: check its name in the Branches list.`,
+          "vibe64_session_bring_in_branch_missing",
+          { branch }
+        );
+      }
+      // Git reached no such branch for another reason (the network, the sign-in, a locked repository): say what it said.
       throw saveError(
-        `Vibe64 couldn't read branch ${branch} from the project's repository: check its name in the Branches list.`,
-        "vibe64_session_bring_in_branch_missing",
+        `Vibe64 couldn't read branch ${branch} from the project's repository: ${gitSaid.split("\n")[0].replace(/\.$/u, "")}. Check the connection and try again.`,
+        "vibe64_session_bring_in_branch_unreadable",
         { branch }
       );
     }
@@ -926,6 +946,8 @@ export {
   conflictMessage,
   prepareSessionWorkBringInDirect,
   prepareSessionWorkUpdateDirect,
+  readBranchCommit,
+  historyReviewPaths,
   readSessionAuthorityHeads,
   regenerateSessionWorkUpdateDirect,
   throwIfUpdateCancelled,

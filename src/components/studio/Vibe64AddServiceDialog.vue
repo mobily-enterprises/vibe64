@@ -228,7 +228,7 @@ function openSession() {
 function addedMessage(answered, sessionId) {
   const where = sessionLabel(sessionId);
   if (answered.added) {
-    return `Added \`${answered.added.id}\` (${answered.added.kind}) to genesis/stack.md in ${where}. Next: the AI connects your app to it.`;
+    return `Added ${answered.added.id} (${answered.added.kind}) to genesis/stack.md in ${where}. Next: the AI connects your app to it.`;
   }
   const what = selectedKind.value === "service" ? serviceName.value : KIND_LABELS[selectedKind.value];
   return `The AI declares ${what} in genesis/stack.md in ${where}, then connects your app to it.`;

@@ -136,9 +136,9 @@ onBeforeUnmount(() => {
           </v-list>
         </nav>
 
-        <main class="section-container-shell__content">
+        <div class="section-container-shell__content">
           <slot />
-        </main>
+        </div>
       </div>
     </v-sheet>
   </section>

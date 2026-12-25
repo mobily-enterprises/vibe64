@@ -221,12 +221,13 @@
 
 <script setup>
 import Vibe64DestinationButton from "../Vibe64DestinationButton.vue";
-import { computed, defineAsyncComponent, inject, ref, watch } from "vue";
+import { computed, inject, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { LongTextPreviewBlocks } from "@jskit-ai/assistant-core/client/conversation";
 import { VIBE64_AI_TASKS_KEY } from "@local/vibe64-ai-tasks/client";
 import { AI_TASK_PHASES } from "@local/vibe64-ai-tasks/shared";
 import Vibe64AsyncModuleState from "@/components/common/Vibe64AsyncModuleState.vue";
+import { defineVibe64AsyncComponent } from "@/lib/vibe64AsyncComponent.js";
 import Vibe64ProjectOnboarding from "@/components/studio/vibe64-session/Vibe64ProjectOnboarding.vue";
 import Vibe64SessionArchiveProblem from "@/components/studio/vibe64-session/Vibe64SessionArchiveProblem.vue";
 import { sessionArchiveState } from "@/lib/vibe64SessionArchiveState.js";
@@ -297,14 +298,23 @@ function openSubsystemTextLink({ event, href }, sourcePath, openSource) {
 // Files and the source viewer bring CodeMirror and the file browser (about 1.2 MB of
 // script), so they load when a session first opens Files or a source file rather
 // than with every project page.
-const Vibe64SessionFiles = defineAsyncComponent(() => import("@/components/studio/vibe64-session/Vibe64SessionFiles.vue"));
-const Vibe64SessionSourceEditor = defineAsyncComponent(() => import("@/components/studio/vibe64-session/Vibe64SessionSourceEditor.vue"));
-const Vibe64ArchitectureView = defineAsyncComponent(() => (
-  import("@local/vibe64-system-graph/client").then((module) => module.loadVibe64ArchitectureView())
-));
-const Vibe64DatabaseWorkspace = defineAsyncComponent(() => (
-  import("@local/vibe64-database-tools/client").then((module) => module.loadVibe64DatabaseWorkspace())
-));
+// Each shows a skeleton while its chunk loads, and Retry and Reload Vibe64 when it cannot (a stale chunk after a release).
+const Vibe64SessionFiles = defineVibe64AsyncComponent({
+  label: "Files",
+  loader: () => import("@/components/studio/vibe64-session/Vibe64SessionFiles.vue")
+});
+const Vibe64SessionSourceEditor = defineVibe64AsyncComponent({
+  label: "the source editor",
+  loader: () => import("@/components/studio/vibe64-session/Vibe64SessionSourceEditor.vue")
+});
+const Vibe64ArchitectureView = defineVibe64AsyncComponent({
+  label: "Architecture",
+  loader: () => import("@local/vibe64-system-graph/client").then((module) => module.loadVibe64ArchitectureView()).then((component) => ({ default: component }))
+});
+const Vibe64DatabaseWorkspace = defineVibe64AsyncComponent({
+  label: "Database",
+  loader: () => import("@local/vibe64-database-tools/client").then((module) => module.loadVibe64DatabaseWorkspace()).then((component) => ({ default: component }))
+});
 // "Go to Preview" after starting a recording: the Preview pane, on a phone
 // in place of the chat.
 const router = useRouter();

@@ -23,7 +23,7 @@ test("release history answers the default page without a limit, honours a valid 
     const runtimeRoot = path.join(projectContext.projectsRoot, ".runtime", slug);
     let clock = Date.parse("2026-10-23T10:00:00.000Z");
     const now = () => new Date(clock += 60_000).toISOString();
-    const history = createReleaseHistoryStore({ runtimeRoot: path.join(runtimeRoot, "publishing"), now });
+    const history = createReleaseHistoryStore({ runtimeRoot: path.join(runtimeRoot, "publishing"), now, logger: silentLogger });
     for (let index = 0; index < 35; index += 1) await history.create({ kind: "dry-run", status: "succeeded" });
     const newestFirst = (await history.list({ limit: 35 })).map(({ id }) => id);
 

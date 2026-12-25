@@ -1,4 +1,5 @@
 import { VIBE64_LEARNING_ROUTES, text } from "@/lib/vibe64LearningModel.js";
+import { learningErrorText } from "@/lib/vibe64LearningErrorText.js";
 import { followHeldRequest } from "@/lib/vibe64HeldRequest.js";
 
 // What each step action's server answers while it goes on (a declared check, an AI review): the lesson repeats the
@@ -64,7 +65,7 @@ function createLearningStepActions({ state, request, pending, currentLesson, mod
       }
       return result;
     } catch (cause) {
-      if (expected === viewer) state.lessonError = String(cause?.message || STEP_NOT_CONFIRMED);
+      if (expected === viewer) state.lessonError = learningErrorText(cause, STEP_NOT_CONFIRMED);
       return null;
     } finally {
       if (state.busy === `${kind}:${stepId}`) state.busy = "";
@@ -130,7 +131,7 @@ function createLearningStepActions({ state, request, pending, currentLesson, mod
       }
       return result;
     } catch (cause) {
-      if (expected === viewer) state.lessonError = String(cause?.message || "The App press was not recorded. Press the App's button again.");
+      if (expected === viewer) state.lessonError = learningErrorText(cause, "The App press was not recorded. Press the App's button again.");
       return null;
     } finally {
       exerciseObservations.delete(requestId);

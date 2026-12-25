@@ -321,7 +321,11 @@ const PROJECT_REQUEST_ERROR_STATUS = Object.freeze({
   vibe64_project_path_not_accessible: 404,
   [PRACTICE_PROJECT_DELETED_CODE]: 404,
   vibe64_project_path_not_directory: 409,
-  vibe64_project_path_symlink: 409
+  vibe64_project_path_symlink: 409,
+  // Practice access refused: another learner's or another project's, kept intact for the owner to inspect.
+  vibe64_practice_scope_mismatch: 403,
+  vibe64_practice_path_unsafe: 409,
+  vibe64_practice_scope_expired: 409
 });
 
 function isProjectRequestError(error) {

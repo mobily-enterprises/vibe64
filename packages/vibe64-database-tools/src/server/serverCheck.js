@@ -59,6 +59,9 @@ function describeFailure(error, { kind, endpoint }) {
   const user = nameIn(endpoint, "username");
   const database = nameIn(endpoint, "database");
   const address = where(endpoint);
+  // The names as a sentence reads them, with a plain word when the setting is blank.
+  const theUser = user ? `the user “${user}”` : "this user";
+  const theDatabase = database ? `the database ${database}` : "the database";
   if (code === "ECONNREFUSED") {
     return {
       state: "not-running",
@@ -94,19 +97,19 @@ function describeFailure(error, { kind, endpoint }) {
     if (errno === 1045) {
       return {
         state: "wrong-login",
-        message: `The server is running, but it didn't accept the user ${user ? `“${user}”` : ""} with that password.`
+        message: `The server is running, but it didn't accept ${theUser} with that password.`
       };
     }
     if (errno === 1049) {
       return {
         state: "database-missing",
-        message: `Your login works, but there's no database called ${database} yet. Create it with the command below.`
+        message: `Your login works, but ${database ? `there's no database called ${database} yet` : "the database doesn't exist yet"}. Create it with the command below.`
       };
     }
     if (errno === 1044) {
       return {
         state: "no-access",
-        message: `${user ? `“${user}”` : "This user"} can sign in but isn't allowed to use the database ${database}.`
+        message: `${user ? `“${user}”` : "This user"} can sign in but isn't allowed to use ${theDatabase}.`
       };
     }
   }
@@ -114,13 +117,13 @@ function describeFailure(error, { kind, endpoint }) {
     if (code === "3D000") {
       return {
         state: "database-missing",
-        message: `Your login works, but there's no database called ${database} yet. Create it with the command below.`
+        message: `Your login works, but ${database ? `there's no database called ${database} yet` : "the database doesn't exist yet"}. Create it with the command below.`
       };
     }
     if (code === "28P01" || /password authentication failed/iu.test(message)) {
       return {
         state: "wrong-login",
-        message: `The server is running, but it didn't accept the user ${user ? `“${user}”` : ""} with that password.`
+        message: `The server is running, but it didn't accept ${theUser} with that password.`
       };
     }
     if (/client password must be a string|password must be a string/iu.test(message)) {
@@ -136,7 +139,7 @@ function describeFailure(error, { kind, endpoint }) {
       };
     }
     if (code === "28000" && /role .* does not exist/iu.test(message)) {
-      return { state: "wrong-login", message: `The server is running, but it has no user called “${user}”.` };
+      return { state: "wrong-login", message: `The server is running, but it ${user ? `has no user called “${user}”` : "doesn't know this user"}.` };
     }
     if (code === "28000" && /pg_hba\.conf/iu.test(message)) {
       return {
@@ -147,7 +150,7 @@ function describeFailure(error, { kind, endpoint }) {
     if (code === "42501") {
       return {
         state: "no-access",
-        message: `${user ? `“${user}”` : "This user"} can sign in but isn't allowed to use the database ${database}.`
+        message: `${user ? `“${user}”` : "This user"} can sign in but isn't allowed to use ${theDatabase}.`
       };
     }
   }

@@ -90,7 +90,7 @@ afterEach(() => {
  * its buttons without a DOM. A node's parent isn't enumerable, so a failed assertion never diffs the tree through it.
  * The component mounts its player once Vue has set the iframe ref, after the first render: this waits for that.
  */
-async function mountPlayer({ resource = alternateVisualResource(), frame = diagramFrame(alternateVisualResource()) } = {}) {
+async function mountPlayer({ resource = alternateVisualResource(), frame = diagramFrame(alternateVisualResource()), snapshot } = {}) {
   const node = (tag, text = "") => Object.defineProperty({ children: [], props: {}, style: {}, tag, text }, "parent", { value: null, writable: true });
   const renderer = Vue.createRenderer({
     createComment: () => node("#comment"),
@@ -111,7 +111,7 @@ async function mountPlayer({ resource = alternateVisualResource(), frame = diagr
   const states = [];
   const errors = [];
   const root = node("#root");
-  const app = renderer.createApp(Player, { resource, attemptId: "attempt-one",
+  const app = renderer.createApp(Player, { resource, attemptId: "attempt-one", snapshot,
     onState: (value) => { states.push(value); }, onError: (message) => { errors.push(message); } });
   app.config.warnHandler = () => {};
   // Vitest compiles components for the server, whose setup records each one in the render's context.
@@ -239,4 +239,19 @@ it("a diagram whose verified resource is invalid says so with Reload diagram, an
   expect(view.errors).toHaveLength(2);
   expect(frame.attributes.size, "the player never touched the frame").toBe(0);
   expect(frame.element.srcdoc).toBe("");
+});
+
+it("a saved diagram state that no longer fits fails once, and Reload diagram starts the declared initial state", async () => {
+  const frame = diagramFrame(alternateVisualResource());
+  const view = await mountPlayer({ frame, snapshot: { state: "no-such-state", paused: false, labels: {} } });
+  expect(view.text(view.role("alert"))).toMatch(/saved semantic state is invalid/u);
+  expect(frame.attributes.size, "the invalid state never reached the frame").toBe(0);
+  view.button("Reload diagram").props.onClick();
+  expect(frame.element.srcdoc).toMatch(/bootstrap\(/u);
+  frame.load();
+  await until(() => view.state().phase === "ready");
+  expect(frame.inits.at(-1).snapshot, "no saved state, so the frame starts from its declared initial state").toBeUndefined();
+  expect(frame.inits.at(-1).initialState).toBe("idle");
+  expect(view.role("alert")).toBeUndefined();
+  expect(view.button("Reload diagram")).toBeUndefined();
 });

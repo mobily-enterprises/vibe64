@@ -312,13 +312,28 @@ function passCommandText(operation, result) {
   return lines.join("\n");
 }
 
+const PASS_COMMAND_TIMEOUT_MS = 120000;
+
+/**
+ * What the command says when the session does not answer in time: the work may still be going on, since a tick of every
+ * unread file is done in batches that are kept as each finishes.
+ * @param {number} timeoutMs
+ */
+function passCommandTimeoutText(timeoutMs) {
+  const waited = timeoutMs >= 60000 && timeoutMs % 60000 === 0
+    ? `${timeoutMs / 60000} minute${timeoutMs === 60000 ? "" : "s"}`
+    : `${timeoutMs / 1000} seconds`;
+  return `The pass command didn't answer in ${waited}; it may still be running. Run vibe64-helper pass status to see what was ticked, then tick again (name fewer files for a smaller batch).`;
+}
+
 /**
  * The session's `vibe64-pass` command (`vibe64-helper pass`), over the session control socket and identity as the
  * coverage command uses them.
  * @param {string} controlEnvironmentName
  * @param {string} controlFilePath
+ * @param {{ timeoutMs?: number }} [options] how long it waits for the answer
  */
-function passCommandSource(controlEnvironmentName, controlFilePath) {
+function passCommandSource(controlEnvironmentName, controlFilePath, { timeoutMs = PASS_COMMAND_TIMEOUT_MS } = {}) {
   return `#!/usr/bin/env -S node --
 import { readFileSync } from "node:fs";
 import http from "node:http";
@@ -337,7 +352,7 @@ try {
   }
   const body = JSON.stringify({ args, token: control.token, sessionId: control.sessionId, generationId: control.generationId });
   const result = await new Promise((resolve, reject) => {
-    const request = http.request({ socketPath: control.socketPath, method: "POST", path: "/agent-session-command/pass", timeout: 120000,
+    const request = http.request({ socketPath: control.socketPath, method: "POST", path: "/agent-session-command/pass", timeout: ${timeoutMs},
       headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) } }, (response) => {
       let data = "";
       response.setEncoding("utf8");
@@ -346,7 +361,7 @@ try {
       response.on("end", () => { try { resolve(JSON.parse(data)); } catch (error) { reject(error); } });
     });
     request.on("error", reject);
-    request.on("timeout", () => request.destroy(new Error("The pass command didn't answer in time.")));
+    request.on("timeout", () => request.destroy(new Error(${JSON.stringify(passCommandTimeoutText(timeoutMs))})));
     request.end(body);
   });
   if (result.ok !== true) {

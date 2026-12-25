@@ -322,6 +322,8 @@ function createAssistantRoutingPlanFinish({
     try {
       made = await recordEnded(context, state);
     } catch (error) {
+      // A refusal (its own code, a status below 500) stays that refusal; only an unexpected failure is a fault.
+      if (error?.code && Number.isInteger(error.status) && error.status >= 400 && error.status < 500) throw error;
       throw vibe64Error(`The Master pass's record could not be made: ${error?.message || "it failed"}`, "vibe64_master_pass_record_failed", { status: 500 });
     }
     if (made.running) throw vibe64Error("The Master pass's record is being made now.", "vibe64_master_pass_record_running", { status: 409 });

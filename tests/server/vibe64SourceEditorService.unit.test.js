@@ -663,6 +663,29 @@ test("the explanation cache keeps an answer for five minutes, holds at most 64 a
   });
 });
 
+test("an explanation that joined another request's generation makes its own when that generation fails", async () => {
+  const cache = createSourceEditorExplanationCache({ now: Date.now });
+  const failing = Promise.withResolvers();
+  let ownGenerations = 0;
+  const ask = (generate) => cache.run("shared-key", {
+    completedCache: true,
+    generate,
+    reuse: (template, flags) => ({ ...flags, body: template.body }),
+    validateCompleted: async () => true
+  });
+  // The first request's tab closes while it generates; the second joined it and did nothing wrong.
+  const first = ask(async () => { await failing.promise; throw new Error("The first tab closed."); });
+  const second = ask(async () => {
+    ownGenerations += 1;
+    return { id: "exp_second", body: "The second tab's own answer.", executionProfile: resolvedSourceExplanationProfile() };
+  });
+  failing.resolve();
+  await assert.rejects(first, { message: "The first tab closed." });
+  assert.equal((await second).body, "The second tab's own answer.");
+  assert.equal(ownGenerations, 1);
+  cache.close();
+});
+
 test("an explanation record is cleaned up when its owner asks, or after 30 minutes unless it is active", () => {
   const nowMs = Date.parse("2026-03-01T12:00:00.000Z");
   const minutesAgo = (minutes) => new Date(nowMs - minutes * 60_000).toISOString();
@@ -1885,7 +1908,8 @@ test("source editor runs temporary explanation chats, follow-ups, stale state, a
       startLine: 1
     });
     assert.equal(createResponse.ok, true);
-    assert.equal(createResponse.explanation.title, "app.js lines 1-1");
+    assert.equal(createResponse.explanation.title, "app.js line 1");
+    assert.ok(createResponse.explanation.messages.some((message) => message.text === "Explain src/app.js:1."), "one line is not a range");
     assert.equal(createResponse.explanation.model, resolvedSourceExplanationProfile().model);
     assert.equal(createResponse.explanation.agentThreadId, "thread-1");
     assert.equal(createResponse.explanation.stale, false);
@@ -1962,6 +1986,7 @@ test("source editor runs temporary explanation chats, follow-ups, stale state, a
     });
     assert.equal(deletedFollowupResponse.ok, false);
     assert.equal(deletedFollowupResponse.code, "vibe64_source_explanation_not_found");
+    assert.equal(deletedFollowupResponse.error, "Source explanation was not found. Explain the code again to start a new one.");
 
     // The helper ledger keeps the explanations still open and forgets the deleted one.
     const ledger = JSON.parse(await readFile(path.join(fixture.sourceEditorTempRoot, "source-editor-explanation-cleanup.json"), "utf8"));
@@ -2714,6 +2739,7 @@ test("source editor does not accept a missing cleanup acknowledgement for an inv
 
     assert.equal(response.ok, false);
     assert.equal(response.code, "vibe64_source_explanation_agent_invalid");
+    assert.equal(response.error, "The assistant's answer could not be used. Try again, or regenerate the explanation.");
     assert.equal(cleanupAttempts, 1);
     const ledgerPath = path.join(
       fixture.sourceEditorTempRoot,
@@ -5148,7 +5174,7 @@ test("source cleanup survives a restart and uses the captured destination withou
   await assert.rejects(lstat(path.dirname(retained.helper.scope.runtimeRoot)), { code: "ENOENT" });
 });
 
-test("session close names every source explanation helper that cannot close and refuses an unreadable ledger by name", async (t) => {
+test("session close names every source explanation helper that cannot close and refuses an unreadable ledger, saying what to do", async (t) => {
   let thread = 0;
   const warnings = [];
   const fixture = await createSourceEditorFixture({
@@ -5186,7 +5212,8 @@ test("session close names every source explanation helper that cannot close and 
   await writeFile(ledgerPath, "{ not json");
   await assert.rejects(fixture.service.closeExplanationsForSession("session-1"), {
     code: "vibe64_source_explanation_ledger_invalid",
-    message: "This session's source explanation helper ledger (source-editor-explanation-cleanup.json) is unreadable; it was left unchanged."
+    message: "Explanations are unavailable in this session because its helper list is damaged. Ask the workspace owner to repair or remove it, or start a new session.",
+    details: { file: "source-editor-explanation-cleanup.json" }
   });
   assert.equal(await readFile(ledgerPath, "utf8"), "{ not json");
 });

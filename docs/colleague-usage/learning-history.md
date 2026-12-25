@@ -41,8 +41,9 @@ Archiving the current lesson to start another one ends it like **Restart**,
 without finishing it. Once an attempt has ended, its step results and the code
 it recorded for code steps are removed; the archived bundle keeps what you
 built. Lessons written in either retired format, the first (quiz questions
-instead of steps) or the second (steps without a stage), still show in your
-history but cannot be started.
+instead of steps) or the second (steps without a stage), cannot be started, and
+no attempt of one is in your history: the learning space reset removed the
+attempts made before it.
 
 ## Step results
 

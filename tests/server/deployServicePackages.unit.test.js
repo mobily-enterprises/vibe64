@@ -295,7 +295,8 @@ test("a service whose - Sandbox allows: names something no machine feature stand
   assert.equal(problemOf(allowing(["fuse", "gvisor"])), null, "the allowances a machine feature stands for are taken");
   assert.deepEqual(problemOf(allowing(["fuse", "docker", "kvm"])), {
     code: "vibe64_app_package_sandbox_unsupported",
-    message: `Service ${second.id}'s - Sandbox allows: names docker, kvm, which a mobilynet package can't declare yet.`
+    message: `Service ${second.id}'s - Sandbox allows: names docker, kvm, which a mobilynet package can't declare yet. `
+      + "Remove it from the service's - Sandbox allows: line in genesis/stack.md (the coding agent can do this), Save, then deploy to production."
   });
   assert.throws(() => servicePackages({ app: "shop", deployment: allowing(["docker"]), needs: NEEDS, settings: settingsPerService(NEEDS, ENV) }),
     { code: "vibe64_app_package_sandbox_unsupported" });

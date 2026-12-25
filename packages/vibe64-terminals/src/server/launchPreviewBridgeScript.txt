@@ -1224,17 +1224,23 @@
             },
             method: "POST"
           });
+          // The proxy refuses a stale token or a sleeping Preview in plain text, so its own words are kept.
+          const answerText = await response.text();
           try {
-            payload = await response.json();
+            payload = JSON.parse(answerText);
           } catch {
-            payload = {};
+            const plainText = /^text\/plain/iu.test(String(response.headers?.get?.("content-type") || ""))
+              ? answerText.trim().slice(0, 300)
+              : "";
+            payload = plainText ? { error: plainText } : {};
           }
           if (!response.ok || payload?.ok === false) {
             throw Object.assign(new Error(String(
               payload?.error || "Preview identity exchange failed."
             )), {
               code: String(payload?.code || "vibe64_preview_identity_exchange_failed"),
-              signedOut: payload?.signedOut === true
+              signedOut: payload?.signedOut === true,
+              status: Number(response.status) || 0
             });
           }
           postToParent({
@@ -1251,6 +1257,7 @@
             ok: false,
             requestId,
             signedOut: error?.signedOut === true,
+            status: Number(error?.status) || 0,
             type: config.identityResponseMessageType,
             version: config.version
           });

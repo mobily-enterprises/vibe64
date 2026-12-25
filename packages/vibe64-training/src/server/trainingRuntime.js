@@ -118,7 +118,8 @@ function createTraining({
     projectRepositoryService: createManagedProjectRepositoryService({ projectContext, project }),
     project,
     sessions,
-    terminals
+    terminals,
+    logger
   });
   const publishLearnerChanged = createTrainingLearnerChangedPublisher(events);
 

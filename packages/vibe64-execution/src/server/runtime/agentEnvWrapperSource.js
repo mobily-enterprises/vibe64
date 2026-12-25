@@ -72,7 +72,7 @@ function parsedResponse(responseText = "") {
   try {
     return JSON.parse(responseText || "{}");
   } catch {
-    throw new Error("Vibe64 Env command returned invalid JSON.");
+    return null;
   }
 }
 
@@ -135,6 +135,12 @@ const response = await requestSocket({
   fail(error?.message || error);
 });
 const payload = parsedResponse(response);
+if (!payload || typeof payload !== "object") {
+  // A plain-text or HTML answer (a route mismatch after a restart or version skew): the change may or may not have been made.
+  fail("vibe64_agent_control_unavailable: Vibe64 answered this Env command in a form this helper cannot read, so its " +
+    "outcome is unknown: a change may have been made. Run vibe64-helper env status" + (scope ? " " + scope : "") +
+    " to see, then reconnect the assistant if this keeps happening.");
+}
 writePayload(payload);
 process.exit(Number.isInteger(payload.exitCode) ? payload.exitCode : (payload.ok === false ? 1 : 0));
 `;

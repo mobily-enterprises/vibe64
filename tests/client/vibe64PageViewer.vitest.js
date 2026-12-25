@@ -17,7 +17,7 @@ vi.mock("../../packages/vibe64-pages/src/client/pagesRequests.js", () => ({
   changeRefresh: () => async () => ({}),
   deletePage: async () => ({}),
   // Each read waits for the test to answer it.
-  listPages: (projectSlug) => new Promise((resolve) => { harness.lists.push({ projectSlug, resolve }); }),
+  listPages: (projectSlug) => new Promise((resolve, reject) => { harness.lists.push({ projectSlug, resolve, reject }); }),
   openPageView: (projectSlug, pageId) => new Promise((resolve, reject) => { harness.views.push({ projectSlug, pageId, resolve, reject }); }),
   pageTime: () => "today",
   readPage: async () => ({}),
@@ -107,6 +107,7 @@ function mount(component, props) {
     text: () => textOf(root).replace(/\s+/gu, " "),
     // The page's frame element, a new one each time the frame loads again.
     frame: () => find(root, "iframe"),
+    find: (tag) => find(root, tag),
     fire(event, payload) { for (const listener of listeners.get(event) || []) listener(payload); },
     reconnect() {
       socket.connected = false;
@@ -228,4 +229,29 @@ it("a list read answered after the list closed schedules no more reads", async (
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("the Pages list shows a skeleton and no counts until its first read answers, then the counts", async () => {
+  const list = mount(List, { projectSlug: "acme" });
+  await settle();
+  expect(harness.lists).toHaveLength(1);
+  expect(list.find("v-skeleton-loader")).not.toBeNull();
+  expect(list.text()).toContain("Current");
+  expect(list.text()).not.toMatch(/Current \(\d+\)|Archived \(\d+\)/u);
+  expect(list.text()).not.toContain("No pages yet");
+  harness.lists[0].resolve({ pages: [{ id: "summary", title: "Summary" }, { id: "old", title: "Old", archived: true }] });
+  await settle();
+  expect(list.find("v-skeleton-loader")).toBeNull();
+  expect(list.text()).toContain("Current (1)");
+  expect(list.text()).toContain("Archived (1)");
+});
+
+it("the Pages list keeps its error visible, with no skeleton and no counts, when its first read fails", async () => {
+  const list = mount(List, { projectSlug: "acme" });
+  await settle();
+  harness.lists[0].reject(new Error("The pages could not be read."));
+  await settle();
+  expect(list.find("v-skeleton-loader")).toBeNull();
+  expect(list.find("v-alert")).not.toBeNull();
+  expect(list.text()).not.toMatch(/Current \(\d+\)/u);
 });

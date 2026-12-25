@@ -1,4 +1,4 @@
-import { computed, ref, shallowRef, toValue, watch } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, toValue, watch } from "vue";
 import { useRealtimeEvent } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { AI_TASK_MESSAGES as WORDS } from "./aiTaskMessages.js";
 
@@ -6,6 +6,8 @@ import { AI_TASK_MESSAGES as WORDS } from "./aiTaskMessages.js";
 
 const SESSION_CHANGED_EVENT = "vibe64.session.changed";
 const AI_TASK_CHANGED = "ai-task-changed";
+// A read that failed is tried again after each of these waits (the socket may have stayed up, so no "connect" follows).
+const READ_RETRY_DELAYS_MS = Object.freeze([2_000, 6_000]);
 
 /**
  * The session's AI task, as its server and its viewers say it is. There is at most one, and only
@@ -25,12 +27,16 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
   const error = ref("");
   const cancelRequested = ref(false);
   const closing = ref(false);
+  // A Check now, Continue or Finish the server has not answered yet: pressed again, it would be a second request.
+  const acting = ref(false);
   const starting = ref(false);
   const viewerId = ref("");
   let readGeneration = 0;
   // Counts the answers that changed the task outside a read (a start, an action, Close, a realtime notice): a read
   // sent before one of them answers what the server held before it, so its task is never kept.
   let answers = 0;
+  let retryTimer = 0;
+  onScopeDispose(() => clearTimeout(retryTimer));
 
   const tasksPath = () => `${toValue(sessionsApiPath)}/${encodeURIComponent(toValue(sessionId))}/ai-tasks`;
   const taskPath = (suffix = "") => `${tasksPath()}/${encodeURIComponent(task.value.id)}${suffix}`;
@@ -40,8 +46,11 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
    * @param {AiTask} next
    */
   function remember(next) {
-    if (task.value?.id === next.id && next.revision < task.value.revision) return;
+    const held = task.value;
+    if (held?.id === next.id && next.revision < held.revision) return;
     task.value = next;
+    // A refusal explains a request about the task as it was; a newer state of the task has moved on from it.
+    if (held?.id !== next.id || next.revision > held.revision) error.value = "";
   }
 
   /**
@@ -51,11 +60,15 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
   function answered(next) {
     const held = task.value;
     if (next) remember(next);
-    else task.value = null;
+    else {
+      task.value = null;
+      if (held) error.value = "";
+    }
     if (task.value !== held) answers += 1;
   }
 
-  async function load() {
+  async function load(retry = 0) {
+    clearTimeout(retryTimer);
     const generation = ++readGeneration;
     const answersBefore = answers;
     if (!toValue(enabled) || !toValue(sessionId)) return;
@@ -66,11 +79,17 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
       if (answers === answersBefore) {
         const [saved = null] = tasks;
         if (saved) remember(saved);
-        else task.value = null;
+        else if (task.value) {
+          task.value = null;
+          error.value = "";
+        }
       }
       loaded.value = true;
     } catch {
-      // The next realtime notice or reconnection reads it again; nothing here is lost.
+      // Nothing is lost: the saved task is read again shortly, and by the next realtime notice or reconnection.
+      if (generation === readGeneration && retry < READ_RETRY_DELAYS_MS.length) {
+        retryTimer = setTimeout(() => void load(retry + 1), READ_RETRY_DELAYS_MS[retry]);
+      }
     }
   }
 
@@ -100,7 +119,7 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
    * @param {string} suffix
    * @param {object} [body]
    */
-  async function act(suffix, body = {}) {
+  async function send(suffix, body = {}) {
     error.value = "";
     try {
       const answer = await request(taskPath(suffix), { method: "POST", body });
@@ -111,11 +130,22 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
     }
   }
 
+  /** An action whose answer is still on its way is not sent twice. */
+  async function act(suffix, body = {}) {
+    if (acting.value) return;
+    acting.value = true;
+    try {
+      await send(suffix, body);
+    } finally {
+      acting.value = false;
+    }
+  }
+
   // Cancel means cancel. The button says Cancelling… until the server answers and can always be
-  // pressed again; the task stays on screen until the server says it has ended.
+  // pressed again, even while another action waits; the task stays on screen until the server says it has ended.
   async function cancel() {
     cancelRequested.value = true;
-    await act("/cancel");
+    await send("/cancel");
     cancelRequested.value = false;
   }
 
@@ -125,13 +155,14 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
   const finish = () => act("/finish");
 
   async function close() {
+    if (closing.value) return;
     error.value = "";
     closing.value = true;
     try {
       await request(taskPath(), { method: "DELETE" });
       answered(null);
-    } catch {
-      error.value = WORDS.closeFailed;
+    } catch (failure) {
+      error.value = failure.message || WORDS.closeFailed;
     } finally {
       closing.value = false;
     }
@@ -167,6 +198,7 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
   }, { immediate: true });
 
   return {
+    acting,
     cancel,
     cancelRequested,
     check,

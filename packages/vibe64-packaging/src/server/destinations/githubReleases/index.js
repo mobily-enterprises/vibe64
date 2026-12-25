@@ -22,6 +22,7 @@ import {
   httpUrl,
   namedFilesChecksum,
   readCredentialText,
+  registryStatusMessage,
   runTool,
   settingsOf,
   toolEnvironment,
@@ -95,7 +96,10 @@ async function findRelease({ api, repository, tag, token, addressPolicy }) {
       throw publishError("VIBE64_PUBLISH_GITHUB_REPOSITORY_NOT_VISIBLE", `GitHub has no repository ${repository} this sign-in can see.`);
     }
     if (!response.ok || !Array.isArray(response.json)) {
-      throw publishError("VIBE64_PUBLISH_GITHUB_RELEASES_FAILED", `GitHub answered ${response.status} listing releases of ${repository}.`);
+      throw publishError(
+        "VIBE64_PUBLISH_GITHUB_RELEASES_FAILED",
+        registryStatusMessage("GitHub", response.status, `listing releases of ${repository}`)
+      );
     }
     const found = response.json.find((release) => release.tag_name === tag);
     if (found || response.json.length < 100) return found || null;
@@ -116,7 +120,7 @@ async function assetDigest(asset, { api, token, addressPolicy }) {
     addressPolicy
   });
   if (!response.ok) {
-    throw publishError("VIBE64_PUBLISH_GITHUB_ASSET_FAILED", `GitHub did not return asset ${asset.name} (${response.status}).`);
+    throw publishError("VIBE64_PUBLISH_GITHUB_ASSET_FAILED", registryStatusMessage("GitHub", response.status, `reading asset ${asset.name}`));
   }
   return `sha256:${createHash("sha256").update(response.bytes).digest("hex")}`;
 }

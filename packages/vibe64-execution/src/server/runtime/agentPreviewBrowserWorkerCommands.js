@@ -188,15 +188,24 @@ async function evaluateCode(input = {}) {
   // a credential: putting it in a navigation URL overrides that valid cookie.
   const navigationUrl = new URL(input.previewUrl);
   navigationUrl.searchParams.delete("vibe64_preview_token");
-  const result = await execute(
-    browser,
-    context,
-    page,
-    state,
-    Object.freeze({ url: navigationUrl.href }),
-    outputPathFromInput(input),
-    consoleProxy
-  );
+  let result;
+  try {
+    result = await execute(
+      browser,
+      context,
+      page,
+      state,
+      Object.freeze({ url: navigationUrl.href }),
+      outputPathFromInput(input),
+      consoleProxy
+    );
+  } catch (error) {
+    // The agent's own code failed: its stack carries the line numbers it needs.
+    if (error && typeof error === "object") {
+      error.fromAgentCode = true;
+    }
+    throw error;
+  }
   return {
     logs,
     result: jsonValue(result),
@@ -448,7 +457,8 @@ const server = http.createServer(async (request, response) => {
     } catch (error) {
       return {
         code: String(error?.code || "vibe64_managed_browser_command_failed"),
-        error: redact(error?.stack || error?.message || error),
+        // A refusal is one sentence; only a failure of the agent's own eval code keeps its stack.
+        error: redact(error?.fromAgentCode ? error.stack || error.message : error?.message || error),
         ok: false
       };
     }

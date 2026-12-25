@@ -146,6 +146,12 @@ function installedTrainingContent(systemRoot, lessonTeachable) {
     );
   }
 
+  /** A draft lesson no learner can be taught: a refusal the learner reads, not an internal failure. */
+  function draftLesson(lessonCode) {
+    const message = `Lesson ${lessonCode} is draft and cannot be taught. Choose a published lesson.`;
+    return conflictFailure(message, "VIBE64_TRAINING_LESSON_DRAFT", 409, { params: { lessonCode } });
+  }
+
   async function readTopic(input = {}) {
     const topic = await readVerifiedTopic(input);
     return { ...topic, bundles: topic.bundles.map(bundle => ({ ...bundle, lesson: withoutAnswers(bundle.lesson) })) };
@@ -287,7 +293,7 @@ function installedTrainingContent(systemRoot, lessonTeachable) {
         throw new Error("Installed lesson manifest differs from the trusted content hash.");
       }
       if (!lessonTeachable(entry.status)) {
-        throw new Error(`Lesson ${lessonCode} is draft and cannot be taught. Choose a published lesson.`);
+        throw draftLesson(lessonCode);
       }
       const identity = { pin, manifest: selected.manifest, hash: lessonHash, descriptorPath: descriptor.descriptor };
       const file = await lessonFile(identity, ".", descriptor.descriptor);
@@ -318,10 +324,11 @@ function installedTrainingContent(systemRoot, lessonTeachable) {
     const bundle = topic.bundles.find(item => item.lesson.code === lessonCode);
     if (!bundle) throw new Error(`Lesson ${lessonCode} is not declared in this pinned topic.`);
     if (!lessonTeachable(bundle.status)) {
-      throw new Error(`Lesson ${lessonCode} is draft and cannot be taught. Choose a published lesson.`);
+      throw draftLesson(lessonCode);
     }
     if (bundle.hash !== lessonHash) {
-      throw new Error(`Lesson ${lessonCode} content hash changed. Resume its exact pinned revision or explicitly start a new attempt.`);
+      const message = `Lesson ${lessonCode} content hash changed. Resume its exact pinned revision or explicitly start a new attempt.`;
+      throw conflictFailure(message, "VIBE64_TRAINING_LESSON_CHANGED", 409, { params: { lessonCode } });
     }
     if (bundle.problem) throw unusableLesson(bundle);
     // The topic's declared vocabulary: its beats name host places by these names.

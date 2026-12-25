@@ -362,6 +362,21 @@ async function declaredBrowserSuite(descriptor, suiteId, readBrowserSuites) {
 }
 
 /**
+ * The package scripts the project's package.json declares now: none when the file is gone or cannot be read as JSON
+ * (a run that waited for approval meets exactly that when the file was deleted or half-written meanwhile).
+ * @param {string} cwd
+ * @returns {Promise<Record<string, unknown>>}
+ */
+async function readPackageScripts(cwd) {
+  try {
+    const record = JSON.parse(await readFile(path.join(cwd, "package.json"), "utf8"));
+    return isRecord(record?.scripts) ? record.scripts : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
  * Runs a browser test command through the session's registered browser worker.
  * @param {string} sessionId
  * @param {object} input
@@ -437,13 +452,8 @@ async function runRegisteredPlaywrightCommand(sessionId, input, {
     command = descriptor.managedNodePath;
   } else if (runner === "npm") {
     const scriptName = normalizeText(args[1]);
-    let packageRecord = null;
-    try {
-      packageRecord = JSON.parse(await readFile(path.join(cwd, "package.json"), "utf8"));
-    } catch {
-      packageRecord = null;
-    }
-    const declaredScript = normalizeText(packageRecord?.scripts?.[scriptName]);
+    const declaredScripts = await readPackageScripts(cwd);
+    const declaredScript = normalizeText(declaredScripts[scriptName]);
     if (
       args[0] !== "run" ||
       !scriptName ||
@@ -457,7 +467,7 @@ async function runRegisteredPlaywrightCommand(sessionId, input, {
       );
     }
     command = descriptor.managedNpmPath;
-    scriptText = packageRecord.scripts[scriptName];
+    scriptText = declaredScripts[scriptName];
   } else {
     return commandFailure(
       "Browser testing requires the registered managed node or npm runner, or a Stack-declared suite.",
@@ -620,8 +630,7 @@ async function runRegisteredPlaywrightCommand(sessionId, input, {
       );
     }
     if (runner === "npm") {
-      const latest = JSON.parse(await readFile(path.join(cwd, "package.json"), "utf8"));
-      if (latest.scripts?.[args[1]] !== scriptText) {
+      if ((await readPackageScripts(cwd))[args[1]] !== scriptText) {
         throw vibe64Error(
           "The test script changed while awaiting approval. Run the new command explicitly.",
           "vibe64_test_script_changed"
@@ -886,6 +895,7 @@ async function streamPlaywrightRun({ commandService, input, projectSlug = "", re
 }
 
 export {
+  readPackageScripts,
   runRegisteredPlaywrightCommand,
   startRegisteredBrowserWorker,
   stopRegisteredBrowserWorker,

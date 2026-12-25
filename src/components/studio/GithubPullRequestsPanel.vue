@@ -74,6 +74,13 @@ watch(() => route.query.createPullRequest, (value) => {
 function filter(nextState = state.value) {
   return navigate({ prState: nextState, prSearch: String(search.value || "").trim() || undefined, prCursor: undefined, pr: undefined });
 }
+// A closed or merged list, or a search, can be empty while the repository has pull requests; Open and All empty means none yet.
+const filtered = computed(() => state.value === "closed" || state.value === "merged" || Boolean(String(route.query.prSearch || "").trim()));
+const total = computed(() => list.data.value?.total || 0);
+function clearFilters() {
+  search.value = "";
+  return filter("open");
+}
 function status(item) {
   if (item.state === "MERGED") return "Merged";
   if (item.state === "CLOSED") return "Closed";
@@ -158,7 +165,7 @@ async function actionFinished({ apiPath }) {
       </v-alert>
       <template v-else-if="!number">
         <div class="d-flex justify-space-between px-2 text-label-large on-surface-variant">
-          <span>{{ list.data.value?.total || 0 }} pull requests</span><span>Recently updated</span>
+          <span>{{ total }} {{ total === 1 ? 'pull request' : 'pull requests' }}</span><span>Recently updated</span>
         </div>
         <v-list v-if="list.data.value?.pullRequests?.length" class="pa-0" density="compact" rounded="xl" border slim aria-label="GitHub pull requests">
           <template v-for="(item, index) in list.data.value.pullRequests" :key="item.number">
@@ -167,16 +174,28 @@ async function actionFinished({ apiPath }) {
               <template #prepend><v-icon :icon="icon(item)" :color="color(item)" /></template>
               <v-list-item-title class="text-title-medium text-wrap">{{ item.title }}</v-list-item-title>
               <div class="d-flex flex-wrap ga-2 text-body-small on-surface-variant mt-1">
-                <span>#{{ item.number }} · {{ status(item) }} · {{ item.author?.login }} · {{ date(item.updatedAt) }}</span>
+                <span>#{{ item.number }} · {{ status(item) }} · {{ item.author?.login || 'Deleted user' }} · {{ date(item.updatedAt) }}</span>
                 <span class="pull-requests__branch">{{ item.headRefName }} → {{ item.baseRefName }}</span>
               </div>
             </v-list-item>
           </template>
         </v-list>
-        <v-sheet v-else rounded="xl" color="surface-light" class="pa-8 text-center">
+        <v-sheet v-else-if="filtered" rounded="xl" color="surface-light" class="pa-8 text-center" data-test="pull-requests-nothing-matches">
           <v-icon icon="$callMerge" size="40" class="mb-3" />
-          <h2 class="text-title-large mb-2">No pull requests here</h2>
-          <p class="text-body-medium on-surface-variant">Try another filter, or turn your session into a pull request.</p>
+          <h2 class="text-title-large mb-2">Nothing matches</h2>
+          <p class="text-body-medium on-surface-variant mb-3">No pull requests match this search or state.</p>
+          <v-btn variant="tonal" rounded="pill" data-test="pull-requests-clear-filters" @click="clearFilters">Clear filters</v-btn>
+        </v-sheet>
+        <v-sheet v-else rounded="xl" color="surface-light" class="pa-8 text-center" data-test="pull-requests-first-use">
+          <v-icon icon="$callMerge" size="40" class="mb-3" />
+          <h2 class="text-title-large mb-2">{{ state === 'all' ? 'No pull requests yet' : 'No open pull requests' }}</h2>
+          <p class="text-body-medium on-surface-variant mb-3">Turn your session into a pull request to see it here.</p>
+          <v-btn
+            v-if="createAvailable" color="primary" variant="tonal" rounded="pill" data-test="pull-requests-create"
+            :disabled="dashboardContext.sourceOperationsSuspended" @click="createDialog = true"
+          >
+            Create from session
+          </v-btn>
         </v-sheet>
         <div class="d-flex justify-end ga-2">
           <v-btn v-if="$route.query.prCursor" variant="text" @click="navigate({ prCursor: undefined })">First page</v-btn>
@@ -192,11 +211,11 @@ async function actionFinished({ apiPath }) {
         <div class="px-2">
           <div class="d-flex align-center flex-wrap ga-2 mb-3">
             <v-chip :color="color(pr)" :prepend-icon="icon(pr)" variant="tonal">{{ status(pr) }}</v-chip>
-            <span class="text-body-medium on-surface-variant">#{{ pr.number }} · {{ pr.author?.login }}</span>
+            <span class="text-body-medium on-surface-variant">#{{ pr.number }} · {{ pr.author?.login || 'Deleted user' }}</span>
           </div>
           <h2 class="text-headline-small mb-3">{{ pr.title }}</h2>
           <div class="d-flex flex-wrap ga-3 text-body-small on-surface-variant">
-            <span>{{ pr.changedFiles }} files changed</span><span class="text-success">+{{ pr.additions }}</span><span class="text-error">−{{ pr.deletions }}</span>
+            <span>{{ pr.changedFiles }} {{ pr.changedFiles === 1 ? 'file' : 'files' }} changed</span><span class="text-success">+{{ pr.additions }}</span><span class="text-error">−{{ pr.deletions }}</span>
           </div>
         </div>
         <v-sheet rounded="xl" color="surface-light" class="pa-5 d-flex flex-column ga-4">

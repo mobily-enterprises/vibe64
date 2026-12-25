@@ -110,6 +110,7 @@
         <span
           v-if="copyStatus || attachmentStatus"
           class="text-body-small on-surface-variant"
+          role="status"
         >
           {{ attachmentStatus || copyStatus }}
         </span>
@@ -230,8 +231,17 @@ function handleTerminalAttachmentFileSelection(event) {
   void uploadAttachmentFiles(files);
 }
 
+// "Terminal text copied." is a confirmation, not a state: it goes after a few seconds.
+const COPY_STATUS_MS = 4000;
+let copyStatusTimer = null;
+
 function handleTerminalCopy() {
   copyStatus.value = "Terminal text copied.";
+  clearTimeout(copyStatusTimer);
+  copyStatusTimer = setTimeout(() => {
+    copyStatus.value = "";
+    copyStatusTimer = null;
+  }, COPY_STATUS_MS);
 }
 
 onMounted(() => {
@@ -240,6 +250,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  clearTimeout(copyStatusTimer);
   componentMounted.value = false;
   detachTerminal();
   disposeTerminalUi();

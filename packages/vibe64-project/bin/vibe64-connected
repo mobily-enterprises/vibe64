@@ -7,11 +7,11 @@
 // spawned with this process's environment. A host whose machines share project files through one group passes its
 // host profile in VIBE64_HOST_PROFILE (JSON, the settings configureVibe64Host takes); without it, the files it writes
 // get a person's own computer's modes. The step's output goes to stdout; a failure exits 1 with the adapter's message.
-import { spawn } from "node:child_process";
 import process from "node:process";
 import { configureVibe64Host } from "@local/vibe64-execution/server/hostProfile";
 import { inspectVibe64ConnectedDevelopment } from "@local/vibe64-genesis/server";
 import { runConnectedAdapterStep } from "../src/server/connectedAdapters/index.js";
+import { runStepCommand as runCommand } from "../src/server/connectedAdapters/runStepCommand.js";
 import { connectedRepositoriesInFolders } from "../src/server/connectedDevelopment.js";
 
 const ACTIONS = ["keep", "apply", "proof"];
@@ -19,21 +19,6 @@ const ACTIONS = ["keep", "apply", "proof"];
 function stop(code, message) {
   process.stderr.write(`${message}\n`);
   process.exit(code);
-}
-
-/** What Vibe64's managed command runner answers, from a child process with this one's environment. */
-function runCommand({ command, args, cwd, timeout, env }) {
-  return new Promise(resolve => {
-    let stdout = "";
-    let stderr = "";
-    const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], timeout });
-    child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
-    child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
-    child.on("error", error => resolve({ ok: false, stdout, stderr, error: error.message }));
-    child.on("close", (exitCode, signal) => resolve(exitCode === 0
-      ? { ok: true, stdout, stderr, exitCode }
-      : { ok: false, stdout, stderr, exitCode, error: `${command} ${signal ? `stopped by ${signal}` : `exited with ${exitCode}`}` }));
-  });
 }
 
 const [type, action, repository, ...rest] = process.argv.slice(2);

@@ -2,6 +2,7 @@
 // Every release and dry run: what was planned, each step, each target's
 // outcome with its proof, and the log. A running release updates live.
 import { computed, nextTick, ref } from "vue";
+import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 import { apkDownloadUrl } from "./usePublishing.js";
 import { destinationIcon, packageLabeller, proofLine, relativeTime, shortCommit, statusInfo, stepLabel } from "./publishFormat.js";
 
@@ -83,6 +84,38 @@ function progress(release) {
   return Math.round(100 * steps.filter((entry) => ["done", "failed", "skipped"].includes(entry.status)).length / steps.length);
 }
 
+// The signed APK downloads here, never by leaving the app for the file's address: when the file is gone the route answers
+// with its message, which would replace the page with raw JSON. A failure is said beside the APK button instead.
+const apkBusy = ref("");
+const apkErrors = ref({});
+// A signed APK is tens of megabytes: its download may take longer than an ordinary read.
+const APK_DOWNLOAD_MS = 10 * 60 * 1000;
+
+// The route's own words for a refusal; without an answer (no connection) or without words, a plain sentence.
+function apkFailureText(error) {
+  if (!error?.status) return "The APK could not be downloaded. Check your connection and try again.";
+  return error.messageCode === "http.request.failedWithStatus" ? "The APK could not be downloaded. Try again." : error.message;
+}
+
+async function downloadApk(release, targetId) {
+  const key = `${release.id}/${targetId}`;
+  apkBusy.value = key;
+  apkErrors.value = { ...apkErrors.value, [key]: "" };
+  try {
+    const file = await getHttpWebClient().request(apkDownloadUrl(release.id, targetId), { response: "file", timeoutMs: APK_DOWNLOAD_MS });
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(file.blob);
+    link.href = url;
+    link.download = file.fileName || "app.apk";
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    apkErrors.value = { ...apkErrors.value, [key]: apkFailureText(error) };
+  } finally {
+    apkBusy.value = "";
+  }
+}
+
 function isApk(release, targetId) {
   return targetsById.value[targetId]?.destination === "android-sideload" || release.targets?.[targetId]?.destination === "android-sideload";
 }
@@ -122,9 +155,10 @@ function isApk(release, targetId) {
               <span v-if="outcome.error" class="publish-history__error">{{ outcome.error.message }}</span>
               <span v-else class="publish-history__proof">{{ outcome.alreadyPublished ? "already published · " : "" }}{{ proofLine({ checksum: outcome.checksum, ...outcome.proof }) || statusInfo(outcome.status).label }}</span>
               <span v-if="release.kind === 'release' && outcome.status === 'proven' && isApk(release, targetId)" class="publish-history__apk">
-                <v-btn :href="apkDownloadUrl(release.id, targetId)" prepend-icon="$download" rounded="pill" size="small" variant="text">APK</v-btn>
+                <v-btn :loading="apkBusy === `${release.id}/${targetId}`" prepend-icon="$download" rounded="pill" size="small" variant="text" @click="downloadApk(release, targetId)">APK</v-btn>
                 <v-btn prepend-icon="$qrCode" rounded="pill" size="small" variant="text" @click="emit('install', { releaseId: release.id, targetId })">QR</v-btn>
               </span>
+              <span v-if="apkErrors[`${release.id}/${targetId}`]" class="publish-history__error publish-history__apk-error" role="alert">{{ apkErrors[`${release.id}/${targetId}`] }}</span>
             </li>
           </ul>
           <p v-if="release.error" class="publish-history__error">{{ release.error.message }}</p>
@@ -273,6 +307,10 @@ function isApk(release, targetId) {
 
 .publish-history__apk {
   margin-left: auto;
+}
+
+.publish-history__apk-error {
+  flex-basis: 100%;
 }
 
 .publish-history__error {

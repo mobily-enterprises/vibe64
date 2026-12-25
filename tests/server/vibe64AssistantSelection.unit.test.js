@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { __testables } from "../../packages/vibe64-runtime/src/shared/assistantSelection.js";
+import { __testables, defineVibe64AssistantSelection } from "../../packages/vibe64-runtime/src/shared/assistantSelection.js";
 import {
   VIBE64_ASSISTANT_SELECTION_METADATA,
   defineVibe64AssistantCapabilities,
@@ -215,4 +215,36 @@ test("assistant capability documents reject duplicate upstream ids", () => {
     })),
     /Duplicate assistant agent/u
   );
+});
+
+test("assistant selection refusals name the choice in a person's words and where to change it", () => {
+  const refusal = (requested, value = capabilities()) => {
+    try {
+      resolveVibe64AssistantSelection(value, requested);
+    } catch (error) {
+      return error;
+    }
+    return assert.fail("the selection was refused");
+  };
+  const modelGone = refusal({ engineId: "opencode", modelId: "deepseek-retired" });
+  assert.equal(modelGone.code, VIBE64_ASSISTANT_SELECTION_ERROR_CODES.UNAVAILABLE);
+  assert.equal(modelGone.message, "deepseek-retired is no longer available. Choose another model in Models.");
+  const locked = capabilities();
+  locked.modelProviders[0].models.push({ id: "deepseek-paid", label: "DeepSeek Paid", status: "locked" });
+  assert.equal(refusal({ engineId: "opencode", modelId: "deepseek-paid" }, locked).message,
+    "DeepSeek Paid is no longer available. Choose another model in Models.");
+  assert.equal(refusal({ engineId: "opencode", modelProviderId: "gone" }).message,
+    "The AI provider gone is no longer available. Choose another model in Models.");
+  assert.equal(refusal({ engineId: "opencode", agentId: "plan" }).message,
+    "The agent plan is no longer available. Choose another model or agent in Models.");
+  assert.equal(refusal({ engineId: "opencode", variantId: "ultra" }).message,
+    "The effort ultra is not available for DeepSeek Chat. Choose another effort in Models.");
+  assert.equal(refusal({ engineId: "codex" }).message,
+    "The codex assistant is no longer available. Choose another model in Models.");
+  const resolved = resolveVibe64AssistantSelection(capabilities(), {});
+  assert.throws(() => defineVibe64AssistantSelection({ ...resolved, modelId: "x".repeat(600) }), (error) => (
+    error.code === VIBE64_ASSISTANT_SELECTION_ERROR_CODES.INVALID &&
+    error.message === "The assistant model is not valid. Choose another in Models." &&
+    error.details.field === "modelId"
+  ));
 });

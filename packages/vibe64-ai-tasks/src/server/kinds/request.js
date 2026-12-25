@@ -28,7 +28,12 @@ function requestKind({ id, title, tray, opening, startsIdle = false }) {
    * @param {{ message?: string, title?: string, includeRecentChatContext?: boolean, assistantRouting?: object }} input
    */
   async function readRequest(_context, input) {
-    const message = String(input.message || "").trim().slice(0, MESSAGE_LIMIT);
+    const message = String(input.message || "").trim();
+    if (message.length > MESSAGE_LIMIT) {
+      throw new AppError(400, "The request is longer than 24,000 characters: shorten it or send the rest in the task's chat.", {
+        code: "vibe64_ai_task_message_too_long"
+      });
+    }
     if (!message && !startsIdle) throw new AppError(400, "Say what the AI should do.", { code: "vibe64_ai_task_message_missing" });
     const named = normalizeText(input.title).slice(0, TITLE_LIMIT);
     const summary = message.split("\n")[0].slice(0, 200) || opening;

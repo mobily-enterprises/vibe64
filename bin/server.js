@@ -24,19 +24,10 @@ import {
   VIBE64_RUNTIME_MODE_LOCAL
 } from "../server/lib/runtimeProfile.js";
 import { loadEnvFile } from "../server/lib/envFile.js";
+import { OPEN_FLAGS, startupArgumentRefusalText, startupTargetArg } from "./startupArguments.js";
 
 const SERVER_ENTRYPOINT = fileURLToPath(import.meta.url);
 const DEFAULT_LOCAL_EDITOR_BROWSER_PORT = 3001;
-
-// Every accepted browser-open spelling: true opens, false suppresses.
-const OPEN_FLAGS = new Map([
-  ["--open", true],
-  ["--open=true", true],
-  ["--open=1", true],
-  ["--no-open", false],
-  ["--open=false", false],
-  ["--open=0", false]
-]);
 
 function openFlagGiven(args, value) {
   return args.some((arg) => OPEN_FLAGS.get(String(arg || "").trim().toLowerCase()) === value);
@@ -54,64 +45,10 @@ function isDirectServerExecution({ entrypointPath = SERVER_ENTRYPOINT, ...option
   return isEntrypointExecution({ entrypointPath, ...options });
 }
 
-function unsupportedStartupArg(arg = "") {
-  const error = new Error(`Unsupported Vibe64 startup argument: ${String(arg || "").trim()}`);
-  error.code = "vibe64_invalid_startup_argument";
-  return error;
-}
-
-function readRequiredArg(args, index, optionName) {
-  const value = String(args[index + 1] || "").trim();
-  if (!value) {
-    throw unsupportedStartupArg(optionName);
-  }
-  return value;
-}
-
 function parseStartupArgs(args = process.argv.slice(2)) {
-  let startupSlug = "";
-  let targetRoot = "";
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = String(args[index] || "").trim();
-    if (!arg) {
-      continue;
-    }
-    const normalized = arg.toLowerCase();
-    if (OPEN_FLAGS.has(normalized)) {
-      continue;
-    }
-    if (normalized === "--project") {
-      const targetArg = readRequiredArg(args, index, arg);
-      if (startupSlug || targetRoot) {
-        throw unsupportedStartupArg(targetArg);
-      }
-      targetRoot = path.resolve(targetArg);
-      startupSlug = localStartupSlugForTargetRoot(targetRoot);
-      index += 1;
-      continue;
-    }
-    if (normalized.startsWith("--project=")) {
-      const targetArg = arg.slice("--project=".length).trim();
-      if (!targetArg || startupSlug || targetRoot) {
-        throw unsupportedStartupArg(arg);
-      }
-      targetRoot = path.resolve(targetArg);
-      startupSlug = localStartupSlugForTargetRoot(targetRoot);
-      continue;
-    }
-    if (arg.startsWith("-")) {
-      throw unsupportedStartupArg(arg);
-    }
-    if (startupSlug || targetRoot) {
-      throw unsupportedStartupArg(arg);
-    }
-    targetRoot = path.resolve(arg);
-    startupSlug = localStartupSlugForTargetRoot(targetRoot);
-  }
-  if (!startupSlug && !targetRoot) {
-    targetRoot = process.cwd();
-    startupSlug = localStartupSlugForTargetRoot(targetRoot);
-  }
+  const target = startupTargetArg(args);
+  const targetRoot = target ? path.resolve(target) : process.cwd();
+  const startupSlug = localStartupSlugForTargetRoot(targetRoot);
   return {
     openOnStart: shouldOpenStartupBrowser(args, {
       targetRoot
@@ -283,7 +220,12 @@ async function main() {
 
 if (isDirectServerExecution()) {
   main().catch((error) => {
-    console.error("Failed to start Vibe64 server:", error);
+    const refusal = startupArgumentRefusalText(error);
+    if (refusal) {
+      console.error(refusal);
+    } else {
+      console.error("Failed to start Vibe64 server:", error);
+    }
     process.exitCode = 1;
   });
 }

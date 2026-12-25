@@ -3,6 +3,7 @@
     :model-value="open"
     :fullscreen="smAndDown"
     max-width="760"
+    :persistent="sending"
     scrollable
     @update:model-value="(value) => !value && close()"
   >
@@ -16,6 +17,7 @@
         <h2 id="vibe64-problem-report-title">Report a problem</h2>
         <v-btn
           aria-label="Close Report a problem"
+          :disabled="sending"
           icon="$close"
           title="Close"
           variant="text"
@@ -69,13 +71,26 @@
           :data-vibe64-problem-report-consent="consent.id"
         />
 
-        <v-alert v-if="error" class="mt-3" type="error" variant="tonal" role="alert">{{ error }}</v-alert>
+        <v-alert v-if="error" class="mt-3" type="error" variant="tonal" role="alert">
+          {{ error }}
+          <!-- A report that could not be gathered has nothing to send, copy or download: gathering again is the way on. -->
+          <template v-if="!bundle && !collecting" #append>
+            <v-btn variant="text" data-vibe64-problem-report-retry @click="collect">Try again</v-btn>
+          </template>
+        </v-alert>
         <div v-if="collecting" class="vibe64-problem-report__collecting mt-4" role="status">
           <v-progress-circular indeterminate size="20" width="2" />
           <span class="text-body-medium">Gathering what Vibe64 saw…</span>
         </div>
 
-        <section v-else-if="bundle" class="vibe64-problem-report__review mt-4" aria-label="What this report includes">
+        <!-- The review stays while it is gathered again (the chat ticked in or out), dimmed, so nothing collapses. -->
+        <section
+          v-if="bundle"
+          class="vibe64-problem-report__review mt-4"
+          :class="{ 'vibe64-problem-report__review--stale': collecting }"
+          :aria-busy="collecting ? 'true' : 'false'"
+          aria-label="What this report includes"
+        >
           <div class="vibe64-problem-report__review-head">
             <h3 class="text-title-small">What this report includes</h3>
             <v-chip size="small" variant="tonal" data-vibe64-problem-report-hidden>
@@ -95,6 +110,20 @@
             </v-expansion-panel>
           </v-expansion-panels>
         </section>
+        <!-- The host could not say where reports go: Send is missing for now, not for good, so checking again is offered. -->
+        <v-alert
+          v-if="bundle && deliveryError"
+          class="mt-3"
+          type="warning"
+          variant="tonal"
+          role="status"
+          data-vibe64-problem-report-delivery-error
+        >
+          {{ deliveryError }}
+          <template v-if="!collecting" #append>
+            <v-btn variant="text" data-vibe64-problem-report-delivery-retry @click="collect">Check again</v-btn>
+          </template>
+        </v-alert>
       </v-card-text>
 
       <v-card-actions class="vibe64-problem-report__actions">
@@ -122,7 +151,7 @@
             {{ copied ? "Copied" : "Copy" }}
           </v-btn>
           <v-spacer />
-          <v-btn variant="text" @click="close">Cancel</v-btn>
+          <v-btn :disabled="sending" variant="text" @click="close">Cancel</v-btn>
           <v-btn
             v-if="delivery"
             :disabled="!draftId || collecting"
@@ -177,6 +206,8 @@ const copied = ref(false);
 const bundle = ref(null);
 const draftId = ref("");
 const delivery = ref(null);
+// Why Send is not offered when the host could not be asked where reports go (it sends somewhere, or nowhere, unknown).
+const deliveryError = ref("");
 const reference = ref("");
 const sentMessage = ref("");
 // Where the person follows the sent report, when the host gives an https address.
@@ -221,6 +252,7 @@ async function collect() {
     bundle.value = answer.bundle;
     draftId.value = answer.draftId;
     delivery.value = answer.delivery || null;
+    deliveryError.value = String(answer.deliveryError || "");
     for (const consent of consents.value) {
       if (!(consent.id in consentChoices)) consentChoices[consent.id] = consent.default === true;
     }
@@ -228,6 +260,7 @@ async function collect() {
     if (current !== collection) return;
     bundle.value = null;
     draftId.value = "";
+    deliveryError.value = "";
     error.value = String(failure?.message || "") || "The report could not be gathered. Try again.";
   } finally {
     if (current === collection) collecting.value = false;
@@ -241,6 +274,7 @@ function reset() {
   bundle.value = null;
   draftId.value = "";
   delivery.value = null;
+  deliveryError.value = "";
   reference.value = "";
   sentMessage.value = "";
   sentLink.value = "";
@@ -330,6 +364,10 @@ async function send() {
 
 .vibe64-problem-report__review-head {
   justify-content: space-between;
+}
+
+.vibe64-problem-report__review--stale {
+  opacity: 0.6;
 }
 
 .vibe64-problem-report__parts {

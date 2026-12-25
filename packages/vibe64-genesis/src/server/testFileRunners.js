@@ -122,7 +122,7 @@ const RUNNERS = Object.freeze([
     at: (t, i) => base(t[i]) === "cargo" && t[i + 1] === "test",
     check: (words, files) => {
       const selects = words.slice(2).find((word) => CARGO_TARGETS.test(word));
-      if (selects) return { reason: `cargo test runs only the integration test targets the files are, and ${selects} selects others`, fix: "" };
+      if (selects) return { reason: `cargo test runs only the integration test targets the files are, and ${selects} selects others`, fix: `remove ${selects} from the command, or run the part whole` };
       const other = files.find((file) => !/(?:^|\/)tests\/[^/]+\.rs$/u.test(own(file, "")));
       return other === undefined ? null : {
         reason: `cargo test runs integration test targets, tests/<name>.rs files, and ${other} is none`,

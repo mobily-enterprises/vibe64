@@ -637,3 +637,14 @@ test('the overview reads each import, UI call and registration a fixed number of
   }
   assert.deepEqual(counts[1], counts[0], 'reads do not grow with the number of owners and pages');
 });
+
+test('each subsystem circle a person can focus is named, and says Enter opens it', () => {
+  const architecture = {
+    subsystems: [{ id: 'orders', title: 'Orders', root: 'orders', fileIds: ['orders.file'] }, { id: 'untitled', root: 'misc', fileIds: ['misc.file'] }],
+    files: [{ id: 'orders.file', subsystemId: 'orders', sourceLines: 10 }, { id: 'misc.file', subsystemId: 'untitled', sourceLines: 5 }],
+    relations: [], entryPoints: []
+  };
+  const nodes = new Map(architectureOverview(architecture).nodes.map(node => [node.id, node]));
+  assert.equal(nodes.get('orders').ariaLabel, 'Subsystem Orders. Press Enter to open it.');
+  assert.equal(nodes.get('untitled').ariaLabel, 'Subsystem misc. Press Enter to open it.', 'a subsystem without a title is named by its folder');
+});

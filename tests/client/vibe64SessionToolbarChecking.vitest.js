@@ -54,7 +54,9 @@ async function renderTab(session) {
     classes: (tab.match(/class="([^"]*)"/u)?.[1] || "").split(/\s+/u),
     status: html.match(/<dt[^>]*>Status<\/dt><dd[^>]*>([^<]*)<\/dd>/u)?.[1] || "",
     // What marks its state where the dot is: the needs-you icon, or the dot.
-    mark: html.includes("studio-ai-sessions__needs-you") ? "needs-you icon" : html.includes("studio-ai-sessions__status-dot") ? "dot" : ""
+    mark: html.includes("studio-ai-sessions__needs-you") ? "needs-you icon"
+      : html.includes("studio-ai-sessions__status-icon") ? "stopped icon"
+        : html.includes("studio-ai-sessions__status-dot") ? "dot" : ""
   };
 }
 
@@ -137,5 +139,26 @@ describe("session tab that needs the person", () => {
     expect(idle.classes).not.toContain("studio-ai-sessions__tab--needs-you");
     expect(idle.mark).toBe("dot");
     expect(idle.ariaLabel).not.toMatch(/needs you/u);
+  });
+});
+
+// A blocked or failed session was told from a healthy one by the dot's colour alone, and its accessible name left its
+// status out (Quality pass, 25 Dec 2026): an icon takes the dot's place, and the name says it.
+describe("session tab that is blocked or failed", () => {
+  it.each(["blocked", "failed"])("shows a %s session with an icon where its dot is and its status in its name", async (status) => {
+    const tab = await renderTab({ ...base, status });
+    expect(tab.mark).toBe("stopped icon");
+    expect(tab.ariaLabel).toMatch(new RegExp(`, ${status}\\.$`, "u"));
+  });
+
+  it("keeps an idle or active session's dot, and shows an archiving one by its archiving words", async () => {
+    for (const status of ["idle", "active"]) {
+      const tab = await renderTab({ ...base, status });
+      expect(tab.mark).toBe("dot");
+      expect(tab.ariaLabel).not.toMatch(/blocked|failed/u);
+    }
+    const archiving = await renderTab({ ...base, status: "failed", archiving: true });
+    expect(archiving.mark).toBe("dot");
+    expect(archiving.ariaLabel).toMatch(/Archiving session\.$/u);
   });
 });

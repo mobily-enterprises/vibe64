@@ -190,28 +190,34 @@ const browserLoan = useBrowserLoan({ projectSlug, sessionId: computed(() => sele
     />
     <section class="generated-ui-screen generated-ui-screen--studio studio-screen d-flex flex-column ga-3">
       <BrowserLoanBanner :browser-loan="browserLoan" />
-      <v-alert
-        v-if="pageError"
-        type="error"
-        variant="tonal"
-        border="start"
-        class="studio-screen__alert"
+      <!-- Notices float over the top of the workspace: when one comes or goes, nothing under the person's pointer moves. -->
+      <div
+        v-if="pageError || projectClosedNotice"
+        class="studio-screen__notices"
       >
-        {{ pageError }}
-      </v-alert>
-      <v-alert
-        v-if="projectClosedNotice"
-        type="info"
-        variant="tonal"
-        border="start"
-        class="studio-screen__alert"
-        data-testid="vibe64-project-closed-notice"
-      >
-        {{ projectClosedNotice }}
-        <template #append>
-          <v-btn variant="text" :loading="projectReopening" @click="reopenProject">Reopen</v-btn>
-        </template>
-      </v-alert>
+        <v-alert
+          v-if="pageError"
+          type="error"
+          variant="tonal"
+          border="start"
+          class="studio-screen__alert"
+        >
+          {{ pageError }}
+        </v-alert>
+        <v-alert
+          v-if="projectClosedNotice"
+          type="info"
+          variant="tonal"
+          border="start"
+          class="studio-screen__alert"
+          data-testid="vibe64-project-closed-notice"
+        >
+          {{ projectClosedNotice }}
+          <template #append>
+            <v-btn variant="text" :loading="projectReopening" @click="reopenProject">Reopen</v-btn>
+          </template>
+        </v-alert>
+      </div>
 
       <!-- The current lesson's steps, in Learn mode. -->
       <Vibe64LearningStage />
@@ -297,7 +303,25 @@ const browserLoan = useBrowserLoan({ projectSlug, sessionId: computed(() => sele
   max-width: none;
   min-height: 0;
   overflow: hidden;
+  position: relative;
   width: 100%;
+}
+
+.studio-screen__notices {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  inset-block-start: 0.5rem;
+  inset-inline: 0.5rem;
+  pointer-events: none;
+  position: absolute;
+  z-index: 4;
+}
+
+.studio-screen__alert {
+  background: rgb(var(--v-theme-surface));
+  box-shadow: var(--v64-elevation-2);
+  pointer-events: auto;
 }
 
 .studio-screen__panel {

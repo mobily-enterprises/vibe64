@@ -17,6 +17,7 @@ import {
 import {
   canUseVibe64Assistant,
   unavailableAssistantError,
+  VIBE64_ASSISTANT_ACCESS_ERROR_CODES,
   VIBE64_AGENT_PROVIDERS,
   defineVibe64AssistantAccess,
   defineVibe64AssistantCapabilities,
@@ -36,7 +37,8 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 
 function mergeRoutingCatalogPage(catalog, page, revisionError) {
   catalog ||= { ...page, modelProviders: [] };
-  if (catalog.revision !== page.revision) throw new Error(revisionError);
+  // Reading the pages again settles it, so the person is told to retry.
+  if (catalog.revision !== page.revision) throw Object.assign(new Error(revisionError), { retryable: true });
   for (const row of page.modelProviders) {
     const existing = catalog.modelProviders.find(({ id }) => id === row.id);
     if (!existing) catalog.modelProviders.push({ ...row, models: [...row.models] });
@@ -157,6 +159,8 @@ function createSessionAgentRouting({
     const preflight = resolveAssistantPurpose({ ...resolution, validateModels: false });
     if (!preflight.available || !validateModels) return preflight;
     const catalogs = [];
+    // What the person is told when an engine's catalogue could not be read: the failure is told in words, never raw.
+    const catalogFailures = [];
     const readCatalog = (provider, catalogInput) => readFact(
       `catalog:${provider.id}:${JSON.stringify(catalogInput)}`,
       () => providerCapabilities(provider, catalogInput, { vibe64User: actor })
@@ -189,13 +193,19 @@ function createSessionAgentRouting({
           catalog = mergeRoutingCatalogPage(catalog, page, "The model catalogue changed. Retry routing.");
         }
         catalogs.push(catalog);
-      } catch {
+      } catch (failure) {
         // An unreadable catalogue makes its destination unavailable. It must
         // not fail an independent role.
         for (const fact of connectionAccess) if (fact.engineId === engineId) fact.available = false;
+        catalogFailures.push(failure?.retryable ? failure.message : "The model catalogue could not be read. Retry routing in a moment.");
       }
     }
-    return resolveAssistantPurpose({ ...resolution, catalogs });
+    const decision = resolveAssistantPurpose({ ...resolution, catalogs });
+    // Access facts were all available before the catalogues were read, so an unavailable connection now is a catalogue
+    // that could not be read, which the person can retry, not a connection to repair.
+    return catalogFailures.length && !decision.available && decision.reasonCode === VIBE64_ASSISTANT_ACCESS_ERROR_CODES.UNAVAILABLE
+      ? { ...decision, message: catalogFailures[0] }
+      : decision;
   }
 
   async function inspectAssistantPurposes(input = {}, options = {}) {

@@ -173,7 +173,8 @@ export function layoutErdRings(nodes, authoredRings, gap = RING_GAP) {
   const placed = new Set(authored.flat());
   const rings = authored.map((ring) => ring.map((id) => byId.get(id)).filter(Boolean)).filter((ring) => ring.length);
   const remaining = ordered.filter((node) => !placed.has(node.id));
-  if (authoredRings?.length && remaining.length) {
+  // Stored rings may name none of these nodes: then there is no ring to extend, and the remaining nodes form their own.
+  if (authoredRings?.length && rings.length && remaining.length) {
     rings.at(-1).push(...remaining);
   } else {
     for (let start = 0, size = 8; start < remaining.length; start += size, size += 8) {

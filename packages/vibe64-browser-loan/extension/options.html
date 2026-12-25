@@ -12,11 +12,13 @@
       li span { word-break: break-all; }
       button { padding: 4px 12px; }
       .muted { color: #555; }
+      .error { color: #b3261e; }
     </style>
   </head>
   <body>
     <h1>Always-allowed sites</h1>
     <p class="muted">The AI of each workspace acts on its sites without asking; another workspace still asks. They stay in this browser profile and are never sent anywhere.</p>
+    <p id="error" class="error" role="alert" hidden></p>
     <div id="workspaces"></div>
     <p id="empty" class="muted" hidden>No site is always allowed. The AI asks before its first action on each site.</p>
     <script type="module" src="options.js"></script>

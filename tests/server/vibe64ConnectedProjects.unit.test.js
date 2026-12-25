@@ -227,3 +227,22 @@ test("the page's state names each connection nothing in the session installs, wi
     assert.deepEqual((await settings.connectedProjectsState({})).unused, []);
   });
 });
+
+test("a refused connection list names the repository it is about by its position and name", () => {
+  const second = { name: "Shop library", repository: "https://github.com/example/shop-lib", relationship: "dependency" };
+  const refusal = (entries, message) => assert.throws(() => normalizeConnectedProjects({ repositories: entries }),
+    { code: "vibe64_connections_invalid", message });
+  refusal([library, { ...second, repository: "https://token@github.com/example/shop-lib" }],
+    "vibe64.connections.json: Repository 2 (Shop library): Use a GitHub HTTPS repository URL without credentials, query or fragment.");
+  refusal([library, composition, { ...second, relationship: "unknown" }],
+    "vibe64.connections.json: Repository 3 (Shop library): Relationship must be dependency or composition.");
+  refusal([library, { ...second, name: " " }],
+    "vibe64.connections.json: Repository 2: Each repository needs a name of 1–100 characters on one line.");
+  refusal([library, { ...second, name: "Bad\nname", relationship: "unknown" }],
+    "vibe64.connections.json: Repository 2: Each repository needs a name of 1–100 characters on one line.");
+  refusal([library, { ...second, repository: library.repository }],
+    "vibe64.connections.json: Repository 2 (Shop library): A repository may appear only once, regardless of its display name.");
+  refusal([library, { ...second, sourceRoot: "/x" }],
+    "vibe64.connections.json: Repository 2 (Shop library): Each repository must contain name, repository and relationship, with optional type and script.");
+  refusal([library, null], "vibe64.connections.json: Repository 2: Each repository must contain name, repository and relationship, with optional type and script.");
+});

@@ -38,7 +38,7 @@ Narrow it down:
 | --- | --- |
 | `--since 2h` | Events from the last two hours. Also `90s`, `30m`, `7d`, or an ISO time such as `2026-11-14T05:00:00Z`. |
 | `--until TIME` | Events before that time. |
-| `--kind turn,connection` | Only those kinds: `turn`, `conversation`, `process`, `connection`, `request`, `server`. |
+| `--kind turn,connection` | Only those kinds: `turn`, `conversation`, `process`, `connection`, `request`, `server`, `routing`. |
 | `--project NAME` | The project to use when two projects have a session with that id; the command says so. |
 | `--json` | One JSON object per line, for tools. |
 | `--state-root DIR` | Another Vibe64 state folder (see below). |
@@ -70,6 +70,9 @@ answers **No timeline for session …**.
   a running turn; the timeline shows the two side by side.
 - **Failed requests**: a request about the session that failed on Vibe64's side
   (status 500 or above), with its method, route, status and error code.
+- **Routing**: a message of a chat's routing that was not delivered to the AI
+  (**Routed request not delivered to the AI**), or an automatic next step that
+  was refused (**Automatic next step not started**), with its error code.
 - **Server stopping**: Vibe64 stopping while the session was in use.
 
 It records ids, states, reasons and error codes only. It never holds your

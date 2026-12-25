@@ -191,6 +191,11 @@ onBeforeUnmount(() => editor?.destroy());
   overflow: hidden;
 }
 
+.database-sql-editor:focus-within {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: -2px;
+}
+
 .database-sql-editor :deep(.cm-editor),
 .database-sql-editor :deep(.cm-scroller) {
   height: 100%;

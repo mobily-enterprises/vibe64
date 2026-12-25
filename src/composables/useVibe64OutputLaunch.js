@@ -22,6 +22,10 @@ import { usePlannedRestart } from "@/composables/usePlannedRestart.js";
 
 const TERMINAL_STOP_POLL_INTERVAL_MS = 100;
 const TERMINAL_STOP_POLL_ATTEMPTS = 50;
+const STOP_STILL_STOPPING = "The output is still stopping. Check again in a moment.";
+const START_WORK_IN_PROGRESS = "Work is in progress. Try again when it finishes.";
+const START_TARGET_UNAVAILABLE = "This output is not available.";
+const START_OUTPUTS_NOT_READY = "Outputs for this session are not ready yet. Try again in a moment.";
 
 function delay(milliseconds = 0) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -237,6 +241,18 @@ function useVibe64OutputLaunch({ busy, embeddedPreview, outputs, outputTerminal,
   }
 
   /**
+   * Why a start cannot begin now, in words for the person: "" when nothing needs saying (a start or a run is already
+   * under way), null when it can begin.
+   */
+  function startRefusal({ currentSessionId, externalBusy, forceRestart, ignoreExternalBusy, outputTarget }) {
+    if (!currentSessionId || !canLoadOutputs.value) return START_OUTPUTS_NOT_READY;
+    if (operationBusy.value || (!forceRestart && terminalIsRunning.value)) return "";
+    if (!forceRestart && !ignoreExternalBusy && externalBusy) return START_WORK_IN_PROGRESS;
+    if (outputTarget.available === false || !outputTarget.id) return START_TARGET_UNAVAILABLE;
+    return null;
+  }
+
+  /**
    * Starts a target. The start names the run this tab shows, or none, so the server returns a run another
    * start began meanwhile instead of replacing it; `automatic` marks a start the person did not ask for. It names
    * itself (`startId`): one that waits answers as starting and the page follows it, and so does one whose answer
@@ -253,15 +269,10 @@ function useVibe64OutputLaunch({ busy, embeddedPreview, outputs, outputTerminal,
     const externalBusy = readRefOrGetterValue(busy);
     const currentSessionId = sessionId.value;
     const startedScopeKey = launchScopeKey.value;
-    if (
-      !currentSessionId ||
-      !canLoadOutputs.value ||
-      operationBusy.value ||
-      (!forceRestart && terminalIsRunning.value) ||
-      (!forceRestart && !ignoreExternalBusy && externalBusy) ||
-      outputTarget.available === false ||
-      !outputTarget.id
-    ) {
+    const refusal = startRefusal({ currentSessionId, externalBusy, forceRestart, ignoreExternalBusy, outputTarget });
+    if (refusal !== null) {
+      // A start the person asked for says why it did not begin; one they did not ask for stays quiet.
+      if (refusal && !automatic && !String(autoStartAttemptKey || "").trim()) launchError.value = refusal;
       return false;
     }
     if (applyDefaultDisplay) {
@@ -361,7 +372,10 @@ function useVibe64OutputLaunch({ busy, embeddedPreview, outputs, outputTerminal,
       });
       applyLaunchTerminalSession(stopped);
       await refresh();
-      return await waitForStoppedTerminal();
+      if (await waitForStoppedTerminal()) return true;
+      // The server took the Stop; the run has not ended yet. It is not a failure to try again.
+      launchError.value = STOP_STILL_STOPPING;
+      return false;
     } catch (error) {
       launchError.value = String(error?.message || "Preview could not be stopped.");
       await refresh();
@@ -445,6 +459,11 @@ function useVibe64OutputLaunch({ busy, embeddedPreview, outputs, outputTerminal,
     if (active || !pausedByRestart.value) return;
     pausedByRestart.value = false;
     launchError.value = "";
+  });
+
+  // The still-stopping notice goes with the run it spoke of.
+  watch(terminalIsRunning, (running) => {
+    if (!running && launchError.value === STOP_STILL_STOPPING) launchError.value = "";
   });
 
   watch([previewState, terminalIndicatorState, launchError], ([state, indicator]) => {

@@ -44,6 +44,16 @@ async function optionalJson(tree, relative) {
   }
 }
 
+/** A composer lock's text as the object it holds, or null for no lock; a lock that is not JSON is refused by name. */
+function parsedLock(lockText, name) {
+  if (lockText === null) return null;
+  try {
+    return JSON.parse(lockText);
+  } catch {
+    throw vibe64Error(`${name} is not valid JSON. Restore it, or prepare the workspace again.`, "vibe64_connected_composer_manifest_invalid");
+  }
+}
+
 function lockedPackages(lock) {
   return [...(lock?.packages || []), ...(lock?.["packages-dev"] || [])];
 }
@@ -76,7 +86,7 @@ async function composerPlan({ connections, sessionSourceRoot }) {
     return { lockText: null, manifestText: "", packages: [], unused, vendorDir: "vendor" };
   }
   const lockText = await readDerivedFile(sessionSourceRoot, "composer.lock");
-  const lock = lockText === null ? null : JSON.parse(lockText);
+  const lock = parsedLock(lockText, "composer.lock");
   const locked = new Map(lockedPackages(lock).map(entry => [entry.name, entry.version]));
   const required = new Set([...Object.keys(manifest.require || {}), ...Object.keys(manifest["require-dev"] || {})]);
   const packages = [];
@@ -203,7 +213,7 @@ async function proveComposer({ connection, connections, sessionSourceRoot, runCo
     return notInEffect(`${DERIVED_MANIFEST} no longer matches composer.json and the connected copies; prepare the workspace again.`);
   }
   const lockText = await readDerivedFile(sessionSourceRoot, DERIVED_LOCK);
-  const lockEntry = lockedPackages(lockText === null ? null : JSON.parse(lockText)).find(entry => entry.name === own.name);
+  const lockEntry = lockedPackages(parsedLock(lockText, DERIVED_LOCK)).find(entry => entry.name === own.name);
   const lockedRoot = lockEntry?.dist?.type === "path" ? await realpath(String(lockEntry.dist.url || "")).catch(() => "") : "";
   if (lockedRoot !== own.root) {
     return notInEffect(`${DERIVED_LOCK} does not lock ${own.name} to the connected copy; prepare the workspace again.`);
@@ -272,7 +282,7 @@ async function lockedComposer({ connection, sessionSourceRoot, runCommand = null
   if (typeof own?.name !== "string" || !own.name) return [];
   const manifest = await optionalJson(sessionSourceRoot, "composer.json");
   const lockText = await readDerivedFile(sessionSourceRoot, "composer.lock");
-  const entry = lockedPackages(lockText === null ? null : JSON.parse(lockText)).find(candidate => candidate.name === own.name);
+  const entry = lockedPackages(parsedLock(lockText, "composer.lock")).find(candidate => candidate.name === own.name);
   const required = Object.hasOwn(manifest?.require || {}, own.name) || Object.hasOwn(manifest?.["require-dev"] || {}, own.name);
   if (!entry && !required) return [];
   const versions = {

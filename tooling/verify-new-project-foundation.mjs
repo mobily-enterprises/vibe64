@@ -38,10 +38,14 @@ function run(command, args, { cwd, env = process.env, stdio = "inherit" } = {}) 
   });
 }
 
-async function waitForHealth(url) {
-  const deadline = Date.now() + START_TIMEOUT_MS;
+export async function waitForHealth(url, child = null, timeoutMs = START_TIMEOUT_MS) {
+  const deadline = Date.now() + timeoutMs;
   let lastError = null;
   while (Date.now() < deadline) {
+    // An app that has already exited will never answer: say so now, with how it ended, not after the whole wait.
+    if (child && (child.exitCode !== null || child.signalCode)) {
+      throw new Error(`The created application exited (code=${child.exitCode}, signal=${child.signalCode || "none"}) before it became healthy. Its own output is above.`);
+    }
     try {
       const response = await fetch(url);
       if (response.ok && (await response.json()).ok === true) {
@@ -140,7 +144,7 @@ export async function verifyNewProjectFoundation() {
       },
       stdio: "inherit"
     });
-    await waitForHealth(`http://127.0.0.1:${port}/api/health`);
+    await waitForHealth(`http://127.0.0.1:${port}/api/health`, server);
     process.stdout.write("Fresh Vibe64 JSKIT project installed, verified, built, and started successfully.\n");
   } finally {
     if (server) {

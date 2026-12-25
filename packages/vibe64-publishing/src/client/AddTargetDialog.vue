@@ -84,14 +84,13 @@ async function add() {
         </template>
       </v-card-title>
       <v-card-text>
-        <div v-if="!chosen" class="publish-destinations" role="list">
+        <div v-if="!chosen" aria-label="Destinations" class="publish-destinations" role="group">
           <button
             v-for="entry in ordered"
             :key="entry.id"
             :class="`publish-destination--${destinationAccent(entry.id)}`"
             :disabled="Boolean(missing(entry))"
             class="publish-destination"
-            role="listitem"
             type="button"
             @click="pick(entry.id)"
           >

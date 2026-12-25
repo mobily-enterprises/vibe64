@@ -8,6 +8,9 @@ const CONVERSATION_SIZE_WATCH_MS = 60_000;
 const CHANGE_CHECK_MS = 10_000;
 // Stop rounds for background items: a stopped item's agent may have started another before it stopped.
 const BACKGROUND_STOP_ROUNDS = 3;
+// The chat's note, once for the conversation, while a stop at 2 GB has not gone through: the turn still works and writes.
+const CONVERSATION_SIZE_STOP_FAILED = "This AI conversation reached 2 GB, but Vibe64 could not stop its turn yet. " +
+  "It tries again within a minute; you can also press **Stop**.";
 
 /**
  * Watches each session's working turn: once its AI conversation reaches 2 GB, the turn stops, with every background
@@ -49,6 +52,19 @@ function createConversationSizeWatch({
     });
   }
 
+  /** Tells the chat, once per conversation, that the stop at 2 GB did not go through and is tried again. */
+  async function noteStopFailed(runtime, sessionId, conversation) {
+    const turn = await runtime.store.writeConversationSystemMessage(sessionId, {
+      messageId: `conversation-size-stop-failed-${conversation.engineId}-${conversation.conversationId}`,
+      text: CONVERSATION_SIZE_STOP_FAILED
+    });
+    if (!turn) return;
+    await publishSessionChanged(sessionId, {
+      reason: "conversation-size",
+      payload: { conversationLogPatch: { type: "upsert-turn", turn } }
+    });
+  }
+
   /** Measures the turn's conversation now, and stops the turn at 2 GB. */
   async function check(watch, projectSlug, sessionId) {
     await project.runInProjectContext(projectSlug, async () => {
@@ -61,6 +77,10 @@ function createConversationSizeWatch({
       watch.stopping = true;
       try {
         await stop(runtime, sessionId, conversation);
+      } catch (error) {
+        // The chat says so while the stop is tried again; a failed note never hides why the stop failed.
+        await noteStopFailed(runtime, sessionId, conversation).catch(() => null);
+        throw error;
       } finally {
         watch.stopping = false;
       }

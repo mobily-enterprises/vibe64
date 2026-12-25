@@ -6,6 +6,7 @@ import path from "node:path";
 import semver from "semver";
 import { pathInsideOrEqual, vibe64Error } from "@local/vibe64-core/server/core";
 import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import { connectedCopyRoot } from "./adapterResults.js";
 
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/u;
 
@@ -42,7 +43,7 @@ function repositoryError(connection, message, code = "vibe64_connected_npm_inval
  * @returns {Promise<Array<{ name: string, version: string, dir: string, manifest: object }>>}
  */
 async function connectedNpmPackages(connection) {
-  const root = await realpath(connection.sourceRoot);
+  const root = await connectedCopyRoot(connection, "npm");
   if (!(await existingEntry(path.join(root, "package.json")))?.isFile()) {
     throw repositoryError(connection, "its copy has no package.json, so it is not an npm package. Choose its real package type.");
   }

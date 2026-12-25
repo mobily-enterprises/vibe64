@@ -47,15 +47,18 @@
         </div>
       </template>
     </Vibe64DashboardPageHeader>
-    <v-dialog :model-value="Boolean(historyReview)" max-width="620" @update:model-value="!$event && (historyReview = null)">
+    <v-dialog :model-value="Boolean(historyReview)" :aria-labelledby="historyReviewTitleId" max-width="620" @update:model-value="!$event && (historyReview = null)">
       <v-card v-if="historyReview">
-        <v-card-title>Reconcile after rewritten project history</v-card-title>
+        <v-card-title :id="historyReviewTitleId">Reconcile after rewritten project history</v-card-title>
         <v-card-text>
           <p>The project’s Git history changed outside this session. Apply this session’s retained changes to the current project version.</p>
           <p>Your conversation stays in this session. A checkpoint preserves the current files. Conflicts stop the update before it changes your working files.</p>
           <p>Previous baseline: <code>{{ historyReview.baseCommit.slice(0, 8) }}</code> · New baseline: <code>{{ historyReview.canonicalCommit.slice(0, 8) }}</code></p>
-          <p class="mt-3">Session changes to reconcile (up to 100 files):</p>
+          <p class="mt-3">Session changes to reconcile:</p>
           <ul class="pl-5"><li v-for="path in historyReview.changedPaths" :key="path" class="text-break">{{ path }}</li></ul>
+          <p v-if="historyReviewMoreFiles > 0" class="mt-2">
+            And {{ historyReviewMoreFiles }} more {{ historyReviewMoreFiles === 1 ? "file" : "files" }}, not listed here.
+          </p>
           <p v-if="!historyReview.changedPaths?.length">No session file changes. The session will move to the new project version.</p>
         </v-card-text>
         <v-card-actions>
@@ -111,6 +114,7 @@
         <div class="vibe64-repository-workspace__summary-copy">
           <strong>{{ repositorySummaryTitle }}</strong>
           <span>{{ repositorySummaryDetail }}</span>
+          <span v-if="saveWorkBlockedReason" class="vibe64-repository-workspace__blocked-reason">{{ saveWorkBlockedReason }}</span>
         </div>
         <div class="vibe64-repository-workspace__actions">
           <v-btn
@@ -136,19 +140,21 @@
           >
             Bring in a branch…
           </v-btn>
-          <v-btn
-            :color="repositoryUnsaved ? 'error' : undefined"
-            :disabled="saveWorkBlocked"
-            :loading="saving"
-            prepend-icon="$commit"
-            size="small"
-            type="button"
-            :title="saveWorkTitle"
-            variant="tonal"
-            @click="saveWork"
-          >
-            Review changes
-          </v-btn>
+          <!-- A disabled button shows no tooltip, so its wrapper carries the title. -->
+          <span :title="saveWorkTitle">
+            <v-btn
+              :color="repositoryUnsaved ? 'error' : undefined"
+              :disabled="saveWorkBlocked"
+              :loading="saving"
+              prepend-icon="$commit"
+              size="small"
+              type="button"
+              variant="tonal"
+              @click="saveWork"
+            >
+              Review changes
+            </v-btn>
+          </span>
         </div>
       </v-sheet>
 
@@ -183,7 +189,12 @@
             :error="changes.error"
             title="Current changes could not load"
           />
-          <v-progress-linear v-else-if="changes.loading" color="primary" indeterminate />
+          <v-skeleton-loader
+            v-else-if="changes.loading"
+            aria-label="Loading current changes"
+            class="vibe64-repository-workspace__skeleton"
+            type="list-item-two-line@4"
+          />
           <Vibe64RepositoryFileBrowser
             v-else-if="changes.payload?.files?.length"
             aria-label="Changed files"
@@ -208,7 +219,7 @@
 
         <section v-else>
           <StudioErrorNotice
-            v-if="history.error"
+            v-if="history.error && !history.payload"
             compact
             :error="history.error"
             title="Version history could not load"
@@ -226,10 +237,11 @@
               </v-btn>
             </template>
           </StudioErrorNotice>
-          <v-progress-linear
+          <v-skeleton-loader
             v-if="history.loading && !history.payload && !history.error"
-            color="primary"
-            indeterminate
+            aria-label="Loading saved versions"
+            class="vibe64-repository-workspace__skeleton"
+            type="list-item-two-line@5"
           />
           <Vibe64RepositoryHistoryList
             v-else-if="history.versions.length"
@@ -243,6 +255,27 @@
             <strong>No saved versions yet</strong>
             <span>Versions will appear here after work is saved.</span>
           </div>
+          <!-- A failed Load older versions says so beside its button, at the end of the list. -->
+          <StudioErrorNotice
+            v-if="history.error && history.payload"
+            class="mt-3"
+            compact
+            :error="history.error"
+            title="Older versions could not load"
+          >
+            <template #actions>
+              <v-btn
+                :aria-busy="history.loading ? 'true' : undefined"
+                :disabled="history.loading"
+                size="small"
+                type="button"
+                variant="tonal"
+                @click="loadHistory({ append: true })"
+              >
+                {{ history.loading ? "Retrying…" : "Try again" }}
+              </v-btn>
+            </template>
+          </StudioErrorNotice>
         </section>
       </div>
     </section>
@@ -263,7 +296,7 @@
 
 <script setup>
 // A session's current changes or the project's saved versions, with checking for, applying and saving updates.
-import { computed, ref, watch } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import StudioErrorNotice from "@/components/studio/StudioErrorNotice.vue";
 import Vibe64DashboardPageHeader from "@/components/studio/Vibe64DashboardPageHeader.vue";
 import { Vibe64AiTaskButton } from "@local/vibe64-ai-tasks/client";
@@ -295,6 +328,7 @@ const props = defineProps({
 const dashboard = computed(() => props.dashboardContext || {});
 const view = computed(() => props.view === "history" ? "history" : "changes");
 const historyReview = ref(null);
+const historyReviewTitleId = `vibe64-history-review-dialog-${useId()}`;
 const versionSheetOpen = ref(false);
 const bringInOpen = ref(false);
 const {
@@ -359,6 +393,10 @@ const bringInAvailable = computed(() => Boolean(sessionId.value) && projectRepos
 const sessionBranch = computed(() => String(
   repositoryStatus.value?.branch || dashboard.value.workState?.destination?.branch || ""
 ).trim());
+const historyReviewMoreFiles = computed(() => Math.max(
+  0,
+  Number(historyReview.value?.changedPathCount || 0) - (historyReview.value?.changedPaths?.length || 0)
+));
 const saveWorkTitle = computed(() => saveWorkBlockedReason.value || saveWorkReadyTitle(dashboard.value.workState));
 // With no file of its own to list, what the session still has to save: a pin Save would move is a change.
 const changesEmpty = computed(() => changesEmptyState(dashboard.value.workState));
@@ -503,6 +541,14 @@ function closeVersion() {
 .vibe64-repository-workspace__window {
   min-height: 22rem;
   overflow: visible;
+}
+
+.vibe64-repository-workspace__skeleton {
+  min-height: 22rem;
+}
+
+.vibe64-repository-workspace__blocked-reason {
+  color: rgb(var(--v-theme-on-surface-variant, var(--v-theme-on-surface)));
 }
 
 /* M3 empty state: a quiet dashed slot, centred, where content will appear. */

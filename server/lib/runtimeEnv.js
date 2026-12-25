@@ -11,16 +11,23 @@ import {
 import { loadEnvFile } from "./envFile.js";
 import { surfaceRuntime } from "./surfaceRuntime.js";
 
-const DEFAULT_PORT = 3000;
-
-// A port, or 0 for one the system picks when the server listens (PORT=0, as a release's start-up check asks: a port
-// chosen beforehand could be taken before the server binds it); anything else is the default.
-function toPort(value) {
-  const parsed = Number.parseInt(String(value || "").trim(), 10);
-  if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 65535) {
+/**
+ * A port from a setting, or 0 for one the system picks when the server listens (PORT=0, as a release's start-up
+ * check asks: a port chosen beforehand could be taken before the server binds it). A value that is no port is
+ * refused by name, never replaced by another port the person did not ask for.
+ * @param {unknown} value
+ * @param {string} [name] the setting the value came from, as the refusal names it
+ * @returns {number}
+ */
+function toPort(value, name = "PORT") {
+  const text = String(value ?? "").trim();
+  const parsed = Number(text);
+  if (/^\d+$/u.test(text) && Number.isInteger(parsed) && parsed >= 0 && parsed <= 65535) {
     return parsed;
   }
-  return DEFAULT_PORT;
+  const error = new Error(`${name} must be a whole number from 0 to 65535, but it is "${text}". Fix it or remove it.`);
+  error.code = "vibe64_invalid_port";
+  throw error;
 }
 
 function isTruthyEnvValue(value = "") {
@@ -61,5 +68,6 @@ function resolveRuntimeEnv() {
 }
 
 export {
+  toPort,
   resolveRuntimeEnv
 };

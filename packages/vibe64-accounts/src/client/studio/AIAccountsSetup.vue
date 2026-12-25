@@ -9,7 +9,7 @@
     :accounts="accounts"
     :actions-disabled-message="actionsDisabledMessage"
     :actions-enabled="actionsEnabled"
-    :account-rows="aiAccountRows"
+    :account-rows="signInRows"
     :choose-another-label="chooseAnotherLabel"
     :continue-label="continueLabel"
     :embedded="embedded"
@@ -105,6 +105,10 @@ const aiAccountRows = computed(() => {
     })
   ];
 });
+
+// The sign-in shows its skeleton while the first status read is on its way; a read that failed keeps the
+// placeholder row, with the error and Try again beside it.
+const signInRows = computed(() => !statusLoaded.value && accounts.isLoading.value ? [] : aiAccountRows.value);
 
 function aiProviderRow(account = {}) {
   if (account.id === "claude") {

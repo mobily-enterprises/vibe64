@@ -310,8 +310,10 @@ try {
     request.end(body);
   });
   if (long && result.status) {
-    console.log((update ? updateJson : saveJson) ? JSON.stringify(result)
-      : [result.message, result.next ? "Next: " + result.next : ""].filter(Boolean).join("\\n"));
+    // A refusal is a failure: its words go to stderr unless the caller asked for JSON.
+    (update ? updateJson : saveJson) ? console.log(JSON.stringify(result))
+      : (result.ok === true ? console.log : console.error)(
+        [result.message, result.next ? "Next: " + result.next : ""].filter(Boolean).join("\\n"));
     process.exitCode = result.ok === true ? 0 : 1;
   } else if (result.ok !== true) {
     throw new Error(result.error || "The session command failed.");

@@ -69,11 +69,14 @@ test("missing releases and malformed or oversized guides give actionable failure
   const { directory, usage } = await fixture(t);
   assert.equal((await createColleagueUsageKnowledge({ directory: path.join(directory, "missing") }).topics()).ok, false);
   await writeFile(path.join(directory, "large.md"), "# Large\n\n" + "x".repeat(maxGuideBytes));
-  await assert.rejects(usage.guide({ topicId: "large" }), /too large/u);
+  assert.match((await usage.guide({ topicId: "large" })).error, /too large/u);
+  assert.equal((await usage.guide({ topicId: "large" })).ok, false);
   await writeFile(path.join(directory, "large.md"), "# Large\n\n" + "x".repeat(maxGuideCharacters));
-  await assert.rejects(usage.guide({ topicId: "large" }), /The large usage guide is longer than the 48,000 characters Colleague reads whole\. Its application release needs a higher limit\./u);
+  assert.deepEqual(await usage.guide({ topicId: "large" }), { ok: false, topicId: "large",
+    error: "The large usage guide is longer than the 48,000 characters Colleague reads whole. Its application release needs a higher limit." });
   await writeFile(path.join(directory, "untitled.md"), "No heading\n");
-  await assert.rejects(usage.guide({ topicId: "untitled" }), /no title/u);
+  assert.deepEqual(await usage.guide({ topicId: "untitled" }), { ok: false, topicId: "untitled",
+    error: "This usage guide has no title. Its release documentation needs correction." });
 });
 
 // The owner raised Colleague's complete guide read from 24,000 characters on 30 Nov 2026, so that guides keep their
@@ -88,8 +91,9 @@ test("a guide of up to 48,000 characters is read whole, whatever its bytes, and 
   assert.equal(guide.text, text);
   assert.equal(Array.from(guide.text).length, 48000);
   await writeFile(path.join(directory, "whole.md"), `${text}→`);
-  await assert.rejects(usage.guide({ topicId: "whole" }),
-    { message: "The whole usage guide is longer than the 48,000 characters Colleague reads whole. Its application release needs a higher limit." },
+  assert.deepEqual(await usage.guide({ topicId: "whole" }),
+    { ok: false, topicId: "whole",
+      error: "The whole usage guide is longer than the 48,000 characters Colleague reads whole. Its application release needs a higher limit." },
     "the refusal asks for the limit to be raised, never for the guide to be split or trimmed");
 });
 
@@ -123,7 +127,8 @@ test("an oversized, untitled or unreadable guide is listed as unavailable withou
     ...(RUNS_AS_ROOT ? [] : [`Colleague usage guide ${path.join(directory, "locked.md")} (size unknown) is unavailable: EACCES: permission denied, open '${path.join(directory, "locked.md")}'`]),
     `Colleague usage guide ${path.join(directory, "untitled.md")} (11 bytes, 11 characters) is unavailable: This usage guide has no title. Its release documentation needs correction.`
   ], "each refused guide is logged once, however often the list is read");
-  await assert.rejects(usage.guide({ topicId: "huge" }), /The huge usage guide is longer than the 48,000 characters Colleague reads whole\. Its application release needs a higher limit\./u);
+  assert.deepEqual(await usage.guide({ topicId: "huge" }), { ok: false, topicId: "huge", error: huge.error },
+    "the guide the list shows as unavailable is read as unavailable, with the same reason, never as an internal failure");
 });
 
 test("usage actions share native authentication, require no project and validate all inputs", async t => {

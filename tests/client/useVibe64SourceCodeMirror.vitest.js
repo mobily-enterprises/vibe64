@@ -49,6 +49,7 @@ vi.mock("@codemirror/view", async (importOriginal) => {
 });
 
 const { useVibe64SourceCodeMirror } = await import("../../src/composables/useVibe64SourceCodeMirror.js");
+const { EditorView } = await import("@codemirror/view");
 
 let app = null;
 afterEach(() => {
@@ -103,6 +104,16 @@ function type(viewRef, insert) {
 }
 
 describe("useVibe64SourceCodeMirror", () => {
+  it("names the editable text area after the open file, and renames it when another file opens", async () => {
+    const label = (viewRef) => viewRef.value.state.facet(EditorView.contentAttributes)
+      .map((attributes) => attributes["aria-label"]).find(Boolean);
+    const editor = sourceEditor({ path: "src/a.js", text: "alpha\n" });
+    const { viewRef } = mountCodeMirror(editor);
+    expect(label(viewRef)).toBe("Editing src/a.js");
+    await load(editor, { path: "src/b.js", text: "beta\n" });
+    expect(label(viewRef)).toBe("Editing src/b.js");
+  });
+
   it("keeps Undo right after opening another file from putting the previous file's text into it", async () => {
     const editor = sourceEditor({ path: "src/a.js", text: "alpha\n" });
     const { commands, viewRef } = mountCodeMirror(editor);

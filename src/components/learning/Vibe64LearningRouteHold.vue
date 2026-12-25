@@ -43,4 +43,14 @@ watch(() => [held.value, projectSlugFromRoute(route)], ([isHeld], [wasHeld, show
 });
 </script>
 
-<template><slot v-if="!held" /></template>
+<!-- While held, a skeleton keeps the page's place, so the page does not appear all at once. -->
+<template>
+  <slot v-if="!held" />
+  <v-skeleton-loader
+    v-else type="heading, paragraph, paragraph" class="vibe64-learning-route-hold" role="status" aria-label="Opening the page"
+  />
+</template>
+
+<style scoped>
+.vibe64-learning-route-hold { background: transparent; margin: var(--v64-space-4, 16px) auto; max-width: 48rem; padding: var(--v64-space-4, 16px); }
+</style>

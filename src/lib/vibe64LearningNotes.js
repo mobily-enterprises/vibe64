@@ -1,4 +1,5 @@
 import { reactive, readonly, shallowRef } from "vue";
+import { learningErrorText } from "@/lib/vibe64LearningErrorText.js";
 import { TRAINING_NOTES_CHANGED_CODE } from "@local/vibe64-training/shared/learner-contract";
 import { VIBE64_LEARNING_NOTES_MAX, VIBE64_LEARNING_ROUTES } from "@/lib/vibe64LearningModel.js";
 
@@ -33,7 +34,7 @@ function createLearningNotes({ state, request, pending }) {
       if (expected === viewer && !(result.notes.revision < (notes.value?.revision ?? 0))) notes.value = Object.freeze({ ...result.notes });
       return expected === viewer ? notes.value : null;
     } catch (cause) {
-      if (expected === viewer) notesState.error = String(cause?.message || "The notes could not be read.");
+      if (expected === viewer) notesState.error = learningErrorText(cause, "The notes could not be read.");
       return null;
     } finally {
       if (expected === viewer) notesState.loading = false;
@@ -56,7 +57,7 @@ function createLearningNotes({ state, request, pending }) {
       return result;
     } catch (cause) {
       if (expected === viewer) {
-        notesState.error = String(cause?.message || "The notes save was not confirmed. Try again.");
+        notesState.error = learningErrorText(cause, "The notes save was not confirmed. Try again.");
         // Someone else changed them: show the current notes; the edit stays with the caller.
         if (cause?.code === TRAINING_NOTES_CHANGED_CODE) {
           pending.forget(key);

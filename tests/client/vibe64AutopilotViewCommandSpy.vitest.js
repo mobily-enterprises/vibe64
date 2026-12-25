@@ -9,6 +9,7 @@ import { VoiceConversationControls } from "@jskit-ai/assistant-voice/client";
 import { sourceEditorLinkTarget } from "../../src/lib/vibe64SourceEditorLinks.js";
 import { usesCommentaryForThinking } from "../../src/lib/vibe64ThinkingPresentation.js";
 import { conversationTurnPresentation, conversationTurnsPresentation } from "../../src/lib/vibe64ConversationPresentation.js";
+import { integrationConnectionText } from "../../src/lib/vibe64IntegrationConnectionText.js";
 import { useVibe64ConversationVoice } from "../../src/composables/useVibe64ConversationVoice.js";
 import { readRefOrGetterValue } from "../../src/lib/vueRefOrGetterValue.js";
 import { readAutopilotViewSource } from "./helpers/autopilotViewSource.js";
@@ -103,6 +104,7 @@ function mountMainConversationLog({ render = false, speech = { voices: [{ id: "c
     "@/lib/vibe64SourceEditorLinks.js": { sourceEditorLinkTarget },
     "@/lib/vibe64ThinkingPresentation.js": { usesCommentaryForThinking },
     "@/lib/vibe64ConversationPresentation.js": { conversationTurnPresentation, conversationTurnsPresentation },
+    "@/lib/vibe64IntegrationConnectionText.js": { integrationConnectionText },
     // Main's voice runs on the published voice launcher; the tests drive its parts as the log does.
     "@/composables/useVibe64ConversationVoice.js": {
       useVibe64ConversationVoice: (...args) => (voiceParts = useVibe64ConversationVoice(...args))

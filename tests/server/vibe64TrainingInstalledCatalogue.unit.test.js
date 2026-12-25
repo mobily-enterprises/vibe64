@@ -253,7 +253,11 @@ test("installed catalogue retains bounded immutable inventory and refuses revisi
   assert.deepEqual(await treeState(f.systemRoot), fullBefore);
   await fs.writeFile(filename, JSON.stringify({ schemaVersion: 1, revision: Number.MAX_SAFE_INTEGER, courses: [{ ...input, enabled: true }] }));
   const overflowBefore = await treeState(f.systemRoot);
-  await assert.rejects(() => catalogue.disableCourse({ courseId: input.course.courseId, release: input.course.release, expectedRevision: Number.MAX_SAFE_INTEGER }), /revision limit/u);
+  // The last revision is a refusal the owner reads (its code, 409 and what was not written), never a hidden 500.
+  await assert.rejects(() => catalogue.disableCourse({ courseId: input.course.courseId, release: input.course.release, expectedRevision: Number.MAX_SAFE_INTEGER }), {
+    code: "VIBE64_TRAINING_CATALOGUE_REVISION_LIMIT", statusCode: 409,
+    message: "Installed catalogue reached its revision limit. No change was written."
+  });
   assert.deepEqual(await treeState(f.systemRoot), overflowBefore);
 });
 

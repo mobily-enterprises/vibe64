@@ -109,6 +109,39 @@ const reboundNativeConversation = (retained, assistantSelection) => ({
   agentSettings: { model: assistantSelection.modelId, thinking: assistantSelection.variantId }
 });
 
+/**
+ * A chat message as the shared runtime shows it, in its `phase` (stream, incomplete or saved): attributed to the
+ * selection and routing its turn was admitted with, and, for a turn that reports a structured result, carrying the
+ * result's message instead of its raw JSON (null while that result is not complete).
+ */
+function projectedMessage(message, record, phase) {
+  if (phase === "stream") {
+    // The scoped stream owner has already matched this captured native
+    // thread. Keep its admitted selection, not a later composer choice.
+    const route = routingRequest(record);
+    const attributed = {
+      ...message,
+      metadata: {
+        assistantSelection: record.assistantSelection,
+        ...(route?.resolvedMode ? { assistantRouting: { resolvedMode: route.resolvedMode } } : {})
+      }
+    };
+    if (!reportsStructuredResult(record) || (message.role || "assistant") !== "assistant") return attributed;
+    const outcome = normalizeVibe64AgentTaskResult(message.text);
+    return outcome ? { ...attributed, text: outcome.message, delta: undefined } : null;
+  }
+  const outcome = message.role === "assistant" ? normalizeVibe64AgentTaskResult(message.text) : null;
+  if (phase === "incomplete" && message.role === "assistant" && reportsStructuredResult(record) && !outcome) return null;
+  return {
+    ...message,
+    text: outcome?.message || message.text,
+    ...(phase === "incomplete" ? {
+      assistantSelection: record.assistantSelection,
+      assistantRouting: routingRequest(record)
+    } : {})
+  };
+}
+
 async function withUpdateFirstBrief(ctx, sessionId, message, updateRepair) {
   const brief = sessionUpdateFirstRepairBrief(await readSessionUpdateFirst(ctx.runtime.store, sessionId), { updateRepair });
   return brief ? `${brief}\n\n${message}` : message;
@@ -467,7 +500,9 @@ function createTemporaryConversationTurns({
       },
       async delete(ctx, record, sessionId) {
         if (record.providerConversationId) {
-          throw new Error("This conversation's native history has not been upgraded for cleanup. Run the state upgrade before closing it.");
+          throw new AppError(409, "This chat cannot be closed until the next platform update finishes upgrading its history. It stays as it is until then.", {
+            code: "vibe64_conversation_close_upgrade_pending"
+          });
         }
         await attachments.deleteConversationAttachments({ ...ctx, sessionId }, {
           conversationId: record.conversationId
@@ -497,33 +532,7 @@ function createTemporaryConversationTurns({
       messageMetadata(turn) {
         return { assistantSelection: turn.metadata?.assistantSelection, assistantRouting: turn.metadata?.assistantRouting };
       },
-      message(message, record, phase) {
-        if (phase === "stream") {
-          // The scoped stream owner has already matched this captured native
-          // thread. Keep its admitted selection, not a later composer choice.
-          const route = routingRequest(record);
-          const attributed = {
-            ...message,
-            metadata: {
-              assistantSelection: record.assistantSelection,
-              ...(route?.resolvedMode ? { assistantRouting: { resolvedMode: route.resolvedMode } } : {})
-            }
-          };
-          if (!reportsStructuredResult(record) || (message.role || "assistant") !== "assistant") return attributed;
-          const outcome = normalizeVibe64AgentTaskResult(message.text);
-          return outcome ? { ...attributed, text: outcome.message, delta: undefined } : null;
-        }
-        const outcome = message.role === "assistant" ? normalizeVibe64AgentTaskResult(message.text) : null;
-        if (phase === "incomplete" && message.role === "assistant" && reportsStructuredResult(record) && !outcome) return null;
-        return {
-          ...message,
-          text: outcome?.message || message.text,
-          ...(phase === "incomplete" ? {
-            assistantSelection: record.assistantSelection,
-            assistantRouting: routingRequest(record)
-          } : {})
-        };
-      },
+      message: projectedMessage,
       async snapshot({ context: ctx, record, response, messages, includeAccess, readPage, savedOnly = false }) {
         const sessionId = ctx.session.sessionId;
         const outcome = response.outcome || normalizeVibe64AgentTaskResult(response.text);

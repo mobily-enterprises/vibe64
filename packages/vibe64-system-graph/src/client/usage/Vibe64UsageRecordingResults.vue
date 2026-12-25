@@ -4,16 +4,17 @@
       {{ error }}
       <template #append><v-btn variant="text" size="small" @click="emit('retry')">Retry</v-btn></template>
     </v-alert>
-    <div v-else-if="loading && !recordings.length" aria-busy="true" aria-label="Loading recordings">
+    <!-- A failed refresh leaves the recordings and requests already read in place; the list is replaced only when nothing was read. -->
+    <div v-if="loading && !recordings.length && !error" aria-busy="true" aria-label="Loading recordings">
       <v-skeleton-loader v-for="row in 4" :key="row" type="list-item-two-line" />
     </div>
-    <div v-else-if="!recordings.length" class="usage-recordings__empty" role="status">
+    <div v-else-if="!recordings.length && !error" class="usage-recordings__empty" role="status">
       <p v-if="unavailable.length" class="text-body-medium">
-        Recording not available for this project's runtimes (<code>{{ unavailable.join('`, `') }}</code>). Imports and Calls still work.
+        Recording not available for this project's runtimes (<code>{{ unavailable.join(', ') }}</code>). Imports and Calls still work.
       </p>
       <p v-else class="text-body-medium">No recordings yet. Use Record to capture what runs, then pick a request here.</p>
     </div>
-    <template v-else>
+    <template v-else-if="recordings.length">
       <SelectField
         :model-value="recordingId"
         :items="recordingItems"
@@ -146,9 +147,16 @@ const props = defineProps({
 const emit = defineEmits(["update:recordingId", "update:requestId", "update:interactionId", "update:search", "update:includeEmpty", "more", "retry", "deleted"]);
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const dayFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+// Recordings of one target look alike, so one from another day names its day.
+function startedText(startedAt) {
+  const started = new Date(startedAt);
+  if (!startedAt || Number.isNaN(started.getTime())) return "";
+  return started.toDateString() === new Date().toDateString() ? timeFormat.format(started) : `${dayFormat.format(started)}, ${timeFormat.format(started)}`;
+}
 const recordingItems = computed(() => props.recordings.map((recording) => ({
   value: recording.id,
-  title: `${recording.target?.label || "Recording"} · ${recording.startedAt ? timeFormat.format(new Date(recording.startedAt)) : ""} · ${countLabel(recording.counts?.requests, "request")}${recording.state === "recording" ? " · recording" : ""}`
+  title: `${recording.target?.label || "Recording"} · ${startedText(recording.startedAt)} · ${countLabel(recording.counts?.requests, "request")}${recording.state === "recording" ? " · recording" : ""}`
 })));
 const selectedRecording = computed(() => props.recordings.find((recording) => recording.id === props.recordingId) || null);
 const groups = computed(() => requestGroups(props.requests, props.interactions));

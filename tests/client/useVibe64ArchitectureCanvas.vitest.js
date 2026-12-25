@@ -60,6 +60,8 @@ async function mountCanvas() {
   // Animation frames arrive on the next turn of the event loop.
   vi.stubGlobal("requestAnimationFrame", (callback) => setTimeout(() => callback(performance.now()), 0));
   vi.stubGlobal("cancelAnimationFrame", (handle) => clearTimeout(handle));
+  // The page's motion setting: the camera sweeps unless a test says the person asked for less.
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
   const props = reactive({ active: true, sessionId: "s1", openProgramRequest: null });
   const architecture = ref(ARCHITECTURE);
   const canvas = shallowRef({
@@ -250,5 +252,47 @@ describe("the Map's arrangement", () => {
     api.moveSubsystem("app", -1);
     await nextTick();
     expect(positionOf()).toEqual({ x: start.x + 10, y: start.y });
+  });
+});
+
+describe("keys and reduced motion", () => {
+  // A focused node as the DOM names it: the element is its own target, and a control inside it finds it as an ancestor.
+  const nodeElement = (id) => {
+    const element = { dataset: { id } };
+    element.closest = (selector) => (selector === ".vue-flow__node" ? element : null);
+    return element;
+  };
+  const press = (key, target) => ({ key, target, preventDefault: vi.fn() });
+
+  it("opens a focused subsystem on Enter or Space like a click, and leaves a control inside it alone", async () => {
+    const { api } = await mountCanvas();
+    const element = nodeElement("app");
+    api.selectNodeFromKeyboard(press("Tab", element));
+    api.selectNodeFromKeyboard(press("Enter", { closest: () => element }));
+    expect(api.expandedSubsystemId.value).toBe("");
+
+    const enter = press("Enter", element);
+    api.selectNodeFromKeyboard(enter);
+    expect(api.expandedSubsystemId.value).toBe("app");
+    expect(enter.preventDefault).toHaveBeenCalled();
+
+    const other = await mountCanvas();
+    other.api.selectNodeFromKeyboard(press(" ", nodeElement("core")));
+    expect(other.api.expandedSubsystemId.value).toBe("core");
+  });
+
+  it("moves the camera in one step when the person asked for less motion", async () => {
+    const { api, flow } = await mountCanvas();
+    vi.stubGlobal("matchMedia", (query) => ({ matches: query === "(prefers-reduced-motion: reduce)" }));
+    await api.openFile({ path: "app/main.js" });
+    // The reading position is reached when the call returns, with no frames in between.
+    expect(cameraAt(flow, READING_CAMERA)()).toBe(true);
+  });
+
+  it("sweeps the camera there over several frames otherwise", async () => {
+    const { api, flow } = await mountCanvas();
+    await api.openFile({ path: "app/main.js" });
+    expect(cameraAt(flow, READING_CAMERA)()).toBe(false);
+    await until(cameraAt(flow, READING_CAMERA), "the camera to reach the reading position");
   });
 });

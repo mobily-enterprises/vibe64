@@ -201,7 +201,10 @@ function useVibe64SourceEditorDiscovery({
 
   async function loadSearchResults({ background = false } = {}) {
     clearSearchTimer();
-    if (disposed.value || !currentActive.value) return;
+    if (disposed.value || !currentActive.value) {
+      searchLoading.value = false;
+      return;
+    }
     const query = normalizeText(searchQuery.value);
     if (!query) {
       clearSearchResults();
@@ -211,6 +214,7 @@ function useVibe64SourceEditorDiscovery({
     searchRequestId = requestId;
     searchError.value = "";
     if (!canLoad.value) {
+      searchLoading.value = false;
       return;
     }
     searchLoading.value = !background;
@@ -245,10 +249,15 @@ function useVibe64SourceEditorDiscovery({
   function updateSearchQuery(value = "") {
     searchQuery.value = String(value || "");
     clearSearchTimer();
-    clearSearchResults();
     if (!normalizeText(searchQuery.value)) {
+      clearSearchResults();
       return;
     }
+    // The search starts after the pause: until then the panel says it is searching and keeps the last results, so it
+    // never says "No results." for a query that has not been asked yet.
+    searchRequestId += 1;
+    searchError.value = "";
+    searchLoading.value = Boolean(canLoad.value && currentActive.value);
     searchTimer = setTimeout(() => {
       void loadSearchResults();
     }, SOURCE_EDITOR_SEARCH_DELAY_MS);

@@ -11,7 +11,6 @@ import {
   agentOperationResult,
   assistantUser,
   bindingKey,
-  connectionChangeBusy,
   defineEphemeralAssistantScope,
   sessionAgentProviderId,
   sessionAssistantSelection,
@@ -52,6 +51,14 @@ const AI_METHODS = new Set([
   "startTerminal",
   "writeTerminal"
 ]);
+
+// The refusal of a person who opens a terminal while someone else saves the tool's connection. It keeps the code of
+// the change's own refusal (sessionAgentRules.js's connectionChangeBusy, written for the person making the change).
+function connectionChangeInProgress(engineId) {
+  return new AppError(409, "An AI connection change is in progress. Open the terminal again in a moment.", {
+    code: `vibe64_${engineId}_connection_in_use`
+  });
+}
 
 /**
  * Whether a person may type into an AI terminal: the person who opened it, or the workspace owner. Anyone the project
@@ -211,7 +218,7 @@ function createSessionAgentProviderCalls({
       ? state.providerById.get(terminalBinding.providerId)
       : sessionBindings.bindSession(sessionId, operationOptions);
     if (method === "startTerminal" && state.connectionChanges.has(provider.id)) {
-      throw connectionChangeBusy(provider.id);
+      throw connectionChangeInProgress(provider.id);
     }
     const operation = attachments[method] || conversationOperations.providerOperation(provider, method);
     // readable-check: allow method-probe - optional operation: an engine without this operation refuses it by name

@@ -169,3 +169,18 @@ test("Vuetify's indeterminate spinners and bars keep their motion but move only 
   assert.match(bars, /transform-origin:\s*left center;/u);
   assert.match(bars, /will-change:\s*transform;/u);
 });
+
+test("under reduced motion Vuetify's indeterminate bars stop sweeping and rest as a still partial bar", async () => {
+  const reduced = reducedMotionPart(styleOf(await readSource("src/App.vue")));
+  const bar = ".v-progress-linear:not(.v-progress-linear--variant-split)";
+  assert.match(ruleBody(reduced, `${bar} .v-progress-linear__indeterminate:is(.long, .short)`), /animation:\s*none;/u,
+    "neither bar animates");
+  assert.match(ruleBody(reduced, `${bar}.v-progress-linear--reverse .v-progress-linear__indeterminate:is(.long, .short)`),
+    /animation:\s*none;/u, "nor a reversed one, whose own animation rule is more specific");
+  assert.match(ruleBody(reduced, `${bar} .v-progress-linear__indeterminate.long`), /transform:\s*scaleX\(0\.4\);/u,
+    "the long bar rests partly filled");
+  assert.match(ruleBody(reduced, `${bar} .v-progress-linear__indeterminate.short`), /transform:\s*scaleX\(0\);/u,
+    "the short bar rests out of sight");
+  assert.match(ruleBody(reduced, `${bar}.v-progress-linear--reverse .v-progress-linear__indeterminate.long`),
+    /transform-origin:\s*right center;/u, "a reversed bar rests at its own start");
+});

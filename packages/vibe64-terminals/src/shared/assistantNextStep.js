@@ -5,6 +5,7 @@ import {
   workPlanBackgroundWork, workPlanCurrent, workPlanStatusLine, workPlanTitles, workPlanWaitingWork, workPlanWork
 } from "./assistantWorkPlan.js";
 import { planWaitingLine, workPlanState } from "./planState.js";
+import { turnInterruptionNamesDay } from "./turnInterruptionText.js";
 
 // When an action held by other work becomes available: during the assistant's turn, while the person's message is
 // sent, or while their spoken message is taken.
@@ -333,7 +334,9 @@ function assistantNextStep({
   // A goal waiting for Continue: paused, blocked, or at its usage limit.
   if (assistantGoalWaits(goal)) {
     // resumesAt, in epoch seconds, is when Vibe64 continues it by itself once the limit has reset.
-    const resumes = goal.status === "usageLimited" && !goal.outOfCredit && Number(goal.resumesAt) > 0 ? clock(goal.resumesAt * 1000) : "";
+    const resumes = goal.status === "usageLimited" && !goal.outOfCredit && Number(goal.resumesAt) > 0
+      ? clock(goal.resumesAt * 1000, { date: turnInterruptionNamesDay(Date.now(), goal.resumesAt * 1000) })
+      : "";
     const headline = { paused: "Goal paused", blocked: "Goal blocked" }[goal.status] || (goal.outOfCredit ? "Goal out of credit" : "Goal waits for the usage limit");
     let supporting = resumes ? `Vibe64 continues it at ${resumes}.` : "Continue starts its next turn.";
     if (goalNeedsRole) supporting = "Choose Senior or Junior to continue it.";

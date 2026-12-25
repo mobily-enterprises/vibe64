@@ -74,6 +74,11 @@ function savedAttachmentFile(paths, id, name) {
   return `attachments/${id}/${name}`;
 }
 
+/** A saved attachment whose record is damaged: the person is told what to do, never a parse error. */
+function unreadableAttachment() {
+  return new AppError(409, "This attachment could not be read. Attach it again.", { code: "vibe64_agent_attachment_unreadable" });
+}
+
 async function readSavedAttachment(paths, id) {
   const directory = attachmentDirectory(paths, id);
   let record;
@@ -85,11 +90,12 @@ async function readSavedAttachment(paths, id) {
     }));
   } catch (error) {
     if (error.code === "ENOENT") return null;
+    if (error instanceof SyntaxError) throw unreadableAttachment();
     throw error;
   }
   const [attachment] = normalizeVibe64ConversationAttachments([record]);
   if (!attachment || attachment.attachmentId !== id || path.basename(attachment.fileName) !== attachment.fileName) {
-    throw new Error("The saved attachment record is invalid.");
+    throw unreadableAttachment();
   }
   return {
     ...attachment,
@@ -128,7 +134,11 @@ function createSessionAttachments({ project, env, logger = null }) {
     const runtime = context.runtime || await project.createRuntimeWithoutSource();
     const session = context.session || await runtime.getSessionWithoutSource(context.sessionId);
     const executionRoot = sessionSourcePath(session);
-    if (!executionRoot) throw new Error("The attachment session source is unavailable.");
+    if (!executionRoot) {
+      throw new AppError(409, "This session has no source to keep attachments in right now. Try again in a moment.", {
+        code: "vibe64_agent_attachment_session_unavailable"
+      });
+    }
     return { runtime, session, executionRoot, sessionId: context.sessionId };
   }
 

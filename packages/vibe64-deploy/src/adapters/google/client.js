@@ -1,5 +1,7 @@
 import { performance } from "node:perf_hooks";
 
+import { causeOf } from "../../connectionCause.js";
+
 // The deploy engine's client of Google Cloud's REST APIs: each call names the API (run, compute, sqladmin, storage,
 // secretmanager, certificatemanager, artifactregistry, cloudbuild, iam, servicenetworking, cloudbilling,
 // cloudresourcemanager) and its path below that API's root. It takes `{ baseUrl, credential }`: with no baseUrl each
@@ -135,7 +137,7 @@ function createGoogleClient({ baseUrl, credential, fetch: fetchImpl = globalThis
       const ok = status !== null && status >= 200 && status < 300;
       const error = answer && !ok ? errorOf(status, answer.body) : null;
       onRequest({ api, method, path, status, errorCode: failure ? "unreachable" : error?.code ?? null, ms: Math.round(performance.now() - started) });
-      if (failure) throw new GoogleError({ status: null, code: "unreachable", message: `Google did not answer: ${failure.message}` });
+      if (failure) throw new GoogleError({ status: null, code: "unreachable", message: `Google did not answer: ${failure.message}${causeOf(failure)}` });
       if (ok) return answer.body ?? {};
       if (status === 401 && !refreshed && typeof credential.refresh === "function") {
         refreshed = true;

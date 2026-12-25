@@ -166,6 +166,15 @@
         @click="emit('refresh')"
       />
     </div>
+    <!-- A phone's header shows no status: a refused save is said here, not only inside the actions menu. -->
+    <p
+      v-if="mobile && editor.saveError.value"
+      class="vibe64-source-editor__mobile-error"
+      role="alert"
+      data-vibe64-source-save-error
+    >
+      {{ editor.saveError.value }}
+    </p>
   </header>
 </template>
 
@@ -263,7 +272,7 @@ const selectedStarred = computed(() => props.fileBookmarks?.paths.value.includes
 }
 
 .vibe64-source-editor--mobile .vibe64-source-editor__header {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 0;
   padding: 0 0.25rem;
 }
@@ -276,6 +285,14 @@ const selectedStarred = computed(() => props.fileBookmarks?.paths.value.includes
 .vibe64-source-editor--mobile .vibe64-source-editor__title h2 {
   max-width: 100%;
   font-weight: 500;
+}
+
+.vibe64-source-editor__mobile-error {
+  color: rgb(var(--v-theme-error));
+  flex: 0 0 100%;
+  font-size: 0.8rem;
+  margin: 0;
+  padding: 0.2rem 0.5rem 0.35rem;
 }
 
 .vibe64-source-editor__mobile-actions {

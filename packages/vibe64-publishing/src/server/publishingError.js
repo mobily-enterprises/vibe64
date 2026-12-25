@@ -16,11 +16,15 @@ const FORBIDDEN_CODES = new Set([
   "VIBE64_PUBLISH_CONFIRMATION_EXPIRED"
 ]);
 
+// The code of a failure that is not a refusal (service.js's publishingResult): a fault of this computer, never bad input.
+const FAILURE_CODE = "vibe64_publishing_failed";
+
 /**
  * The HTTP status a publishing refusal's code answers with.
  * @param {string} code
  */
 function publishingCodeStatus(code) {
+  if (code === FAILURE_CODE) return 500;
   if (CONFLICT_CODES.has(code)) return 409;
   if (FORBIDDEN_CODES.has(code)) return 403;
   if (/missing$/u.test(code)) return 404;

@@ -55,17 +55,24 @@ function searchableColumns(table = {}, keyColumns = [], selectedDisplayColumn = 
   return [...new Set(names)].filter((name) => table.columns.some((column) => column.name === name));
 }
 
+// A person's text is matched as typed: `\`, `%` and `_` in it are escaped with a backslash, which PostgreSQL and MySQL
+// take as LIKE's escape character already. SQLite has none unless the clause names one, so its search names it here.
+function likePattern(term = "") {
+  return `%${term.replace(/[\\%_]/gu, "\\$&")}%`;
+}
+
 function addSearch(query, columns = [], search = "", engine = "postgresql") {
   const term = toText(search);
   if (!term || columns.length < 1) {
     return query;
   }
-  const pattern = `%${term}%`;
+  const pattern = likePattern(term);
   const dialect = databaseDialect(engine);
   return query.where(function searchColumns() {
     columns.forEach((column, index) => {
       const method = index === 0 ? "whereRaw" : "orWhereRaw";
-      dialect.lookupSearch(this, method, column, pattern);
+      if (dialect.engine === "sqlite") this[method]("CAST(?? AS TEXT) LIKE ? ESCAPE '\\'", [column, pattern]);
+      else dialect.lookupSearch(this, method, column, pattern);
     });
   });
 }
@@ -84,14 +91,16 @@ async function searchDatabaseLookup({
     ...relation.referencedColumns,
     selectedDisplayColumn
   ].filter(Boolean))];
-  let query = tableQuery(knex, table).select(selectedColumns).limit(LOOKUP_LIMIT);
+  let query = tableQuery(knex, table).select(selectedColumns).limit(LOOKUP_LIMIT + 1);
   query = addSearch(
     query,
     searchableColumns(table, relation.referencedColumns, selectedDisplayColumn),
     search,
     engine
   );
-  const rows = await query;
+  // One row more than shown says whether there are more matches.
+  const found = await query;
+  const rows = found.slice(0, LOOKUP_LIMIT);
   return {
     items: rows.map((row) => {
       const keys = Object.fromEntries(relation.referencedColumns.map((column) => [column, jsonSafeValue(row[column])]));
@@ -104,7 +113,7 @@ async function searchDatabaseLookup({
     }),
     ok: true,
     relationshipId: relation.id,
-    truncated: rows.length >= LOOKUP_LIMIT
+    truncated: found.length > LOOKUP_LIMIT
   };
 }
 

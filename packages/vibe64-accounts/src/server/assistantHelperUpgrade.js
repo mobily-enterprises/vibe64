@@ -129,11 +129,27 @@ function routingRecord(value, options = {}) {
   return next;
 }
 
+/**
+ * Saved JSON that a person can act on when it is damaged: the error names the file, never its contents.
+ * @param {string} text
+ * @param {string} label what was read, such as "Model routing"
+ * @param {string} repair what to do, such as "Repair it before upgrading Helper settings."
+ */
+function parseSavedJson(text, label, repair) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    const error = new Error(`${label} is invalid JSON. ${repair}`);
+    error.invalidSavedJson = true;
+    throw error;
+  }
+}
+
 function upgradeRoutingMetadata(value) {
   const changes = {};
   for (const key of ["assistant_routing", "assistant_routing_request", "assistant_routing_goal"]) {
     if (!value[key]) continue;
-    const parsed = JSON.parse(value[key]);
+    const parsed = parseSavedJson(value[key], "A session's saved model routing", "Inspect its saved routing before upgrading Helper settings.");
     if (parsed === null) continue;
     const next = routingRecord(parsed, { preferences: key === "assistant_routing" });
     if (JSON.stringify(parsed) !== JSON.stringify(next)) changes[key] = JSON.stringify(next);
@@ -190,7 +206,7 @@ async function upgradeAssistantHelpers(context) {
       const filePath = path.join(systemRoot, "ai-connections/routing.json");
       const original = await readOptional(filePath);
       if (original !== null) {
-        const parsed = JSON.parse(original);
+        const parsed = parseSavedJson(original, "Model routing", "Repair it before upgrading Helper settings.");
         if (parsed.schemaVersion < 3) {
           // Left to the role names (and routing V2 before them) only while they are still to run in this apply.
           if (context.apply || !context.pendingUpgrades?.includes("20260926-assistant-role-names")) {
@@ -205,7 +221,7 @@ async function upgradeAssistantHelpers(context) {
       const connectionsPath = path.join(systemRoot, "ai-connections/connections.json");
       const connectionsSource = await readOptional(connectionsPath);
       if (connectionsSource !== null) {
-        const connections = JSON.parse(connectionsSource);
+        const connections = parseSavedJson(connectionsSource, "AI connections", "Repair them before upgrading Helper settings.");
         if (!isRecord(connections) || !isRecord(connections.connections) ||
             Object.values(connections.connections)
               .some(entry => !isRecord(entry))) throw new Error("AI connections have an unsupported shape.");
@@ -228,6 +244,9 @@ async function upgradeAssistantHelpers(context) {
           transform: upgradeAssistantHelperSession,
           transformTurnMetadata: upgradeAssistantHelperTurn,
           transformHelperRecord: upgradeHelperProfiles
+        }).catch((error) => {
+          if (error?.invalidSavedJson) error.message = `${error.message} (project ${path.basename(projectRuntimeRoot)})`;
+          throw error;
         });
         updates.push(...staged);
         const oldRoot = path.join(projectRuntimeRoot, "codex-economy-thread-ownership");
@@ -251,7 +270,11 @@ async function upgradeAssistantHelpers(context) {
           const from = path.join(oldRoot, entry.name);
           const source = await readOptional(from);
           const target = path.join(projectRuntimeRoot, "codex-helper-thread-ownership", entry.name);
-          const record = upgradeHelperProfiles(JSON.parse(source));
+          const record = upgradeHelperProfiles(parseSavedJson(
+            source,
+            `Helper ownership record ${entry.name} of project ${path.basename(projectRuntimeRoot)}`,
+            "Inspect it before upgrading Helper settings."
+          ));
           if (!isRecord(record) || !record.threadId || !record.ownershipId || !record.executionProfile) {
             throw new Error("Helper ownership is incomplete. Inspect it before upgrading.");
           }

@@ -1,5 +1,6 @@
 <template>
   <v-dialog
+    :aria-labelledby="titleId"
     :model-value="modelValue"
     max-width="38rem"
     :persistent="pending"
@@ -9,7 +10,7 @@
     <v-card class="vibe64-bring-in-dialog" rounded="xl">
       <v-card-title class="vibe64-bring-in-dialog__title">
         <span class="vibe64-bring-in-dialog__title-copy">
-          <strong class="text-title-large">Bring in a branch</strong>
+          <strong :id="titleId" class="text-title-large">Bring in a branch</strong>
           <small class="text-body-small">
             Merges the branch you choose into this session. Save then takes the merge to {{ sessionBranch || "the session’s branch" }}.
             Save your work first.
@@ -69,7 +70,7 @@
 <script setup>
 // Bring in a branch: choose another branch of the project's repository, found by searching on the server, and merge
 // it into the session through its Update.
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
 import SelectField from "@jskit-ai/http-web/client/components/SelectField";
 import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
@@ -87,6 +88,7 @@ const props = defineProps({
   }
 });
 const emit = defineEmits(["update:modelValue"]);
+const titleId = `vibe64-bring-in-dialog-${useId()}`;
 
 // The list reads 10 branches at a time, those matching what the person types once typing pauses.
 const BRANCH_PAGE = 10;

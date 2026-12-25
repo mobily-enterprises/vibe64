@@ -4,8 +4,8 @@ A lesson can ask you to change code, for example "make `notes.mjs` refuse an
 empty title". Make the change yourself in the practice project's ordinary
 **Dashboard → Files** editor, then press the step's **Check now** in the Learning
 environment; see [The Learning environment (L)](learning-environment.md).
-Earlier-format code questions (**Check my code**) were retired; their passes
-stay in your saved history.
+Earlier-format code questions (**Check my code**) were retired; the learning
+space reset removed the passes of attempts made before it.
 
 ## How a code step is checked
 

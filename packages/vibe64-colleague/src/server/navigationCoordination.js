@@ -19,6 +19,13 @@ function guidedPlaceMatches(command, focus) {
  * @param {() => void} dependencies.changed
  */
 function createColleagueNavigationCoordination({ changed }) {
+  // Why the browser's receipt for a command was refused, so a command nobody corrects in time says that and not only
+  // that it timed out. Keyed by the command, which the browser is shown and so carries no such field.
+  const refusals = new WeakMap();
+  function refuse(command, error) {
+    refusals.set(command, error);
+    return { ok: false, error };
+  }
   function begin(connection, command) {
     connection.navigation = command;
     changed();
@@ -29,7 +36,8 @@ function createColleagueNavigationCoordination({ changed }) {
         changed();
         resolve({
           ok: false,
-          error: "The browser did not acknowledge navigation. Keep the initiating conversation open and check its current status before trying again."
+          error: refusals.get(command) ||
+            "The browser did not acknowledge navigation. Keep the initiating conversation open and check its current status before trying again."
         });
       }, 15000);
       connection.acknowledge = (result) => {
@@ -47,10 +55,10 @@ function createColleagueNavigationCoordination({ changed }) {
       return { ok: false, error: "This navigation command is no longer pending." };
     }
     if (input.ok && !learningPanelMatches(connection.navigation, input.focus)) {
-      return { ok: false, error: "The browser has not confirmed this exact Learning state, lesson and step." };
+      return refuse(connection.navigation, "The browser has not confirmed this exact Learning state, lesson and step.");
     }
     if (input.ok && !guidedPlaceMatches(connection.navigation, input.focus)) {
-      return { ok: false, error: "The browser has not confirmed the guided place it opened." };
+      return refuse(connection.navigation, "The browser has not confirmed the guided place it opened.");
     }
     // A guide receipt reports only what the overlay actually drew.
     const guide = connection.navigation.guide;
@@ -61,7 +69,7 @@ function createColleagueNavigationCoordination({ changed }) {
     } : null;
     if (input.ok && guide && (typeof input.guide?.shown !== "boolean" || guideReceipt.shown && (!guide.highlight || !guideReceipt.step) ||
         !guideReceipt.shown && !guideReceipt.reason)) {
-      return { ok: false, error: "The browser has not confirmed whether this guide highlight was drawn." };
+      return refuse(connection.navigation, "The browser has not confirmed whether this guide highlight was drawn.");
     }
     connection.acknowledge({
       ok: input.ok,

@@ -26,6 +26,16 @@ function databaseScopeText(scope) {
 }
 
 /**
+ * A count with its noun, the noun in the singular for exactly one: "1 row", "2 rows".
+ * @param {number} count
+ * @param {string} singular the noun in the singular, "affected row"
+ * @returns {string}
+ */
+function countText(count, singular) {
+  return `${count} ${count === 1 ? singular : `${singular}s`}`;
+}
+
+/**
  * The first line of a SQL statement, at most 80 characters, as its label in a list.
  * @param {string | undefined} value
  * @returns {string}
@@ -42,8 +52,27 @@ function firstSqlLine(value) {
 function displayValue(value) {
   if (value === null) return "NULL";
   if (value === undefined) return "";
+  if (value?.kind === "binary" && Number.isFinite(value.byteLength)) {
+    return `(binary, ${value.byteLength} ${value.byteLength === 1 ? "byte" : "bytes"})`;
+  }
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
+}
+
+/**
+ * Text as JSON, or a refusal in the person's words instead of the browser's parse message.
+ * @param {string} text
+ * @param {unknown} original the cell's current value; a binary value has `kind: "binary"`
+ * @returns {unknown}
+ */
+function parsedJson(text, original) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(original?.kind === "binary"
+      ? "This is a binary value. Enter it as {\"kind\": \"binary\", \"base64\": \"...\"}, or leave it unchanged."
+      : "Enter valid JSON, for example {\"a\": 1}.");
+  }
 }
 
 /**
@@ -66,15 +95,16 @@ function parsedValue(text, original, column = {}) {
     if (!/^(?:true|false)$/iu.test(text.trim())) throw new Error("Enter true or false.");
     return text.trim().toLowerCase() === "true";
   }
-  if (original && typeof original === "object") return JSON.parse(text);
+  if (original && typeof original === "object") return parsedJson(text, original);
   if (
     /json/iu.test(column.databaseType || "") &&
     (text.trim().startsWith("[") || text.trim().startsWith("{"))
-  ) return JSON.parse(text);
+  ) return parsedJson(text, original);
   return text;
 }
 
 export {
+  countText,
   databaseScopeText,
   displayValue,
   firstSqlLine,

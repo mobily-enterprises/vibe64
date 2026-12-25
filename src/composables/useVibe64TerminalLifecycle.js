@@ -83,7 +83,9 @@ function useVibe64TerminalLifecycle({ driver, terminal, connection, display }) {
       return false;
     }
     if (!driverStartsSessions) {
-      throw new Error("This terminal driver cannot start sessions.");
+      // Said where the person is looking, as every later failure of a start is, not thrown at their click.
+      terminalError.value = "This terminal cannot start a new session here.";
+      return false;
     }
     terminalStarting.value = true;
     terminalLastStartInput = input && typeof input === "object" ? input : {};

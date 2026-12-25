@@ -238,8 +238,8 @@ test("Colleague reads every saved provider's readiness through the original owne
   managementAllowed = false;
   response = await execute();
   assert.equal(response.ok, true, JSON.stringify(response));
-  assert.deepEqual(response.result, { ok: false, unavailable: false, connections: [],
-    error: "Saved AI connection status could not be read. Go to AI Accounts for details." });
+  assert.deepEqual(response.result, { ok: false, unavailable: false, connections: [], code: "vibe64_owner_required",
+    error: "private-host-error" }, "a refusal keeps its own code and words, so Colleague can say who may see these");
   assert.equal(reads, beforeReads);
   managementAllowed = true;
 });

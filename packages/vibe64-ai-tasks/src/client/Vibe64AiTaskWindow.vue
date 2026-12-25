@@ -147,6 +147,7 @@
             :aria-busy="source.closing ? 'true' : undefined"
             color="primary"
             data-vibe64-ai-task-close
+            :disabled="source.closing"
             variant="flat"
             @click="source.close"
           >
@@ -161,6 +162,7 @@
             :key="item.id"
             :color="item.primary ? 'primary' : undefined"
             :data-vibe64-ai-task-action="item.id"
+            :disabled="source.acting && sendsRequest(item.id)"
             :variant="item.primary ? 'flat' : 'text'"
             @click="source.run(item.id)"
           >
@@ -179,7 +181,7 @@ import { LongTextInlineParts } from "@jskit-ai/assistant-core/client/conversatio
 import { elapsedText } from "@local/vibe64-core/shared/elapsedText";
 import { AI_TASK_MESSAGES as WORDS } from "./aiTaskMessages.js";
 import { aiTaskFit } from "./aiTaskFit.js";
-import { aiTaskFooterActions } from "./aiTaskProjection.js";
+import { AI_TASK_ACTIONS, aiTaskFooterActions } from "./aiTaskProjection.js";
 import { useAiTaskFocus } from "./useAiTaskFocus.js";
 import Vibe64AiTaskOutcome from "./Vibe64AiTaskOutcome.vue";
 import Vibe64AiTaskProgress from "./Vibe64AiTaskProgress.vue";
@@ -205,6 +207,10 @@ const props = defineProps({
   }
 });
 
+// The actions that ask the server: while its answer is on its way, pressing one again would send it twice. Cancel is
+// never held back, and the rest only move around the window.
+const REQUEST_ACTIONS = new Set([AI_TASK_ACTIONS.CHECK, AI_TASK_ACTIONS.RUN_NOW, AI_TASK_ACTIONS.CONTINUE, AI_TASK_ACTIONS.FINISH]);
+const sendsRequest = actionId => REQUEST_ACTIONS.has(actionId);
 const glyphIcons = {
   attention: "$errorFilled",
   done: "$checkCircleFilled",

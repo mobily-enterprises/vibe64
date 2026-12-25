@@ -243,7 +243,7 @@ function createSessionArchive({
         if (routingToCancel.length) {
           if (!routingCancelled) return { routingToCancel };
           throw Object.assign(vibe64Error(
-            "Chat routing changed while closing. Retry Close to cancel its remaining work.",
+            "Chat routing changed while closing. Retry archive to cancel its remaining work.",
             "vibe64_assistant_routing_pending",
             { messageCode: "vibe64_session_archive_routing_changed" }
           ), { retryable: true });
@@ -336,7 +336,7 @@ function createSessionArchive({
           const cancel = conversationId ? terminals.cancelTemporaryConversationRouting : terminals.cancelAssistantRoutingForSelection;
           if (typeof cancel !== "function") {
             throw Object.assign(vibe64Error(
-              "Chat routing cancellation is unavailable. Retry Close after reconnecting the workspace.",
+              "Chat routing cancellation is unavailable. Retry archive after reconnecting the workspace.",
               "vibe64_assistant_routing_pending",
               { messageCode: "vibe64_session_archive_routing_cancel_unavailable" }
             ), { retryable: true });

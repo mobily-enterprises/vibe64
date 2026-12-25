@@ -9,10 +9,10 @@ aside: false
 import { withBase } from "vitepress";
 </script>
 
-<main class="vibe-marketing vibe-home">
+<div class="vibe-marketing vibe-home">
 <section class="vibe-hero">
 <div class="vibe-hero__inner">
-<div class="vibe-mode-pill" aria-label="Vibe64 architecture">
+<div class="vibe-mode-pill" role="group" aria-label="Vibe64 architecture">
 <span>Git sessions</span>
 <span>Genesis context</span>
 <em>Evidence</em>
@@ -163,4 +163,4 @@ release. Generated projects never provision their own browser.
 </div>
 </div>
 </section>
-</main>
+</div>

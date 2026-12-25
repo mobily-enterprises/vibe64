@@ -23,10 +23,12 @@ afterEach(() => unmount());
 // The selected session's outputs status in a page whose realtime connection the test drives. Each outputs read stays
 // open until the test answers it; `reads` records each one and whether the page cancelled it, which the server still
 // answers in full.
-function mountOutputStatus() {
+function mountOutputStatus({ post = null, session = {} } = {}) {
   const reads = [];
+  let outputs;
   configureHttpWebClient({
-    request(path, { signal } = {}) {
+    request(path, { method, signal } = {}) {
+      if (method === "POST") return post(path);
       return new Promise((resolve) => {
         const read = { path, cancelled: false, answer: () => resolve({ ok: true, outputTargets: [], outputRuns: [] }) };
         signal?.addEventListener("abort", () => { read.cancelled = true; });
@@ -47,10 +49,10 @@ function mountOutputStatus() {
     parentNode: () => null, nextSibling: () => null
   }).createApp({
     setup() {
-      useVibe64OutputStatus({
+      outputs = useVibe64OutputStatus({
         localLaunchStarting: () => false,
         projectSlug: ref("alpha"),
-        session: ref({ sessionId: "one", status: "active", sourcePath: "/work/one", metadata: {} }),
+        session: ref({ sessionId: "one", status: "active", sourcePath: "/work/one", metadata: {}, ...session }),
         sourceOperationsSuspended: false,
         windowDisplayed: true
       });
@@ -67,6 +69,7 @@ function mountOutputStatus() {
     configureHttpWebClient();
   };
   return {
+    outputs,
     reads,
     emit(event, payload) { for (const listener of listeners.get(event) || []) listener(payload); }
   };
@@ -126,4 +129,27 @@ it("the project opening or closing re-reads its Preview once, and another projec
   view.emit(VIBE64_PROJECT_CHANGED_EVENT, { projectSlug: "alpha", githubRefresh: true });
   await settle();
   expect(view.reads).toHaveLength(3);
+});
+
+// Retry setup on a failed Workspace setup: a refusal (the server's, or a lost connection) is said where the setup failure
+// is shown, until the next attempt, instead of leaving a button that seems to do nothing.
+it("says why a refused Retry setup was refused, and clears it on the next attempt", async () => {
+  const answers = [
+    () => Promise.reject(Object.assign(new Error("Source operations are paused. Try again when they resume."), { status: 409, code: "paused" })),
+    () => Promise.resolve({ ok: false, error: "The session is closing." }),
+    () => Promise.reject(Object.assign(new Error("Failed to fetch"), { status: 0 })),
+    () => Promise.resolve({ ok: true })
+  ];
+  const view = mountOutputStatus({ post: () => answers.shift()(), session: { workspaceSetup: { status: "failed", diagnostic: "Setup failed." } } });
+  const { outputs } = view;
+  expect(outputs.launchStatusLoadError.value).toBe("Setup failed.");
+
+  await expect(outputs.startWorkspaceSetupWhen("failed")).resolves.toBe(false);
+  expect(outputs.launchStatusLoadError.value).toBe("Source operations are paused. Try again when they resume.");
+  await expect(outputs.startWorkspaceSetupWhen("failed")).resolves.toBe(false);
+  expect(outputs.launchStatusLoadError.value).toBe("The session is closing.");
+  await expect(outputs.startWorkspaceSetupWhen("failed")).resolves.toBe(false);
+  expect(outputs.launchStatusLoadError.value).toBe("Vibe64 could not be reached to retry setup. Check your connection and try again.");
+  await expect(outputs.startWorkspaceSetupWhen("failed")).resolves.toBe(true);
+  expect(outputs.launchStatusLoadError.value).toBe("Setup failed.");
 });

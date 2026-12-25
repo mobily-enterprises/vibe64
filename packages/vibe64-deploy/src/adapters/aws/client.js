@@ -1,5 +1,6 @@
 import { performance } from "node:perf_hooks";
 
+import { causeOf } from "../../connectionCause.js";
 import { sha256Hex, signRequest } from "./sigv4.js";
 import { parseXml } from "./xml.js";
 
@@ -192,7 +193,7 @@ function createAwsClient({ region, credential, fetch: fetchImpl = globalThis.fet
       }
       const ok = answer && answer.status >= 200 && answer.status < 300;
       const error = failure
-        ? new AwsError({ status: null, code: "unreachable", message: `AWS ${request.service} did not answer: ${failure.message}`, service: request.service })
+        ? new AwsError({ status: null, code: "unreachable", message: `AWS ${request.service} did not answer: ${failure.message}${causeOf(failure)}`, service: request.service })
         : ok ? null : errorOf({ ...answer, service: request.service });
       onRequest({
         service: request.service,

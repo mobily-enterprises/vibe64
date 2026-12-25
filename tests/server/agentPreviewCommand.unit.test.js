@@ -2301,7 +2301,12 @@ test("agent preview wrapper captures the authenticated page from a long workspac
           ...prepared.env
         }
       }),
-      /screenshot path already exists/u
+      (error) => {
+        assert.match(error.stderr, /screenshot path already exists/u);
+        // The refusal is one sentence, not the worker's internal frames.
+        assert.doesNotMatch(error.stderr, /\n\s+at /u);
+        return true;
+      }
     );
     assert.deepEqual(await readFile(outputPath), FAKE_SCREENSHOT_BYTES);
 

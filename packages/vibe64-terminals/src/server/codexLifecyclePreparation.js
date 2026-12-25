@@ -25,12 +25,23 @@ import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
  * @param {string} sessionId
  */
 async function terminalSessionSourceRootForSession(project, sessionId) {
+  const runtime = await project.createRuntimeWithoutSource();
+  const session = await runtime.getSession(sessionId);
+  return sessionSourcePath(session);
+}
+
+/**
+ * Where a closing session's attachments are kept, or a retryable failure when that cannot be read: the cleanup says it
+ * left them in place rather than skipping it without a trace.
+ */
+async function attachmentsRootForClosingSession(project, sessionId) {
   try {
-    const runtime = await project.createRuntimeWithoutSource();
-    const session = await runtime.getSession(sessionId);
-    return sessionSourcePath(session);
-  } catch {
-    return "";
+    return await terminalSessionSourceRootForSession(project, sessionId);
+  } catch (cause) {
+    const error = new Error("Closing the session could not find where its uploaded attachments are kept, so it left them in place. Try again.", { cause });
+    error.code = "vibe64_session_cleanup_attachments_unlocated";
+    error.retryable = true;
+    throw error;
   }
 }
 
@@ -243,13 +254,12 @@ function createCodexLifecyclePreparation({
               throw error;
             }
             await closeTerminalSessionsForNamespace(codexTerminalNamespace(normalizedSessionId));
-            const executionRoot = renewalCleanup
-              ? sessionSourcePath(session)
-              : await terminalSessionSourceRootForSession(
-                project,
-                normalizedSessionId
-              );
-            if (executionRoot && !options.changeover && renewalCleanup?.kind !== "predecessor") {
+            const cleansAttachments = !options.changeover && renewalCleanup?.kind !== "predecessor";
+            const executionRoot = !cleansAttachments ? ""
+              : renewalCleanup
+                ? sessionSourcePath(session)
+                : await attachmentsRootForClosingSession(project, normalizedSessionId);
+            if (executionRoot && cleansAttachments) {
               await cleanupCodexAttachments(executionRoot, normalizedSessionId, "", {
                 env: codexAttachmentEnv()
               });

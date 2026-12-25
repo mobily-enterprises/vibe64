@@ -98,6 +98,19 @@ test("choosing a skipped identity in Preview says why it is skipped and where to
     .requestedIdentity.name, "admin");
 });
 
+test("choosing the default Preview identity when every entry is skipped says why, not that none is configured", () => {
+  const skippedIdentities = [{ name: "you", position: 1, reason: reservedReason }];
+  const expected = {
+    code: "vibe64_preview_identity_name_skipped",
+    message: `Managed app identity 1 ("you") is skipped. ${reservedReason} Rename or remove it in Dashboard > App access.`
+  };
+  assert.throws(() => previewIdentitySelection({}, { identities: [], skippedIdentities }), expected);
+  assert.throws(() => previewIdentitySelection({ identityName: "default" }, { identities: [], skippedIdentities }), expected);
+  assert.throws(() => previewIdentitySelection({}, { identities: [], skippedIdentities: [] }), {
+    code: "vibe64_preview_identity_not_configured"
+  });
+});
+
 test("the agent's Preview status names each skipped identity and the file's problem", () => {
   const summary = previewStatusSummary({
     previewIdentity: {

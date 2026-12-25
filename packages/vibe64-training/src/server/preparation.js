@@ -63,6 +63,8 @@ function requireSuccess(result) {
  * @param {ProjectService} dependencies.project
  * @param {SessionsService} dependencies.sessions
  * @param {TerminalsService} dependencies.terminals
+ * @param {{ warn: (fields: object, message: string) => void }} [dependencies.logger] where a failed follow-up is logged
+ * @param {number} [dependencies.followUpRetryMs] how long a follow-up waits before it retries a busy barrier
  */
 function createTrainingService({
   catalogue,
@@ -73,7 +75,9 @@ function createTrainingService({
   projectRepositoryService,
   project,
   sessions,
-  terminals
+  terminals,
+  logger = { warn() {} },
+  followUpRetryMs = 250
 }) {
   /**
    * A lesson starts only in the current lesson format and when this learner
@@ -229,13 +233,36 @@ function createTrainingService({
         try {
           return await prepareLesson({ actor, attemptId });
         } catch (error) {
-          // A concurrent learning write may briefly hold the preparation barrier.
+          // A concurrent learning write may briefly hold the preparation barrier: give it time to finish.
           if (error.code !== "VIBE64_TRAINING_PREPARATION_BUSY" || tries >= 3) throw error;
+          await new Promise(resolve => setTimeout(resolve, followUpRetryMs * tries));
         }
       }
-    }).catch(() => null).finally(() => setupFollowUps.delete(attemptId));
+    }).catch(error => followUpFailed({ actor, attemptId, error })).finally(() => setupFollowUps.delete(attemptId));
     // Resume remains the explicit recovery when this follow-up cannot finish.
     setupFollowUps.set(attemptId, task);
+  }
+
+  // A follow-up that could not finish leaves the attempt saying so, so its lesson shows Resume rather than preparing for ever.
+  async function followUpFailed({ actor, attemptId, error }) {
+    logger.warn({ error, attemptId }, "The exercise's setup finished but its readiness follow-up could not; Resume recovers it.");
+    try {
+      const current = await learners.resumeAttempt({ actor, attemptId });
+      const { phase, initialSessionId } = current.attempt.preparation;
+      if (phase === "ready" || !initialSessionId) return null;
+      await learners.recordPreparationFailure({
+        actor,
+        attemptId,
+        expectedRevision: current.revision,
+        initialSessionId,
+        stage: "setup",
+        code: String(error?.code || "VIBE64_TRAINING_PREPARATION_FAILED").slice(0, 64),
+        message: "Workspace setup finished, but this lesson could not be rechecked. Press Resume to continue the same lesson."
+      });
+    } catch (cause) {
+      logger.warn({ error: cause, attemptId }, "The failed readiness follow-up could not be recorded; Resume recovers it.");
+    }
+    return null;
   }
 
   async function prepareLesson({ actor, attemptId } = {}) {
@@ -404,9 +431,10 @@ function createTrainingService({
               initialSessionId,
               stage,
               code: String(error.code || "VIBE64_TRAINING_PREPARATION_FAILED").slice(0, 64),
-              message: error === cause
-                ? "Exercise preparation could not finish. Resume the same lesson; if it still fails, ask the owner to inspect the project, session and setup diagnostics."
-                : error.message
+              // A refusal's own message says what to do next; anything unexpected gets the generic recovery text.
+              message: error !== cause || (error.statusCode < 500 && /^VIBE64_TRAINING_/u.test(error.code || ""))
+                ? error.message
+                : "Exercise preparation could not finish. Resume the same lesson; if it still fails, ask the owner to inspect the project, session and setup diagnostics."
             });
           }
         } catch { /* Original failure remains authoritative. */ }

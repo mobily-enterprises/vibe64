@@ -29,7 +29,7 @@ const STOPPED = [
   ["vibe64_session_renewal_blocks_archive", "This session has an unfinished renewal. Open its renewal and choose Retry to finish it, or Cancel renewal to discard its fresh session, before archiving this session."],
   ["vibe64_workspace_setup_running", "Wait for workspace preparation to finish before archiving this session."],
   ["vibe64_conversation_close_unfinished", "A chat in this session could not finish closing: Codex is not signed in. Resolve that, then try again."],
-  ["vibe64_assistant_routing_pending", "Chat routing changed while closing. Retry Close to cancel its remaining work."],
+  ["vibe64_assistant_routing_pending", "Chat routing changed while closing. Retry archive to cancel its remaining work."],
   ["vibe64_planned_restart_refused", "Vibe64 restarts in 2 minutes. Archive this session after the restart."],
   ["vibe64_session_pinned", "Unpin this session before archiving it."],
   ["vibe64_agent_write_mode_busy", "The session's assistant is writing. Try again when it finishes."],
@@ -80,4 +80,16 @@ it("without a stopped archive nothing shows, and Fix it with AI stays offered to
   const html = await render(failed("vibe64_workspace_setup_running", "Wait."), { fixAllowed: false });
   expect(html).toContain("Fix it with AI");
   expect(html).toContain("Only the workspace owner can use Fix it with AI.");
+});
+
+// A disabled button shows no title on hover and cannot be focused, so why Fix it with AI is unavailable is said as text.
+it("says in the page, not only in a title, why Fix it with AI is unavailable, and says nothing when it is allowed", async () => {
+  const restriction = "Only the workspace owner can use Fix it with AI.";
+  for (const metadata of [failed("vibe64_workspace_setup_running", "Wait."), {
+    ...failed("EACCES", "EACCES", { phase: "source", sourceRemoved: true }), session_closing_reason: "archived"
+  }]) {
+    const refused = await render(metadata, { fixAllowed: false });
+    expect(refused).toMatch(/<p[^>]*data-vibe64-archive-fix-restriction[^>]*>Only the workspace owner can use Fix it with AI\.<\/p>/u);
+    expect(await render(metadata, { fixAllowed: true })).not.toContain(restriction);
+  }
 });

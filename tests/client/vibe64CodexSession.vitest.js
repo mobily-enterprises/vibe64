@@ -39,4 +39,11 @@ describe("Vibe64CodexSession", () => {
     expect(source).not.toContain("handleTerminalAttachmentDrag");
     expect(source).toContain('@dragenter.prevent="terminalAttachmentsEnabled && handleAttachmentDragEnter($event)"');
   });
+
+  it("announces the copy confirmation and clears it after a few seconds, also when unmounted first", () => {
+    const source = readFileSync(componentPath, "utf8");
+    expect(source).toMatch(/<span\s+v-if="copyStatus \|\| attachmentStatus"\s+class="[^"]*"\s+role="status"\s*>/u);
+    expect(source).toMatch(/copyStatus\.value = "Terminal text copied\.";\s+clearTimeout\(copyStatusTimer\);\s+copyStatusTimer = setTimeout\(\(\) => \{\s+copyStatus\.value = "";/u);
+    expect(source).toMatch(/onBeforeUnmount\(\(\) => \{\s+clearTimeout\(copyStatusTimer\);/u);
+  });
 });

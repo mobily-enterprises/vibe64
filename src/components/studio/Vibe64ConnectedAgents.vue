@@ -12,7 +12,7 @@ const props = defineProps({ approvals: { type: Boolean, default: true } });
 const route = useRoute();
 const requestId = computed(() => (props.approvals ? String(route?.query?.request || "") : ""));
 const {
-  agents, tokens, pending, pendingError, loadError, busy, created, mcpAddress, load, loadRequest, answer, revoke, createToken, revokeToken
+  agents, tokens, pending, pendingError, loadError, loading, busy, created, mcpAddress, load, loadRequest, answer, revoke, createToken, revokeToken
 } = useVibe64ConnectedAgents({ requestId: () => requestId.value });
 const tokenName = ref("");
 // A new token expires after 90 days unused, unless the person chooses that it never expires.
@@ -128,8 +128,13 @@ watch(requestId, () => void loadRequest());
       <p class="mt-1 mb-0 text-body-medium text-medium-emphasis">
         Agents you approved through MCP act for you here. Revoke ends an agent's access at once.
       </p>
-      <v-alert v-if="loadError" class="mt-3" :text="loadError" type="error" variant="tonal" />
-      <v-list v-if="agents.length" class="mt-2" lines="two" bg-color="transparent" data-test="connected-agents-list">
+      <v-alert v-if="loadError" class="mt-3" :text="loadError" type="error" variant="tonal">
+        <template #append>
+          <v-btn size="small" variant="text" data-test="connected-agents-retry" @click="load()">Try again</v-btn>
+        </template>
+      </v-alert>
+      <v-skeleton-loader v-if="loading" class="mt-3" aria-label="Reading your connected agents" type="list-item-two-line" />
+      <v-list v-else-if="agents.length" class="mt-2" lines="two" bg-color="transparent" data-test="connected-agents-list">
         <v-list-item
           v-for="agent in agents"
           :key="agent.grantId"
@@ -149,7 +154,7 @@ watch(requestId, () => void loadRequest());
           </template>
         </v-list-item>
       </v-list>
-      <p v-else class="mt-3 mb-0 text-body-medium">No agent acts for you yet.</p>
+      <p v-else-if="!loadError" class="mt-3 mb-0 text-body-medium">No agent acts for you yet.</p>
       <div class="mt-4 text-body-medium">
         To connect Claude Code, run this, then type <code>/mcp</code> in it and choose Authenticate:
       </div>
@@ -203,7 +208,8 @@ watch(requestId, () => void loadRequest());
           Create token
         </v-btn>
       </form>
-      <v-list v-if="tokens.length" class="mt-2" lines="two" bg-color="transparent">
+      <v-skeleton-loader v-if="loading" class="mt-2" aria-label="Reading your tokens" type="list-item-two-line" />
+      <v-list v-else-if="tokens.length" class="mt-2" lines="two" bg-color="transparent">
         <v-list-item
           v-for="token in tokens"
           :key="token.tokenId"
@@ -223,6 +229,7 @@ watch(requestId, () => void loadRequest());
           </template>
         </v-list-item>
       </v-list>
+      <p v-else-if="!loadError" class="mt-2 mb-0 text-body-medium" data-test="orchestrator-no-tokens">No token has been created yet.</p>
     </v-sheet>
   </section>
 </template>

@@ -214,6 +214,24 @@ test("a run that took over half as long again and over 30 s more than its comman
   assert.equal((await run(VERIFY, 400_000, { narrowed: { after: "chk_1", files: ["a.test.js"] } })).warning, undefined);
 });
 
+test("a slow run's growth warning rounds to whole seconds before it splits them into minutes, never 60 s of a minute", async (t) => {
+  const root = await scratch(t);
+  const session = path.join(root, "session");
+  await repository(session, { "app.js": "export const value = 1;\n" });
+  const records = createCheckRecords({ stateRoot: async () => path.join(root, "state"), environment: async () => ({}), copiesOf: () => [] });
+  let runs = 0;
+  const run = async (durationMs) => {
+    runs += 1;
+    await appendFile(path.join(session, "app.js"), "\n");
+    return records.record({ session: {}, argv: VERIFY, cwd: session, treeRoot: session },
+      { command: VERIFY.join(" "), exit: 0, runId: `chk_${runs}`, durationMs, where: "ada (4 CPUs)" });
+  };
+  const first = await run(119_600);
+  const slow = await run(299_600);
+  assert.equal(slow.warning, `this run took 5 min 0 s, over half as long again as its last pass (119.6 s on ada (4 CPUs), check chk_1, ${first.at}): `
+    + "something it runs may have grown slow.");
+});
+
 test("the check policy answers a check the host gave as it asked it, records its run, and counts a whole entry toward the suite", async (t) => {
   const root = await scratch(t);
   const session = path.join(root, "session");

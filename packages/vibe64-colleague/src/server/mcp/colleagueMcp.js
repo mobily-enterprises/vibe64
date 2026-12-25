@@ -227,7 +227,12 @@ function createColleagueMcp({
     try {
       await personContext(access);
     } catch (error) {
-      return jsonRpcError(reply, error?.statusCode === 401 ? 401 : 403, String(error?.message || "This person cannot use the workspace."));
+      // A refusal (a 4xx AppError) says why in its own words; any other failure is the server's, never a permission refusal.
+      const status = Number(error?.statusCode);
+      if (status === 401 || status === 403) return jsonRpcError(reply, status, String(error.message || "This person cannot use the workspace."));
+      if (status >= 400 && status < 500) return jsonRpcError(reply, 403, String(error.message || "This person cannot use the workspace."));
+      logger.warn({ error }, "Colleague MCP could not resolve the person for an agent's access.");
+      return jsonRpcError(reply, 503, "Vibe64 could not check this agent's access. Try again.");
     }
     const sessionId = String(request.headers["mcp-session-id"] || "");
     let connection = sessionId ? connections.get(sessionId) : null;

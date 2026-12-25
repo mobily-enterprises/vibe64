@@ -29,6 +29,9 @@ const verificationPassed = definePreflightCheck({
     if (!verification || verification.commit !== plan.savedCommit) {
       return { ok: false, message: "Run the project's checks on the saved commit before releasing." };
     }
+    if (verification.status === "running") {
+      return { ok: false, message: "The project's checks are still running on the saved commit. Wait for them to finish." };
+    }
     if (verification.status !== "passed") return { ok: false, message: "The project's checks did not pass on the saved commit." };
     return { ok: true, message: "The project's checks passed on the saved commit." };
   }

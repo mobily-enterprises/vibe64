@@ -38,8 +38,8 @@ is validated but remains unavailable for teaching until published and installed.
 
 Lessons use lesson format v3: format v2 (see **Lesson format v2: steps**
 below) plus a required `stage` (see **Lesson format v3: stage and facts**).
-Formats 1 and 2 are retired: `vibe64-training validate` and `publish-manifest`
-refuse them ("Lesson X uses retired lesson format N. Author it in format 3 with
+Formats 1 and 2 are retired: `vibe64 training validate` and
+`vibe64 training publish-manifest` refuse them ("Lesson X uses retired lesson format N. Author it in format 3 with
 steps and its stage."), so no new course release can contain one, and a lesson
 in a retired format cannot be started. Installed older lessons, and `bundle`,
 which the installer uses, still read and verify them.

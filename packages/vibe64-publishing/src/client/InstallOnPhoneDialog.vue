@@ -23,6 +23,7 @@ const share = ref(null);
 const busy = ref(false);
 const error = ref("");
 const left = ref(0);
+const expired = ref(false);
 let timer = null;
 // Each start and stop counts here, so a share that answers after the dialog closed is stopped, not shown, and one that
 // answers or fails after a newer start changes nothing the newer one shows.
@@ -34,13 +35,19 @@ const minutes = computed(() => `${Math.floor(left.value / 60)}:${String(left.val
 
 function tick() {
   left.value = Math.max(0, Math.round((Date.parse(share.value?.expiresAt || "") - Date.now()) / 1000));
-  if (!left.value && share.value) share.value = null;
+  if (!left.value && share.value) {
+    share.value = null;
+    expired.value = true;
+    clearInterval(timer);
+    timer = null;
+  }
 }
 
 async function start() {
   const started = ++attempt;
   closed = false;
   busy.value = true;
+  expired.value = false;
   error.value = "";
   try {
     const answered = (await props.call("/share", { body: { releaseId: props.releaseId, targetId: props.targetId }, refreshAfter: false })).share;
@@ -73,6 +80,7 @@ async function stop() {
   busy.value = false;
   clearInterval(timer);
   timer = null;
+  expired.value = false;
   const stopping = share.value;
   share.value = null;
   if (stopping) await stopSharing(stopping);
@@ -123,6 +131,9 @@ onBeforeUnmount(stop);
         </div>
         <p v-if="share && showQr" class="publish-install__expiry">
           <v-icon icon="$wifi" size="16" /> Shared on your network for {{ minutes }}. Closing this stops it.
+        </p>
+        <p v-if="expired && showQr" class="publish-install__expiry" role="status">
+          <v-icon icon="$schedule" size="16" /> This share ended after ten minutes. Share again for a new code.
         </p>
         <v-alert v-if="error" class="mt-3" type="warning" variant="tonal">{{ error }}</v-alert>
       </v-card-text>

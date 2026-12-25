@@ -23,18 +23,18 @@
       <v-btn
         :aria-label="data.pinned ? 'Unpin table' : 'Pin table'"
         :aria-pressed="data.pinned"
-        class="nodrag"
+        class="nodrag database-erd-node__touch-target"
         :icon="data.pinned ? '$keepFilled' : '$keep'"
-        size="x-small"
+        size="small"
         variant="text"
         @click.stop="data.onPin(id)"
       />
       <v-btn
         v-if="controlsVisible"
         :aria-label="data.collapsed ? 'Expand table' : 'Collapse table'"
-        class="nodrag"
+        class="nodrag database-erd-node__touch-target"
         :icon="data.collapsed ? '$expand' : '$collapse'"
-        size="x-small"
+        size="small"
         variant="text"
         @click.stop="data.onToggle(id)"
       />
@@ -64,13 +64,14 @@
         >
           {{ data.expanded ? 'Keys only' : `Show all ${data.table.columns.length}` }}
         </button>
-        <span v-else>{{ data.columns.length }} columns</span>
+        <span v-else>{{ countText(data.columns.length, "column") }}</span>
       </footer>
     </template>
   </article>
 </template>
 
 <script setup>
+import { countText } from "../databaseText.js";
 import { ERD_NODE_WIDTH, ERD_HEADER_HEIGHT, ERD_ROW_HEIGHT, ERD_FOOTER_HEIGHT } from "../../shared/erdModel.js";
 
 defineProps({
@@ -91,6 +92,7 @@ defineProps({
 }
 .database-erd-node--selected { outline: 2px solid rgb(var(--v-theme-primary)); }
 .database-erd-node--dimmed { opacity: 0.35; }
+@media (pointer: coarse) { .database-erd-node__touch-target.v-btn { width: 44px; height: 44px; } }
 .database-erd-node header {
   display: flex;
   align-items: center;

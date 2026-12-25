@@ -650,16 +650,31 @@ async function assertCheckpointDiskBudget({
   const largest = sizedCandidates
     .sort((left, right) => right.bytes - left.bytes || left.path.localeCompare(right.path))
     .slice(0, 5)
-    .map((candidate) => `${candidate.path} (${candidate.bytes} bytes)`)
+    .map((candidate) => `${candidate.path} (${checkpointByteSizeText(candidate.bytes)})`)
     .join(", ");
   throw checkpointError(
     [
-      `Vibe64 refused this checkpoint because changed, unignored files may need about ${estimatedTemporaryBytes} temporary bytes; the safe budget is ${effectiveBudgetBytes} bytes.`,
+      `Vibe64 refused this checkpoint because changed, unignored files may need about ${checkpointByteSizeText(estimatedTemporaryBytes)} of temporary space; the safe budget is ${checkpointByteSizeText(effectiveBudgetBytes)}.`,
       largest ? `Largest candidates: ${largest}.` : "",
       "Keep needed files in place and add generated or local-only artifacts to .gitignore, or ask an operator to review the checkpoint disk budget."
     ].filter(Boolean).join(" "),
     "vibe64_checkpoint_disk_budget_exceeded"
   );
+}
+
+function checkpointByteSizeText(bytes) {
+  const value = Math.max(0, Number(bytes) || 0);
+  const units = ["bytes", "KiB", "MiB", "GiB", "TiB"];
+  let unit = 0;
+  let scaled = value;
+  while (scaled >= 1024 && unit < units.length - 1) {
+    scaled /= 1024;
+    unit += 1;
+  }
+  if (unit === 0) {
+    return `${value} bytes`;
+  }
+  return `${Number.isInteger(scaled) ? scaled : scaled.toFixed(1)} ${units[unit]}`;
 }
 
 function nullSeparatedPaths(value = "") {

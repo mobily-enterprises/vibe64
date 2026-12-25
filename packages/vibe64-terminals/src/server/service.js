@@ -367,6 +367,7 @@ function createService({
   const passes = sessionPasses(sessionAccess, (change) => commands.passRunPages.refreshSoon(change));
   const workspacePreparation = createServiceWorkspacePreparation({
     sessionAccess,
+    logger,
     project,
     publishSessionChanged,
     // The Preview is built with the command services below, which prepare through this.

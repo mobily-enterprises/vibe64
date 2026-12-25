@@ -390,6 +390,47 @@ test("the host's answer comes back with its link and words; its question becomes
   assert.equal(h.asked.length, 1);
 });
 
+test("a double send of one draft delivers it once, and a failed delivery leaves the draft to send again", async (t) => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let fail = false;
+  const host = {
+    ...testHost(),
+    deliver: async (request) => {
+      host.deliveries.push(request);
+      await gate;
+      if (fail) throw new Error("host down");
+      return { reference: "PR-ONCE0001" };
+    }
+  };
+  const h = await harness(t, { host });
+  const { draftId } = (await h.collect("ada", SESSION_PAGE)).json();
+  const first = h.send("ada", { draftId });
+  while (host.deliveries.length < 1) await new Promise((resolve) => setImmediate(resolve));
+  const second = await h.send("ada", { draftId });
+  assert.equal(second.statusCode, 409);
+  assert.equal(second.json().code, "vibe64_problem_report_sending");
+  release();
+  assert.equal((await first).statusCode, 200);
+  assert.equal(host.deliveries.length, 1, "the host was handed the report once");
+
+  fail = true;
+  const retry = (await h.collect("ada", SESSION_PAGE)).json().draftId;
+  assert.equal((await h.send("ada", { draftId: retry })).statusCode, 500);
+  fail = false;
+  assert.equal((await h.send("ada", { draftId: retry })).statusCode, 200, "the draft is still there after a failed delivery");
+});
+
+test("a host that cannot say where reports go is told apart from one that sends them nowhere", async (t) => {
+  const host = { ...testHost(), delivery: async () => { throw new Error("lookup failed"); } };
+  const h = await harness(t, { host });
+  const answer = (await h.collect("ada", SESSION_PAGE)).json();
+  assert.equal(answer.delivery, null);
+  assert.match(answer.deliveryError, /could not check where this report can be sent/u);
+  const nowhere = await harness(t, { host: NO_PROBLEM_REPORT_HOST, hosted: false });
+  assert.equal((await nowhere.collect(null, SESSION_PAGE)).json().deliveryError, undefined);
+});
+
 test("a draft is its person's: another person, or nobody, cannot send it", async (t) => {
   const h = await harness(t);
   const { draftId } = (await h.collect("ada", SESSION_PAGE)).json();

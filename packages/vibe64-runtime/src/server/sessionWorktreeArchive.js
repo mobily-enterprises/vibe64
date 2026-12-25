@@ -18,6 +18,7 @@ import {
   removeSessionOwnedWorktreeDirectory,
   renewalSourceDeletionPath,
   renewalSourceStagePath,
+  requireWorktreeGitFact,
   sameResolvedPath,
   sessionOwnsWorktreePath,
   writeMetadataValues
@@ -90,7 +91,7 @@ async function assertConnectedCopiesMatchRecovery(session, root) {
         "vibe64_session_renewal_source_proof_dirty"
       );
     }
-    const head = await readWorktreeGitFact(copyPath, ["rev-parse", "--verify", "HEAD"]);
+    const head = await requireWorktreeGitFact(copyPath, ["rev-parse", "--verify", "HEAD"], "commit");
     if (!head || head !== toText(recovered[copy.name]?.head)) {
       throw vibe64Error(
         `Renewal requires the connected repositories its recovery holds. Connected repository ${copy.name} changed since its recovery was saved.`,
@@ -189,14 +190,14 @@ async function validateCleanRenewalRecovery({
       "vibe64_session_renewal_recovery_evidence_incomplete"
     );
   }
-  const head = await readWorktreeGitFact(worktreePath, ["rev-parse", "--verify", "HEAD"]);
+  const head = await requireWorktreeGitFact(worktreePath, ["rev-parse", "--verify", "HEAD"], "commit");
   if (!details.head || head !== details.head) {
     throw vibe64Error(
       "The renewal recovery commit does not match the staged worktree.",
       "vibe64_session_renewal_recovery_commit_mismatch"
     );
   }
-  const branch = await readWorktreeGitFact(worktreePath, ["branch", "--show-current"]);
+  const branch = await requireWorktreeGitFact(worktreePath, ["branch", "--show-current"], "branch");
   if (details.branch && branch !== details.branch) {
     throw vibe64Error(
       "The renewal recovery branch does not match the staged worktree.",
@@ -240,7 +241,10 @@ async function prepareRenewalSessionSource({
     );
   }
   if (!sessionOwnsWorktreePath(session, sourcePath) || !await isExactGitWorktree(sourcePath)) {
-    throw new Error(`Renewal requires the exact session-owned Git worktree: ${sourcePath}`);
+    throw vibe64Error(
+      `Renewal requires the exact session-owned Git worktree: ${sourcePath}`,
+      "vibe64_session_renewal_source_not_worktree"
+    );
   }
   if (await inspectWorktreeDirty(sourcePath)) {
     throw vibe64Error(
@@ -336,7 +340,10 @@ async function stagePreparedRenewalSessionSource({
   }
   const currentPath = sourceExists ? sourcePath : stagePath;
   if (!sessionOwnsWorktreePath(session, sourcePath) || !await isExactGitWorktree(currentPath)) {
-    throw new Error(`Renewal requires the exact session-owned Git worktree: ${currentPath}`);
+    throw vibe64Error(
+      `Renewal requires the exact session-owned Git worktree: ${currentPath}`,
+      "vibe64_session_renewal_source_not_worktree"
+    );
   }
   if (await inspectWorktreeDirty(currentPath)) {
     throw vibe64Error(
@@ -396,7 +403,10 @@ async function restoreRenewalSessionSourceStage({
   }
   const currentPath = stageExists ? stagePath : sourcePath;
   if (!await isExactGitWorktree(currentPath) || await inspectWorktreeDirty(currentPath)) {
-    throw new Error(`Renewal source stage is no longer the exact clean session Git worktree: ${currentPath}`);
+    throw vibe64Error(
+      `Renewal source stage is no longer the exact clean session Git worktree: ${currentPath}`,
+      "vibe64_session_renewal_stage_not_clean_worktree"
+    );
   }
   await validateCleanRenewalRecovery({
     details: recoveryDetailsFromSession(session),
@@ -409,7 +419,10 @@ async function restoreRenewalSessionSourceStage({
   }
   await moveConnectedCopies(connectedCopiesStagePath(session, renewalId), connectedCopiesRoot(sourcePath));
   if (!await isExactGitWorktree(sourcePath)) {
-    throw new Error(`Restored renewal source is not the exact session Git worktree: ${sourcePath}`);
+    throw vibe64Error(
+      `Restored renewal source is not the exact session Git worktree: ${sourcePath}`,
+      "vibe64_session_renewal_restored_source_invalid"
+    );
   }
   return {
     changed: stageExists,
@@ -459,7 +472,10 @@ async function commitRenewalSessionSourceStage({
   }
   if (stageExists) {
     if (!await isExactGitWorktree(stagePath) || await inspectWorktreeDirty(stagePath)) {
-      throw new Error(`Refusing to remove an invalid renewal source stage: ${stagePath}`);
+      throw vibe64Error(
+        `Refusing to remove an invalid renewal source stage: ${stagePath}`,
+        "vibe64_session_renewal_stage_invalid"
+      );
     }
     await validateCleanRenewalRecovery({
       details: recoveryDetailsFromSession(session),

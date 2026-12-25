@@ -47,12 +47,22 @@ const RETRYABLE_UPLOAD_REFUSALS = new Set(["vibe64_agent_write_mode_busy", "vibe
 const UPLOAD_RETRY_DELAYS_MS = Object.freeze([1_000, 2_000, 3_000, 5_000]);
 const MAX_UPLOAD_ATTEMPTS = 12;
 const UPLOAD_LOST_CONTACT = "Vibe64 could not be reached to upload this attachment. Check your connection and try again.";
+const UPLOAD_BUSY_WAIT = "The session is busy. Sending the file again in a moment.";
+const UPLOAD_NO_ANSWER_WAIT = "Vibe64 did not answer. Sending the file again.";
 
 function retryableUploadRefusal(value) {
   return RETRYABLE_UPLOAD_REFUSALS.has(String(value?.code || ""));
 }
 
-function uploadRetryDelay(attempt, signal) {
+function uploadRetryDelay(attempt, signal, onWaiting, why) {
+  // Said as the wait begins, in the holder's own words, so the row says why it waits instead of looking stuck.
+  if (typeof onWaiting === "function") {
+    try {
+      onWaiting(why);
+    } catch {
+      // A presentation callback cannot take ownership of the upload.
+    }
+  }
   return delay(UPLOAD_RETRY_DELAYS_MS[Math.min(attempt, UPLOAD_RETRY_DELAYS_MS.length - 1)], signal);
 }
 
@@ -130,6 +140,7 @@ function useVibe64AttachmentCommands() {
 
   async function uploadAttachment(sessionId = "", file = null, {
     onProgress = null,
+    onWaiting = null,
     signal = null
   } = {}) {
     const normalizedSessionId = normalizeText(sessionId);
@@ -151,11 +162,12 @@ function useVibe64AttachmentCommands() {
       } catch (error) {
         if (signal?.aborted || (!retryableUploadRefusal(error) && !workAnswerLost(error))) throw error;
         if (last) throw retryableUploadRefusal(error) ? error : new Error(UPLOAD_LOST_CONTACT);
-        await uploadRetryDelay(attempt, signal);
+        await uploadRetryDelay(attempt, signal, onWaiting,
+          retryableUploadRefusal(error) ? String(error.message || "").trim() || UPLOAD_BUSY_WAIT : UPLOAD_NO_ANSWER_WAIT);
         continue;
       }
       if (result?.ok !== false || !retryableUploadRefusal(result) || last) return result;
-      await uploadRetryDelay(attempt, signal);
+      await uploadRetryDelay(attempt, signal, onWaiting, String(result.error || "").trim() || UPLOAD_BUSY_WAIT);
     }
   }
 

@@ -212,8 +212,8 @@ async function run() {
   const testArguments = targetedTestArguments(process.argv.slice(2));
   const target = testArguments.at(-1);
 
-  if (!statSync(target).isFile()) {
-    throw new Error(`Targeted test path is not a file: ${target}`);
+  if (!statSync(target, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(`Targeted test path is not a file: ${target} (looked from ${process.cwd()}). Name one test file, for example tests/server/example.unit.test.js.`);
   }
 
   const env = withTestAppEnvironment(withSkippedDiskFlush(withHostPathGuard(withRunHome(withoutHostSession()))));

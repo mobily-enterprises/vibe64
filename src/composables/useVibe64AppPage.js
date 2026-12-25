@@ -8,7 +8,6 @@ import { vibe64RealtimePayloadFromCurrentTab } from "@/lib/vibe64BrowserTabOrigi
 import { VIBE64_COLLEAGUE_LAYOUT_KEY, VIBE64_UNSENT_CHATS_KEY } from "@/lib/vibe64AssistantHost.js";
 import { invalidateGithubIssueQueries, invalidateGithubProjectQueries } from "@/lib/vibe64GithubProject.js";
 import { normalizeRoutePath, routePathContainsSection } from "@/lib/routeActiveState.js";
-import { vibe64SessionToolIdFromDashboardPath } from "@/lib/vibe64SessionToolDefinitions.js";
 import { pageFromAppPath } from "@local/vibe64-pages/shared";
 import { normalizeObject } from "@jskit-ai/kernel/shared/support/normalize";
 import { ROUTE_VISIBILITY_PUBLIC } from "@jskit-ai/kernel/shared/support/visibility";
@@ -340,12 +339,12 @@ function useVibe64AppPage() {
       followMediaQuery("(max-width: 980px)", (matches) => { mobilePaneLayout.value = matches; }),
       followMediaQuery(PHONE_BAR_MEDIA_QUERY, (matches) => { phoneBar.value = matches; })
     ];
-    // Opened at a session tool's address (a link, reload or Back to Files),
-    // a phone shows that tool's side from its first frame. The tool asks for
-    // it once its session loads; until then the phone would show the chat.
+    // Opened at a Dashboard page's address (a link, reload or Back to Files),
+    // a phone shows that page's side from its first frame, as a wide screen
+    // does: a session tool asks for it once its session loads, and no other
+    // Dashboard page ever does, so without this the phone would show the chat.
     // A page's address (a page link someone sent) shows the page the same way.
-    if (mobilePaneLayout.value && (vibe64SessionToolIdFromDashboardPath(route.path, dashboardBasePath.value) ||
-        pageFromAppPath(route.path))) {
+    if (mobilePaneLayout.value && (dashboardRouteActive.value || pageFromAppPath(route.path))) {
       setChatCollapsed(true);
     }
     colleagueLayout.value = layoutOwner;

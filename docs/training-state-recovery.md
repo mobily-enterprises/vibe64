@@ -34,37 +34,40 @@ repair permissions recursively to make this procedure run.
 ```bash
 set -euo pipefail
 umask 077
+refuse() { echo "Stopped, nothing was copied: $*" >&2; exit 1; }
 : "${system_root:?}" "${application_root:?}" "${backup_root:?}"
-test "$(realpath -e -- "$system_root")" = "$system_root"
+test "$(realpath -e -- "$system_root")" = "$system_root" || refuse "system_root is not an existing canonical path: $system_root"
 private_training="$system_root/editor-private/training"
-if test -e "$private_training"; then
-  test "$(realpath -e -- "$private_training")" = "$private_training"
+if test -e "$private_training" || test -L "$private_training"; then
+  test "$(realpath -e -- "$private_training")" = "$private_training" || refuse "$private_training is a link or not canonical"
 fi
-test "$(realpath -e -- "$backup_root")" = "$backup_root"
-case "$backup_root" in "$system_root"|"$system_root"/*) exit 1 ;; esac
+test "$(realpath -e -- "$backup_root")" = "$backup_root" || refuse "backup_root is not an existing canonical path: $backup_root"
+case "$backup_root" in "$system_root"|"$system_root"/*) refuse "backup_root must be outside system_root: $backup_root" ;; esac
 cd -- "$application_root"
 learners="$private_training/learners"
-test ! -L "$learners"
+test ! -L "$learners" || refuse "$learners is a link"
 if test -e "$learners"; then
-  test -d "$learners"
+  test -d "$learners" || refuse "$learners is not a folder"
 fi
 
 # Hold existing persistent lock inodes; never create or unlink a state lock.
 shopt -s nullglob dotglob
 held_locks=()
 for lock_file in "$learners"/*/state.lock "$learners"/*/preparation.lock "$learners"/*/step-progress.lock "$learners"/*/reader.lock "$learners"/*/teacher-notes.lock "$learners"/*/code-ledger.lock "$learners"/*/review.lock; do
-  test ! -L "$(dirname -- "$lock_file")"
-  test -f "$lock_file"
-  test ! -L "$lock_file"
-  test ! -s "$lock_file"
+  test ! -L "$(dirname -- "$lock_file")" || refuse "the learner folder of $lock_file is a link"
+  test -f "$lock_file" || refuse "$lock_file is not a regular file"
+  test ! -L "$lock_file" || refuse "$lock_file is a link"
+  test ! -s "$lock_file" || refuse "$lock_file is not empty; investigate, do not delete it"
   exec {lock_fd}<"$lock_file"
-  flock --exclusive --nonblock "$lock_fd"
+  flock --exclusive --nonblock "$lock_fd" || refuse "$lock_file is held by a running process; try again when it ends"
   held_locks+=("$lock_fd")
 done
 ```
 
-Absent `editor-private/training/learners` means no learner state to copy. An unsafe or contended
-lock means stop and investigate without deleting it. Malformed record bytes can
+Absent `editor-private/training` or `editor-private/training/learners` means no
+learner state to copy (the next block says so). An unsafe or contended lock
+stops the block with a message on stderr naming it: investigate without
+deleting it. Malformed record bytes can
 still be copied as evidence; copying does not declare them restorable.
 The optional preparation lock spans project/session/setup effects between short
 state writes. Holding only `state.lock` does not exclude that operation. Step
@@ -189,7 +192,8 @@ owner responsibilities.
 resume checkpoint: step results and receipts live in `step-progress.json` and the
 last reader position in `reader.json`. A schema-version-1 record, or one carrying
 an older `learning` field, is refused by validation, never converted; older
-learner files are retired by the `20261022-learning-space-reset` upgrade (below).
+learner files are retired by the `20261022-learning-space-reset` upgrade, described in
+[state-upgrades.md](state-upgrades.md) ("Learning space reset (Learning v2)").
 Staged validation above reuses the original
 content-aware learner validator, with state read from the staged copy and exact
 pinned content read from the live installation. A valid-looking step result or

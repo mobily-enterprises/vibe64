@@ -1,4 +1,5 @@
 import { computed, shallowRef } from "vue";
+import { learningErrorText } from "@/lib/vibe64LearningErrorText.js";
 import { VIBE64_LEARNING_ROUTES, normalizeLesson, rememberPlace, stepStatus, text } from "@/lib/vibe64LearningModel.js";
 
 /** @typedef {import("./vibe64LearningModel.js").LearningState} LearningState */
@@ -89,7 +90,7 @@ function createLearningCurrentLesson({ state, request }) {
       rememberPlace(state);
       return value;
     } catch (cause) {
-      if (expected === reads) state.lessonError = String(cause?.message || "This lesson could not be read.");
+      if (expected === reads) state.lessonError = learningErrorText(cause, "This lesson could not be read.");
       return null;
     } finally {
       if (expected === reads) state.loading = false;

@@ -609,3 +609,15 @@ test("a Master pass whose plan waits for something other than a question shows t
   const asked = next({ request: waiting, step: { ...implementing, planState: waits({ kind: "question" }) }, planControls: true });
   assert.deepEqual([asked.state, asked.secondary], ["needs-you", STOP]);
 });
+
+// A usage limit's reset days away (a weekly limit) is read with its day; one a few hours away is a bare time.
+test("a goal at its usage limit says on which day Vibe64 continues it when the reset is not today", () => {
+  const seen = [];
+  const dated = (at, { date = false } = {}) => { seen.push(date); return date ? `Jan 3, ${clock()}` : clock(); };
+  const inSeconds = seconds => Math.floor(Date.now() / 1000) + seconds;
+  const soon = assistantNextStep({ goal: { status: "usageLimited", resumesAt: inSeconds(3600) }, clock: dated });
+  const weekly = assistantNextStep({ goal: { status: "usageLimited", resumesAt: inSeconds(5 * 86_400) }, clock: dated });
+  assert.deepEqual(seen, [false, true]);
+  assert.equal(soon.supporting, "Vibe64 continues it at 13:32.");
+  assert.equal(weekly.supporting, "Vibe64 continues it at Jan 3, 13:32.");
+});

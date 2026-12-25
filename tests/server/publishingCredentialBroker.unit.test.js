@@ -44,6 +44,22 @@ test("Replace token keeps the account it names, with its name and address, and r
   await assert.rejects(broker.addAccount({ replace: "npm-gone", kind: "npm", token: "npm_NEWTOKEN" }), { code: "vibe64_publishing_account_invalid" });
 });
 
+test("a GitHub account from the GitHub CLI says gh is not installed when it is missing, and not signed in when it refuses", async (t) => {
+  const { keys } = await brokerWithKeys(t);
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-publishing-gh-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const withGh = (ghCommand) => createCredentialBroker({ keys, packaging: {}, baseEnvironment: {}, tempFolder: async () => root, ghCommand });
+  await assert.rejects(withGh(path.join(root, "no-gh-here")).addAccount({ kind: "github", label: "GitHub", source: "github-cli" }), {
+    code: "vibe64_publishing_github_cli_missing",
+    message: "The GitHub CLI (gh) is not installed on this computer. Install it and run gh auth login, or paste a token."
+  });
+  // A gh that runs and fails (here Node, which has no script "auth"), as gh does when nobody signed in.
+  await assert.rejects(withGh(process.execPath).addAccount({ kind: "github", label: "GitHub", source: "github-cli" }), {
+    code: "vibe64_publishing_github_cli_missing",
+    message: "The GitHub CLI is not signed in on this computer. Run gh auth login, or paste a token."
+  });
+});
+
 const redactingBroker = createCredentialBroker({ keys: {}, packaging: {}, baseEnvironment: {}, tempFolder: async () => "/unused" });
 
 test("a dry run's report keeps only the listed facts and each file's path, size and checksum", () => {

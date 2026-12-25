@@ -340,6 +340,31 @@ describe("the identity list's controls, as rendered and pressed", () => {
     expect(names(state)).toEqual(["editor", ""]);
     expect(buttons(root, "Remove")).toHaveLength(2);
   });
+
+  it("names each row's Make default and Remove buttons for a screen reader, with a position for a row not yet named", async () => {
+    mocks.data = Vue.ref({ identities: [
+      { name: "admin", type: "email", value: "admin@example.test" },
+      { name: "editor", type: "login", value: "editor" }
+    ] });
+    mocks.sessionId = Vue.ref("s1");
+    mocks.slug = Vue.ref("books");
+    const root = { children: [], parent: null, props: {}, tag: "root" };
+    app = renderer.createApp(Rendered);
+    app.config.warnHandler = (message) => {
+      if (!/Failed to resolve component: v-/u.test(message)) throw new Error(`Unexpected Vue warning: ${message}`);
+    };
+    app.provide(Vue.ssrContextKey, { modules: new Set() });
+    app.mount(root);
+    const state = app._instance.setupState;
+    await Vue.nextTick();
+    const labelled = (label) => allNodes(root).filter((one) => one.tag === "v-btn" && textOf(one) === label).map((one) => one.props.ariaLabel);
+    expect(labelled("Remove")).toEqual(["Remove admin", "Remove editor"]);
+    expect(labelled("Make default")).toEqual(["Make editor the default"]);
+    state.addIdentity();
+    await Vue.nextTick();
+    expect(labelled("Remove")).toEqual(["Remove admin", "Remove editor", "Remove identity 3"]);
+    expect(labelled("Make default")).toEqual(["Make editor the default", "Make identity 3 the default"]);
+  });
 });
 
 describe("the editor while the saved identities are read", () => {

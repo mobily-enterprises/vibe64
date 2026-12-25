@@ -101,6 +101,20 @@ for (const [name, lines] of [
   });
 }
 
+test("a resource estimate pair refusal names the phase and which side is wrong", () => {
+  const refused = (lines, pattern) => assert.throws(() => parseVibe64ResourceEstimatesLines(lines, { targets }), (error) => {
+    assert.equal(error.code, "VIBE64_RESOURCE_ESTIMATES_INVALID");
+    assert.match(error.message, pattern);
+    return true;
+  });
+  refused(appLines.slice(0, -1), /^Running high MiB is missing: each resource phase requires typical and high estimates\./u);
+  refused(appLines.filter((line) => !line.startsWith("- Startup typical")), /^Startup typical MiB is missing/u);
+  refused(appLines.map((line) => line.replace("Startup high MiB: `1536`", "Startup high MiB: `512`")),
+    /^Startup typical MiB \(1024\) is greater than Startup high MiB \(512\): typical must be no greater than high\./u);
+  refused(["### Output `archive`", "- Typical MiB: `256`", "- High MiB: `128`"],
+    /^Typical MiB \(256\) is greater than High MiB \(128\)/u);
+});
+
 test("resource estimates reject duplicate setup and startup fields in setup", () => {
   for (const lines of [[...setupLines, ...setupLines], [...setupLines, "- Startup typical MiB: `1024`"]]) {
     assert.throws(() => parseVibe64ResourceEstimatesLines(lines, { hasWorkspaceSetup: true }), { code: "VIBE64_RESOURCE_ESTIMATES_INVALID" });

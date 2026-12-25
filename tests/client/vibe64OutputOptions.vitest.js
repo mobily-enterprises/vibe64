@@ -36,7 +36,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mountOptions({ read = () => idle, start = () => Promise.resolve({ ok: true, ...running() }) } = {}) {
+async function mountOptions({ busy = () => false, read = () => idle, start = () => Promise.resolve({ ok: true, ...running() }) } = {}) {
   vi.stubGlobal("window", { location: new URL("http://127.0.0.1:5173/app/project/shop"), localStorage: fakeStorage(),
     addEventListener() {}, removeEventListener() {} });
   vi.stubGlobal("WebSocket", class { static OPEN = 1; readyState = 3; addEventListener() {} send() {} close() {} });
@@ -57,7 +57,7 @@ async function mountOptions({ read = () => idle, start = () => Promise.resolve({
     insert() {}, remove() {}, setElementText() {}, setText() {}, patchProp() {}, parentNode() {}, nextSibling() {} });
   app = renderer.createApp({ setup() {
     // Embedded, as the Preview pane is: a refused start is the pane's to show, not a toast.
-    controls = useVibe64OutputControls({ session: () => props.session, embeddedPreview: () => true });
+    controls = useVibe64OutputControls({ session: () => props.session, embeddedPreview: () => true, busy });
     options = useVibe64OutputOptions({ outputs: controls, projectSlug, props,
       targets: { outputOptionsTarget: Vue.ref(target) } });
     return () => Vue.h("div");
@@ -120,6 +120,22 @@ it("runs with Preview options and remembers them only once the start is confirme
   expect(options.outputOptionsVisible.value).toBe(false);
   expect(controls.parametersRemembered(target)).toBe(true);
   expect(controls.parametersForTarget(target)).toEqual({ region: "eu-west", note: "hello" });
+});
+
+// The submit is not disabled while the assistant works: its refusal says why, not "Try again", which fails the same way.
+it("says why Run is refused while work is in progress, and sends nothing", async () => {
+  let working = true;
+  const { options, posts } = await mountOptions({ busy: () => working });
+  options.openOutputOptions();
+  options.outputOptionsValues.value = { region: "eu-west", note: "hello" };
+  await options.submitOutputOptions();
+  expect(options.outputOptionsError.value).toBe("Work is in progress. Try again when it finishes.");
+  expect(options.outputOptionsVisible.value).toBe(true);
+  expect(posts).toEqual([]);
+  working = false;
+  await options.submitOutputOptions();
+  expect(posts).toHaveLength(1);
+  expect(options.outputOptionsVisible.value).toBe(false);
 });
 
 it("saves and restarts a running target with its options, starting from the run's own values", async () => {

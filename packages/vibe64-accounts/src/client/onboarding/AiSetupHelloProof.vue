@@ -78,7 +78,8 @@ const emit = defineEmits(["retry", "check-connection", "dismiss"]);
 .aio-proof__name { font: var(--v64-type-label-lg); }
 .aio-proof__reply { font: var(--v64-type-body-lg); margin: 0; overflow-wrap: anywhere; }
 .aio-proof__reply--quiet { color: rgb(var(--v-theme-on-surface-variant)); }
-.aio-proof--failed .aio-proof__reply { -webkit-box-orient: vertical; display: -webkit-box; font: var(--v64-type-body-md); -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+/* The whole reason shows: the end of a long provider message is the part that says what to fix. */
+.aio-proof--failed .aio-proof__reply { font: var(--v64-type-body-md); }
 .aio-proof__actions { display: flex; flex-wrap: wrap; gap: var(--v64-space-1); margin: var(--v64-space-2) 0 0 calc(var(--v64-space-2) * -1); }
 .aio-proof__actions .v-btn:first-child { margin-left: var(--v64-space-2); }
 .aio-proof__typing { display: inline-flex; gap: 4px; padding: 8px 0; }

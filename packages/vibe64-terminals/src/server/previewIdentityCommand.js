@@ -134,7 +134,9 @@ function normalizePreviewIdentityCommandResponse(value = {}, options = {}) {
       "vibe64_preview_identity_command_response_invalid"
     );
   }
-  const setCookie = normalizeCommandSetCookie(value.setCookie);
+  // An application that refuses may send no cookie list at all (`null` is a common JSON shape): its own words for the
+  // refusal still reach the person. A success is held to a real list.
+  const setCookie = value.ok === false && value.setCookie == null ? [] : normalizeCommandSetCookie(value.setCookie);
   if (value.ok === false) {
     const statusCodeValue = Number(value.statusCode);
     return {

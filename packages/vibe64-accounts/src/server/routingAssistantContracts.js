@@ -101,7 +101,9 @@ export function modelRoutingTool(operation) {
         return {
           ok: false,
           code: String(result.code || "").slice(0, 512),
-          error: "The AI setup could not be applied or read. Reread its current revision and inspect invalidRoles; open Models for details.",
+          // The refusal's own words (who may change models, a stale revision, a missing choice) are what Colleague can pass on.
+          error: String(result.error || "").trim().slice(0, 512) ||
+            "The AI setup could not be applied or read. Reread its current revision and inspect invalidRoles; open Models for details.",
           invalidRoles: Object.keys(result.fieldErrors || {}).filter(key => /^(owner|nonOwner)\.[a-zA-Z]+$/u.test(key))
         };
       }

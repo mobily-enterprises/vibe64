@@ -283,14 +283,23 @@ test("Ads requests bind explicit inputs and reviewed launch confirmation to the 
   assert.deepEqual(buildIntegrationSetupRequest({ operation: "ads-discover", integrationId: "google-ads", ads: {} }).ads, {});
 });
 
-test("a bad Ads field is a 422 refusal that names the field", () => {
-  for (const [operation, ads, field] of [["ads-campaign", { campaignId: "33/../44" }, "campaignId"],
-    ["ads-discover", { customerId: "123" }, "customerId"], ["ads-targets", { customerId: "1234567890", name: " " }, "name"]]) {
-    assert.throws(() => buildIntegrationSetupRequest({ operation, integrationId: "google-ads", ads }), {
-      code: "vibe64_integration_setup_ads_field_invalid",
-      message: `Check advertising field ${field}.`,
-      params: { field },
-      statusCode: 422
+test("a bad Ads field is a 422 refusal that says what to do and keeps the field for the client", () => {
+  const launch = { campaignId: "33", reviewId: "a".repeat(64), trackingConfirmed: true, billingConfirmed: true };
+  for (const [operation, ads, field, message] of [
+    ["ads-campaign", { campaignId: "33/../44" }, "campaignId", "Choose a campaign from the list and try again."],
+    ["ads-discover", { customerId: "123" }, "customerId", "Enter the 10-digit advertising account ID, for example 1234567890."],
+    ["ads-targets", { customerId: "1234567890", name: " " }, "name", "Enter a name of up to 100 characters."],
+    ["ads-create", { reviewId: "unreviewed" }, "reviewId", "Review the plan again before continuing. The earlier review no longer applies."],
+    ["ads-launch", { ...launch, trackingConfirmed: false }, "trackingConfirmed", "Confirm that conversion tracking is in place before launching."],
+    ["ads-launch", { ...launch, billingConfirmed: false }, "billingConfirmed", "Confirm that billing is set up before launching."]
+  ]) {
+    assert.throws(() => buildIntegrationSetupRequest({ operation, integrationId: "google-ads", ads }), (error) => {
+      assert.equal(error.code, "vibe64_integration_setup_ads_field_invalid");
+      assert.equal(error.message, message);
+      assert.doesNotMatch(error.message, /[a-z][A-Z]/u, "the person never reads the input's key");
+      assert.deepEqual(error.params, { field });
+      assert.equal(error.statusCode, 422);
+      return true;
     });
   }
 });

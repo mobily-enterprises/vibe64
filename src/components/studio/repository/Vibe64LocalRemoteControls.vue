@@ -175,8 +175,11 @@
       </v-sheet>
     </v-menu>
 
-    <v-dialog :model-value="Boolean(branchAction)" max-width="560" scrollable :persistent="isBusy" @update:model-value="!$event && (branchAction = '')">
-      <v-card :title="branchAction === 'create' ? 'Create and switch branch' : 'Switch local branch'">
+    <v-dialog :model-value="Boolean(branchAction)" :aria-labelledby="branchTitleId" max-width="560" scrollable :persistent="isBusy" @update:model-value="!$event && (branchAction = '')">
+      <v-card>
+        <template #title>
+          <span :id="branchTitleId">{{ branchAction === 'create' ? 'Create and switch branch' : 'Switch local branch' }}</span>
+        </template>
         <v-card-text class="d-flex flex-column ga-3">
           <p>Changes the opened project folder from <strong>{{ branchReview?.branch }}</strong>. The folder must be clean.</p>
           <p>Existing sessions keep their original destination. To commit or Update those sessions, switch this folder back to their branch. New sessions start on the selected branch.</p>
@@ -201,9 +204,9 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="settingsOpen" max-width="560" scrollable :persistent="isBusy">
+    <v-dialog v-model="settingsOpen" :aria-labelledby="settingsTitleId" max-width="560" scrollable :persistent="isBusy">
       <v-card>
-        <v-card-title>Remote settings</v-card-title>
+        <v-card-title :id="settingsTitleId">Remote settings</v-card-title>
         <v-card-text class="d-flex flex-column ga-3">
           <p class="local-remotes__message">Destinations for <strong>{{ state?.branch }}</strong>. Saved in this repository’s Git configuration, including for terminal commands.</p>
           <p v-if="!state?.remotes?.length">No remotes configured. Add one with <code>git remote add</code> in the project folder, then Fetch.</p>
@@ -222,9 +225,9 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog :model-value="Boolean(pendingReview)" max-width="560" scrollable :persistent="isBusy" @update:model-value="!$event && (pendingReview = null)">
+    <v-dialog :model-value="Boolean(pendingReview)" :aria-labelledby="reviewTitleId" max-width="560" scrollable :persistent="isBusy" @update:model-value="!$event && (pendingReview = null)">
       <v-card v-if="pendingReview">
-        <v-card-title>{{ pendingReview.action === 'push' ? 'Push saved work' : 'Pull remote changes' }}</v-card-title>
+        <v-card-title :id="reviewTitleId">{{ pendingReview.action === 'push' ? 'Push saved work' : 'Pull remote changes' }}</v-card-title>
         <v-card-text>
           <p>{{ pendingReview.action === 'push' ? 'Push to' : 'Pull from' }} <strong>{{ destination(pendingReview.target) }}</strong></p>
           <p class="local-remotes__url">{{ pendingReview.target.url }}</p>
@@ -243,7 +246,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onScopeDispose, reactive, ref, watch } from "vue";
+import { computed, onMounted, onScopeDispose, reactive, ref, useId, watch } from "vue";
 import { useDisplay } from "vuetify";
 import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
@@ -253,6 +256,10 @@ import Vibe64CopyCommand from "@/components/common/Vibe64CopyCommand.vue";
 
 const props = defineProps({ project: { type: Object, required: true } });
 const { xs } = useDisplay();
+// Each dialog is named by its title.
+const branchTitleId = `vibe64-local-branch-dialog-${useId()}`;
+const settingsTitleId = `vibe64-remote-settings-dialog-${useId()}`;
+const reviewTitleId = `vibe64-remote-review-dialog-${useId()}`;
 const state = ref(null);
 const busy = ref("");
 const error = ref("");
@@ -306,6 +313,8 @@ async function request(body) {
   return result;
 }
 async function refresh(background = true) {
+  // A check that starts by itself never greys out the menu's buttons under the person's cursor.
+  if (background && detailsOpen.value) return;
   if (busy.value || settingsOpen.value || pendingReview.value || branchAction.value || document.hidden || props.project.repositoryMode !== "local_source") return;
   const current = generation;
   busy.value = "fetch";

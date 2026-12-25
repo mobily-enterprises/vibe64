@@ -105,6 +105,9 @@ function createColleagueUsageKnowledge({ directory = path.join(resolveStudioAppR
           error: "That usage topic is unavailable in this application release. Search the topic list for an available guide."
         };
       }
+      // A guide that cannot be read (too large, over the limit, untitled) is answered as the list shows it: unavailable,
+      // with its reason. A refusal with a code (a topic ID that is not one) stays a refusal.
+      if (!error.code) return { ok: false, topicId, error: error.message };
       throw error;
     }
   }

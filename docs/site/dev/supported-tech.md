@@ -5,7 +5,7 @@ layout: doc
 aside: false
 ---
 
-<main class="vibe-marketing vibe-supported">
+<div class="vibe-marketing vibe-supported">
 <section class="vibe-integrations-hero">
 <h1>Stack knowledge belongs to Genesis</h1>
 <p>
@@ -61,6 +61,8 @@ Genesis for the selected project Stack and uses the returned portable contracts.
 </div>
 </section>
 
+<section class="vibe-adapter-section">
+
 ## Built-in components
 
 The current Genesis Stack package provides components for Node.js, Vue, Python,
@@ -71,4 +73,6 @@ JavaScript and TypeScript where relevant.
 
 This list is Genesis package data, not a Vibe64 project-type whitelist. Use the
 Genesis Stack listing for the exact version installed with Vibe64.
-</main>
+
+</section>
+</div>

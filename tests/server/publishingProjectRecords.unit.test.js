@@ -25,9 +25,9 @@ test("a project's publishing records are in the editor's private state, and a co
     const runtimeRoot = path.join(systemRoot, "projects", slug);
     let clock = Date.parse("2026-12-03T10:00:00.000Z");
     const now = () => new Date(clock += 60_000).toISOString();
-    const planted = createReleaseHistoryStore({ runtimeRoot: path.join(runtimeRoot, "publishing"), now });
+    const planted = createReleaseHistoryStore({ runtimeRoot: path.join(runtimeRoot, "publishing"), now, logger: silentLogger });
     await planted.create({ kind: "dry-run", status: "succeeded" });
-    const kept = createReleaseHistoryStore({ runtimeRoot: path.join(systemRoot, "editor-private", "projects", slug, "publishing"), now });
+    const kept = createReleaseHistoryStore({ runtimeRoot: path.join(systemRoot, "editor-private", "projects", slug, "publishing"), now, logger: silentLogger });
     const keptIds = [];
     for (let index = 0; index < 2; index += 1) keptIds.unshift((await kept.create({ kind: "dry-run", status: "succeeded" })).id);
 

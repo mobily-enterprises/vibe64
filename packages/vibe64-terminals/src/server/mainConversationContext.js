@@ -29,9 +29,37 @@ import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 const MAIN_CONVERSATION_STATE_KEY = "assistant_changeover";
 const STATE_KEY = MAIN_CONVERSATION_STATE_KEY;
 
+/**
+ * A saved JSON record of the session's metadata, or null when there is none. A truncated or hand-edited value is a
+ * refusal that names what is unreadable, not a SyntaxError that the person sees as a generic failure.
+ * @param {string | undefined} saved
+ * @param {string} what the record, as the refusal names it
+ */
+function parseSavedConversationRecord(saved, what) {
+  try {
+    return JSON.parse(saved || "null");
+  } catch {
+    throw new AppError(
+      409,
+      `This session's saved ${what} is unreadable, so its assistant work cannot go on. Start a new session, or ask for this one to be repaired.`,
+      { code: "vibe64_conversation_state_unreadable" }
+    );
+  }
+}
+
+/** The session's saved assistant changeover state, or null. @param {Record<string, string> | undefined} metadata */
+function readAssistantChangeoverState(metadata) {
+  return parseSavedConversationRecord(metadata?.[STATE_KEY], "assistant changeover record");
+}
+
+/** What the Claude owner saved for one conversation, or null. @param {Record<string, string> | undefined} metadata */
+function readSavedClaudeConversation(metadata, conversationId) {
+  return parseSavedConversationRecord(metadata?.[`claude_conversation_${conversationId}`], "Claude conversation record");
+}
+
 function requireCompletedNativeConversationReplacement(session, options = {}) {
   const { requireBriefing = false } = options;
-  const state = JSON.parse(session?.metadata?.[STATE_KEY] || "null");
+  const state = readAssistantChangeoverState(session?.metadata);
   if (state?.replacement?.status === "preparing") {
     throw new AppError(409, "Native conversation replacement is unfinished. Retry that operation before starting assistant work.", { code: "vibe64_conversation_replacement_pending" });
   }
@@ -152,7 +180,9 @@ function claudeConversationKey(runtime, id) {
 }
 
 function claudeConversationScope(id, options) {
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(id)) throw new TypeError("Claude requires a valid session id.");
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(id)) {
+    throw new AppError(400, "This session's id is not valid for Claude.", { code: "vibe64_claude_session_id_invalid" });
+  }
   const scope = options.assistantScope;
   if (scope && scope.id !== id) throw claudeConversationError("Claude conversation scope does not match.", { code: "vibe64_claude_scope_mismatch" });
   return scope;
@@ -261,7 +291,7 @@ async function prepareCodexConversationContext(sessionId, runtime, session, allo
   }
   if (!await directoryExists(workdir)) {
     if (learningRoot) {
-      throw Object.assign(new Error("The learning native execution directory is unavailable."), {
+      throw new AppError(409, "The learning native execution directory is unavailable.", {
         code: "vibe64_learning_native_directory_unavailable"
       });
     }
@@ -303,7 +333,9 @@ function openCodeSelection(session) {
 
 export {
   learningSessionExecutionRoot,
+  readAssistantChangeoverState,
   readClaudeConversationOwnerContext,
+  readSavedClaudeConversation,
   readSessionConversationContext,
   requireCompletedNativeConversationReplacement,
   STATE_KEY

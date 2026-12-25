@@ -18,6 +18,16 @@ const url = computed(() => resolveStudioRequestUrl(vibe64AgentAttachmentFilePath
   props.sessionId, props.attachment?.attachmentId
 )));
 const imageSupported = computed(() => conversationAttachmentContentType(props.attachment?.fileName).startsWith("image/"));
+// A check that cannot succeed by trying again says so: the sign-in ended, access is refused, or the file is gone.
+const UNAVAILABLE_TEXT = {
+  401: "Your sign-in has ended. Sign in again, then open this attachment.",
+  403: "You do not have access to this attachment.",
+  404: "This attachment is no longer available. Chat text and the attachment description remain available.",
+  410: "This attachment is no longer retained. Chat text and the attachment description remain available."
+};
+function unavailableText(status) {
+  return UNAVAILABLE_TEXT[status] || "This attachment could not be loaded. Close this preview and try again.";
+}
 const checking = ref(false);
 const unavailable = ref("");
 watch(() => props.attachment ? url.value : "", async (value, _previous, onCleanup) => {
@@ -29,9 +39,7 @@ watch(() => props.attachment ? url.value : "", async (value, _previous, onCleanu
   try {
     await getHttpWebClient().request(value, { method: "HEAD", signal: controller.signal });
   } catch (error) {
-    if (!controller.signal.aborted) unavailable.value = error?.status === 410
-      ? "This attachment is no longer retained. Chat text and the attachment description remain available."
-      : "This attachment could not be loaded. Close this preview and try again.";
+    if (!controller.signal.aborted) unavailable.value = unavailableText(error?.status);
   } finally {
     if (!controller.signal.aborted) checking.value = false;
   }

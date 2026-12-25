@@ -135,7 +135,13 @@ async function assertInspectorWorkdir(sourceRoot, inspector) {
     ? []
     : inspector.workdir.split("/").map((_, index, parts) => parts.slice(0, index + 1).join("/"));
   for (const directory of ["", ...ancestors]) {
-    const info = await lstat(path.join(sourceRoot, directory));
+    const info = await lstat(path.join(sourceRoot, directory)).catch((failure) => {
+      if (failure?.code !== "ENOENT" && failure?.code !== "ENOTDIR") throw failure;
+      throw systemError(
+        `${inspector.title} needs the ${directory} folder in the project, and it is not there. Prepare this project, then retry.`,
+        "vibe64_architecture_directory_invalid"
+      );
+    });
     if (!info.isDirectory() || info.isSymbolicLink()) {
       throw systemError("An architecture inspector directory must be a real project directory.", "vibe64_architecture_directory_invalid");
     }

@@ -80,6 +80,9 @@
         border="start"
       >
         {{ errorMessage || hostError }}
+        <template v-if="!statusLoaded && !accountsLoading" #append>
+          <v-btn variant="text" @click="refreshStatus">Try again</v-btn>
+        </template>
       </v-alert>
 
       <v-alert
@@ -192,7 +195,7 @@
               color="error"
               variant="text"
               :disabled="!accountsReadyForActions || authBusy || authStartBusy || logoutAccountId === account.id || !account.connected"
-              @click="logoutAccount(account.id)"
+              @click="confirmDisconnectId = account.id"
             >
               {{ logoutAccountId === account.id ? "Disconnecting…" : "Disconnect" }}
             </v-btn>
@@ -233,6 +236,19 @@
               </v-btn>
             </div>
           </div>
+
+          <v-alert
+            v-if="!session && account.connected && confirmDisconnectId === account.id"
+            class="accounts-setup__confirm"
+            type="warning"
+            variant="tonal"
+          >
+            Disconnect {{ account.label }}? Work using this account will stop. Your conversations and files remain.
+            <template #append>
+              <v-btn :disabled="logoutAccountId === account.id" @click="confirmDisconnectId = ''">Keep connected</v-btn>
+              <v-btn color="error" :loading="logoutAccountId === account.id" @click="disconnect(account.id)">Disconnect</v-btn>
+            </template>
+          </v-alert>
 
           <div
             v-if="session"
@@ -443,7 +459,7 @@
 </template>
 
 <script setup>
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import codexDeviceAuthorizeImage from "/src/assets/codex-device-code-authorize.png";
 import codexDeviceSettingsImage from "/src/assets/codex-device-code-settings.png";
 import Vibe64Terminal from "/src/components/studio/Vibe64Terminal.vue";
@@ -565,6 +581,13 @@ const {
   updateAuthTerminalExpanded
 } = useProviderAccountsSetup(props, { onConnected: (account) => emit("connected", account) });
 
+// Signing out stops work that uses the account, so the button asks first, as the provider key screen does.
+const confirmDisconnectId = ref("");
+async function disconnect(accountId) {
+  await logoutAccount(accountId);
+  confirmDisconnectId.value = "";
+}
+
 const signInName = (account) => ({ claude: "Claude", codex: "ChatGPT" })[account.id] || account.label;
 const setupRows = computed(() => accountRows.value.map((account) => {
   const session = accountActiveSession(account);
@@ -613,6 +636,10 @@ const setupRows = computed(() => accountRows.value.map((account) => {
   align-items: start;
   column-gap: 0.5rem;
   grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.accounts-setup__confirm {
+  margin-top: 0.75rem;
 }
 
 .accounts-setup__header > p {

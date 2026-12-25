@@ -106,6 +106,7 @@ function useVibe64SourceEditorFile({
   const reportActivity = usePageActivity();
   // A refused save of a session the editor no longer shows: no editor shows it, but the person is still on the page.
   const leftSessionFeedback = useUiFeedback({ source: "vibe64.source-editor.left-session-save" });
+  const referenceFeedback = useUiFeedback({ source: "vibe64.source-editor.open-reference" });
   const text = ref("");
   const savedHash = ref("");
   const interpretations = ref([]);
@@ -431,6 +432,8 @@ function useVibe64SourceEditorFile({
       });
       const resolved = normalizeResolvedSourceEditorPath(response);
       if (!resolved.resolved || !resolved.path) {
+        const notFound = "That file was not found in this session.";
+        referenceFeedback.error(new Error(notFound), notFound);
         return false;
       }
       try {
@@ -447,7 +450,9 @@ function useVibe64SourceEditorFile({
       }
       await openFile(resolved.path);
       return true;
-    } catch {
+    } catch (error) {
+      // The click was consumed, so the person is told why nothing opened.
+      referenceFeedback.error(error, "That file could not be opened.");
       return false;
     }
   }
@@ -538,6 +543,10 @@ function useVibe64SourceEditorFile({
       } catch (error) {
         if (stillSelected()) {
           saveError.value = String(error?.message || error || "Source file could not be saved.");
+          if (disposed.value) {
+            // The editor that would show saveError is gone: the person is told as for a session left.
+            reportLeftSessionRefusal(pathAtSave, sessionAtSave, error);
+          }
           return false;
         }
         // A refused save of a file no longer shown, as when its session was archived, has no editor to show it in and

@@ -37,8 +37,11 @@ function watchColleagueLearningRequests({
       // The send refuses as false (locally) or as { ok: false, error } (the server's refusal).
       const result = await send(value.message);
       if (result === false || result?.ok === false) {
-        throw new Error(value.kind === "stuck" ? "Colleague could not receive I'm stuck. Open Colleague and tell it where you are stuck."
-          : "Colleague could not receive Teach me. Open Colleague and ask it to teach this step.");
+        const next = value.kind === "stuck" ? "Open Colleague and tell it where you are stuck."
+          : "Open Colleague and ask it to teach this step.";
+        const reason = typeof result?.error === "string" ? result.error.trim() : "";
+        throw new Error(reason ? `${reason.replace(/[.!?]+$/u, "")}. ${next}`
+          : `Colleague could not receive ${value.kind === "stuck" ? "I'm stuck" : "Teach me"}. ${next}`);
       }
     } catch (error) {
       report(error);

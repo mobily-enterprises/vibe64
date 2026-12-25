@@ -54,6 +54,7 @@ function createCodexHelperPreparation({
         const toolHome = await codexToolHomeResult(session);
         if (toolHome.ok === false) {
           throw codexAppServerHelperOwnershipError(toolHome.error, {
+            retryable: toolHome.retryable !== false,
             sessionId: record.sessionId,
             threadId: record.threadId
           });
@@ -191,7 +192,7 @@ function createCodexHelperPreparation({
         const workdir = sessionSourcePath(session);
         const toolHome = await codexToolHomeResult(session);
         if (toolHome.ok === false) {
-          throw codexAppServerHelperOwnershipError(toolHome.error, { sessionId });
+          throw codexAppServerHelperOwnershipError(toolHome.error, { retryable: toolHome.retryable !== false, sessionId });
         }
         const providerOptions = await codexAppServerHelperRuntimeOptionsForSession(session, {
           executionRoot,

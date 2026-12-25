@@ -98,13 +98,15 @@ below any connected cloud AI (score 1 in every role).
 - **OpenCode** gets an inline custom provider: `npm: "@ai-sdk/openai-compatible"`,
   `options.baseURL`, and the model with `limit.context`, `limit.output` and `tool_call: true`.
   Once the catalogue read passes the same inline provider, it lists the model, so routing needs no
-  separate path. Today's HTTPS-only URL guard will accept HTTP for this provider.
+  separate path. The custom endpoint's URL check accepts `http://` as well as `https://`
+  (`codexProviderConnections.js`), so a local server such as `http://127.0.0.1:11434` works.
 
 ## 4. Checks and errors
 
 **Connect** and **Check again** send one small request to the engine's own API with the entered
 model, the same way today's key checks work. The check waits up to 2 minutes (the first request
-loads the model) and shows **Loading the model…**. Errors name the fix:
+loads the model) and shows "Checking your model server. Loading the model can take up to 2
+minutes." Errors name the fix:
 
 - **Nothing answers**: "Nothing answers at …. Start your model server, then choose **Check
   again**."

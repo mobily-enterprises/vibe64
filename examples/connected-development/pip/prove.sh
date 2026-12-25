@@ -6,7 +6,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 adapter="$here/../vibe64-adapter.mjs"
 save="$here/../vibe64-adapter.mjs"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-fail() { echo "FAIL: $*"; exit 1; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
 # Caches stay in the throwaway directory; no package index may be used: the
 # connected distribution must come from its local checkout only.
 export PIP_CACHE_DIR="$work/pip-cache" PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1

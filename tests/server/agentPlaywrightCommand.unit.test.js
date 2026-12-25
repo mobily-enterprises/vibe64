@@ -579,7 +579,7 @@ test("managed Playwright target selection crosses the real wrapper/socket bounda
     [["--target", "../app", "test"], 64, /^--target requires an exact declared Preview target id\.$/mu],
     [["--target", "test"], 64, /^Specify test, npm-run or suite after --target, --identity and --workers options\.$/mu],
     [["--target", "test-app", "status"], 64, /^--identity, --target and --workers apply only to test and npm-run commands\.$/mu],
-    [["--target", "test-app", "install"], 64, /^Unsupported managed Playwright command: install\. Browser installation is never permitted\.$/mu],
+    [["--target", "test-app", "install"], 64, /^Unsupported managed Playwright command: install\. Use test, npm-run, suite, status, readiness or cancel\. Browser installation is never permitted\.$/mu],
     [["--target", "test-app", "npm-run", "missing"], 1, /The requested package script is not a declared Playwright test script\./u]
   ]) {
     await assert.rejects(execFileAsync(fixture.prepared.hostPlaywrightWrapperPath, args, options), (error) => {
@@ -1302,6 +1302,74 @@ test("managed Playwright test command refuses mismatched runtimes and browser in
       force: true,
       recursive: true
     });
+  }
+});
+
+test("a misspelled managed Playwright command is named as unsupported before any dependency or runtime refusal", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-playwright-typo-"));
+  let fixture;
+  try {
+    // The project's Playwright (1.62.0) has no matching managed runtime (1.61.1): `test` is refused for that.
+    fixture = await prepareFixture(root, "1.62.0", "1.61.1");
+    await assert.rejects(
+      execFileAsync(fixture.prepared.hostPlaywrightWrapperPath, ["tset"], {
+        cwd: fixture.projectRoot, env: playwrightChildEnvironment(fixture.prepared.env)
+      }),
+      (error) => {
+        assert.equal(error.code, 64);
+        assert.match(error.stderr, /^Unsupported managed Playwright command: tset\. Use test, npm-run, suite, status, readiness or cancel\./u);
+        assert.doesNotMatch(error.stderr, /requires Playwright|declared and installed/u);
+        return true;
+      }
+    );
+  } finally {
+    await fixture?.commandService.closeAllForSession("playwright-1.62.0");
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("a managed browser sign-in that runs out of time says so instead of giving no reason", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-playwright-signin-timeout-"));
+  let fixture;
+  try {
+    fixture = await prepareFixture(root, "1.61.1");
+    await writeExecutable(fixture.prepared.hostWrapperPath, [
+      "#!/usr/bin/env node",
+      "const args = process.argv.slice(2);",
+      "if ([\"ensure\", \"status\"].includes(args[0])) {",
+      "  process.stdout.write(JSON.stringify({",
+      "    diagnostics: { directApplicationEndpoint: { url: \"http://127.0.0.1:4104/home\" } },",
+      "    identityTypes: [\"email\"],",
+      "    ready: true",
+      "  }));",
+      "  process.exit(0);",
+      "}",
+      "if (args[0] === \"browser\" && args[1] === \"storage-state\") {",
+      "  setInterval(() => {}, 1000);",
+      "} else {",
+      "  process.exit(64);",
+      "}"
+    ].join("\n") + "\n");
+    const directory = await mkdtemp(path.join(root, "run-"));
+    await assert.rejects(
+      execFileAsync(fixture.prepared.hostPlaywrightWrapperPath, ["test"], {
+        cwd: fixture.projectRoot,
+        env: playwrightChildEnvironment({
+          ...fixture.prepared.env,
+          VIBE64_PLAYWRIGHT_SIGN_IN_TIMEOUT_MS: "300",
+          VIBE64_PLAYWRIGHT_STATE_DIR: directory,
+          VIBE64_PLAYWRIGHT_TARGET_RUN: "fixture-parent-run"
+        })
+      }),
+      (error) => {
+        assert.match(error.stderr, /could not prepare the managed browser and application identity for Playwright/u);
+        assert.match(error.stderr, /Signing in took longer than 1 s, so Vibe64 stopped it\./u);
+        return true;
+      }
+    );
+  } finally {
+    await fixture?.commandService.closeAllForSession("playwright-1.61.1");
+    await rm(root, { force: true, recursive: true });
   }
 });
 

@@ -53,6 +53,15 @@ watch(() => props.dashboardContext.sessionId, () => {
   body.value = source.value?.body || "";
   draft.value = true;
 }, { immediate: true });
+const checkingStatus = ref(false);
+// The same check the session header's Save offers, for a destination not read yet.
+async function checkRepositoryStatus() {
+  if (checkingStatus.value) return;
+  checkingStatus.value = true;
+  try {
+    await props.dashboardContext.sessionToolbar.refreshRepositoryState(props.dashboardContext.sessionId);
+  } finally { checkingStatus.value = false; }
+}
 async function submit() {
   if (pending.value || !title.value.trim()) return;
   pending.value = true;
@@ -75,7 +84,7 @@ async function submit() {
 </script>
 
 <template>
-  <v-dialog :model-value="modelValue" max-width="38rem" scrollable :persistent="pending" @update:model-value="emit('update:modelValue', $event)">
+  <v-dialog :model-value="modelValue" aria-label="Create pull request" max-width="38rem" scrollable :persistent="pending" @update:model-value="emit('update:modelValue', $event)">
     <v-card rounded="xl">
       <div class="d-flex align-center justify-space-between ga-2 pa-5 pb-2">
         <div class="d-flex align-center ga-3"><v-icon icon="$callMerge" color="primary" /><h2 class="text-title-large">Create pull request</h2></div>
@@ -88,7 +97,18 @@ async function submit() {
           <p class="text-body-small on-surface-variant mt-2 mb-0">The base branch stays unchanged.</p>
         </v-sheet>
         <p class="text-body-small ma-0">Save open file edits first.</p>
-        <p v-if="!destinationReview" role="status">Refresh repository status before creating a pull request.</p>
+        <div v-if="!destinationReview" class="d-flex align-center flex-wrap ga-2" role="status">
+          <span class="text-body-medium">The repository status has not been read yet, and a pull request needs it.</span>
+          <v-btn
+            :aria-busy="checkingStatus ? 'true' : undefined" :disabled="checkingStatus || dashboardContext.sourceOperationsSuspended"
+            size="small" variant="tonal" @click="checkRepositoryStatus"
+          >
+            {{ checkingStatus ? "Checking…" : "Check repository status" }}
+          </v-btn>
+        </div>
+        <p v-if="dashboardContext.sourceOperationsSuspended" role="status" class="text-body-medium ma-0">
+          Wait for the session renewal to finish before creating a pull request.
+        </p>
         <v-text-field v-model="title" label="Title" variant="outlined" maxlength="256" :disabled="pending" hide-details />
         <v-textarea
           v-model="body" label="Description" placeholder="What changed, and how did you check it?" variant="outlined"

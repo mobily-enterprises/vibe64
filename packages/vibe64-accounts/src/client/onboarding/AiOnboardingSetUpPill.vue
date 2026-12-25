@@ -26,6 +26,7 @@ import { aiOnboardingNeeded, requestVibe64AiOnboarding } from "./aiOnboardingEve
   height: 36px;
   margin-inline-end: var(--v64-space-2);
   padding: 0 14px 0 10px;
+  position: relative;
   white-space: nowrap;
 }
 .aio-setup-pill:focus-visible { outline: var(--v64-focus-ring-width) solid rgb(var(--v-theme-primary)); outline-offset: var(--v64-focus-ring-offset); }
@@ -33,8 +34,15 @@ import { aiOnboardingNeeded, requestVibe64AiOnboarding } from "./aiOnboardingEve
 @media (hover: hover) {
   .aio-setup-pill:hover { background: color-mix(in srgb, var(--v64-learning), var(--v64-on-learning) 8%); }
 }
+/* A finger gets a 48px target around the pill, whatever its size. */
+@media (pointer: coarse) {
+  .aio-setup-pill::after { content: ""; inset: -6px 0; position: absolute; }
+}
 @media (max-width: 599.98px) {
   .aio-setup-pill { font: var(--v64-type-label-md); gap: 4px; height: 32px; margin-inline-end: var(--v64-space-1); padding: 0 10px 0 8px; }
   .aio-setup-pill .v-icon { font-size: 16px; height: 16px; width: 16px; }
+}
+@media (pointer: coarse) and (max-width: 599.98px) {
+  .aio-setup-pill::after { inset: -8px 0; }
 }
 </style>

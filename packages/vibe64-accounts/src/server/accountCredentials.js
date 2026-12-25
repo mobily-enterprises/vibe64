@@ -151,9 +151,18 @@ function createAccountCredentials({
         accountId,
         ok: result.ok === true
       });
+      if (!result.ok) {
+        // Say why the sign-out did not happen, as saving a Git identity does, and keep the row as it is.
+        const label = account?.label || accountId;
+        const cause = String(result.error || "").trim() || cleanAuthOutput(result.output).trim().slice(0, 512);
+        return authError("account_logout_failed", cause || `${label} could not be signed out. Try again.`, {
+          account,
+          output: result.output
+        });
+      }
       return {
         account,
-        ok: result.ok,
+        ok: true,
         output: result.output
       };
     });

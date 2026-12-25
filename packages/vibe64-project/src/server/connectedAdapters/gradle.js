@@ -21,7 +21,7 @@ import {
   connectedGradleReadOnlyCacheBase,
   sessionGradleEnv
 } from "@local/vibe64-execution/server/sessionGradleEnv";
-import { notInEffect, notUsed } from "./adapterResults.js";
+import { connectedCopyRoot, notInEffect, notUsed } from "./adapterResults.js";
 import { commandFailure, commandFailureReason, commandLines } from "./commandOutput.js";
 import {
   readDerivedFile,
@@ -144,13 +144,13 @@ const NO_BUILD = "The session source is not a Gradle build, so no Gradle build u
 async function requireBuilds({ connections, sessionSourceRoot }) {
   const consumer = await realpath(sessionSourceRoot);
   for (const entry of connections) {
+    const source = await connectedCopyRoot(entry, "gradle");
     if (!(await isGradleBuild(entry.sourceRoot))) {
       throw vibe64Error(
         `Connected ${entry.name}: ${entry.sourceRoot} is not a Gradle build, so Gradle cannot include it.`,
         "vibe64_connected_gradle_not_gradle"
       );
     }
-    const source = await realpath(entry.sourceRoot);
     if (source === consumer || source.startsWith(`${consumer}${path.sep}`) || consumer.startsWith(`${source}${path.sep}`)) {
       throw vibe64Error(
         `Connected ${entry.name}: ${entry.sourceRoot} overlaps the session source, so Gradle cannot include it as a separate build.`,
@@ -336,7 +336,7 @@ async function proveGradle({ connection, connections, sessionSourceRoot, runComm
     .filter(line => line.startsWith(ARTIFACT_LINE))
     .map(line => line.split("\t"));
   if (!artifacts.length) return notInEffect("Gradle resolved no runtime classpath in the session source; does it apply the java plugin?");
-  const source = await realpath(connection.sourceRoot);
+  const source = await connectedCopyRoot(connection, "gradle");
   for (const [, , build, , file] of artifacts) {
     // Only an included build (its path is neither ":" nor "-") supplies the connected checkout.
     if (!file || build === "-" || build === ":") continue;

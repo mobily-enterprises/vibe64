@@ -111,10 +111,12 @@ test("a chat selects only its declared mode or model", async () => {
 });
 
 test("a model is customized only in a mode that lets the person pick one", async () => {
-  const change = { sessionId: SESSION, conversationId: CHAT, agentSettings: { model: "model-b", thinking: "low" } };
+  // The workspace owner, who may pick Senior or Junior (a team member's choices are temporaryChatModeChoices'); with no
+  // person, who is the owner depends on the host (actionContext.js, actsAsWorkspaceOwner).
+  const change = { sessionId: SESSION, conversationId: CHAT, agentSettings: { model: "model-b", thinking: "low" }, vibe64User: { role: "owner" } };
   const auto = interaction({ mode: "auto" });
   await assert.rejects(auto.chats.updateTemporaryConversation(SESSION, change), error => error.status === 409
-    && error.code === "vibe64_temporary_chat_mode_required");
+    && error.code === "vibe64_temporary_chat_mode_required" && error.message === "Choose Senior or Junior before customizing its model.");
   const fix = interaction({ mode: "fix" });
   await assert.rejects(fix.chats.updateTemporaryConversation(SESSION, change), error => error.status === 409
     && error.code === "vibe64_fix_chat_model_from_models");
@@ -150,7 +152,7 @@ test("a settings change is refused, saving nothing, while another one holds the 
 
 test("a chat's name and draft are kept only when they are text of a size the chat can hold", () => {
   for (const field of ["title", "draft"]) {
-    for (const value of [42, null, ["x"], { text: "x" }, "x".repeat(100_001)]) {
+    for (const value of [42, null, ["x"], { text: "x" }]) {
       assert.throws(
         () => presentation({ [field]: value }),
         error => error.status === 400 && error.code === "vibe64_conversation_field_invalid" && error.params?.field === field,
@@ -158,6 +160,16 @@ test("a chat's name and draft are kept only when they are text of a size the cha
       );
     }
   }
+  // Too much text says its limit: a draft's is 100,000 characters, a name's is its own (below).
+  assert.throws(
+    () => presentation({ draft: "x".repeat(100_001) }),
+    error => error.status === 400 && error.code === "vibe64_conversation_field_too_long" && error.params?.max === 100_000
+      && error.params?.field === "draft" && error.message === "A chat draft can be at most 100,000 characters."
+  );
+  assert.throws(
+    () => presentation({ title: "x".repeat(100_001) }),
+    error => error.status === 400 && error.code === "vibe64_conversation_title_too_long" && error.params?.max === 80
+  );
   assert.deepEqual(presentation({ draft: "x".repeat(100_000) }), { draft: "x".repeat(100_000) });
   assert.deepEqual(presentation({}), {});
   assert.deepEqual(presentation({ other: "ignored" }), {});

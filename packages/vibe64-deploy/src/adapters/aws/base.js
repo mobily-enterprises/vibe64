@@ -213,9 +213,13 @@ async function ensureNamespace(ctx, vpcId) {
     if (!ctx.isOwn((await ctx.client.json("servicediscovery", "ListTagsForResource", { ResourceARN: found.Arn })).Tags)) throw notOurs("The Cloud Map namespace", name);
     return { id: found.Id, name, hostedZone: found.Properties?.DnsProperties?.HostedZoneId };
   }
-  const { OperationId } = await ctx.client.json("servicediscovery", "CreatePrivateDnsNamespace", {
+  // A step asked again while the first is still making the namespace: AWS answers the repeated CreatorRequestId with
+  // DuplicateRequest (not the first operation's id), which is the first still under way, not a failure.
+  const started = await unless(["DuplicateRequest"], () => ctx.client.json("servicediscovery", "CreatePrivateDnsNamespace", {
     Name: name, Vpc: vpcId, CreatorRequestId: `${ctx.own().id}-names`, Description: "Vibe64: the deployment's private names", Tags: keyValueTags(ctx.tagsFor("base.names"))
-  });
+  }));
+  if (!started) throw adapterError("aws_names_pending", "AWS is still making the deployment's private names.", true);
+  const { OperationId } = started;
   const { Operation } = await ctx.client.json("servicediscovery", "GetOperation", { OperationId });
   if (Operation.Status === "SUCCESS") {
     const { Namespace } = await ctx.client.json("servicediscovery", "GetNamespace", { Id: Operation.Targets.NAMESPACE });

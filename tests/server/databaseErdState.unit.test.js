@@ -60,6 +60,21 @@ test("reading the ERD layout only reads the shared artifact and never writes", a
   assert.equal((await readWorkspace(store, "session", bob)).snippets.length, 0);
 });
 
+// A damaged layout holds a person's table positions, so it is refused rather than reset, and the refusal says how to
+// start over; a save never writes over it.
+test("a damaged ERD layout is refused with how to start over, and a save never replaces it", async () => {
+  const store = stateStore();
+  const damaged = "{\"nodes\": [{\"table\": \"public.orders\", \"x\": 24";
+  store.records.set("session:database/erd-layout.json", damaged);
+  const refusal = {
+    code: "vibe64_database_session_state_invalid",
+    message: "The database ERD layout is damaged and could not be read. Delete the session's database/erd-layout.json to start the layout over."
+  };
+  await assert.rejects(readErdLayout(store, "session"), refusal);
+  await assert.rejects(saveErdLayout(store, "session", { nodes: [] }), refusal);
+  assert.equal(store.records.get("session:database/erd-layout.json"), damaged);
+});
+
 // Every query rewrites a person's workspace file and every state read returns it whole, so its size has a bound
 // whatever SQL is pasted: the newest history entries that fit, and saved queries refused past their own bound.
 test("a person's database workspace stays within its bound however large the SQL they run or save", async () => {

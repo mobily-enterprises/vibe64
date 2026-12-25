@@ -229,7 +229,8 @@ function createSourceEditorExplanationCache({ now }) {
     if (!force) {
       const active = inFlight.get(key);
       if (active?.token === token) {
-        const template = await active.promise;
+        // The generation this request joined may have failed or been cancelled for its own tab: this one asks again.
+        const template = await active.promise.catch(() => null);
         if (template) {
           const completedIdentityValid = !completedCache || await validateCompleted(template) === true;
           if (completedIdentityValid) {

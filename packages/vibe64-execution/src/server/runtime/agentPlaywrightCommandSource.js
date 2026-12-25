@@ -411,16 +411,27 @@ function workerStorageState(applicationRoot = "", identity = "default", baseUrl 
     };
     child.stdout.on("data", collect);
     child.stderr.on("data", collect);
-    const timer = setTimeout(() => child.kill("SIGTERM"), 120_000);
+    const signInTimeoutMs = Math.max(1, Number(process.env.VIBE64_PLAYWRIGHT_SIGN_IN_TIMEOUT_MS) || 120_000);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+    }, signInTimeoutMs);
     child.once("error", (error) => {
       clearTimeout(timer);
       resolve({ diagnostics: error.message });
     });
     child.once("close", (code) => {
       clearTimeout(timer);
-      const storageState = code === 0 ? readJson(storageStatePath) : null;
+      const storageState = code === 0 && !timedOut ? readJson(storageStatePath) : null;
       if (!storageState) {
-        resolve({ diagnostics: diagnostics.trim() });
+        const printed = diagnostics.trim();
+        resolve({
+          diagnostics: timedOut
+            ? "Signing in took longer than " + Math.ceil(signInTimeoutMs / 1000) + " s, so Vibe64 stopped it." +
+              (printed ? "\\n" + printed : "")
+            : printed
+        });
         return;
       }
       writeFileSync(storageStatePath, JSON.stringify(moveStorageStateToBaseUrl(storageState, baseUrl)) + "\\n", {
@@ -687,7 +698,12 @@ if (command === "status" || command === "cancel") {
   });
   process.exit(Number.isInteger(result.status) ? result.status : 1);
 }
-${SUITE_COMMAND_SOURCE}if (!applicationRoot) {
+${SUITE_COMMAND_SOURCE}// A misspelled command is named before any dependency or runtime check, which would send the person to fix the wrong thing.
+if (command !== "test" && command !== "npm-run") {
+  fail("Unsupported managed Playwright command: " + command + ". Use test, npm-run, suite, status, readiness or cancel. " +
+    "Browser installation is never permitted.", 64);
+}
+if (!applicationRoot) {
   fail("No package.json was found for this Playwright test command.");
 }
 const project = projectPlaywright(applicationRoot);
@@ -712,15 +728,13 @@ let runnerArgs;
 if (command === "test") {
   runner = "node";
   runnerArgs = [project.cliPath, "test", ...args];
-} else if (command === "npm-run") {
+} else {
   const script = String(args.shift() || "").trim();
   if (!script) {
     fail("A package script name is required.", 64);
   }
   runner = "npm";
   runnerArgs = ["run", script, ...args];
-} else {
-  fail("Unsupported managed Playwright command: " + command + ". Browser installation is never permitted.", 64);
 }
 const execution = await managedExecution(runtime, applicationRoot, { identity, identityExplicit, targetId, workers });
 runManaged(runner, runnerArgs, {

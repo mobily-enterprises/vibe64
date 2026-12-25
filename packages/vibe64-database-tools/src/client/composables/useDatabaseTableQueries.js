@@ -69,6 +69,8 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
   const selectedTableName = ref("");
   const sqlText = ref("");
   const queryResult = ref(null);
+  // Why the last run gave no result, kept until the next run: the failure toast goes, the person still needs to see it.
+  const queryError = ref("");
   const activeQueryId = ref("");
   const resultSearch = ref("");
   const filters = ref([]);
@@ -94,6 +96,7 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
     if (!selectedTableName.value) return;
     tableQueryStates.set(selectedTableName.value, {
       filters: filters.value.map((filter) => ({ ...filter })),
+      queryError: queryError.value,
       queryResult: queryResult.value,
       sqlText: sqlText.value
     });
@@ -115,11 +118,13 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
       filters.value = saved.filters.map((filter) => ({ ...filter }));
       sqlText.value = saved.sqlText;
       queryResult.value = saved.queryResult;
+      queryError.value = saved.queryError || "";
       return;
     }
     filters.value = [];
     sqlText.value = defaultTableSql(table);
     queryResult.value = null;
+    queryError.value = "";
     await executeQuery({ automatic: true });
   }
 
@@ -138,6 +143,7 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
     selectedTableName.value = "";
     sqlText.value = "";
     queryResult.value = null;
+    queryError.value = "";
     filters.value = [];
   }
 
@@ -284,6 +290,7 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
     const queryId = pageRandomUUID();
     const querySql = write ? write.sql : sqlText.value;
     activeQueryId.value = queryId;
+    queryError.value = "";
     try {
       const result = await runQuery(write ? {
         automatic: false,
@@ -296,12 +303,24 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
       } : { automatic, queryId, readOnly: true, sql: querySql });
       if (result) {
         queryResult.value = result;
-        rememberSelectedTableState();
+      } else {
+        queryError.value = selectedTable.value && sqlText.value.trim() === defaultTableSql(selectedTable.value)
+          ? `The rows of ${selectedTable.value.name} could not be loaded.`
+          : "The SQL statement could not be run.";
       }
+      rememberSelectedTableState();
       if (write || !automatic) await reload();
     } finally {
       if (activeQueryId.value === queryId) activeQueryId.value = "";
     }
+  }
+
+  /**
+   * Runs the editor's SQL again after a failed run, as that run did.
+   */
+  async function retryQuery() {
+    if (!sqlText.value.trim() || running.value) return;
+    await executeQuery();
   }
 
   async function cancelActiveQuery() {
@@ -339,6 +358,7 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
     loadSql,
     openTable,
     pendingWrite,
+    queryError,
     queryResult,
     refreshVisibleRows,
     rememberSelectedTableState,
@@ -347,6 +367,7 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
     requestRunAsWrite,
     resetTableQuery,
     resultSearch,
+    retryQuery,
     selectTable,
     selectedTable,
     selectedTableName,

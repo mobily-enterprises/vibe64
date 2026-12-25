@@ -148,7 +148,8 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
     }
     if (terminalStatus.value === "exited" || activeTerminal.value?.status === "exited") {
       const exitCode = terminalExitCode.value ?? activeTerminal.value?.exitCode;
-      return exitCode === 0 ? "Exited" : `Exited with code ${exitCode}`;
+      // A run killed by a signal, or ended with no recorded code, has no code to name.
+      return Number.isFinite(exitCode) && exitCode !== 0 ? `Exited with code ${exitCode}` : "Exited";
     }
     return activeOutputTargetId.value ? "Ready" : "No output target running.";
   });

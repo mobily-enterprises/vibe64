@@ -1842,3 +1842,22 @@ test("learning-space reset boundary requires both owners, passes the projects ro
   await assert.rejects(older.runStateUpgrades({ systemRoot: f.systemRoot, report() {} }), /newer history; refusing to upgrade or downgrade/u);
   assert.deepEqual(await readFile(f.ledgerPath), applied);
 });
+
+test("a ledger that cannot be read or is newer than this release is refused naming its file and what to do", async t => {
+  const f = await fixture(t);
+  await mkdir(path.dirname(f.ledgerPath), { recursive: true });
+  await writeFile(f.ledgerPath, "{ truncated");
+  await assert.rejects(f.run(false), error => {
+    assert.match(error.message, /^State upgrade ledger is not valid JSON \(/u);
+    assert.ok(error.message.includes(f.ledgerPath), "it names the ledger's file");
+    assert.match(error.message, /restore it from a backup/u);
+    return true;
+  });
+  await writeFile(f.ledgerPath, JSON.stringify({ version: 1, applied: [{ id: "20990101-written-by-a-newer-release", completedAt: "2026-12-01T00:00:00.000Z" }] }));
+  await assert.rejects(f.run(false), error => {
+    assert.match(error.message, /unsupported, unordered, or newer history; refusing to upgrade or downgrade/u);
+    assert.ok(error.message.includes(f.ledgerPath), "it names the ledger's file");
+    assert.match(error.message, /written by a newer release: run that release, or restore the ledger from a backup/u);
+    return true;
+  });
+});

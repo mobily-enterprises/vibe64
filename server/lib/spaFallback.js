@@ -237,6 +237,25 @@ function registerPageAnswers(app) {
   });
 }
 
+const MISSING_BUILD_MESSAGE = "The Vibe64 page files are not built yet. Run `npm run build`, then reload this page.";
+const MISSING_BUILD_PAGE = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Vibe64 is not built yet</title></head>
+<body style="font-family: system-ui, sans-serif; margin: 3rem auto; max-width: 36rem; padding: 0 1rem">
+<h1 style="font-size: 1.25rem">Vibe64 is not built yet</h1>
+<p>The Vibe64 page files are not built yet. Run <code>npm run build</code>, then reload this page.</p>
+</body>
+</html>
+`;
+
+/** The page route's answer when there is no frontend build: a page for a browser, the usual 404 body for a client. */
+function sendMissingBuild(request, reply) {
+  if (/\btext\/html\b/iu.test(String(request.headers?.accept || ""))) {
+    return reply.code(404).header("Cache-Control", "no-store").type("text/html; charset=utf-8").send(MISSING_BUILD_PAGE);
+  }
+  return reply.code(404).send({ message: MISSING_BUILD_MESSAGE, error: "Not Found", statusCode: 404 });
+}
+
 /**
  * Answers every unmatched request: API paths, other methods and missing files
  * get a 404, and page routes get the single-page application's index, asked about on each use and compressed as it
@@ -272,9 +291,7 @@ function registerSpaNotFoundHandler(app, { distRoot, hasWebBuild }) {
       });
     }
     if (!hasWebBuild) {
-      return reply.code(404).send({
-        error: "Frontend build is not available. Run `npm run build`."
-      });
+      return sendMissingBuild(request, reply);
     }
     reply[SPA_PAGE] = true;
     return reply

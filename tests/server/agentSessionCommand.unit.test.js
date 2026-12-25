@@ -509,6 +509,11 @@ test("session status lists this session's connected copies with whether each is 
   proofs = [{ ...proofs[0], inEffect: false, unused: true, reason: unused, published: [] }];
   assert.deepEqual((await service.sessionStatus("session-1")).repository.connected, [{ name: "library", path: copy, behind: 0, unsaved: true,
     type: "npm", inEffect: false, unused: true, reason: unused }]);
+  // In effect, but what Staging and Production use could not be read: status says so instead of showing no gap.
+  const publishedError = "What Staging and Production use could not be read: composer.lock is not valid JSON. Restore it, or prepare the workspace again.";
+  proofs = [{ ...proofs[0], inEffect: true, unused: false, reason: "", published: [], publishedError }];
+  assert.deepEqual((await service.sessionStatus("session-1")).repository.connected, [{ name: "library", path: copy, behind: 0, unsaved: true,
+    type: "npm", inEffect: true, publishedError }]);
   // A connection with no adapter (custom, or a composition) reports no proof.
   proofs = [];
   assert.deepEqual((await service.sessionStatus("session-1")).repository.connected,

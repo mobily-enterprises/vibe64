@@ -42,8 +42,16 @@ const steer = (page: Page) => page.getByRole("button", { name: "Steer assistant"
 const composer = (page: Page) => page.getByLabel("Message AI assistant");
 const busy = (response) => json(response, { ok: false, code: "vibe64_agent_write_mode_busy", error: "Another assistant operation is starting.", retryable: true });
 
+// A phone or tablet (980px or narrower) opens a Dashboard page's address, on a load or a reload, on the project side,
+// the chat behind Show chat, which shows it.
+async function showChatAfterLoad(page: Page) {
+  if ((page.viewportSize()?.width ?? 0) > 980) return;
+  await page.getByRole("button", { name: "Show chat", exact: true }).click();
+}
+
 async function openChat(page: Page) {
   await page.goto(`${server.url}${DASHBOARD_PATH}/env`);
+  await showChatAfterLoad(page);
   await expect(composer(page)).toBeVisible();
 }
 
@@ -263,6 +271,7 @@ test("a blocked goal can be cancelled without resuming and stays cleared after r
   expect(server.state.messages).toEqual([]);
   expect(server.state.interrupts).toBe(0);
   await page.reload();
+  await showChatAfterLoad(page);
   await expect(page.getByRole("button", { name: "Set goal", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Set goal", exact: true }).click();
   await expect(page.getByLabel("Goal objective")).toBeVisible();
@@ -477,7 +486,10 @@ for (const viewport of viewports) {
       });
       try {
         if (load === "initial") await openChat(page);
-        else await page.reload();
+        else {
+          await page.reload();
+          await showChatAfterLoad(page);
+        }
         await expect.poll(() => server.state.checkCount).toBe(index + 1);
         await expect(page.getByText("Loading assistant…", { exact: true }).first()).toBeVisible();
         await expect(page.locator("[data-vibe64-connection-recovery]")).toHaveCount(0);
@@ -547,6 +559,7 @@ test("offline then online restores steering without a reload", async ({ page, co
   server.progress("Still working after the reconnect.");
   await expect(page.getByText("Still working after the reconnect.", { exact: true })).toBeVisible();
   await page.reload();
+  await showChatAfterLoad(page);
   await expect(steer(page)).toBeEnabled();
   server.progress("Still working after the reload.");
   await expect(page.getByText("Still working after the reload.", { exact: true })).toBeVisible();
@@ -808,6 +821,7 @@ test("goal steering replies appear immediately, preserve the composer and surviv
   await expect(steer(page)).toBeEnabled();
   expect(server.state.interrupts).toBe(0);
   await page.reload();
+  await showChatAfterLoad(page);
   for (const reply of replies) await expect(page.getByText(reply, { exact: true })).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
   await composer(page).fill("Continue with this guidance after reload.");
@@ -860,6 +874,7 @@ test(`${provider} continuation groups saved reasoning rows and follows execution
   await expect(summaries).toHaveText(["Reasoning summary 3", "Reasoning summary 4"]);
   await expect(composer(page)).toHaveValue("Keep this draft through continuation.");
   await page.reload();
+  await showChatAfterLoad(page);
   await expect(groups).toHaveCount(1);
   await expect(summaries).toHaveText(["Reasoning summary 3", "Reasoning summary 4"]);
   expect(server.state.interrupts).toBe(0);
@@ -954,6 +969,7 @@ test.describe("a turn interruption", () => {
     await expectEntries();
     await page.screenshot({ path: info.outputPath("turn-interruptions.png") });
     await page.reload();
+    await showChatAfterLoad(page);
     await expect(composer(page)).toBeVisible();
     await expectEntries();
 
@@ -1007,6 +1023,7 @@ test.describe("a turn interruption", () => {
     await expectLines();
     await page.screenshot({ path: info.outputPath("turn-carried-on.png") });
     await page.reload();
+    await showChatAfterLoad(page);
     await expect(composer(page)).toBeVisible();
     await expectLines();
   });

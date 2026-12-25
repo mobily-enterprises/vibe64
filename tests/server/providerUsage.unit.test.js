@@ -240,6 +240,33 @@ test("failed reads are unavailable, never zero or a turn failure", async () => {
   assert.equal(fetches, 0, "no provider is asked without a connection to ask it with");
 });
 
+test("a read that fails for a moment keeps the last good balance and its time; a refused key does not", async () => {
+  const answers = [];
+  const usage = createProviderUsage({ logger: silentLogger, readEveryMs: 0, resolveConnection: async () => ({ apiKey: "secret" }),
+    fetchImpl: async () => answers.shift()() });
+  const turn = async (active, answer) => {
+    answers.push(answer);
+    usage.observe("project", "one", event(selection(), active));
+    await setImmediate();
+    await setImmediate();
+    return usage.read(selection());
+  };
+  const good = await turn(true, async () => balanceResponse("12.40"));
+  assert.equal(good.balances[0].amount, "12.40");
+  for (const [active, failure] of [
+    [false, async () => { throw new DOMException("Timed out", "TimeoutError"); }],
+    [true, async () => ({ ok: false, status: 429 })],
+    [false, async () => ({ ok: false, status: 503 })]
+  ]) {
+    const kept = await turn(active, failure);
+    assert.equal(kept.status, "available", "one failed read leaves the last balance");
+    assert.equal(kept.balances[0].amount, "12.40");
+    assert.equal(kept.checkedAt, good.checkedAt, "shown as of the read that succeeded");
+  }
+  const refused = await turn(true, async () => ({ ok: false, status: 401 }));
+  assert.equal(refused.status, "unavailable", "a key the provider refuses is not shown as a balance");
+});
+
 test("unsupported providers and non-turn events never query; session tracking is scoped and releasable", async () => {
   let reads = 0;
   const usage = createProviderUsage({ logger: silentLogger, resolveConnection: async () => { reads++; return { apiKey: "key" }; }, fetchImpl: async () => balanceResponse() });

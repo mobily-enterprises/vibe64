@@ -5,7 +5,7 @@
     <h2>{{ data.title }}</h2>
     <div v-if="data.identities.length" class="storyboard-page__routes"><span v-for="identity in data.identities" :key="identity">{{ identity }}</span></div>
     <p v-else class="storyboard-page__unregistered">No navigation identity recorded</p>
-    <span v-if="data.unresolvedCalls" class="storyboard-page__unresolved">{{ data.unresolvedCalls }} unresolved calls</span>
+    <span v-if="data.unresolvedCalls" class="storyboard-page__unresolved">{{ data.unresolvedCalls }} unresolved {{ data.unresolvedCalls === 1 ? 'call' : 'calls' }}</span>
     <Handle v-if="data.callCount" id="engine-out" type="source" :position="Position.Right" />
     <Handle v-if="data.childCount" id="children" type="source" :position="Position.Bottom" />
   </article>
@@ -21,7 +21,8 @@ const emit = defineEmits(['show-usage']);
 
 <style scoped>
 .storyboard-page, .storyboard-page *, .storyboard-page *::before, .storyboard-page *::after { box-sizing: border-box; }
-.storyboard-page__usage { margin-left: auto; color: rgb(var(--v-theme-subsystem)); cursor: pointer; text-transform: none; letter-spacing: normal; font-size: 11px; border-radius: 4px; padding: 0 4px; }
+/* A 44px target that takes no more room than the 11px text: the negative margins give the space back to the card. */
+.storyboard-page__usage { margin: -16px 0 -16px auto; min-height: 44px; min-width: 44px; color: rgb(var(--v-theme-subsystem)); cursor: pointer; text-transform: none; letter-spacing: normal; font-size: 11px; border-radius: 4px; padding: 0 4px; }
 .storyboard-page__usage:hover { background: rgba(var(--v-theme-subsystem), 0.08); }
 .storyboard-page__usage:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); }
 .storyboard-page { width: 100%; height: 100%; padding: 18px 20px; border: 1px solid rgb(var(--v-theme-outline-variant)); border-radius: 12px; background: rgb(var(--v-theme-surface-container-lowest)); color: rgb(var(--v-theme-on-surface)); box-shadow: 0 3px 12px rgba(var(--v-theme-shadow), 0.04); }

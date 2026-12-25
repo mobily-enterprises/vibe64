@@ -191,10 +191,24 @@ function validateAdsSelection(operation, values) {
           : field.endsWith("Confirmed") ? value === true
             : typeof value === "string" && value.trim().length > 0 && value.length <= 100 && !/[\p{Cc}\p{Cf}]/u.test(value);
     if (!valid) {
-      throw sourceEditorError(`Check advertising field ${field}.`, "vibe64_integration_setup_ads_field_invalid", {}, 422, { params: { field } });
+      throw sourceEditorError(adsFieldMessage(field), "vibe64_integration_setup_ads_field_invalid", {}, 422, { params: { field } });
     }
   }
   return structuredClone(values);
+}
+
+/** What the person reads for an advertising input that was refused: what to do, never the input's key. */
+const ADS_FIELD_MESSAGES = Object.freeze({
+  customerId: "Enter the 10-digit advertising account ID, for example 1234567890.",
+  campaignId: "Choose a campaign from the list and try again.",
+  reviewId: "Review the plan again before continuing. The earlier review no longer applies.",
+  name: "Enter a name of up to 100 characters.",
+  trackingConfirmed: "Confirm that conversion tracking is in place before launching.",
+  billingConfirmed: "Confirm that billing is set up before launching."
+});
+
+function adsFieldMessage(field) {
+  return ADS_FIELD_MESSAGES[field] || "Check the advertising details and try again.";
 }
 
 /**

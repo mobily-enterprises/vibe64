@@ -99,7 +99,7 @@ async function settle() {
   for (let round = 0; round < 3; round += 1) await Vue.nextTick();
 }
 
-async function mountPanel(report, { nextReport = null } = {}) {
+async function mountPanel(report, { nextReport = null, components = {} } = {}) {
   const data = Vue.ref(report);
   mocks.resource = {
     data,
@@ -110,6 +110,7 @@ async function mountPanel(report, { nextReport = null } = {}) {
   const root = { children: [], parent: null, props: {}, tag: "root" };
   app = treeRenderer().createApp(LocalDatabaseServer, { sessionId: "session-a" });
   app.config.warnHandler = () => {};
+  for (const [name, component] of Object.entries(components)) app.component(name, component);
   // The server-compiled setup records its module in the render's context.
   app.provide(Vue.ssrContextKey, { modules: new Set() });
   app.mount(root);
@@ -183,6 +184,25 @@ describe("Database server panel", () => {
     await settle();
     expect(field(panel.root, "Host").props.modelValue).toBe("db.typing");
     expect(textOf(submitButton(panel.root))).toBe("Save and check");
+  });
+
+  it("shows and hides the password with Space as well as Enter, as a button does", async () => {
+    // A password field that draws its inner append slot, where the eye sits.
+    const VTextField = Vue.defineComponent({
+      inheritAttrs: false,
+      setup: (_props, { attrs, slots }) => () => Vue.h("v-text-field", attrs, slots["append-inner"]?.())
+    });
+    const panel = await mountPanel(serverReport({ passwordSet: true }), { components: { VTextField } });
+    const eye = () => all(panel.root).find((one) => one.tag === "v-icon" && one.props.role === "button");
+    expect(eye().props.ariaLabel).toBe("Show password");
+    for (const key of [" ", "Enter"]) {
+      const event = { key, preventDefault: vi.fn() };
+      const before = eye().props.ariaLabel;
+      for (const handler of [eye().props.onKeydown].flat()) handler(event);
+      await settle();
+      expect(event.preventDefault).toHaveBeenCalled();
+      expect(eye().props.ariaLabel).toBe(before === "Show password" ? "Hide password" : "Show password");
+    }
   });
 
   it("folds the settings into one line while nothing answers, and leads with how to start the server", async () => {

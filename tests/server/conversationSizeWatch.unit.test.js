@@ -15,6 +15,8 @@ const SESSION_ID = "main";
 const CONVERSATION_ID = "0f6c2a8e-1111-4222-8333-444455556666";
 const STOPPED = "Stopped by Vibe64: this AI conversation reached 2 GB. Your files and chat are kept; press **Zap context** " +
   "to continue in a fresh conversation.";
+const STOP_FAILED = "This AI conversation reached 2 GB, but Vibe64 could not stop its turn yet. " +
+  "It tries again within a minute; you can also press **Stop**.";
 const TURN = { projectSlug: "shop", sessionId: SESSION_ID };
 
 async function world(t, { measure = true } = {}) {
@@ -120,13 +122,15 @@ test("a stop that fails at 2 GB leaves the turn watched, and the next check stop
   assert.deepEqual(w.calls, [["measure", CONVERSATION_ID, { fresh: true }], ["interrupt", "conversation-size"]]);
   assert.equal(w.state.warnings.length, 1);
   assert.equal(w.state.intervals[0].cleared, false, "the minute's check still runs");
-  assert.deepEqual(await w.notices(), []);
+  // The chat says the stop did not go through, once, while it is tried again.
+  assert.deepEqual(await w.notices(), [STOP_FAILED]);
+  assert.deepEqual(w.published, ["conversation-size"]);
   // The next check, the minute's or a turn change past ten seconds, measures again and stops the turn.
   w.state.time = 60_000;
   await w.state.intervals[0].callback();
   assert.deepEqual(w.calls.slice(2), [["measure", CONVERSATION_ID, { fresh: true }], ["interrupt", "conversation-size"]]);
-  assert.deepEqual(await w.notices(), [STOPPED]);
-  assert.deepEqual(w.published, ["conversation-size"]);
+  assert.deepEqual(await w.notices(), [STOP_FAILED, STOPPED]);
+  assert.deepEqual(w.published, ["conversation-size", "conversation-size"]);
   assert.equal(w.state.intervals[0].cleared, true);
   w.state.time = 120_000;
   assert.equal(w.watch.turnActive(TURN), null, "once stopped, the turn is not measured again");
@@ -184,7 +188,20 @@ test("a stop that fails while it publishes turn changes still lets the next chec
     ["measure", CONVERSATION_ID, { fresh: true }], ["interrupt", "conversation-size"],
     ["measure", CONVERSATION_ID, { fresh: true }], ["interrupt", "conversation-size"]
   ]);
-  assert.deepEqual(await w.notices(), [STOPPED]);
+  assert.deepEqual(await w.notices(), [STOP_FAILED, STOPPED]);
+});
+
+test("a stop that fails again and again tells the chat once", async (t) => {
+  const w = await world(t);
+  w.state.bytes = 2.1 * GB;
+  w.state.failInterrupts = 2;
+  w.state.warningsExpected = true;
+  await w.watch.turnActive(TURN);
+  w.state.time = 60_000;
+  await w.state.intervals[0].callback();
+  assert.equal(w.state.warnings.length, 2, "each failed stop is still logged");
+  assert.deepEqual(await w.notices(), [STOP_FAILED], "the chat is told once per conversation");
+  assert.deepEqual(w.published, ["conversation-size"]);
 });
 
 test("below 2 GB, or without a host measure, a working turn is never stopped", async (t) => {

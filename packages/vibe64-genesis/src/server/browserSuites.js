@@ -140,6 +140,9 @@ function parseVibe64BrowserSuitesLines(lines, { targets } = {}) {
       continue;
     }
     if (!draft) invalid(`## Browser suites must begin with a Suite heading: ${BROWSER_SUITES_HEADING_FORM}.`, line);
+    if (source.startsWith("#")) {
+      invalid(`Unknown Browser suite heading: ${source}. Use ${BROWSER_SUITES_HEADING_FORM}.`, line);
+    }
     parseSuiteLine(draft, source, line);
   }
   finish();

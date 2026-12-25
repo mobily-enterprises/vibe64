@@ -31,12 +31,14 @@ const PREVIEW_IDENTITY_ENTRY_FORMS = PREVIEW_FIELDS.map(([prefix, , , value]) =>
 function environmentName(value, outputsPath, label, line) {
   if (value === undefined) return "";
   const name = oneLineText(value, ERROR_CODE, outputsPath, `Preview identity ${label} environment name`, line);
-  if (
-    !ENVIRONMENT_NAME.test(name)
-    || RESERVED_ENVIRONMENT_NAMES.has(name)
-    || name.startsWith("XDG_")
-  ) {
-    invalid(outputsPath, `Preview identity ${label} environment name is invalid.`, line);
+  if (!ENVIRONMENT_NAME.test(name)) {
+    invalid(outputsPath, `Preview identity ${label} environment name \`${name}\` must use uppercase letters, digits and _, and not start with a digit.`, line);
+  }
+  if (RESERVED_ENVIRONMENT_NAMES.has(name)) {
+    invalid(outputsPath, `Preview identity ${label} environment name \`${name}\` is reserved by Vibe64 (${[...RESERVED_ENVIRONMENT_NAMES].join(", ")}). Choose another name.`, line);
+  }
+  if (name.startsWith("XDG_")) {
+    invalid(outputsPath, `Preview identity ${label} environment name \`${name}\` is reserved: names starting with XDG_ belong to Vibe64. Choose another name.`, line);
   }
   return name;
 }

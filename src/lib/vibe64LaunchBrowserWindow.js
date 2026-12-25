@@ -136,6 +136,34 @@ function openReadyLaunchBrowserTarget(
   return pendingWindow;
 }
 
+function escapeHtml(text = "") {
+  return String(text).replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;").replace(/"/gu, "&quot;");
+}
+
+/**
+ * Tells the tab opened while the app was starting that it did not: the Preview's own words, and the way back to the
+ * editor. A tab the person closed meanwhile stays closed.
+ */
+function showLaunchBrowserFailure(pendingWindow = null, message = "") {
+  if (!pendingWindow || pendingWindow.closed === true) {
+    return null;
+  }
+  try {
+    pendingWindow.document.write(
+      "<!doctype html><title>The app could not start</title>" +
+      "<body style=\"font-family: system-ui, sans-serif; margin: 2rem\">" +
+      "<h1 style=\"font-size: 1.25rem\">The app could not start</h1>" +
+      (String(message || "").trim() ? `<p>${escapeHtml(String(message).trim())}</p>` : "") +
+      "<p>Return to the Vibe64 tab to see why and to try again.</p></body>"
+    );
+    pendingWindow.document.close();
+  } catch {
+    // A reused named browser window can already be cross-origin.
+    return null;
+  }
+  return pendingWindow;
+}
+
 /**
  * Opens launched outputs in the project's named tab from one editor. When the
  * editor can't reach a target's address yet, as a hosted editor while Preview
@@ -173,6 +201,16 @@ function createLaunchBrowserOpener(browserWindow = null) {
     return openReadyLaunchBrowserTarget(previewTarget, waitingWindow, editorWindow());
   }
 
+  /** The Preview failed or stopped before it was ready: the waiting tab says so instead of "Starting app…" for ever. */
+  function fail(message = "") {
+    if (!pendingWindow) {
+      return null;
+    }
+    const waitingWindow = pendingWindow;
+    pendingWindow = null;
+    return showLaunchBrowserFailure(waitingWindow, message);
+  }
+
   /** The editor moved to another session: its waiting tab no longer follows this Preview. */
   function abandon() {
     pendingWindow = null;
@@ -180,6 +218,7 @@ function createLaunchBrowserOpener(browserWindow = null) {
 
   return Object.freeze({
     abandon,
+    fail,
     open,
     showReady
   });

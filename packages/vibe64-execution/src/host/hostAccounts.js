@@ -292,8 +292,13 @@ function assertEnabledForVibe64(owner = {}, username = "") {
     } finally {
       closeSync(directory);
     }
-  } catch {
-    membership = null;
+  } catch (error) {
+    // No folder or file is no membership. A record that could not be read (unreadable, unsafe, not JSON) is a setup
+    // fault, which says so and names the folder, never what the file held.
+    if (error?.code !== "ENOENT") {
+      throw new Error("OS user is not enabled for Vibe64: its membership record could not be read safely, which is a setup fault, "
+        + `not a refusal. Ask the workspace administrator to check ${path.join(owner.home ?? "", ...MEMBERSHIP_DIRECTORY)}.`);
+    }
   }
   if (membership?.username !== username || membership?.status !== "active") {
     throw new Error("OS user is not enabled for Vibe64.");

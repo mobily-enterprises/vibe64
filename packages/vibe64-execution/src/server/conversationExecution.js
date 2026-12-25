@@ -163,6 +163,37 @@ export function createVibe64ConversationExecution({
     const socketPath = path.join(root, "stream.sock");
     const bridgeToken = randomBytes(32).toString("hex");
     const outputPath = logPath || path.join(root, "stderr.log");
+    function readLogs() {
+      let descriptor;
+      try {
+        descriptor = openSync(outputPath, "r");
+        const size = fstatSync(descriptor).size;
+        const output = Buffer.alloc(Math.min(size, 64 * 1024));
+        readSync(descriptor, output, 0, output.length, Math.max(0, size - output.length));
+        return {
+          stderr: output.toString("utf8").trim(),
+          stdout: "",
+          ...(size > output.length ? { stderrTruncated: true } : {})
+        };
+      } catch (error) {
+        if (error.code === "ENOENT") return { stderr: "", stdout: "" };
+        throw error;
+      } finally {
+        if (descriptor !== undefined) closeSync(descriptor);
+      }
+    }
+    /** The process never opened its stream: said in words, the socket's own error kept as the cause, with its last output. */
+    function streamNotReady(cause) {
+      let tail = "";
+      try {
+        tail = readLogs().stderr.slice(-500);
+      } catch {
+        // The log is only extra detail: the refusal stands without it.
+      }
+      const error = new Error(`The assistant process started but did not become ready within 30 seconds.${tail ? ` Its last output: ${tail}` : ""}`, { cause });
+      error.code = "vibe64_native_stream_not_ready";
+      return error;
+    }
     let id;
     try {
       const result = await commandRunner({
@@ -238,7 +269,8 @@ export function createVibe64ConversationExecution({
               });
             });
           } catch (error) {
-            if (!["ENOENT", "ECONNREFUSED"].includes(error.code) || Date.now() >= deadline) throw error;
+            if (!["ENOENT", "ECONNREFUSED"].includes(error.code)) throw error;
+            if (Date.now() >= deadline) throw streamNotReady(error);
             await delay(25);
           }
         }
@@ -249,25 +281,7 @@ export function createVibe64ConversationExecution({
         stdin: entry.socket,
         stdout: entry.socket,
         exited: entry.exit.promise,
-        readLogs() {
-          let descriptor;
-          try {
-            descriptor = openSync(outputPath, "r");
-            const size = fstatSync(descriptor).size;
-            const output = Buffer.alloc(Math.min(size, 64 * 1024));
-            readSync(descriptor, output, 0, output.length, Math.max(0, size - output.length));
-            return {
-              stderr: output.toString("utf8").trim(),
-              stdout: "",
-              ...(size > output.length ? { stderrTruncated: true } : {})
-            };
-          } catch (error) {
-            if (error.code === "ENOENT") return { stderr: "", stdout: "" };
-            throw error;
-          } finally {
-            if (descriptor !== undefined) closeSync(descriptor);
-          }
-        },
+        readLogs,
         get running() {
           return entry.running;
         }

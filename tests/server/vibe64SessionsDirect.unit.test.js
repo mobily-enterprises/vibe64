@@ -3526,6 +3526,9 @@ test("archiving retains main and temporary routing cleanup records", async () =>
     assert.deepEqual(writes.map(({ method, args }) => [method, args[0]]), [["writeMetadataValue", "session_archive_operation"]],
       JSON.stringify(writes));
     assert.equal(JSON.parse(writes[0].args[1]).code, "vibe64_assistant_routing_pending");
+    // The saved reason names the one control the stopped-archive notice offers, Retry archive.
+    assert.match(JSON.parse(writes[0].args[1]).error, /Retry archive after reconnecting the workspace\./u);
+    assert.doesNotMatch(result.error, /Retry Close/u);
   }
 });
 
@@ -3610,7 +3613,10 @@ test("archive preserves pin and renewal guards before cancelling routing and rej
     const result = await service.archiveSession("session-1", {});
     assert.equal(result.ok, false);
     assert.equal(cancelled, ["pinned", "renewal"].includes(guard) ? 0 : 1);
-    if (["replacement", "stopped-replacement"].includes(guard)) assert.equal(result.code, "vibe64_assistant_routing_pending");
+    if (["replacement", "stopped-replacement"].includes(guard)) {
+      assert.equal(result.code, "vibe64_assistant_routing_pending");
+      assert.equal(result.error, "Chat routing changed while closing. Retry archive to cancel its remaining work.");
+    }
     if (guard === "preparation") assert.equal(result.code, "vibe64_workspace_setup_running");
   }
 });
@@ -6160,4 +6166,24 @@ test("the session's AI saves with the Save automatic save runs, to the destinati
   assert.deepEqual(await sessionSave("session-1", { requestedByAgent: true, vibe64User: owner }),
     { ok: false, code: "vibe64_session_save_no_changes", error: "This session has no work to save." });
   assert.equal(saves.length, 2, "work with nothing new never reaches Save");
+});
+
+test("a new session whose workspace preparation could not start says so where its notice reads it", async () => {
+  for (const [thrown, diagnostic] of [
+    [Object.assign(new Error("The session's assistant is writing. Try again when it finishes."), { statusCode: 409, code: "vibe64_agent_write_mode_busy" }),
+      "The session's assistant is writing. Try again when it finishes. Use Prepare workspace to try again."],
+    [new Error("spawn /workspace/bin/prepare ENOENT"), "Workspace preparation could not start. Use Prepare workspace to try again."]
+  ]) {
+    await withTemporaryRoot(async (targetRoot) => {
+      const harness = sessionCreationPolicyHarness({ projectRuntimeRoot: projectRuntimeRoot(targetRoot),
+        startWorkspaceSetup: async () => { throw thrown; } });
+      const writes = [];
+      harness.runtime.store.writeMetadataValue = async (sessionId, name, value) => { writes.push([sessionId, name, JSON.parse(value)]); };
+      const result = await harness.service.createSession({});
+      assert.equal(result.ok, true, result.error);
+      assert.equal(writes.length, 1);
+      assert.deepEqual([writes[0][0], writes[0][1], writes[0][2].status, writes[0][2].diagnostic],
+        [result.sessionId, "workspace_setup", "failed", diagnostic]);
+    });
+  }
 });

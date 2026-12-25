@@ -30,8 +30,11 @@ import {
   outputTargetsRealtimeShouldRefresh
 } from "@/lib/vibe64LaunchStatus.js";
 import { launchPreviewFromStatus } from "@/lib/vibe64LaunchPreview.js";
+import { workAnswerLost } from "@/lib/vibe64SessionWorkOutcome.js";
 
 const PROJECT_RUNTIME_ACTIONS = Object.freeze(["runtime-opened", "runtime-closed"]);
+const SETUP_RETRY_LOST_CONTACT = "Vibe64 could not be reached to retry setup. Check your connection and try again.";
+const SETUP_RETRY_REFUSED = "Workspace setup could not be retried. Try again in a moment.";
 
 /**
  * The selected session's outputs status: whether it can be loaded, the loaded
@@ -125,8 +128,11 @@ function useVibe64OutputStatus({
 
   const status = computed(() => outputTargetsResource.data.value || {});
   const outputTargetsLoaded = computed(() => status.value.ok !== false && Array.isArray(status.value.outputTargets));
+  // Why the last Retry setup was refused, shown where the setup failure is, until the next attempt.
+  const workspaceSetupRetryError = ref("");
   const launchStatusLoadError = computed(() => {
     if (workspacePreparing.value) return "";
+    if (workspaceSetupRetryError.value) return workspaceSetupRetryError.value;
     const setup = selectedSession.value?.workspaceSetup;
     if (["failed", "ambiguous"].includes(setup?.status)) {
       return setup.diagnostic || "Workspace preparation failed. Expand Preparing workspace to inspect the failure and retry setup.";
@@ -206,6 +212,7 @@ function useVibe64OutputStatus({
     ) {
       return false;
     }
+    workspaceSetupRetryError.value = "";
     try {
       const result = await getHttpWebClient().request(
         vibe64SessionPath(sessionsApiPath.value, sessionId.value, "/workspace-setup/retry"),
@@ -214,8 +221,15 @@ function useVibe64OutputStatus({
           method: "POST"
         }
       );
-      return result?.ok !== false;
+      if (result?.ok === false) {
+        workspaceSetupRetryError.value = String(result.error || "").trim() || SETUP_RETRY_REFUSED;
+        return false;
+      }
+      return true;
     } catch (error) {
+      workspaceSetupRetryError.value = workAnswerLost(error)
+        ? SETUP_RETRY_LOST_CONTACT
+        : String(error?.message || "").trim() || SETUP_RETRY_REFUSED;
       vibe64SessionDebugLog("client.launchPreview.workspaceSetup.start.error", {
         error: vibe64SessionDebugError(error),
         sessionId: sessionId.value
@@ -223,6 +237,11 @@ function useVibe64OutputStatus({
       return false;
     }
   }
+
+  // The refusal belongs to the setup it answered: another session, or a setup that moved on, has none.
+  watch([sessionId, () => selectedSession.value?.workspaceSetup?.status], () => {
+    workspaceSetupRetryError.value = "";
+  });
 
   /** A new scope starts counting its status loads again. */
   function resetLaunchStatusAttempt() {

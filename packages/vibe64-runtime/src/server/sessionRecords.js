@@ -345,7 +345,7 @@ function createSessionRecords({
     const status = await readStatusForRenewal(sessionId);
     if (HIDDEN_VIBE64_SESSION_STATUSES.has(status)) {
       throw vibe64Error(
-        `Vibe64 session is reserved for an in-progress renewal: ${assertValidVibe64SessionId(sessionId)}`,
+        `Vibe64 session ${assertValidVibe64SessionId(sessionId)} is reserved for an in-progress renewal. Try again when the renewal has finished.`,
         "vibe64_session_renewal_private"
       );
     }

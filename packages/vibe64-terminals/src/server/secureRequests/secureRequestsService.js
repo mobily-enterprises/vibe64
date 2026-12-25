@@ -55,7 +55,7 @@ function sessionIdOf(value, why) {
 }
 
 const unknownRequest = () => vibe64Error(
-  "There is no such request here: it was never made, or it ended more than an hour ago.",
+  "There is no such request here: it was never made, it ended more than an hour ago, or the editor restarted since. Ask for it again.",
   "vibe64_secure_request_not_found",
   { status: 404 }
 );

@@ -72,7 +72,9 @@ async function openTerminal(t, sessionId = "session-1") {
   return terminal;
 }
 
-test("a person's input to a Codex terminal makes them the session's Git actor when none is recorded, and keeps one that is", async (t) => {
+// Typed input is its person's instruction (sessionGitCommandActor.js, terminalInputGitActor): a member's `git push`
+// typed into a session another person last spoke to runs as the member, never with the other person's GitHub sign-in.
+test("a person's input to a Codex terminal makes them the session's Git actor, replacing one that is recorded", async (t) => {
   const terminal = await openTerminal(t);
   const fresh = terminalsFor();
   const written = await fresh.terminals.writeTerminal("session-1", terminal.id, "git push\r", { trackGitActor: true, vibe64User: GEOFF });
@@ -82,8 +84,10 @@ test("a person's input to a Codex terminal makes them the session's Git actor wh
 
   const acted = terminalsFor({ session: managedSession({ session_git_command_actor_scope: "user", session_git_command_actor_session_id: "session-1",
     session_git_command_actor_source_root: SOURCE, session_git_command_actor_user_key: "kim" }) });
-  await acted.terminals.writeTerminal("session-1", terminal.id, "git push\r", { trackGitActor: true, vibe64User: GEOFF });
-  assert.equal(acted.session.metadata.session_git_command_actor_user_key, "kim", "the latest turn's actor is kept");
+  const typed = await acted.terminals.writeTerminal("session-1", terminal.id, "git push\r", { trackGitActor: true, vibe64User: GEOFF });
+  assert.equal(typed.id, terminal.id, "the input reaches the terminal");
+  assert.equal(acted.session.metadata.session_git_command_actor_user_key, "geoff", "the typing person replaces the latest turn's actor");
+  assert.equal(acted.session.metadata.session_git_command_actor_reason, "codex-terminal-input");
 });
 
 test("input that is not tracked, or is empty, records no Git actor", async (t) => {
@@ -146,7 +150,7 @@ test("a Codex terminal is refused before it starts when the session has no sourc
   const missing = terminalsFor();
   const gone = await missing.terminals.startTerminal("session-1");
   assert.equal(gone.ok, false);
-  assert.deepEqual(missing.unavailable.map((failure) => [failure.error, failure.retryable]), [[`Session clone directory does not exist: ${SOURCE}`, false]]);
+  assert.deepEqual(missing.unavailable.map((failure) => [failure.error, failure.retryable]), [["This session's source folder is missing. Prepare the workspace or recover this session, then try again.", false]]);
 
   const notReady = terminalsFor({ prepared: { ok: false, error: "Codex is not ready." } });
   assert.deepEqual(await notReady.terminals.startTerminal("session-1"), { ok: false, error: "Codex is not ready." });

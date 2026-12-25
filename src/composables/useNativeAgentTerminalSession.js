@@ -177,6 +177,21 @@ function useNativeAgentTerminalSession({ props, emit }) {
     return true;
   }
 
+  // One restart at a time: a second press while it runs gets the same answer instead of sending the close and the start
+  // again. A start that settles after the terminal was detached clears only its own guard.
+  let terminalActionPromise = null;
+
+  function runTerminalAction(action) {
+    if (terminalActionPromise) {
+      return terminalActionPromise;
+    }
+    const running = action();
+    terminalActionPromise = running;
+    return running.finally(() => {
+      if (terminalActionPromise === running) terminalActionPromise = null;
+    });
+  }
+
   async function startTerminal() {
     if (!canStart.value) {
       return false;
@@ -221,15 +236,18 @@ function useNativeAgentTerminalSession({ props, emit }) {
     return true;
   }
 
-  async function restartTerminal() {
-    terminalError.value = "";
-    if (terminalSessionId.value && !(await closeTerminal())) {
-      return false;
-    }
-    return startTerminal();
+  function restartTerminal() {
+    return runTerminalAction(async () => {
+      terminalError.value = "";
+      if (terminalSessionId.value && !(await closeTerminal())) {
+        return false;
+      }
+      return startTerminal();
+    });
   }
 
   function detachTerminal() {
+    terminalActionPromise = null;
     closeTerminalSocket();
     resetTerminalSessionState();
     resetTerminalDisplay();

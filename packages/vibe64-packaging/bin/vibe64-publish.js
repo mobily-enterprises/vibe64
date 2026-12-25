@@ -3,7 +3,7 @@
 // the same Packaging section and building blocks Vibe64 uses, so the same saved
 // commit gives the same files here as in Vibe64.
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { access, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -56,6 +56,20 @@ Options:
 function fail(message, code = 2) {
   process.stderr.write(`${message}\n`);
   process.exitCode = code;
+}
+
+// The lines of a failed tool's output a person reads under the message; the whole output stays in --json.
+const OUTPUT_LINES = 20;
+
+// A refusal's message, then the tail of what the failing tool said (publishError keeps it in `details.output`), or
+// with --json one object that keeps the code and the details too.
+function failureText(error, json) {
+  const message = error?.message || String(error);
+  if (json) return JSON.stringify({ error: { code: error?.code ?? null, message, details: error?.details ?? null } });
+  const output = typeof error?.details?.output === "string" ? error.details.output.trim() : "";
+  if (!output) return message;
+  const lines = output.split("\n");
+  return [message, ...(lines.length > OUTPUT_LINES ? ["..."] : []), ...lines.slice(-OUTPUT_LINES)].join("\n");
 }
 
 function parseArguments(argv, env) {
@@ -121,15 +135,29 @@ function parseArguments(argv, env) {
   return options;
 }
 
+// Git's own words, never the command line node reports: "<project> is not a Git repository" or git's last stderr line.
 function git(project, args) {
-  return execFileSync("git", ["-C", project, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  try {
+    return execFileSync("git", ["-C", project, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch (error) {
+    const said = String(error?.stderr || "").trim().split("\n").filter(Boolean).pop() || "";
+    if (/not a git repository/iu.test(said)) throw new Error(`${project} is not a Git repository. Run this inside the project, or pass --project <path>.`);
+    throw new Error(said.replace(/^(?:fatal|error): /u, "") || `Git could not read ${project}.`);
+  }
 }
 
 // Packaging is read from the project folder, so its genesis/ folder must be
 // exactly the released commit's.
 async function loadProject(options) {
   const { inspectVibe64Packaging } = await import("@local/vibe64-genesis/server");
-  const commit = git(options.project, ["rev-parse", "--verify", `${options.commit}^{commit}`]);
+  // A folder that is no repository says so; a repository without that commit names it.
+  git(options.project, ["rev-parse", "--git-dir"]);
+  let commit;
+  try {
+    commit = git(options.project, ["rev-parse", "--verify", `${options.commit}^{commit}`]);
+  } catch {
+    throw new Error(`There is no saved commit named ${options.commit} in ${options.project}. Save the project first, or pass --commit <revision>.`);
+  }
   if (git(options.project, ["status", "--porcelain", "--", "genesis"]) || git(options.project, ["diff", "--name-only", commit, "--", "genesis"])) {
     throw new Error(`genesis/ differs from ${commit.slice(0, 7)}; save it or release the commit you have checked out.`);
   }
@@ -138,6 +166,11 @@ async function loadProject(options) {
     throw new Error(`Packaging is ${packaging.status}${packaging.diagnostics?.length ? `: ${packaging.diagnostics.map((item) => item.message).join(" ")}` : "."}`);
   }
   return { commit, packaging };
+}
+
+// What the command is doing, on stderr, so a long build or upload does not look stuck and stdout stays the result.
+function progress(line) {
+  process.stderr.write(`${line}\n`);
 }
 
 function print(options, value, text) {
@@ -168,6 +201,7 @@ function filesText(artifacts) {
 async function build(options, packageId) {
   const { buildPackage } = await import("../src/server/release/buildPackage.js");
   const { commit, packaging } = await loadProject(options);
+  progress(`Building ${packageId}...`);
   const result = await buildPackage({
     projectRoot: options.project,
     commit,
@@ -206,15 +240,25 @@ async function keygen(options, packageId) {
   const { packaging } = await loadProject(options);
   const entry = packaging.packages.find((candidate) => candidate.id === packageId && candidate.packer === "capacitor");
   if (!entry) throw new Error(`Packaging declares no app package ${packageId}.`);
-  await mkdir(options.out, { recursive: true, mode: 0o700 });
   const keystore = path.join(options.out, `${packageId}-sideload.p12`);
   const password = path.join(options.out, `${packageId}-sideload.password`);
+  // Before the key is made: a key that exists is the one phones accept, so it is kept, never replaced.
+  for (const file of [keystore, password]) {
+    if (await access(file).then(() => true, () => false)) {
+      throw new Error(`${file} already exists. Keep it, since phones accept updates only with that key, or choose another --out folder.`);
+    }
+  }
+  await mkdir(options.out, { recursive: true, mode: 0o700 });
   const result = await generateSideloadKey({
     javaHome: options.javaHome,
     commonName: entry.application.name,
     sink: async (key) => {
       await writeFile(keystore, key.keystore, { mode: 0o600, flag: "wx" });
-      await writeFile(password, key.password, { mode: 0o600, flag: "wx" });
+      // Both files or neither: a key store left without its password cannot be used.
+      await writeFile(password, key.password, { mode: 0o600, flag: "wx" }).catch(async (error) => {
+        await rm(keystore, { force: true });
+        throw error;
+      });
     }
   });
   print(options, { package: packageId, keystore, password, alias: result.alias, certificateSha256: result.certificateSha256 }, [
@@ -283,6 +327,7 @@ async function publish(options) {
   };
   const built = new Map();
   for (const entry of releasePlan.packages) {
+    progress(`Building ${entry.id}...`);
     built.set(entry.id, await buildPackage({
       projectRoot: options.project,
       commit,
@@ -328,6 +373,7 @@ async function publish(options) {
   }
   const results = [];
   for (const { target, entry, destination } of targets) {
+    progress(`Publishing ${target.id}...`);
     results.push(await publishTarget({
       destination,
       target,
@@ -337,6 +383,8 @@ async function publish(options) {
       baseEnvironment: options.baseEnvironment,
       toolchains: toolchains(options)
     }));
+    // At once, so a later target's failure leaves what is already live on screen.
+    progress(`${target.id}: published ${entry.version || ""} and read back.`);
   }
   print(options, { planHash, results }, results.map((result) => `${result.target}: published ${result.version} and read back.`).join("\n"));
 }
@@ -362,4 +410,4 @@ async function main(argv) {
   fail(`Unknown command ${[command, ...rest].join(" ")}.\n\n${USAGE}`);
 }
 
-main(process.argv.slice(2)).catch((error) => fail(error?.message || String(error), 1));
+main(process.argv.slice(2)).catch((error) => fail(failureText(error, process.argv.includes("--json")), 1));

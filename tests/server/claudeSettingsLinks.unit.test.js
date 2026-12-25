@@ -65,3 +65,18 @@ test("a Claude settings file not there yet is made in the Claude home, which is 
     assert.equal(written.projects[path.resolve(workdir)].hasTrustDialogAccepted, true);
   });
 });
+
+test("a Claude settings file that is not valid JSON is refused in words that name it and say what to do, and is left as it was", async () => {
+  await withClaudeHome(async ({ base, configDir, settings, workdir }) => {
+    for (const damaged of ["{\"hasCompletedOnboarding\": tr", "", "null", "[1]"]) {
+      await writeFile(settings, damaged);
+      await assert.rejects(markClaudeTerminalReady({ CLAUDE_CONFIG_DIR: configDir }, { home: base }, workdir), (error) => {
+        assert.equal(error.status, 409, JSON.stringify(damaged));
+        assert.equal(error.code, "vibe64_claude_settings_unreadable");
+        assert.equal(error.message, "Claude's settings file (.claude.json) is damaged. Repair or remove it, then open the terminal again.");
+        return true;
+      });
+      assert.equal(await readFile(settings, "utf8"), damaged, "the file is not overwritten");
+    }
+  });
+});

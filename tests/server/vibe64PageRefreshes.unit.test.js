@@ -175,8 +175,24 @@ function fakeTasks() {
   const states = new Map();
   let refusal = null;
   let cancelRefusal = null;
+  let heldReads = null;
+  let readsAsked = 0;
   return {
     calls,
+    // How many times the scheduler has asked for a task's state.
+    get readsAsked() {
+      return readsAsked;
+    },
+    // Every read asked from now on answers only once the returned release is called, with the state at that moment:
+    // what the scheduler's poll sees cannot race the test's next step.
+    holdReads() {
+      let release;
+      heldReads = new Promise((resolve) => { release = resolve; });
+      return () => {
+        heldReads = null;
+        release();
+      };
+    },
     refuse(code) {
       refusal = code ? Object.assign(new Error(`Refused: ${code}`), { code }) : null;
     },
@@ -197,6 +213,8 @@ function fakeTasks() {
         return states.get(id);
       },
       async read(_sessionId, taskId) {
+        readsAsked += 1;
+        if (heldReads) await heldReads;
         return states.get(taskId) || null;
       },
       async cancel(sessionId, taskId) {
@@ -640,11 +658,18 @@ test("archiving a page whose AI refresh task was closed meanwhile still archives
   }));
   await world.refreshNow(page.id);
   const taskId = await until(async () => (await world.read(page.id)).refresh.running?.taskId, "the task");
+  // The task closes in its session while the scheduler is reading it, and that read answers only once the archive has
+  // asked to cancel: the archive meets the closed task's refusal, whatever the machine's load, never a run its poll
+  // already ended as failed.
+  const releaseReads = tasks.holdReads();
   tasks.closeElsewhere(taskId);
+  const asked = tasks.readsAsked;
+  await until(async () => tasks.readsAsked > asked, "the scheduler's next read of the closed task");
   const archived = await world.inProject(() => world.pages.archivePage({ pageId: page.id }));
   assert.deepEqual([archived.ok, archived.page.archived], [true, true]);
   assert.deepEqual(tasks.calls.at(-1), ["cancel", "session-1", taskId], "the cancel was asked for");
   assert.deepEqual(world.announced.at(-1), { pageId: page.id, version: 1, action: "archived" });
+  releaseReads();
   const ended = await world.settled(page.id, 1);
   assert.deepEqual([ended.refresh.lastRun.outcome, ended.refresh.failures, ended.version], ["cancelled", 0, 1]);
 });
@@ -869,11 +894,15 @@ test("setting a refresh refuses an unrunnable or oversized script, a bad prompt,
   const invalid = (message) => (error) => error.code === "vibe64_pages_refresh_invalid" && error.status === 400 && message.test(error.message);
   const kindRefusal = /A refresh runs a --command script or a --prompt\./u;
   const scriptRefusal = /A refresh script is a \.mjs, \.js, \.cjs, \.py or \.sh file\./u;
+  const nameRefusal = /A refresh script's name uses letters, digits, dots, dashes or underscores, starts with a letter or digit and has at most 80 characters\./u;
   for (const [description, input, message] of [
     ["a script that is no runnable file type", script("notes.txt", "x"), scriptRefusal],
-    ["a script name that holds a path", script("../refresh.mjs", "x"), scriptRefusal],
-    ["a script with no name", { kind: "command", script: { base64: base64("x") } }, scriptRefusal],
-    ["no script at all", { kind: "command" }, scriptRefusal],
+    ["a script name that holds a path", script("../refresh.mjs", "x"), nameRefusal],
+    ["a script name with a space, which already ends in .sh", script("my report.sh", "x"), nameRefusal],
+    ["a script name starting with a dot, which already ends in .sh", script(".refresh.sh", "x"), nameRefusal],
+    ["a script name over 80 characters", script(`${"a".repeat(80)}.sh`, "x"), nameRefusal],
+    ["a script with no name", { kind: "command", script: { base64: base64("x") } }, nameRefusal],
+    ["no script at all", { kind: "command" }, nameRefusal],
     ["an empty script", script("refresh.mjs", ""), /The refresh script is empty\./u],
     ["a script over 256 KiB", script("refresh.mjs", Buffer.alloc(256 * 1024 + 1, "a")), /holds at most 256 KiB/u],
     ["an empty prompt", { kind: "prompt", prompt: "   " }, /needs its prompt, at most 4000 characters/u],

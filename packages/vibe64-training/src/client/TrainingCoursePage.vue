@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { courseStatusLabel, earlierCompletionLabel, offered, previewCourse, previewNote, statusLabels } from "./courseProgress.js";
+import { courseStatusLabel, earlierCompletionLabel, offered, plural, previewCourse, previewNote, statusLabels } from "./courseProgress.js";
 import TrainingCourseArt from "./TrainingCourseArt.vue";
 import TrainingProgressRing from "./TrainingProgressRing.vue";
 import TrainingStartFeedback from "./TrainingStartFeedback.vue";
@@ -58,11 +58,11 @@ const path = computed(() => {
             <span class="training-course-page__chip" :class="{ 'is-muted': !course.enabled || course.status !== 'released' }">{{ availability }}</span>
             <span class="training-course-page__chip">{{ progress.topics.length }} {{ progress.topics.length === 1 ? 'topic' : 'topics' }}</span>
           </div>
-          <p class="training-course-page__count">{{ progress.completed }} of {{ progress.total }} lessons complete</p>
+          <p class="training-course-page__count">{{ progress.completed }} of {{ plural(progress.total, 'lesson') }} complete</p>
         </div>
         <TrainingProgressRing
           class="training-course-page__ring" :value="progress.completed" :max="progress.total" :size="88" :stroke="9"
-          :label="`${progress.completed} of ${progress.total} lessons complete`"
+          :label="`${progress.completed} of ${plural(progress.total, 'lesson')} complete`"
         >
           <span class="training-course-page__ring-value"><strong>{{ progress.completed }}</strong>/{{ progress.total }}</span>
         </TrainingProgressRing>
@@ -111,7 +111,7 @@ const path = computed(() => {
             <h4>{{ topic.title }}</h4>
             <p>{{ topic.topicId }} · {{ topic.release }}</p>
           </div>
-          <span v-if="lessons.length" class="training-course-page__topic-done" :aria-label="`${done} of ${lessons.length} lessons completed in this topic`">{{ done }}/{{ lessons.length }}</span>
+          <span v-if="lessons.length" class="training-course-page__topic-done" :aria-label="`${done} of ${plural(lessons.length, 'lesson')} completed in this topic`">{{ done }}/{{ lessons.length }}</span>
         </div>
         <p v-if="!lessons.length" class="training-course-page__empty">This topic has no displayed lesson choices.</p>
         <ol class="training-course-page__path">

@@ -150,7 +150,7 @@ describe("Imports and Calls states", () => {
   it("offers more nodes when truncated and a refresh when the source changed", async () => {
     const truncated = { ...callsWeb({ subsystemId: "directory:src" }), truncated: true };
     const html = await view({ entry: PAGE, subsystem: "directory:src" }, { web: read(truncated), snapshot: { ...index.snapshot, stale: true } });
-    expect(html).toContain("Showing the first 300");
+    expect(html).toContain(`Showing the first ${truncated.functions.length} functions of this subsystem`);
     expect(html).toContain("Show more");
     expect(html).toContain("Source changed since the last scan");
     expect(html).toContain("Refresh");

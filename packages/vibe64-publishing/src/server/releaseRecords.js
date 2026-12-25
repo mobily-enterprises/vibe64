@@ -50,6 +50,15 @@ function bumpVersion(version, kind) {
   return `${major}.${minor}.${patch + 1}`;
 }
 
+/**
+ * The version bumps the Release dialog offers for a package's current version. A package whose version could not be
+ * read has no version to bump: it gets one first-release choice, never three that name the same version.
+ */
+function versionSuggestions(version) {
+  if (!/^\d+\.\d+\.\d+/u.test(version || "")) return [{ kind: "first release", version: bumpVersion(version, "patch") }];
+  return ["patch", "minor", "major"].map((kind) => ({ kind, version: bumpVersion(version, kind) }));
+}
+
 function summarizeRelease(record) {
   if (!record) return null;
   return {
@@ -92,5 +101,6 @@ export {
   failureLog,
   recordSteps,
   summarizeRelease,
+  versionSuggestions,
   __testables
 };

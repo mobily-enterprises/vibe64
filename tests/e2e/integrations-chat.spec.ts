@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { assistantStatusServer, relayConversation } from "./support/assistant-status-server";
 import { mockDirectChatSession } from "./support/base-shell-mocks";
 import {
@@ -197,14 +197,24 @@ for (const viewport of viewports) {
         conversation = null;
       }
     });
+    // A phone or tablet opens a Dashboard page's address, on a load or a reload, on the project side, the chat behind
+    // its Show chat button.
+    async function showChatAfterLoad(page: Page) {
+      if (viewport.name !== "expanded") await page.getByRole("button", { name: "Show chat", exact: true }).click();
+    }
+    async function expectProjectAfterLoad(page: Page) {
+      if (viewport.name !== "expanded") await expect(page.getByRole("button", { name: "Show chat", exact: true })).toBeVisible();
+    }
     // What each width changes is these tests': their pane switch, screenshots and reload in that width's layout.
     test("connects inline and recovers consent after reload before cancellation and completion", async ({ page }, testInfo) => {
       consentFlow = true;
       await page.goto(`${DASHBOARD_PATH}/integrations`);
+      await showChatAfterLoad(page);
       const chat = page.locator(".assistant-transcript");
       await chat.getByRole("button", { name: "Connect", exact: true }).click();
       await expect(chat.getByRole("link", { name: "Continue with provider" })).toHaveAttribute("href", "https://provider.example/consent");
       await page.reload();
+      await showChatAfterLoad(page);
       await expect(chat.getByRole("link", { name: "Continue with provider" })).toBeVisible();
       expect(operations.filter((operation) => operation === "connect")).toHaveLength(1);
       await page.screenshot({ path: testInfo.outputPath(`integration-inline-pending-${viewport.name}.png`) });
@@ -222,6 +232,7 @@ for (const viewport of viewports) {
     test("restores server-confirmed setup completion after Configure and reload", async ({ page }, testInfo) => {
       confirmSetup = true;
       await page.goto(`${DASHBOARD_PATH}/integrations`);
+      await showChatAfterLoad(page);
       const chat = page.locator(".assistant-transcript");
       await chat.getByRole("button", { name: "Configure", exact: true }).click();
       await expect(page).toHaveURL(/integrationRequest=a{64}/);
@@ -246,6 +257,7 @@ for (const viewport of viewports) {
     });
     test("opens its saved slot and survives reload", async ({ page }, testInfo) => {
       await page.goto(`${DASHBOARD_PATH}/integrations`);
+      await showChatAfterLoad(page);
       const chat = page.locator(".assistant-transcript");
       const configure = chat.getByRole("button", {
         name: "Configure",
@@ -265,10 +277,7 @@ for (const viewport of viewports) {
         path: testInfo.outputPath(`integration-chat-${viewport.name}.png`),
       });
       await page.reload();
-      if (viewport.name !== "expanded")
-        await page
-          .getByRole("button", { name: "Show project", exact: true })
-          .click();
+      await expectProjectAfterLoad(page);
       await expect(
         panel.getByRole("textbox", { name: "Display name", exact: true }),
       ).toHaveValue("Business mailbox");
@@ -296,12 +305,14 @@ for (const viewport of viewports) {
           }
         }));
         await page.goto(`${DASHBOARD_PATH}/integrations`);
+        await showChatAfterLoad(page);
         const chat = page.locator(".assistant-transcript");
         await expect(chat.getByText(/This integration uses public settings and has no account to connect/)).toBeVisible();
         await expect(chat.getByRole("button", { name: "Connect", exact: true })).toHaveCount(0);
         await expect(chat.getByRole("button", { name: "Configure", exact: true })).toBeVisible();
         await expect(chat.getByText("Setup completed", { exact: true })).toHaveCount(0);
         await page.reload();
+        await showChatAfterLoad(page);
         await expect(chat.getByText(/This integration uses public settings and has no account to connect/)).toBeVisible();
         expect(operations).toEqual([]);
         expect(deliveryRequests).toBe(0);
@@ -311,6 +322,7 @@ for (const viewport of viewports) {
         confirmSetup = true;
         deliveryUnavailable = true;
         await page.goto(`${DASHBOARD_PATH}/env`);
+        await showChatAfterLoad(page);
         const chat = page.locator(".assistant-transcript");
         await expect(chat.getByText(/Assistant delivery is not yet confirmed/)).toBeVisible();
         const setupCalls = operations.length;
@@ -324,6 +336,7 @@ for (const viewport of viewports) {
       });
       test("saves Skip and restores it after reload", async ({ page }, testInfo) => {
         await page.goto(`${DASHBOARD_PATH}/integrations`);
+        await showChatAfterLoad(page);
         const chat = page.locator(".assistant-transcript");
         const skip = chat.getByRole("button", { name: "Skip", exact: true });
         await expect(skip).toBeVisible();
@@ -331,6 +344,7 @@ for (const viewport of viewports) {
         await expect(chat.getByRole("status").filter({ hasText: "Skipped" })).toBeVisible();
         await expect(skip).toHaveCount(0);
         await page.reload();
+        await showChatAfterLoad(page);
         await expect(chat.getByRole("status").filter({ hasText: "Skipped" })).toBeVisible();
         await expect(skip).toHaveCount(0);
         await expect(chat.getByRole("button", { name: "Configure", exact: true })).toBeVisible();
@@ -341,10 +355,7 @@ for (const viewport of viewports) {
         await page.goto(
           `${DASHBOARD_PATH}/integrations?integration=gmail-business&integrationSession=another-session`,
         );
-        if (viewport.name !== "expanded")
-          await page
-            .getByRole("button", { name: "Show project", exact: true })
-            .click();
+        await expectProjectAfterLoad(page);
         await expect(
           panel.getByRole("textbox", { name: "Display name", exact: true }),
         ).toHaveCount(0);
@@ -357,10 +368,7 @@ for (const viewport of viewports) {
           await page.goto(
             `${DASHBOARD_PATH}/integrations?integration=${id}&integrationSession=${directChatSessionId}`,
           );
-          if (viewport.name !== "expanded")
-            await page
-              .getByRole("button", { name: "Show project", exact: true })
-              .click();
+          await expectProjectAfterLoad(page);
           await expect(
             panel.getByText(
               `The requested integration ${id} is not configured in this session. Return to the conversation to finish its setup.`,

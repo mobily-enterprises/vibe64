@@ -99,6 +99,37 @@ function legacyTranscriptAt(source, filePath) {
 }
 
 /**
+ * Runs one upgrade transform; a refusal it gives stops the upgrade saying where (`where`, a sentence), so the operator
+ * knows which record among many sessions to inspect. A refusal that already names the place (`mark`) is kept as it is.
+ * @template T
+ * @param {() => T | Promise<T>} run
+ * @param {string} where
+ * @param {string} mark
+ * @returns {Promise<T>}
+ */
+async function transformedAt(run, where, mark) {
+  try {
+    return await run();
+  } catch (cause) {
+    if (!(cause instanceof Error)) throw new Error(`${String(cause)} ${where}`, { cause });
+    // The refusal itself, with its code, status and marks its upgrade reads, says where.
+    if (!cause.message.includes(mark)) cause.message = `${cause.message} ${where}`;
+    throw cause;
+  }
+}
+
+/**
+ * A routing upgrade's transform whose refusal names the session, or the session's renewal record, it came from.
+ * @param {(input: { sessionId: string, renewal?: object }) => unknown} transform
+ */
+function sessionTransformAt(transform) {
+  return (input) => {
+    const where = `It is in session ${input.sessionId}`;
+    return transformedAt(() => transform(input), input.renewal ? `${where}'s renewal record.` : `${where}.`, where);
+  };
+}
+
+/**
  * The file changes that move each saved plan to the upgraded plan text, retiring its old location.
  * @param {object[]} plans the plans read before the upgrade
  * @param {object[]} upgradedPlans the transform's plans
@@ -180,6 +211,7 @@ function createSessionStateUpgrades({
     transformPlanProgress
   }) {
     if (typeof transform !== "function") throw new Error("Routing upgrade requires a transform.");
+    const transformSession = sessionTransformAt(transform);
     const inspectSession = async (sessionPaths, { checkedPath, inventory, readRegularText }) => {
       await checkedPath(sessionPaths.sessionRoot, true);
       await checkedPath(sessionPaths.manifestPath);
@@ -230,7 +262,7 @@ function createSessionStateUpgrades({
           const root = path.join(scope.root, "plans");
           const files = await readPlanFolder(root, { inventory, readRegularText });
           const scopeChanges = [];
-          for (const patch of transformPlanProgress(files)) {
+          for (const patch of await transformedAt(() => transformPlanProgress(files), `The upgrade read ${root}.`, root)) {
             if (!isPlainObject(patch) || !/^(current\.(md|json)|(archive|plan|progress)\/[a-f0-9]{64}\.(md|json))$/u.test(patch.name) ||
                 !(patch.text === null || typeof patch.text === "string")) {
               throw new Error("Plan-progress upgrade attempted an unrelated write.");
@@ -243,7 +275,7 @@ function createSessionStateUpgrades({
           if (scopeChanges.length) planProgress.push({ conversationId: scope.conversationId, changes: scopeChanges });
         }
       }
-      const next = await transform({
+      const next = await transformSession({
         sessionId: sessionPaths.sessionId,
         ...(transformPlanProgress ? { planProgress } : {}),
         metadata: { ...metadata },
@@ -327,7 +359,7 @@ function createSessionStateUpgrades({
       }
       return changes;
     };
-    return prepareSessionStateUpgrade({ temporaryRoot, inspectSession, transformRenewal: transform });
+    return prepareSessionStateUpgrade({ temporaryRoot, inspectSession, transformRenewal: transformSession });
   }
 
   /**

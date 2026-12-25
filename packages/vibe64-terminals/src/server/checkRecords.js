@@ -258,7 +258,15 @@ async function folderIn(treeRoot, cwd) {
   }
 }
 
-const seconds = (ms) => (ms >= 120_000 ? `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s` : `${(ms / 1000).toFixed(1)} s`);
+/**
+ * A duration for a person: tenths of a second under two minutes, else whole minutes and seconds
+ * (rounded as one number, never "2 min 60 s").
+ */
+function seconds(ms) {
+  if (ms < 120_000) return `${(ms / 1000).toFixed(1)} s`;
+  const whole = Math.round(ms / 1000);
+  return `${Math.floor(whole / 60)} min ${whole % 60} s`;
+}
 
 /** A run's output's last REPORT_KEPT_CHARS, from their first whole line. */
 function endOf(output) {

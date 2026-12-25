@@ -40,6 +40,12 @@ vi.mock("../../src/components/studio/vibe64-session/Vibe64SessionArchiveProblem.
 vi.mock("@local/vibe64-system-graph/client", () => ({
   loadVibe64ArchitectureView: async () => defineComponent({ setup: (_props, { slots }) => () => h("div", slots.navigation?.()) })
 }));
+// The panel loads that view through the app's recoverable async component, whose load a server render does not wait
+// for: here it is Vue's own, which the render awaits.
+vi.mock("@/lib/vibe64AsyncComponent.js", async () => {
+  const { defineAsyncComponent } = await import("vue");
+  return { defineVibe64AsyncComponent: ({ loader }) => defineAsyncComponent(async () => (await loader()).default) };
+});
 import Vibe64AutopilotProjectPanel from "../../src/components/studio/vibe64-session/Vibe64AutopilotProjectPanel.vue";
 import { VIBE64_AI_TASKS_KEY } from "@local/vibe64-ai-tasks/client";
 
@@ -100,6 +106,12 @@ describe("guide pane anchors", () => {
     const wide = await renderShell({ phone: false });
     expect(wide).toMatch(/<nav[^>]*class="section-container-shell__nav"[^>]*data-vibe64-guide-pane="dashboard"/u);
     expect(wide).not.toContain("section-container-shell__mobile-select");
+  });
+
+  it("leaves the page's one main landmark to the layout, so the dashboard shell adds no second one", async () => {
+    const wide = await renderShell({ phone: false });
+    expect(wide).toContain('class="section-container-shell__content"');
+    expect(wide).not.toMatch(/<main[\s>]/u);
   });
 
   it("names every guided session tool pane by its declared guide place", () => {

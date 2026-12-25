@@ -12,9 +12,7 @@ defineProps({
   // Its place in the list: the cards rise in one after another.
   index: { type: Number, required: true },
   // The setup is checking a provider.
-  verifying: Boolean,
-  // The current connections are still being read.
-  loading: Boolean
+  verifying: Boolean
 });
 // Slot connection-access ({ card, place }): the host's note on who may use the
 // card's connection, on its Connected badge ("badge") and below its name ("card").
@@ -43,13 +41,15 @@ function meterLabel([aspect, rating]) {
     class="aio-card" :class="cardClass(card)"
     :style="{ '--aio-index': index }" :aria-labelledby="`aio-card-${card.id}`"
   >
-    <span v-if="card.crown" class="aio-card__ribbon">Recommended</span>
-    <span v-if="card.connected" class="aio-card__connected">
-      <v-icon icon="$checkCircleFilled" size="16" aria-hidden="true" />{{ connectedLabel(card) }}<slot name="connection-access" :card="card" place="badge" />
-    </span>
-    <span v-else-if="cardAction(card) === 'reconnect'" class="aio-card__connected aio-card__connected--warn">
-      <v-icon icon="$error" size="16" aria-hidden="true" />Reconnect required
-    </span>
+    <div v-if="card.crown || card.connected || cardAction(card) === 'reconnect'" class="aio-card__badges">
+      <span v-if="card.connected" class="aio-card__connected">
+        <v-icon icon="$checkCircleFilled" size="16" aria-hidden="true" />{{ connectedLabel(card) }}<slot name="connection-access" :card="card" place="badge" />
+      </span>
+      <span v-else-if="cardAction(card) === 'reconnect'" class="aio-card__connected aio-card__connected--warn">
+        <v-icon icon="$error" size="16" aria-hidden="true" />Reconnect required
+      </span>
+      <span v-if="card.crown" class="aio-card__ribbon">Recommended</span>
+    </div>
     <component
       :is="collapsible(card) ? 'button' : 'div'" class="aio-card__head"
       :type="collapsible(card) ? 'button' : undefined"
@@ -70,7 +70,6 @@ function meterLabel([aspect, rating]) {
     <slot v-if="card.connected" name="connection-access" :card="card" place="card" />
     <template v-if="expanded(card)">
       <div class="aio-card__facts">
-        <v-skeleton-loader v-if="loading" type="chip" width="120" height="24" />
         <ul class="aio-card__bullets">
           <li v-for="bullet in card.bullets" :key="bullet[0]">
             <span
@@ -276,7 +275,9 @@ function meterLabel([aspect, rating]) {
 }
 .aio-card--connected { border: 2px solid rgb(var(--v-theme-success)); }
 .aio-card--reconnect { border: 2px solid color-mix(in srgb, rgb(var(--v-theme-warning)) 70%, transparent); }
-/* Badges straddle the top border, so they never compete with the name for width. */
+/* Badges straddle the top border, so they never compete with the name for width. Their row sets no box of its
+   own above a phone's width; on a phone it is a row of the card that wraps, so two badges never cover each other. */
+.aio-card__badges { display: contents; }
 .aio-card__ribbon,
 .aio-card__connected {
   align-items: center;
@@ -355,7 +356,6 @@ function meterLabel([aspect, rating]) {
 .aio-card--needs-tool :is(.aio-card__head, .aio-card__facts, .aio-card__note-row, .aio-plan, .aio-card__ribbon) { filter: grayscale(1); opacity: 0.7; }
 .aio-card--needs-tool .aio-plan { border-left-color: rgb(var(--v-theme-outline-variant)); }
 .aio-card__note-row:empty { display: none; }
-.aio-card__facts :deep(.v-skeleton-loader) { background: transparent; }
 
 /* The plan: official name and price first, the budget advice beneath. */
 .aio-plan {
@@ -382,8 +382,17 @@ function meterLabel([aspect, rating]) {
   .aio-card, .aio-card--featured { padding: var(--v64-space-4); }
   .aio-card--collapsed { gap: 0; justify-content: center; min-height: 72px; }
   .aio-card__head[type="button"] { cursor: pointer; min-height: 48px; }
-  .aio-card__ribbon { right: var(--v64-space-4); }
-  .aio-card__connected { left: var(--v64-space-4); }
+  .aio-card__badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--v64-space-2);
+    justify-content: space-between;
+    margin: calc(var(--v64-space-4) * -1 - 14px) 0 calc(var(--v64-space-2) * -1);
+  }
+  .aio-card__badges .aio-card__ribbon,
+  .aio-card__badges .aio-card__connected { position: relative; top: 0; }
+  .aio-card__badges .aio-card__ribbon { margin-left: auto; right: auto; }
+  .aio-card__badges .aio-card__connected { left: auto; }
   .aio-card--featured .aio-card__name { font: var(--v64-type-headline-sm); }
   .aio-card--featured .aio-plan__price { font: var(--v64-type-headline-sm); }
 }

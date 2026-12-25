@@ -231,9 +231,13 @@ function turnInterruptionAccountWait(cause, error = "", { goal = false, connecte
     const text = refusedWhileConnected(work);
     return text[0].toUpperCase() + text.slice(1);
   }
-  return cause === TURN_INTERRUPTION_CAUSES.SIGN_IN && !error
-    ? `Sign in to the AI account again in AI Accounts, and Vibe64 continues ${work}.`
-    : `${trimEnd(error)}. Vibe64 continues ${work} once an AI account you can use is set in AI Accounts.`;
+  const reason = trimEnd(error);
+  if (!reason) {
+    return cause === TURN_INTERRUPTION_CAUSES.SIGN_IN
+      ? `Sign in to the AI account again in AI Accounts, and Vibe64 continues ${work}.`
+      : `Vibe64 continues ${work} once an AI account you can use is set in AI Accounts.`;
+  }
+  return `${reason}. Vibe64 continues ${work} once an AI account you can use is set in AI Accounts.`;
 }
 
 /** An AI task's error after the loop rule stopped resuming it (aiTaskRunner.js), which its Continue control shows. */

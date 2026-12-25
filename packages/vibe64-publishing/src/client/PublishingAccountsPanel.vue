@@ -101,7 +101,23 @@ const addAccount = () => run("add", async () => {
   adding.value = false;
   replacing.value = "";
 });
-const removeAccount = (id) => run(`remove:${id}`, () => props.call(`/accounts/${encodeURIComponent(id)}`, { method: "DELETE" }));
+function cancelAdding() {
+  adding.value = false;
+  replacing.value = "";
+  error.value = "";
+}
+// Removing an account deletes its token for good and stops every target that publishes with it: ask first.
+const removing = ref("");
+const targetsUsing = (id) => (props.state?.targets || []).filter((target) => target.account === id).map((target) => target.id);
+function removalWords(account) {
+  const using = targetsUsing(account.id);
+  const used = using.length ? ` ${using.join(", ")} ${using.length === 1 ? "publishes" : "publish"} with it and will stop until you choose another account.` : "";
+  return `Remove ${account.label}? Its token cannot be shown again.${used}`;
+}
+const removeAccount = (id) => {
+  removing.value = "";
+  return run(`remove:${id}`, () => props.call(`/accounts/${encodeURIComponent(id)}`, { method: "DELETE" }));
+};
 </script>
 
 <template>
@@ -144,7 +160,12 @@ const removeAccount = (id) => run(`remove:${id}`, () => props.call(`/accounts/${
                 <span>{{ account.source === "github-cli" ? "From your GitHub CLI sign-in" : account.address || "Token" }} · added {{ relativeTime(account.createdAt) }}</span>
               </div>
               <v-btn :aria-label="`Replace the token of ${account.label}`" :disabled="!keys.unlocked" icon="$syncLock" size="small" title="Replace token" variant="text" @click="startReplacing(account)" />
-              <v-btn :aria-label="`Remove ${account.label}`" :disabled="!keys.unlocked" icon="$delete" :loading="busy === `remove:${account.id}`" size="small" variant="text" @click="removeAccount(account.id)" />
+              <v-btn :aria-label="`Remove ${account.label}`" :disabled="!keys.unlocked" icon="$delete" :loading="busy === `remove:${account.id}`" size="small" variant="text" @click="removing = account.id" />
+              <div v-if="removing === account.id" class="publish-keys__confirm" role="alert">
+                <span>{{ removalWords(account) }}</span>
+                <v-btn rounded="pill" size="small" variant="text" @click="removing = ''">Keep it</v-btn>
+                <v-btn color="error" rounded="pill" size="small" variant="flat" @click="removeAccount(account.id)">Remove</v-btn>
+              </div>
             </li>
           </ul>
           <p v-else-if="!adding" class="publish-keys__note">No accounts yet. Install on my phone needs none; npm, PyPI and GitHub each need one.</p>
@@ -162,9 +183,10 @@ const removeAccount = (id) => run(`remove:${id}`, () => props.call(`/accounts/${
             </v-radio-group>
             <v-text-field v-if="form.source === 'token'" v-model="form.token" autocomplete="new-password" :label="kind?.tokenLabel || 'Token'" type="password" variant="outlined" />
             <div class="publish-keys__add-actions">
-              <v-btn rounded="pill" variant="text" @click="adding = false; replacing = ''">Cancel</v-btn>
+              <v-btn rounded="pill" variant="text" @click="cancelAdding">Cancel</v-btn>
               <v-btn :disabled="form.source === 'token' && form.token.length < 8" :loading="busy === 'add'" color="primary" rounded="pill" variant="flat" @click="addAccount">{{ replacing ? "Replace token" : "Add" }}</v-btn>
             </div>
+            <v-alert v-if="error" class="mt-3" type="error" variant="tonal">{{ error }}</v-alert>
           </div>
 
           <h3 class="publish-keys__heading">Recovery kit</h3>
@@ -177,7 +199,7 @@ const removeAccount = (id) => run(`remove:${id}`, () => props.call(`/accounts/${
             <v-btn :color="kitStale ? 'primary' : undefined" :variant="kitStale ? 'flat' : 'tonal'" rounded="pill" size="small" @click="emit('recovery-kit')">{{ kitStale ? "Save kit" : "Manage" }}</v-btn>
           </div>
         </template>
-        <v-alert v-if="error" class="mt-3" type="error" variant="tonal">{{ error }}</v-alert>
+        <v-alert v-if="error && !(keys.exists && adding)" class="mt-3" type="error" variant="tonal">{{ error }}</v-alert>
       </v-card-text>
       <v-card-actions class="publish-dialog__actions">
         <v-spacer />
@@ -289,6 +311,18 @@ const removeAccount = (id) => run(`remove:${id}`, () => props.call(`/accounts/${
 .publish-keys__list li {
   grid-template-columns: 22px minmax(0, 1fr) auto auto;
   gap: 4px 12px;
+}
+
+.publish-keys__confirm {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  grid-column: 1 / -1;
+}
+
+.publish-keys__confirm span {
+  flex: 1 1 16rem;
 }
 
 .publish-keys__list li + li {

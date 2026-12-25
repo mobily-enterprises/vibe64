@@ -3,6 +3,7 @@ import path from "node:path";
 import process from "node:process";
 import test, { afterEach } from "node:test";
 import { createConversationRuntime } from "@jskit-ai/assistant-core/server/conversation";
+import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { createAssistantRoutingStore } from "@local/vibe64-core/server/assistantRoutingStore";
 import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
@@ -1214,6 +1215,25 @@ test("crash in checking and no answer after the restart: Vibe64 says it couldn't
   assert.equal(saved.reason, "unconfirmed");
   assert.equal(saved.message, "Vibe64 couldn't confirm the result");
 }));
+
+test("a check that could not answer says why when the reason is worded for a person, and hides any other error", async () => {
+  for (const [thrown, expected] of [
+    [new AppError(409, "The session's Stack could not be read.", { code: "vibe64_stack_unreadable" }), "The session's Stack could not be read."],
+    [new Error("ENOENT: no such file /srv/state/stack.md"), "Vibe64 couldn't confirm the result"]
+  ]) {
+    await withFixture(async (f) => {
+      const running = f.boot();
+      const { task } = await f.start(running.aiTasks);
+      await f.quiet(running.aiTasks);
+      f.server.update = async () => { throw thrown; };
+      await f.finishTurn(running);
+      await f.quiet(running.aiTasks);
+      const saved = await f.task(task.id);
+      assert.equal(saved.reason, "unconfirmed");
+      assert.equal(saved.message, expected);
+    });
+  }
+});
 
 test("crash right after a failed check is saved, before its retry is sent: the retry is not lost", () => withFixture(async (f) => {
   const running = f.boot();

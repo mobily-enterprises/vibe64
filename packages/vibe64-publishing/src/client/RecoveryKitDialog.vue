@@ -19,6 +19,7 @@ const error = ref("");
 const done = ref("");
 const unlocked = computed(() => Boolean(props.state?.keys?.unlocked));
 const count = computed(() => (props.state?.keys?.entries || []).length);
+const keysHeld = computed(() => count.value === 0 ? "no publishing keys yet" : count.value === 1 ? "your publishing key" : `all ${count.value} of your publishing keys`);
 
 watch(() => props.modelValue, (open) => {
   if (!open) return;
@@ -87,7 +88,7 @@ const restore = () => act(async () => {
       </v-tabs>
       <v-card-text class="publish-kit">
         <p class="publish-kit__lead" v-if="tab === 'save'">
-          The kit holds all {{ count }} of your publishing keys, encrypted under a passphrase of its own. If this computer is lost, the kit restores them, so phones keep accepting your app's updates.
+          The kit holds {{ keysHeld }}, encrypted under a passphrase of its own. If this computer is lost, the kit restores them, so phones keep accepting your app's updates.
         </p>
         <p class="publish-kit__lead" v-else>Restore keys from a kit into your publishing keys on this computer.</p>
         <v-alert v-if="!unlocked" class="mb-3" type="info" variant="tonal">Unlock your publishing keys first.</v-alert>

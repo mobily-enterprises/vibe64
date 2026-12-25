@@ -1,4 +1,5 @@
 import { computed, nextTick, shallowRef } from "vue";
+import { learningErrorText } from "@/lib/vibe64LearningErrorText.js";
 import { projectSlugFromPathname } from "@/lib/vibe64ProjectScope.js";
 import {
   DEVELOP_HOME_PATH,
@@ -145,7 +146,7 @@ function createLearningModes({ state, request, currentLesson, practiceList, layo
       pageActivity.report("learn-toggled", { projectSlug: projectSlugFromPathname(currentPath()) });
       return value;
     } catch (cause) {
-      if (expected === viewer) showNotice(cause?.message || "The switch was not confirmed. Press L again.");
+      if (expected === viewer) showNotice(learningErrorText(cause, "The switch was not confirmed. Press L again."));
       return null;
     } finally {
       if (state.modeBusy === "set") state.modeBusy = "";

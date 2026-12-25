@@ -336,7 +336,7 @@ test("an editor's Preview pane shows a cross-site Preview whose gate cookie and 
     const other = await newPage(context);
     await other.goto(`https://${OTHER_SITE_HOST}:${port}/`);
     await other.frameLocator('iframe[title="Framed preview"]').locator("body")
-      .filter({ hasText: "Launch preview token is missing or invalid." }).waitFor({ timeout: 15_000 });
+      .filter({ hasText: "Open this Preview from the editor" }).waitFor({ timeout: 15_000 });
 
     // The Preview opened in its own tab gets its token from its address, as the pane does, and is a session of its own.
     const tab = await newPage(context);

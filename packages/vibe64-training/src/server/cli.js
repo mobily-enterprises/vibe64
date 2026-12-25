@@ -9,7 +9,33 @@ import { createInstalledTrainingCatalogue } from "./installedCatalogue.js";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
+const USAGE = [
+  "Usage: vibe64 training <command>",
+  "  validate <topic-directory>",
+  "  bundle <topic-directory> <new-output-directory>",
+  "  install-topic <committed-topic-directory> <system-root>",
+  "  installed-courses <system-root>",
+  "  enable-course <course.json> <course.lock.json> <system-root> <expected-revision>",
+  "  disable-course <courseId> <release> <system-root> <expected-revision>",
+  "  remove-course <courseId> <release> <system-root> <expected-revision>",
+  "  publish-manifest <course.json> <committed-topic-directory...>"
+].join("\n");
+
+/** A JSON file, or an error that names the file when it is not valid JSON. */
+async function readJsonFile(filename) {
+  const text = await readFile(filename, "utf8");
+  try {
+    return JSON.parse(text);
+  } catch (cause) {
+    throw new Error(`${filename} is not valid JSON (${cause.message}). Fix the file and run the command again.`, { cause });
+  }
+}
+
 async function runTrainingCli(args, { write = text => console.log(text) } = {}) {
+  if (["--help", "-h", "help"].includes(args[0])) {
+    write(USAGE);
+    return 0;
+  }
   if (args[0] === "install-topic") {
     const [, directory, systemRoot] = args;
     if (args.length !== 3 || !directory || !systemRoot) {
@@ -44,8 +70,8 @@ async function runTrainingCli(args, { write = text => console.log(text) } = {}) 
     const expectedRevision = Number(revision);
     const result = command === "enable-course"
       ? await catalogue.enableCourse({
-        course: JSON.parse(await readFile(first, "utf8")),
-        lock: JSON.parse(await readFile(second, "utf8")),
+        course: await readJsonFile(first),
+        lock: await readJsonFile(second),
         expectedRevision
       })
       : await catalogue[command === "remove-course" ? "removeCourse" : "disableCourse"]({
@@ -66,7 +92,7 @@ async function runTrainingCli(args, { write = text => console.log(text) } = {}) 
     if (filename === input || path.basename(coursePath) === "course.lock.json") {
       throw new Error("Course lock output must not replace its input course descriptor.");
     }
-    const course = JSON.parse(await readFile(input, "utf8"));
+    const course = await readJsonFile(input);
     const topics = [];
     for (const directory of directories) {
       const root = await realpath(directory);
@@ -93,7 +119,7 @@ async function runTrainingCli(args, { write = text => console.log(text) } = {}) 
       !directory ||
       (command === "bundle" && !destination) ||
       args.length !== (command === "bundle" ? 3 : 2)) {
-    throw new Error("Usage: vibe64 training validate <topic-directory> | bundle <topic-directory> <new-output-directory>");
+    throw new Error(USAGE);
   }
   const source = await realpath(directory);
   // The installer bundles installed topics with this same command.

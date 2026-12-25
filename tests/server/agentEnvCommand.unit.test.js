@@ -1319,3 +1319,34 @@ test("the agent Env wrapper waits for a slow change, and a wait that runs out sa
     await rm(root, { force: true, recursive: true });
   }
 });
+
+test("the agent Env wrapper answers a reply it cannot read with one line saying the outcome is unknown, never a stack", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-env-wrapper-unreadable-"));
+  const socketPath = path.join(root, "control.sock");
+  const server = createServer((request, response) => {
+    request.resume();
+    request.once("end", () => response.end("<html>404 Not Found</html>"));
+  });
+  await new Promise((resolve) => server.listen(socketPath, resolve));
+  const wrapper = path.join(root, "vibe64-env");
+  const env = {
+    ...process.env,
+    VIBE64_AGENT_ENV_COMMAND_SOCKET: socketPath,
+    VIBE64_AGENT_ENV_COMMAND_SESSION_ID: "html-session",
+    VIBE64_AGENT_ENV_COMMAND_TOKEN: "token",
+    VIBE64_AGENT_ENV_COMMAND_GENERATION: "generation",
+    VIBE64_AGENT_ENV_COMMAND_CONTRACT_VERSION: "1"
+  };
+  try {
+    await writeFile(wrapper, agentEnvWrapperSource({ timeoutMs: 1_000 }));
+    await chmod(wrapper, 0o755);
+    const result = await runWithInput(wrapper, ["status", "production"], { env, input: "" });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /^vibe64_agent_control_unavailable: .*cannot read.*outcome is unknown.*vibe64-helper env status production/u);
+    assert.equal(result.stderr.trim().split("\n").length, 1);
+    assert.doesNotMatch(result.stderr, /\bat |node:|file:\/\//u);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(root, { force: true, recursive: true });
+  }
+});

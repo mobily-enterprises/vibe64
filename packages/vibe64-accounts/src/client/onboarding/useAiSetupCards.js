@@ -1,4 +1,4 @@
-import { computed, inject, provide, ref } from "vue";
+import { computed, inject, provide, ref, unref } from "vue";
 import { aiOnboardingRows, usesProvider } from "./useAiOnboarding.js";
 import { useAiSetupTools } from "./useAiSetupTools.js";
 
@@ -36,6 +36,11 @@ function useAiSetupCards({ setup, manager, wasSetUp, xs, active }) {
   const ownerRoles = computed(() => setup.routing?.setups.value?.owner?.roles || null);
   const ownerSenior = computed(() => ownerRoles.value?.senior?.effective || null);
   const mainKnown = computed(() => Boolean(ownerRoles.value || setup.routing?.loadError.value));
+  // The overview waits behind one placeholder until it knows what it shows: the connections, and once something
+  // is connected, the AI setup read that says which card is main and whether the team offer shows. Its summary,
+  // team card and cards then arrive together rather than one pushing the others down.
+  const overviewSettling = computed(() => Boolean(active.value) && !setup.loadError.value &&
+    (!setup.loaded.value || (Boolean(setup.routing) && Boolean(unref(setup.isSetUp)) && !mainKnown.value)));
   const mainAi = computed(() => setup.mainAi?.value?.card.connected ? setup.mainAi.value : null);
   const mainCard = computed(() => mainAi.value?.card || null);
   const noToolHere = computed(() => !wasSetUp.value && cards.value.every((card) => installFirst(card)));
@@ -131,6 +136,7 @@ function useAiSetupCards({ setup, manager, wasSetUp, xs, active }) {
     noToolHere,
     orderedCards,
     otherRows,
+    overviewSettling,
     ownerRoles,
     ownerSenior,
     readyHere,

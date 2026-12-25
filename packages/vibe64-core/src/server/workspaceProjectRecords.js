@@ -281,13 +281,16 @@ function createWorkspaceProjectRecords({
       await writeProjectMetadata(paths.projectRecordPathForSlug(slug), metadata);
       project = await workspaceProjectRecordForSlug(slug, scope);
     } catch (error) {
+      // A cleanup that fails too is logged: the person is told why creating the project failed, not why its cleanup did.
       await Promise.all([
         ...(sourceCreated ? [removeTree(projectContextRoot)] : []),
         // The record is kept in the project's private folder (resolveProjectRecordPath), outside its runtime root.
         ...(runtimeCreated
           ? [removeTree(projectRuntimeRoot), removeTree(paths.projectRecordPathForSlug(slug))]
           : [])
-      ]);
+      ].map((cleanup) => cleanup.catch((cleanupError) => {
+        console.warn(`Vibe64 could not clean up a project that failed to create: ${cleanupError?.message || cleanupError}`);
+      })));
       if (error?.code === "EEXIST") {
         throw projectSlugExistsError();
       }

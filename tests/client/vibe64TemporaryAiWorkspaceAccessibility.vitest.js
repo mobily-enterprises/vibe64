@@ -426,6 +426,34 @@ describe("Temporary AI workspace accessibility", () => {
     } finally { app.unmount(); }
   });
 
+  // A chat being created holds the "+" until it answers, so a second press cannot look like it starts another.
+  it("disables New temporary AI task while a chat is being created, and gives it back once it is", async () => {
+    const pending = deferred();
+    const temporary = temporaryAiTestState();
+    const task = { id: "saved", title: "Saved chat", draft: "", messages: [],
+      agentSettings: {}, delivery: createAssistantMessageDelivery() };
+    temporary.tasks.value = [task];
+    temporary.activeTaskId.value = task.id;
+    temporary.open.value = true;
+    temporary.createTask.mockImplementation(() => pending.promise);
+    temporaryProvider.value = temporary;
+    const container = { children: [], parent: null, type: "root" };
+    const { app } = mountWorkspace(container, { sessionId: "one", active: true, mainHasMessages: false });
+    const newTask = () => findNode(container, node => node.props?.["aria-label"] === "New temporary AI task");
+    try {
+      await nextTick();
+      expect(newTask().props.disabled).toBe(false);
+      const created = newTask().props.onClick();
+      await nextTick();
+      expect(temporary.createTask).toHaveBeenCalledTimes(1);
+      expect(newTask().props.disabled).toBe(true);
+      pending.resolve({});
+      await created;
+      await nextTick();
+      expect(newTask().props.disabled).toBe(false);
+    } finally { app.unmount(); }
+  });
+
   it("offers an unchecked context copy and waits for confirmed creation before closing", async () => {
     const pending = deferred();
     const temporary = temporaryAiTestState();
@@ -518,6 +546,27 @@ describe("Temporary AI workspace accessibility", () => {
       expect(temporary.createTask).not.toHaveBeenCalled();
       expect(findNode(container, node => node.props?.label === "Include recent chat context")).toBeNull();
       expect(workspace.visible).toBe(true);
+    } finally { app.unmount(); }
+  });
+
+  // The first chat waits for the saved list: the workspace holds a status, not a tab strip over an empty body.
+  it("says the temporary chats are loading while the first chat is prepared, and not once the list failed", async () => {
+    const temporary = temporaryAiTestState();
+    const listRead = deferred();
+    temporary.restoreTasks.mockImplementation(() => listRead.promise);
+    temporaryProvider.value = temporary;
+    const container = { children: [], parent: null, type: "root" };
+    const { app, workspace } = mountWorkspace(container, { sessionId: "one", active: true, mainHasMessages: false });
+    try {
+      workspace.showWorkspace();
+      await flushWorkspaceReveal();
+      const loading = findNode(container, node => node.props?.role === "status" && nodeText(node).includes("Loading temporary chats"));
+      expect(loading).toBeTruthy();
+      expect(loading.props["aria-busy"]).toBe("true");
+      temporary.restoreError.value = "Temporary chats could not be restored: offline";
+      listRead.resolve();
+      await flushWorkspaceReveal();
+      expect(nodeText(container)).not.toContain("Loading temporary chats");
     } finally { app.unmount(); }
   });
 

@@ -26,6 +26,21 @@ function titleWithoutCount(title = "") {
   return String(title).replace(/^\(\d+\) /u, "");
 }
 
+// What waits in each chat's reader, keyed by the reader: the tab title counts them all, whichever reader changes or goes.
+// readable-check: allow module-state - shared resource: the one tab title is every session host's to count, and each host's reader holds only its own chat
+const waitingByReader = new Map();
+
+function writeTabTitle() {
+  if (typeof document === "undefined") return;
+  const byChat = new Map();
+  for (const { chatId, count } of waitingByReader.values()) {
+    byChat.set(chatId, Math.max(byChat.get(chatId) || 0, count));
+  }
+  const total = [...byChat.values()].reduce((sum, count) => sum + count, 0);
+  const title = titleWithoutCount(document.title);
+  document.title = total > 0 ? `(${total}) ${title}` : title;
+}
+
 /**
  * A team member's main-chat messages wait for the owner. One reader per chat:
  * everyone sees the same queue; actions depend on who is looking.
@@ -194,15 +209,17 @@ function useVibe64MainChatApprovals({
     onReveal();
   }, { immediate: true });
 
-  // The owner's tab title counts what waits for them.
-  watch([waitingCount, isOwner, loaded], ([count, owner, ready]) => {
-    if (typeof document === "undefined") return;
-    const title = titleWithoutCount(document.title);
-    document.title = ready && owner && count > 0 ? `(${count}) ${title}` : title;
+  // The owner's tab title counts what waits for them, in every chat that has a reader.
+  const readerKey = Symbol("main-chat-approvals-reader");
+  watch([waitingCount, isOwner, loaded, id], ([count, owner, ready, chatId]) => {
+    if (ready && owner && count > 0) waitingByReader.set(readerKey, { chatId, count });
+    else waitingByReader.delete(readerKey);
+    writeTabTitle();
   }, { immediate: true });
   onScopeDispose(() => {
     clearInterval(clock);
-    if (typeof document !== "undefined") document.title = titleWithoutCount(document.title);
+    waitingByReader.delete(readerKey);
+    writeTabTitle();
   });
 
   return { loaded, isOwner, canChangeQueue, memberMode, lessonTeamAi, ownerName, viewerId, entries, open, waitingCount, recentDecided, earlierDecided,

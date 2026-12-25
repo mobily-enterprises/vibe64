@@ -141,7 +141,7 @@ function workspaceSetupStateFromMetadata(metadata) {
     return workspaceSetupState(JSON.parse(serialized));
   } catch {
     return workspaceSetupState({
-      diagnostic: "Stored workspace preparation status is invalid.",
+      diagnostic: "Stored workspace preparation status is invalid. Run Prepare workspace again to rebuild it.",
       status: "failed"
     });
   }

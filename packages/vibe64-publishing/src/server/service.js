@@ -20,6 +20,7 @@ import {
 import { createAgeStore, createRecoveryKit, restoreRecoveryKit } from "@local/vibe64-packaging/server/keys";
 import { installTwine } from "@local/vibe64-packaging/server/toolchains";
 import { gatherCredentialFacts } from "@local/vibe64-packaging/server/preflight/registries";
+import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { runtimePackBinPaths } from "@local/vibe64-execution/server";
 import { getStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
@@ -29,7 +30,7 @@ import { resolveDefaultLocalEditorSystemRoot } from "@local/vibe64-core/server/s
 
 import { PUBLISH_ACCOUNT_KINDS, PUBLISH_DESTINATION_CATALOG } from "../shared/destinationCatalog.js";
 import { confirmingActor, createConfirmationService } from "./confirmationService.js";
-import { createCredentialBroker } from "./credentialBroker.js";
+import { createCredentialBroker, sideloadKeyEntryId } from "./credentialBroker.js";
 import { createLanShare } from "./lanShare.js";
 import { createProjectRepository } from "./projectRepository.js";
 import { createReleaseOrchestrator } from "./releaseOrchestrator.js";
@@ -81,21 +82,40 @@ function privateFolderOf(folder) {
   };
 }
 
+/** Shown for a failure that is not a refusal: its own words (a file path, a system error) are for the log. */
+const PUBLISHING_FAILED_MESSAGE = "Publishing hit a problem on this computer. Try again; if it keeps happening, ask for the editor's log.";
+
 /**
- * A result shape the routes and assistant contracts share.
+ * A refusal speaks for itself: an AppError, or an error with a Vibe64 code, which every publishing and packaging
+ * refusal carries (`vibe64_...`, `VIBE64_PUBLISH_...`). Anything else is a fault: a system error, git's own output.
  */
-async function publishingResult(operation) {
-  try {
-    return { ok: true, ...await operation() };
-  } catch (error) {
-    return {
-      ok: false,
-      code: String(error?.code || "vibe64_publishing_failed"),
-      error: String(error?.message || "Publishing failed."),
-      ...(error?.messageCode ? { messageCode: String(error.messageCode) } : {}),
-      ...(error?.details && typeof error.details === "object" ? { details: error.details } : {})
-    };
-  }
+function isPublishingRefusal(error) {
+  return error instanceof AppError || /^vibe64_/iu.test(String(error?.code || ""));
+}
+
+/**
+ * A result shape the routes and assistant contracts share: a refusal keeps its code and words; any other failure is
+ * logged and answers a plain sentence under `vibe64_publishing_failed`, which answers 500.
+ * @param {RuntimeLogger} logger
+ */
+function createPublishingResult(logger) {
+  return async function publishingResult(operation) {
+    try {
+      return { ok: true, ...await operation() };
+    } catch (error) {
+      if (!isPublishingRefusal(error)) {
+        logger.error({ error }, "Publishing failed.");
+        return { ok: false, code: "vibe64_publishing_failed", error: PUBLISHING_FAILED_MESSAGE };
+      }
+      return {
+        ok: false,
+        code: String(error.code || "vibe64_publishing_failed"),
+        error: String(error.message || "Publishing failed."),
+        ...(error.messageCode ? { messageCode: String(error.messageCode) } : {}),
+        ...(error.details && typeof error.details === "object" ? { details: error.details } : {})
+      };
+    }
+  };
 }
 
 /**
@@ -169,6 +189,7 @@ function createPublishingService({
   runCommand
 }) {
   const { personalRoot, toolchainsRoot, cacheRoot, tempRoot } = roots || publishingRoots(env);
+  const publishingResult = createPublishingResult(logger);
   if (!path.isAbsolute(tempRoot || "")) throw new TypeError("Publishing needs a temporary folder of its own for its tools.");
   const tempFolder = privateFolderOf(tempRoot);
   const keys = createAgeStore({ directory: path.join(personalRoot, "keys") });
@@ -204,7 +225,7 @@ function createPublishingService({
       // state, which no session writes (Core's trustedSessionRecords.js).
       const publishingRoot = path.join(trustedProjectRoot(runtimeRoot) || runtimeRoot, "publishing");
       const targets = createTargetsStore({ runtimeRoot: publishingRoot, now });
-      const history = createReleaseHistoryStore({ runtimeRoot: publishingRoot, now });
+      const history = createReleaseHistoryStore({ runtimeRoot: publishingRoot, now, logger });
       const verification = createVerificationRunner({
         runtimeRoot: publishingRoot,
         repository,
@@ -532,6 +553,15 @@ function createPublishingService({
       const target = await targets.get(input.targetId);
       if (target?.destination !== "android-sideload") {
         throw publishingError("Install keys belong to an Install on my phone target.", "vibe64_publishing_install_keys_target_invalid");
+      }
+      // The key stays in the person's keys when its target is removed, so a target added again finds it there with no
+      // fingerprint of its own: it takes the key's, instead of being refused for a key it cannot see.
+      const stored = (await keys.status()).entries.find((entry) => entry.id === sideloadKeyEntryId(target));
+      if (stored?.certificateSha256) {
+        if (target.settings?.certificateSha256 !== stored.certificateSha256) {
+          await targets.update(target.id, { settings: { ...target.settings, certificateSha256: stored.certificateSha256 } });
+        }
+        return { key: { certificateSha256: stored.certificateSha256 } };
       }
       const status = await toolchains.status();
       if (!status.java.ready) {

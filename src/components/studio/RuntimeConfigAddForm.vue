@@ -11,6 +11,7 @@
         name="env-key"
         spellcheck="false"
         variant="outlined"
+        @keydown.enter.prevent="submit"
         @update:model-value="update('key', $event)"
       />
       <v-text-field
@@ -22,6 +23,7 @@
         label="Value"
         spellcheck="false"
         variant="outlined"
+        @keydown.enter.prevent="submit"
         @update:model-value="update('value', $event)"
       />
       <div class="runtime-config-add-form__controls">
@@ -96,7 +98,8 @@ function update(field, value) {
 }
 
 function submit() {
-  if (!trimmedKey.value || props.busy) {
+  // Enter in a field adds as the button does: not without a key, and not while the button is unavailable.
+  if (!trimmedKey.value || props.busy || props.disabled) {
     return;
   }
   emit("add", { key: trimmedKey.value, secret: entry.value.secret === true, value: entry.value.value });

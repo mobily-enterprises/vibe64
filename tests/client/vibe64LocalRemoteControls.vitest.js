@@ -84,6 +84,25 @@ describe("Local Git controls", () => {
     expect(bodies().at(-1)).toEqual({ action: "fetch", background: false });
   });
 
+  it("does not start a background check while the person has the menu open, and an explicit Fetch still runs", async () => {
+    vi.useFakeTimers();
+    const state = mount();
+    await settle();
+    expect(bodies()).toHaveLength(1);
+    state.detailsOpen = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(bodies(), "no check greys the buttons out under the cursor").toHaveLength(1);
+    expect(state.busy).toBe("");
+    await state.refresh(false);
+    expect(bodies().at(-1)).toEqual({ action: "fetch", background: false });
+    state.detailsOpen = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(bodies().at(-1)).toEqual({ action: "fetch", background: true });
+    expect(bodies()).toHaveLength(3);
+  });
+
   it("sends Pull and Push with the repository state they were reviewed against, and merges only when both sides moved", async () => {
     const state = mount();
     await settle();

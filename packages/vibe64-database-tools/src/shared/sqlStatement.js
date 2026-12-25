@@ -107,7 +107,8 @@ const PRAGMAS_READING_THEIR_ARGUMENT = new Set([
  * @returns {string}
  */
 function statementCommand(sql = "") {
-  return codeCommand(executedCode(sql).replace(/^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/u, ""));
+  // Past what leads the verb: whitespace, comments (MySQL's # line comments too) and the parentheses of `(SELECT 1) UNION (SELECT 2)`.
+  return codeCommand(executedCode(sql).replace(/^(?:[\s(]+|--[^\n]*(?:\n|$)|#[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/u, ""));
 }
 
 /** The verb of code that starts the statement (a WITH read as statementCommand says). */

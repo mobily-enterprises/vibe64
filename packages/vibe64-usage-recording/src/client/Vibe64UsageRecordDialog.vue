@@ -27,19 +27,30 @@ const submitted = ref(false);
 const starting = ref(false);
 const notice = reactive({ open: false, text: "", preview: false });
 
-watch(() => props.modelValue, async (open) => {
-  if (!open) return;
+// The read failed (its error is shown): the person can read the targets again from the dialog.
+const targetsFailed = ref(false);
+
+async function loadTargets() {
   submitted.value = false;
   nothingToRecord.value = false;
+  targetsFailed.value = false;
   targetsLoading.value = true;
   const result = await readTargets();
   targetsLoading.value = false;
+  targetsFailed.value = !result;
   targets.value = result?.targets || [];
   nothingToRecord.value = Boolean(result) && !targets.value.length;
   if (!targets.value.some((target) => target.id === selectedId.value && target.available)) {
     selectedId.value = targets.value.find((target) => target.available)?.id || "";
   }
+}
+
+watch(() => props.modelValue, (open) => {
+  if (open) void loadTargets();
 }, { immediate: true });
+
+// What ties a disabled target's reason to its radio for a screen reader.
+const reasonId = (target) => `usage-record-reason-${String(target.id).replace(/[^A-Za-z0-9_-]/gu, "-")}`;
 
 const selectedTarget = computed(() => targets.value.find((target) => target.id === selectedId.value) || null);
 const valueKey = (target, parameter) => `${target.id}/${parameter.id}`;
@@ -123,10 +134,15 @@ function openPreview() {
             start the app there, then record.
           </p>
         </div>
-        <v-radio-group v-else v-model="selectedId" class="usage-record-dialog__targets" hide-details>
+        <v-radio-group v-else v-model="selectedId" aria-label="What to record" class="usage-record-dialog__targets" hide-details>
           <div v-for="target in targets" :key="target.id" class="usage-record-dialog__target">
-            <v-radio :disabled="!target.available" :label="targetLabel(target)" :value="target.id" />
-            <p v-if="!target.available" class="usage-record-dialog__reason">{{ target.reason }}</p>
+            <v-radio
+              :aria-describedby="target.available ? undefined : reasonId(target)"
+              :disabled="!target.available"
+              :label="targetLabel(target)"
+              :value="target.id"
+            />
+            <p v-if="!target.available" :id="reasonId(target)" class="usage-record-dialog__reason">{{ target.reason }}</p>
             <template v-if="target.available && target.id === selectedId">
               <v-text-field
                 v-for="parameter in target.parameters || []"
@@ -142,6 +158,9 @@ function openPreview() {
           </div>
         </v-radio-group>
         <v-alert v-if="error && !targetsLoading" density="compact" type="error" variant="tonal">{{ error }}</v-alert>
+        <div v-if="targetsFailed && !targetsLoading" class="usage-record-dialog__retry">
+          <v-btn variant="tonal" @click="loadTargets">Try again</v-btn>
+        </div>
         <p class="usage-record-dialog__footnote">Stops automatically after 10 minutes or 2,000 requests.</p>
       </v-card-text>
       <v-card-actions class="usage-record-dialog__actions">
@@ -206,6 +225,11 @@ function openPreview() {
 
 .usage-record-dialog__empty-title {
   font: var(--v64-type-title-md);
+}
+
+.usage-record-dialog__retry {
+  display: flex;
+  justify-content: flex-start;
 }
 
 .usage-record-dialog__target {

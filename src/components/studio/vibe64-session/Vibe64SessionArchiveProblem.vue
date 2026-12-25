@@ -53,6 +53,12 @@
         Report a problem
       </v-btn>
     </div>
+    <!-- A disabled button shows no title, so why Fix it with AI is unavailable is said as text. -->
+    <p
+      v-if="!props.fixAllowed && props.fixRestriction"
+      class="text-body-small mt-2 mb-0"
+      data-vibe64-archive-fix-restriction
+    >{{ props.fixRestriction }}</p>
     <p v-if="fixError" class="text-body-small mt-2 mb-0" role="status" data-vibe64-archive-fix-error>{{ fixError }}</p>
   </v-alert>
 </template>

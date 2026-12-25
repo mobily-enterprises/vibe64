@@ -114,6 +114,7 @@
               </v-chip>
               <v-btn
                 v-else
+                :aria-label="`Make ${identityLabel(identity, index)} the default`"
                 size="small"
                 type="button"
                 variant="text"
@@ -122,6 +123,7 @@
                 Make default
               </v-btn>
               <v-btn
+                :aria-label="`Remove ${identityLabel(identity, index)}`"
                 color="error"
                 size="small"
                 type="button"
@@ -373,6 +375,10 @@ function addIdentity() {
   });
 }
 
+// Names a row's buttons for a screen reader, so "Remove" is never heard alone.
+function identityLabel(identity, index) {
+  return String(identity?.name || "").trim() || `identity ${index + 1}`;
+}
 function removeIdentity(index = -1) {
   identities.value.splice(index, 1);
 }

@@ -1973,6 +1973,11 @@ async function startingPageOutcome(html, answers) {
   const outcome = { reloads: 0, requests: [], waits: [] };
   await new Promise((finished) => {
     vm.runInNewContext(script, {
+      // The page's words, which its script moves on by time (launchPreviewWaitingPage.unit.test.js); here no time passes.
+      document: {
+        getElementById: () => ({ addEventListener() {}, hidden: true, textContent: "" })
+      },
+      performance: { now: () => 0 },
       fetch(href, options) {
         outcome.requests.push({ ...options, headers: { ...options.headers }, href });
         return pending.shift()();
@@ -2049,7 +2054,7 @@ test("launch preview proxy serves stable starting HTML while the target is unava
       }
     });
     assert.equal(apiResponse.status, 502);
-    assert.match(await apiResponse.text(), /Launch preview proxy failed:/u);
+    assert.equal(await apiResponse.text(), "The app is not answering. It may be restarting; try again in a moment.");
   } finally {
     await registry.closeAll();
   }

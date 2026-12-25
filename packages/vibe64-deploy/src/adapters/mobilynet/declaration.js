@@ -437,7 +437,8 @@ function servicePackagesProblem(deployment, settings = {}, { needs, settingsMax 
     if (allowances.length > 0) {
       return {
         code: "vibe64_app_package_sandbox_unsupported",
-        message: `Service ${service.id}'s - Sandbox allows: names ${allowances.join(", ")}, which a mobilynet package can't declare yet.`
+        message: `Service ${service.id}'s - Sandbox allows: names ${allowances.join(", ")}, which a mobilynet package can't declare yet. `
+          + "Remove it from the service's - Sandbox allows: line in genesis/stack.md (the coding agent can do this), Save, then deploy to production."
       };
     }
     const health = healthPathProblem(service.readyWhen.path);

@@ -21,6 +21,17 @@
     <template v-if="!iconOnly">{{ buttonLabel }}</template>
   </v-btn>
 
+  <v-snackbar
+    v-if="reasonShown"
+    v-model="reasonShown"
+    class="studio-ai-sessions__create-reason"
+    location="bottom center"
+    role="status"
+    :timeout="6000"
+  >
+    {{ buttonTitle }}
+  </v-snackbar>
+
   <Vibe64AssistantSessionDialog
     v-model="dialogOpen"
     :toolbar="toolbar"
@@ -73,6 +84,8 @@ const props = defineProps({
 
 const button = ref(null);
 const dialogOpen = ref(false);
+// A press while creating is unavailable says why, where touch and keyboard people see it: a hover title is not enough.
+const reasonShown = ref(false);
 const createSessionRunning = computed(() => props.toolbar.createSessionRunning === true);
 const creationUnavailable = computed(() => (
   !createSessionRunning.value && props.toolbar.canCreateSession !== true
@@ -95,7 +108,11 @@ const buttonTitle = computed(() => (
     : String(props.toolbar.createSessionTitle || props.ariaLabel || props.label || "New session").trim()
 ));
 function requestCreateSession() {
-  if (creationUnavailable.value || createSessionRunning.value) {
+  if (creationUnavailable.value) {
+    reasonShown.value = true;
+    return;
+  }
+  if (createSessionRunning.value) {
     return;
   }
   dialogOpen.value = true;

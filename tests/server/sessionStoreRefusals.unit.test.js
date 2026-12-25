@@ -104,7 +104,9 @@ test("a session write that cannot get the session's mutation lock in time is ref
     t.after(() => skewed.mock.restore());
     await assert.rejects(
       store.writeMetadataValue("timeout", "note", "never written"),
-      (error) => error.code === "vibe64_session_mutation_lock_timeout" && /timeout/u.test(error.message)
+      (error) => error.code === "vibe64_session_mutation_lock_timeout" && /timeout/u.test(error.message) &&
+        // Busy, not a bad request, and the person is told that trying again works.
+        error.statusCode === 409 && error.message.endsWith(". Another change is still running; try again in a moment.")
     );
     skewed.mock.restore();
     assert.equal((await store.readMetadata("timeout")).note, undefined);

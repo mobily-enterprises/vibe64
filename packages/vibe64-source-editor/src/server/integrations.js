@@ -25,6 +25,7 @@ import { runVibe64Command } from "@local/vibe64-execution/server";
 import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { sourceEditorFilePolicy } from "./filePolicy.js";
 import { isRecord } from "@jskit-ai/kernel/shared/support/normalize";
+import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 import {
   SOURCE_EDITOR_CONFLICT_CODE,
   createSourceEditorFile,
@@ -34,6 +35,19 @@ import {
   sourceEditorError,
   sourceEditorFileChange
 } from "./sourceFiles.js";
+
+/**
+ * A refusal's own words (a code and a 4xx status), which the person can read, as a sentence to put before what to do next.
+ * A fault's words may name the host's paths, so they stay in the log.
+ * @param {unknown} error
+ */
+function registrationRefusalReason(error) {
+  const refusal = /** @type {{ code?: unknown, message?: unknown, statusCode?: unknown } | null | undefined} */ (error);
+  const status = Number(refusal?.statusCode);
+  const message = typeof refusal?.message === "string" ? refusal.message.trim() : "";
+  if (typeof refusal?.code !== "string" || !message || !(status >= 400 && status < 500)) return "";
+  return /[.!?]$/u.test(message) ? `${message} ` : `${message}. `;
+}
 
 /** @typedef {ReturnType<typeof import("./fileIndex.js").createSourceEditorFileIndex>} SourceEditorFileIndex */
 /** @typedef {ReturnType<typeof import("./searchIndex.js").createSourceEditorSearchIndex>} SourceEditorSearchIndex */
@@ -485,9 +499,13 @@ function createIntegrationOperations({
             fileChange: sourceEditorFileChange(context, change, file),
             ...(client.clientSecretExpiresAt === undefined ? {} : { clientSecretExpiresAt: client.clientSecretExpiresAt })
           };
-        } catch {
+        } catch (error) {
+          vibe64SessionDebugLog("server.integrations.registrationIncomplete", {
+            error: vibe64SessionDebugError(error),
+            provider: integration.provider
+          }, { level: "warn" });
           throw sourceEditorError(
-            `The provider created a client, but local setup did not finish. Inspect Env for ${clientIdKey}, ${secretKey} and ${callbackKey}; values may already be saved. Recover that client before registering again.`,
+            `The provider created a client, but local setup did not finish. ${registrationRefusalReason(error)}Inspect Env for ${clientIdKey}, ${secretKey} and ${callbackKey}; values may already be saved. Recover that client before registering again.`,
             "vibe64_integration_registration_incomplete",
             {},
             409

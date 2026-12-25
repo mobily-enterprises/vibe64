@@ -1,6 +1,9 @@
 <template>
+  <!-- Choosing an identity keeps the menu open until it works: a refusal and its AI fix show where the person chose. -->
   <v-menu
     v-if="previewIdentityAvailable"
+    v-model="menuOpen"
+    :close-on-content-click="false"
     location="bottom end"
   >
     <template #activator="{ props: menuProps }">
@@ -42,7 +45,7 @@
           prepend-icon="$personOff"
           subtitle="Use the app signed out"
           title="Guest"
-          @click="selectPreviewGuest"
+          @click="selectPreviewGuestFromMenu"
         />
       </v-list>
 
@@ -103,6 +106,7 @@ const {
   selectPreviewGuest
 } = props.surface;
 
+const menuOpen = ref(false);
 const previewIdentityFailedSelection = ref(null);
 const previewIdentityFixAvailable = computed(() => Boolean(previewIdentityError.value && previewIdentityFailedSelection.value));
 
@@ -111,6 +115,13 @@ const previewIdentityFixAvailable = computed(() => Boolean(previewIdentityError.
 async function selectPreviewIdentityFromMenu(identity = {}) {
   const selected = await selectPreviewConfiguredIdentity(identity);
   previewIdentityFailedSelection.value = !selected && previewIdentityError.value ? identity : null;
+  if (selected) menuOpen.value = false;
+  return selected;
+}
+
+async function selectPreviewGuestFromMenu() {
+  const selected = await selectPreviewGuest();
+  if (selected) menuOpen.value = false;
   return selected;
 }
 

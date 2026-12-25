@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { globalGitConfigPaths, runVibe64Command } from "@local/vibe64-execution/server";
 
+import { PROJECT_SLUG_MAX_LENGTH } from "../shared/projectSlug.js";
 import { pathInsideOrEqual } from "./core.js";
 import { PRACTICE_SLUG_PATTERN, normalizeProjectTraining } from "./learningSpace.js";
 import { normalizeProjectDeletion } from "./projectDeletion.js";
@@ -148,7 +149,19 @@ function projectSlugFromInput(input) {
   if (explicitSlug) {
     return normalizeProjectSlug(explicitSlug);
   }
-  return normalizeProjectSlug(projectSlugFromName(input?.name));
+  // The person typed a name, not a slug: a name that leaves none is refused in the name's words.
+  const slug = projectSlugFromName(input?.name);
+  try {
+    return normalizeProjectSlug(slug);
+  } catch (error) {
+    if (error?.code !== "vibe64_invalid_project_slug") throw error;
+    const message = slug.length > PROJECT_SLUG_MAX_LENGTH
+      ? `Project names must be ${PROJECT_SLUG_MAX_LENGTH} characters or fewer.`
+      : slug
+        ? "Project names must start with a letter or number (a-z, 0-9)."
+        : "Project names need at least one letter or number (a-z, 0-9).";
+    throw Object.assign(new Error(message), { code: "vibe64_invalid_project_slug" });
+  }
 }
 
 /**

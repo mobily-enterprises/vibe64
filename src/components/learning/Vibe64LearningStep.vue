@@ -137,7 +137,11 @@ async function answer() {
   if (step.value?.id === stepId) checkReason.value = checkNote(result);
 }
 
+const showing = ref(false);
 async function showMe() {
+  // One Show me at a time: a second press while the first waits would start the guide twice.
+  if (showing.value) return;
+  showing.value = true;
   actionError.value = "";
   let error = "";
   try {
@@ -147,6 +151,8 @@ async function showMe() {
     }
   } catch (cause) {
     error = String(cause?.message || "That place could not be shown.");
+  } finally {
+    showing.value = false;
   }
   // Show me moved to another place; an unshown place brings the step back with the reason.
   if (error) {
@@ -281,7 +287,7 @@ async function markRead() {
 
     <p v-if="actionError" class="vibe64-learning-step__error" role="alert">{{ actionError }}</p>
     <div class="vibe64-learning-step__actions">
-      <v-btn v-if="(step.guide || step.beats?.length) && !ended" variant="tonal" rounded="pill" data-test="learning-show-me" @click="showMe">Show me</v-btn>
+      <v-btn v-if="(step.guide || step.beats?.length) && !ended" variant="tonal" rounded="pill" data-test="learning-show-me" :loading="showing" :disabled="showing" @click="showMe">Show me</v-btn>
       <v-btn v-if="!ended" variant="tonal" rounded="pill" data-test="learning-teach-me" @click="teachMe">Teach me</v-btn>
       <v-btn v-if="stuckOffered" variant="tonal" rounded="pill" data-test="learning-stuck" @click="askStuck">I'm stuck</v-btn>
     </div>

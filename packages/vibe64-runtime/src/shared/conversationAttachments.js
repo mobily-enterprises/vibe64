@@ -1,5 +1,6 @@
 const VIBE64_CONVERSATION_ATTACHMENT_MAX_ITEMS = 10;
 const VIBE64_CONVERSATION_ATTACHMENT_FILE_NAME_MAX_CHARACTERS = 160;
+const VIBE64_CONVERSATION_ATTACHMENT_EXTENSION_MAX_CHARACTERS = 17;
 const ATTACHMENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const IMAGE_TYPES = Object.freeze({
   avif: "image/avif",
@@ -26,9 +27,17 @@ function conversationAttachmentFileName(value = "") {
     const codePoint = character.codePointAt(0);
     return codePoint <= 31 || codePoint === 127 ? " " : character;
   }).join("").trim();
-  return Array.from(normalized)
-    .slice(0, VIBE64_CONVERSATION_ATTACHMENT_FILE_NAME_MAX_CHARACTERS)
-    .join("");
+  const characters = Array.from(normalized);
+  if (characters.length <= VIBE64_CONVERSATION_ATTACHMENT_FILE_NAME_MAX_CHARACTERS) return normalized;
+  // An over-long name loses the end of its stem, never its extension: the extension says an image is an image.
+  const dot = normalized.lastIndexOf(".");
+  const extension = dot > 0 ? Array.from(normalized.slice(dot)) : [];
+  if (!extension.length || extension.length > VIBE64_CONVERSATION_ATTACHMENT_EXTENSION_MAX_CHARACTERS) {
+    return characters.slice(0, VIBE64_CONVERSATION_ATTACHMENT_FILE_NAME_MAX_CHARACTERS).join("");
+  }
+  return Array.from(normalized.slice(0, dot))
+    .slice(0, VIBE64_CONVERSATION_ATTACHMENT_FILE_NAME_MAX_CHARACTERS - extension.length)
+    .join("") + extension.join("");
 }
 
 function normalizeVibe64ConversationAttachments(value = []) {

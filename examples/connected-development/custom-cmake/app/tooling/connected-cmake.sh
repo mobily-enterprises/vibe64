@@ -58,7 +58,9 @@ case "$phase" in
     [[ -f "$build_dir/CMakeCache.txt" ]] || die "run prepare first: $build_dir is not configured"
     cached="$(sed -n "s#^FETCHCONTENT_SOURCE_DIR_${upper_name}:[A-Z]*=##p" "$build_dir/CMakeCache.txt")"
     [[ "$cached" == "$source_root" ]] || die "build tree uses '$cached', expected $source_root"
-    cmake --build "$build_dir" >/dev/null
+    # The build's own output stays visible: a failed compile says what failed.
+    cmake --build "$build_dir" >&2 || die "the build failed in $build_dir; the compiler output is above"
+    [[ -f "$build_dir/compile_commands.json" ]] || die "no compile_commands.json in $build_dir; prepare again with a Makefile or Ninja generator"
     # Proof: CMake's compilation database lists the translation units actually
     # compiled. At least one must live in the connected checkout, and none may
     # come from a downloaded copy under _deps/<name>-src.

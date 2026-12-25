@@ -123,8 +123,15 @@ test("a fact reader answers for the learner; failures and missing readers answer
   const facts = createLearningFacts([{ id: "vocabulary-test-fact", read: async ({ actor, projectSlug }) => ({ holds: actor.username === "ada", reason: `slug ${projectSlug}` }) }]);
   assert.deepEqual(await facts.read("vocabulary-test-fact", { actor: { username: "ada" }, projectSlug: "p" }), { holds: true, reason: "slug p" });
   assert.equal((await facts.read("vocabulary-test-fact", { actor: { username: "bo" } })).holds, false);
-  const failing = createLearningFacts([{ id: "vocabulary-test-fact", read: async () => { throw new Error("Deployment state is unavailable."); } }]);
-  assert.deepEqual(await failing.read("vocabulary-test-fact", { actor: {} }), { holds: false, reason: "Deployment state is unavailable." });
+  // A refusal's own words reach the learner; any other failure reads as the fixed text and goes to the log.
+  const refusing = createLearningFacts([{ id: "vocabulary-test-fact", read: async () => { throw Object.assign(new Error("Deployment state is unavailable."), { statusCode: 409 }); } }]);
+  assert.deepEqual(await refusing.read("vocabulary-test-fact", { actor: {} }), { holds: false, reason: "Deployment state is unavailable." });
+  const logged = [];
+  const failing = createLearningFacts([{ id: "vocabulary-test-fact", read: async () => { throw new TypeError("Cannot read properties of undefined (reading 'x')"); } }],
+    { logger: { warn: (...args) => logged.push(args) } });
+  assert.deepEqual(await failing.read("vocabulary-test-fact", { actor: {} }), { holds: false, reason: "The check could not be read. Try again." });
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0][0].error.message, "Cannot read properties of undefined (reading 'x')");
   assert.equal((await facts.read("never-registered", { actor: {} })).holds, false);
 });
 

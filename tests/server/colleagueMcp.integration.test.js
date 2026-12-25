@@ -891,11 +891,14 @@ test("refusals: no token, excluded actions, a secret argument, another project, 
   assert.equal((await actions.execute({ actionId: ACTION_AGENTS_READ, input: {}, context: asBrowser("bob") })).agents.length, 0);
   assert.equal((await actions.execute({ actionId: ACTION_AGENT_REVOKE, input: { grantId: grant.grantId }, context: asBrowser("bob") })).revoked, false);
   assert.equal((await actions.execute({ actionId: ACTION_AGENT_REVOKE, input: { grantId: grant.grantId }, context: asBrowser("ada") })).revoked, true);
-  await assert.rejects(client.callTool({ name: "list_projects", arguments: {} }));
+  await assert.rejects(client.callTool({ name: "list_projects", arguments: {} }),
+    /InvalidGrantError: The code or refresh token is invalid, used, expired or revoked\./u);
   const after = await fetch(`${origin}/mcp`, { method: "POST", headers: { authorization: `Bearer ${oauth.saved.tokens.access_token}`,
     "content-type": "application/json", accept: "application/json, text/event-stream" },
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "x", version: "1" } } }) });
   assert.equal(after.status, 401);
+  assert.match(after.headers.get("www-authenticate"), /error="invalid_token", error_description="The token is invalid, expired or revoked\."/u);
+  assert.equal((await after.json()).error, "invalid_token");
 });
 
 test("a person removed from the workspace is refused on their next call", async t => {
@@ -905,9 +908,8 @@ test("a person removed from the workspace is refused on their next call", async 
   assert.equal((await call(client, "list_sessions", { projectSlug: "shop" })).isError, undefined);
   people.delete("bob");
   try {
-    const result = await call(client, "list_sessions", { projectSlug: "shop" }).catch(error => ({ isError: true, value: error.message }));
-    assert.equal(result.isError, true);
-    assert.match(result.value, /no longer has workspace access|403/u);
+    await assert.rejects(call(client, "list_sessions", { projectSlug: "shop" }),
+      /The user who requested this no longer has workspace access\./u);
   } finally {
     people.set("bob", { username: "bob", preferredName: "Bob", role: "member" });
     projectAccess.shop.delete("bob");
@@ -934,5 +936,6 @@ test("a declined sign-in issues no code; a personal access token works until rev
   assert.equal(stored.includes(created.token), false, "only the token's hash is kept");
   assert.equal((await stat(mcp.store.file)).mode & 0o777, 0o600);
   await actions.execute({ actionId: ACTION_AGENT_TOKEN_REVOKE, input: { tokenId: created.tokenId }, context: asBrowser("ada") });
-  await assert.rejects(client.callTool({ name: "list_projects", arguments: {} }));
+  await assert.rejects(client.callTool({ name: "list_projects", arguments: {} }),
+    /Error POSTing to endpoint: \{"error":"invalid_token","error_description":"Sign in to Vibe64 through MCP's OAuth\."\}/u);
 });

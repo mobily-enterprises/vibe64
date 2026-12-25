@@ -158,7 +158,7 @@ function setEnv(reference, value, secret) {
         <v-sheet min-height="240" aria-live="polite" :aria-busy="managementLoading">
           <v-skeleton-loader v-if="managementLoading" type="list-item-three-line@3" aria-label="Loading payment information" />
           <div v-else-if="managementOperation === 'payments-history' && managementError" role="status">
-            <p class="text-body-medium mb-2">Billing history could not load. Check the application's payment command and provider access, then use View billing history to retry.</p>
+            <p class="text-body-medium mb-2">{{ managementError }}</p>
           </div>
           <template v-else-if="history">
             <p class="text-body-small mb-2">{{ history.providerAccountId }} · {{ history.paymentEnvironment }} · {{ history.subjectId }}</p>

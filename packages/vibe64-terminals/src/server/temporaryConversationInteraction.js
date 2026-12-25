@@ -229,16 +229,17 @@ function createTemporaryConversationInteraction({
       const fields = presentation(input.presentation);
       const settingsChanged = input.agentSettings && ["model", "thinking"].some((key) =>
         input.agentSettings[key] !== record.agentSettings?.[key]);
+      const owner = actsAsWorkspaceOwner(input.vibe64User || options.vibe64User);
       if (input.assistantRouting) {
         const requested = assistantRoutingPreferences(input.assistantRouting);
-        if (requested.mode === "auto") throw temporaryAutoModeRefusal();
+        if (requested.mode === "auto") throw temporaryAutoModeRefusal(owner);
         const fixRequired = record.task?.turn.routing === "fix";
         if (fixRequired && !["fix", "custom"].includes(requested.mode)) {
           throw new AppError(400, "Repair chats use Fix it with AI. Choose Custom to pick a different model.", {
             code: "vibe64_repair_chat_mode_invalid"
           });
         }
-        if (!actsAsWorkspaceOwner(input.vibe64User || options.vibe64User) && ["senior", "junior"].includes(requested.mode)) {
+        if (!owner && ["senior", "junior"].includes(requested.mode)) {
           throw teamTemporaryModesRefusal();
         }
         const selectingModel = requested.mode === "custom";
@@ -251,7 +252,9 @@ function createTemporaryConversationInteraction({
       if (settingsChanged && !input.assistantRouting) {
         const preferences = assistantRoutingFromMetadata(chatRecords.selectedContext(ctx, record).session.metadata);
         if (preferences.mode === "auto") {
-          throw new AppError(409, "Choose Senior or Junior before customizing its model.", { code: "vibe64_temporary_chat_mode_required" });
+          throw new AppError(409, owner ? "Choose Senior or Junior before customizing its model." : "Choose Custom to pick its model.", {
+            code: "vibe64_temporary_chat_mode_required"
+          });
         }
         if (preferences.mode === "fix") {
           throw new AppError(409, "Fix it with AI uses the model chosen in Models. Choose Custom to pick another model.", {

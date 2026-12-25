@@ -134,12 +134,12 @@ async function dismissRecording() {
   if (!await dismiss()) report("dismiss");
 }
 
-function openResults() {
+async function openResults() {
   const current = recording.value;
   if (!current) return;
   menuOpen.value = false;
   emit("open-usage", { recordingId: current.id });
-  if (current.state === "stopped") void dismiss();
+  if (current.state === "stopped" && !await dismiss()) report("dismiss");
 }
 
 // The phone strip's own tap: the results, or why the recording failed.
@@ -397,7 +397,8 @@ function openFromStrip() {
 }
 
 @media (pointer: coarse) {
-  .usage-recording-indicator__body {
+  .usage-recording-indicator__body,
+  .usage-recording-indicator__action {
     min-width: 48px;
     min-height: 48px;
   }

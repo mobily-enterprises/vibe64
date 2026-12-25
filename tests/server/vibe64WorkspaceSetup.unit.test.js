@@ -2130,3 +2130,9 @@ test("admitted practice Workspace setup finishes in original owner control after
     assert.equal(core.currentPracticeProjectScope(), null);
   });
 });
+
+test("a damaged stored workspace preparation status tells the person to prepare the workspace again", () => {
+  const state = workspaceSetupStateFromMetadata({ workspace_setup: "{ not json" });
+  assert.equal(state.status, "failed");
+  assert.equal(state.diagnostic, "Stored workspace preparation status is invalid. Run Prepare workspace again to rebuild it.");
+});
