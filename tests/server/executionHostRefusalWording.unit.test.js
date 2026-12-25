@@ -37,7 +37,7 @@ test("a person who is not a member and a membership that could not be read are t
   const home = scratch(t);
   const users = path.join(home, ...MEMBERSHIP_DIRECTORY);
   mkdirSync(users, { recursive: true });
-  const owner = { home, uid: process.getuid(), username: "v64d_shop" };
+  const owner = { home, uid: process.getuid(), username: "shop-owner" };
   writeFileSync(path.join(users, "alice.json"), JSON.stringify({ status: "active", username: "alice" }));
   writeFileSync(path.join(users, "bob.json"), JSON.stringify({ status: "disabled", username: "bob" }));
   writeFileSync(path.join(users, "erin.json"), "not json at all, hunter2");

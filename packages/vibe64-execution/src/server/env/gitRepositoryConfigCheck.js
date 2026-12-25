@@ -21,6 +21,7 @@ import {
 } from "./gitConfigEnv.js";
 import { EDITOR_GIT_PURPOSES } from "./gitEnv.js";
 import { GIT_REPOSITORY_LAYOUT_ARGS, gitRepositoryLayout, gitRepositoryLayoutRefusalReason } from "./gitRepositoryLayout.js";
+import { keptGitRepositoryReads } from "./gitRepositoryReadsKept.js";
 
 const GIT_REPOSITORY_CONFIG_READ_TIMEOUT_MS = 10_000;
 const GIT_REPOSITORY_CONFIG_REFUSED_CODE = "vibe64_command_git_repository_config_refused";
@@ -94,23 +95,17 @@ async function gitWhereCommandRuns(request, env, operationIndex, args, failed = 
   }
 }
 
-/**
- * The refusal of a command whose repository, as Git finds it where the command runs, is not that folder's own, or
- * null. One that names its repository itself (--git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE) is the editor's choice.
- */
-async function gitRepositoryLayoutRefusalError(request, env, operationIndex) {
-  const named = request.args.slice(0, operationIndex).some((arg) => GIT_REPOSITORY_OPTIONS.test(String(arg))) ||
+/** Whether the command names its repository itself (--git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE): the editor's choice. */
+function namesItsRepository(request, env, operationIndex) {
+  return request.args.slice(0, operationIndex).some((arg) => GIT_REPOSITORY_OPTIONS.test(String(arg))) ||
     Boolean(env.GIT_DIR || env.GIT_WORK_TREE);
-  if (named) return null;
-  // A bare repository, or a Git folder, prints its folders and fails on its work tree; a folder with no repository
-  // prints none, and its command fails on its own.
-  const printed = await gitWhereCommandRuns(
-    request,
-    env,
-    operationIndex,
-    GIT_REPOSITORY_LAYOUT_ARGS,
-    (error) => String(error?.stdout || "")
-  );
+}
+
+/**
+ * The refusal of a command whose repository, as Git found it where the command runs (`printed`,
+ * GIT_REPOSITORY_LAYOUT_ARGS's output), is not that folder's own, or null.
+ */
+async function gitRepositoryLayoutRefusalError(request, operationIndex, printed) {
   const layout = gitRepositoryLayout(printed);
   if (!layout) return null;
   const folder = commandFolder(request.cwd, request.args, operationIndex);
@@ -119,6 +114,49 @@ async function gitRepositoryLayoutRefusalError(request, env, operationIndex) {
   return refusedError(`The Git repository in ${folder} is not that folder's own: ${reason}. Vibe64's own Git works ` +
     "only on the repository a folder holds itself, since another would be read and changed as Vibe64. Put back the " +
     "folder's own .git folder, or remove its core.worktree, and try again.");
+}
+
+/**
+ * The refusal of a command whose Git reads a config file, an include or a file that finds its repository that is not a
+ * regular file (`irregular`, gitRepositoryReadsKept.js's): a FIFO or a device can give each Git that opens it another
+ * text, so the text the check read says nothing of what the command's Git reads.
+ */
+function irregularFileRefusalError(irregular) {
+  if (!irregular) return null;
+  return refusedError(`${irregular}, which Git reads for this repository, is not a regular file (a FIFO or a device), ` +
+    "so it can give Vibe64's own Git there another text than the one checked. Make it a regular file and try again.");
+}
+
+/**
+ * What Git prints where the command runs: its repository's config, and (unless the command names its repository) where
+ * it finds that repository, "" for a folder Git cannot enter or one it found none in, kept while nothing that decides
+ * them changed (gitRepositoryReadsKept.js); with the refusal of a file Git reads there that is not a regular file. The
+ * layout's refusal is judged again at every command.
+ */
+async function repositoryReads(request, env, operationIndex) {
+  const read = async (withLayout) => {
+    const [config, layout] = await Promise.all([
+      gitWhereCommandRuns(request, env, operationIndex, GIT_REPOSITORY_CONFIG_READ_ARGS),
+      // A bare repository, or a Git folder, prints its folders and fails on its work tree; a folder with no repository
+      // prints none, and its command fails on its own.
+      withLayout ? gitWhereCommandRuns(request, env, operationIndex, GIT_REPOSITORY_LAYOUT_ARGS, (error) => String(error?.stdout || "")) : ""
+    ]);
+    return { config, layout };
+  };
+  const namesRepository = namesItsRepository(request, env, operationIndex);
+  const where = {
+    folder: commandFolder(request.cwd, request.args, operationIndex),
+    cwd: request.cwd,
+    args: request.args.slice(0, operationIndex),
+    env,
+    keep: !namesRepository
+  };
+  const { irregular, ...reads } = await keptGitRepositoryReads(where, () => read(!namesRepository));
+  return {
+    ...reads,
+    layoutRefusal: irregularFileRefusalError(irregular) ||
+      (namesRepository ? null : await gitRepositoryLayoutRefusalError(request, operationIndex, reads.layout))
+  };
 }
 
 /**
@@ -133,10 +171,7 @@ async function refuseEditorGitRepositoryConfig({ request = {} } = {}, env = {}) 
   if (request.command !== "git" || !EDITOR_GIT_PURPOSES.has(request.purpose) || !Array.isArray(request.args)) return;
   const { operation, operationIndex } = gitOperation(request.args);
   if (OPERATIONS_WITHOUT_REPOSITORY_PROGRAMS.has(operation) || typeof request.cwd !== "string") return;
-  const [stdout, layoutRefusal] = await Promise.all([
-    gitWhereCommandRuns(request, env, operationIndex, GIT_REPOSITORY_CONFIG_READ_ARGS),
-    gitRepositoryLayoutRefusalError(request, env, operationIndex)
-  ]);
+  const { config: stdout, layoutRefusal } = await repositoryReads(request, env, operationIndex);
   if (layoutRefusal) throw layoutRefusal;
   const refusal = gitRepositoryConfigRefusalError(stdout, {
     helpersCleared: HELPER_CLEARING_TRANSPORTS.has(request.gitTransport) || request.purpose === "github",
@@ -168,10 +203,7 @@ async function refuseEditorProgramGitRepositoryConfig({ cwd, gitTransport = "", 
   };
   const env = editorGitProgramsOffEnv({ GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
   const operationIndex = request.args.length;
-  const [stdout, layoutRefusal] = await Promise.all([
-    gitWhereCommandRuns(request, env, operationIndex, GIT_REPOSITORY_CONFIG_READ_ARGS),
-    gitRepositoryLayoutRefusalError(request, env, operationIndex)
-  ]);
+  const { config: stdout, layoutRefusal } = await repositoryReads(request, env, operationIndex);
   if (layoutRefusal) throw layoutRefusal;
   const refusal = gitRepositoryConfigRefusalError(stdout, {
     helpersCleared: HELPER_CLEARING_TRANSPORTS.has(gitTransport) || purpose === "github",

@@ -11,7 +11,7 @@ import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionSt
 import { createService } from "../../packages/vibe64-terminals/src/server/service.js";
 import { terminalsServiceCollaborators } from "../fixtures/terminalsServiceCollaborators.js";
 import {
-  __testables, manageWorkPlan, planDirectory, planProgressUpgradeChanges, queueAdd, readWorkPlan, readWorkPlanPage
+  __testables, manageWorkPlan, planDirectory, planProgressUpgradeChanges, queueAdd, readWorkPlan, readWorkPlanPage, recordPlanFinish
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { appendPassTicks, createPassLedger } from "../../packages/vibe64-terminals/src/server/passLedger.js";
 import * as planFiles from "../../packages/vibe64-terminals/src/server/assistantWorkPlanFiles.js";
@@ -111,9 +111,9 @@ async function archivedPlanFixture(t, sessionId) {
   return { context, file, service, text };
 }
 
-test("plan history reads an archived plan in full once and again only when its files change", async (t) => {
+test("plan history reads an archived plan in full once, and again only when its files change once its archive changes", async (t) => {
   const sessionId = "plan-history";
-  const { file, service, text } = await archivedPlanFixture(t, sessionId);
+  const { context, file, service, text } = await archivedPlanFixture(t, sessionId);
   const current = await service.readSessionWorkPlan(sessionId);
   const archived = await service.archiveSessionWorkPlan(sessionId, { expectedRevision: current.revision });
   assert.equal(archived.ok, true, archived.error);
@@ -132,6 +132,12 @@ test("plan history reads an archived plan in full once and again only when its f
     for (let index = 0; index < 3; index += 1) assert.deepEqual((await service.readSessionWorkPlan(sessionId)).history, archived.history);
     assert.equal(opened.filter(target => target === document).length, 0, "An unchanged archived plan is not read again.");
     await writeFile(document, text.replace("Count", "Count again"));
+    // History is kept while its archive folder is unchanged: archived documents are content-addressed and never
+    // rewritten, so a read checks no archived plan's files.
+    assert.deepEqual((await service.readSessionWorkPlan(sessionId)).history, archived.history, "history is kept while the archive is unchanged");
+    assert.equal(opened.filter(target => target === document).length, 0, "an unchanged archive's plans are not checked again");
+    // The archive changes (a finish recorded beside the archived plan): each archived plan's files are checked again.
+    await recordPlanFinish(context, entry.id, { recorded: [], commit: null });
     // A changed archived plan is read and checked again: it is left out of History and its changed document is
     // named, and the plan itself keeps working.
     const changed = await service.readSessionWorkPlan(sessionId);

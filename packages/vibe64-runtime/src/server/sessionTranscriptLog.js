@@ -42,7 +42,10 @@ import { openSessionFile, openSessionFileToRead, writeSessionFile } from "./sess
  * whole instead: one snapshot line, published in one step over the file. The
  * current file holds at most 64 turns (sessionTranscriptHistory.js moves older
  * ones to history), so loading it parses a bounded record and at most 64 KiB
- * more, at 50 turns as at 50,000.
+ * more, at 50 turns as at 50,000. The editor keeps the chats it parsed, up to
+ * CACHE_BYTES of their files, and a kept chat whose file another writer
+ * appended to is read from where the kept one ended: an append costs its own
+ * bytes to read, at 1 MB as at 20 MB.
  *
  * A chat lives in its session's folder, which the session can write, so every
  * read and write here, and in its history, opens the chat's files below `root`
@@ -93,11 +96,17 @@ const CHECKPOINT_SHARE = 64;
 const CHECKPOINT_FLOOR_BYTES = 64 * 1024;
 const TURN_CHANGE_FIELDS = new Set(["keep", "messages", "metadata"]);
 const TURN_FIELDS = new Set(["messages", "metadata"]);
-const CACHE_LIMIT = 8;
+// The parsed chats kept, by the bytes of the files they were read from: ten busy sessions' chats at several MB each.
+// The chat read last stays even when it alone is larger.
+const CACHE_BYTES = 64 * 1024 * 1024;
+// The last bytes of a kept chat's readable part, which a file that grew by appends still holds where they were.
+const END_CHECK_BYTES = 256;
+const NO_BYTES = Buffer.alloc(0);
 
-// Parsed chats, reused while the file's device, inode, size and modification time are unchanged.
+// Parsed chats, reused while the file's device, inode, size and modification time are unchanged, and extended from
+// the appended tail when the same file grew; `bytes` is the sum of their validBytes.
 // readable-check: allow no-process-state - per-process: parsed chats, kept while each file keeps its identity
-const transcriptCache = new Map();
+const transcriptCache = { entries: new Map(), bytes: 0 };
 // The read and parse under way for each file identity, which every reader that finds it unparsed meanwhile shares.
 // readable-check: allow no-process-state - per-process: the chat reads in flight, which readers of the same file share
 const transcriptReads = new Map();
@@ -185,15 +194,15 @@ function historyLastTurnNumber(history) {
 }
 
 /** A chat record: metadata, rewind markers, current turns, the optional compaction summary and history header. */
-function validateTranscriptRecord(record) {
+function validateTranscriptRecord(record, turnIds = record.turns.keys()) {
   if (!isPlainObject(record.metadata) || !Array.isArray(record.rewound) || !validSummary(record.summary) ||
       !validHistory(record.history) ||
       record.rewound.some((turnId) => !record.turns.has(turnId) && !historyHasTurn(record.history, turnId))) {
     throw unsupportedTranscript();
   }
   const last = historyLastTurnNumber(record.history);
-  for (const [turnId, turn] of record.turns) {
-    if (!validTurn(turnId, turn) || Number(turnId) <= last) throw unsupportedTranscript();
+  for (const turnId of turnIds) {
+    if (!validTurn(turnId, record.turns.get(turnId)) || Number(turnId) <= last) throw unsupportedTranscript();
   }
   return record;
 }
@@ -339,9 +348,10 @@ function applyChange(record, change) {
  * The records of a transcript's complete lines and where each line ends.
  * Every line is parsed at once when the chat is whole; a line that is not JSON
  * is the unfinished last append only when it is the last line after the
- * snapshot, and is left out.
+ * snapshot, and is left out; `afterSnapshot` says the buffer is a file's
+ * appended tail, whose first line already follows one.
  */
-function transcriptLines(buffer) {
+function transcriptLines(buffer, afterSnapshot = false) {
   const end = buffer.lastIndexOf(NEWLINE) + 1;
   if (!end) throw damagedTranscript();
   const ends = [];
@@ -359,7 +369,7 @@ function transcriptLines(buffer) {
     try {
       lines.push(JSON.parse(buffer.toString("utf8", start, ends[index] - 1)));
     } catch {
-      if (index === ends.length - 1 && index) return { lines, ends: ends.slice(0, index) };
+      if (index === ends.length - 1 && (index || afterSnapshot)) return { lines, ends: ends.slice(0, index) };
       throw damagedTranscript();
     }
   }
@@ -457,16 +467,33 @@ function transcriptChangeLine(saved, next) {
   return line === undefined ? snapshotLine(validateTranscriptRecord(next)) : line;
 }
 
+/** Keeps an entry as the newest, letting the oldest go while the kept ones are over CACHE_BYTES. */
 function remember(filePath, entry) {
-  transcriptCache.delete(filePath);
-  transcriptCache.set(filePath, entry);
-  if (transcriptCache.size > CACHE_LIMIT) transcriptCache.delete(transcriptCache.keys().next().value);
+  const { entries } = transcriptCache;
+  const before = entries.get(filePath);
+  if (before) {
+    entries.delete(filePath);
+    transcriptCache.bytes -= before.validBytes;
+  }
+  entries.set(filePath, entry);
+  transcriptCache.bytes += entry.validBytes;
+  for (const [oldest, kept] of entries) {
+    if (transcriptCache.bytes <= CACHE_BYTES || oldest === filePath) break;
+    entries.delete(oldest);
+    transcriptCache.bytes -= kept.validBytes;
+  }
   return entry;
 }
 
+/** The last END_CHECK_BYTES of `kept` followed by `added`, as a buffer of its own. */
+function endBytesOf(kept, added) {
+  const tail = added.subarray(Math.max(0, added.length - END_CHECK_BYTES));
+  return Buffer.from(Buffer.concat([kept || NO_BYTES, tail]).subarray(-END_CHECK_BYTES));
+}
+
 /**
- * The saved chat at filePath: `{ identity, record, version, validBytes, snapshotBytes, changeBytes }`
- * (parseTranscriptLog says what the sizes are). Rejects with
+ * The saved chat at filePath: `{ identity, record, version, validBytes, snapshotBytes, changeBytes, endBytes }`
+ * (parseTranscriptLog says what the sizes are; endBytes are the readable part's last bytes). Rejects with
  * ENOENT when there is none. The record is shared: never change it in place.
  * Concurrent readers of one unparsed file identity share its single read.
  * @param {string} filePath
@@ -477,13 +504,12 @@ async function readTranscriptLog(filePath, root = path.dirname(filePath)) {
   try {
     const stats = await handle.stat({ bigint: true });
     const identity = fileIdentity(stats);
-    const cached = transcriptCache.get(filePath);
+    const cached = transcriptCache.entries.get(filePath);
     if (cached?.identity === identity) return remember(filePath, cached);
     const key = `${filePath}\0${identity}`;
     let reading = transcriptReads.get(key);
     if (!reading) {
-      reading = readTranscriptBytes(handle, stats.size).then((buffer) => ({ identity, ...parseTranscriptLog(buffer) }))
-        .finally(() => transcriptReads.delete(key));
+      reading = readChangedTranscript(handle, stats, identity, cached).finally(() => transcriptReads.delete(key));
       transcriptReads.set(key, reading);
     }
     return remember(filePath, await reading);
@@ -492,13 +518,89 @@ async function readTranscriptLog(filePath, root = path.dirname(filePath)) {
   }
 }
 
-/** Exactly the bytes a file's identity names, even while another process appends. */
-async function readTranscriptBytes(handle, fileSize) {
-  const size = Number(fileSize);
+/**
+ * The chat a changed file holds: when it is the kept chat's file grown by appends (the same device and inode, still
+ * holding the kept part's last bytes where they were), only its new bytes are read and parsed, onto a copy of the
+ * kept record; otherwise the whole file.
+ */
+async function readChangedTranscript(handle, stats, identity, cached) {
+  if (cached?.endBytes && cached.identity.startsWith(`${stats.dev}:${stats.ino}:`) && stats.size > BigInt(cached.validBytes)) {
+    const from = cached.validBytes - cached.endBytes.length;
+    const bytes = await readTranscriptBytes(handle, from, stats.size);
+    if (bytes.subarray(0, cached.endBytes.length).equals(cached.endBytes)) {
+      const appended = appendedTranscript(cached, bytes.subarray(cached.endBytes.length));
+      if (appended) return { ...appended, identity };
+    }
+  }
+  const buffer = await readTranscriptBytes(handle, 0, stats.size);
+  const parsed = parseTranscriptLog(buffer);
+  return { identity, ...parsed, endBytes: endBytesOf(null, buffer.subarray(0, parsed.validBytes)) };
+}
+
+/**
+ * The kept chat with the lines appended after it applied, as a whole parse of the file would read it; null when a
+ * snapshot line was appended (the file is then read whole). Bytes after the last newline are an unfinished append.
+ */
+function appendedTranscript(cached, tail) {
+  if (tail.indexOf(NEWLINE) < 0) return { ...cached };
+  const { lines, ends } = transcriptLines(tail, true);
+  if (lines.some((line) => isPlainObject(line) && Object.hasOwn(line, "version"))) return null;
+  const record = ownedCopy(cached.record, lines);
+  const turnIds = new Set();
+  for (const line of lines) {
+    applyChange(record, line);
+    for (const [turnId] of line.turns || []) turnIds.add(turnId);
+  }
+  validateTranscriptRecord(record, turnIds);
+  const added = ends.at(-1) ?? 0;
+  return {
+    ...cached,
+    record,
+    validBytes: cached.validBytes + added,
+    changeBytes: cached.changeBytes + added,
+    endBytes: endBytesOf(cached.endBytes, tail.subarray(0, added))
+  };
+}
+
+/**
+ * A copy of a shared record that these change lines may change in place: its metadata and the turns they name are
+ * copied, and every other turn (and every message) is the shared one. It holds only what a whole parse gives
+ * (recordFromSnapshot's fields): a record this process saved also carries what its writer derived from it, such as
+ * JSKIT's message index, which would not list the messages the change lines add (25 Dec 2026: a steer reply's
+ * correction became a turn of its own when its message was missing from that index).
+ */
+function ownedCopy(record, changes) {
+  const copy = {
+    metadata: record.metadata,
+    rewound: record.rewound,
+    turns: new Map(record.turns),
+    ...(record.summary !== undefined ? { summary: record.summary } : {}),
+    ...(record.history !== undefined ? { history: record.history } : {})
+  };
+  for (const change of changes) {
+    if (!isPlainObject(change)) continue;
+    if (change.metadata !== undefined && copy.metadata === record.metadata) copy.metadata = structuredClone(record.metadata);
+    for (const entry of Array.isArray(change.turns) ? change.turns : []) {
+      const turnId = Array.isArray(entry) ? entry[0] : undefined;
+      const turn = record.turns.get(turnId);
+      if (!turn || copy.turns.get(turnId) !== turn) continue;
+      copy.turns.set(turnId, {
+        ...turn,
+        messages: Array.isArray(turn.messages) ? [...turn.messages] : turn.messages,
+        ...(turn.metadata !== undefined ? { metadata: structuredClone(turn.metadata) } : {})
+      });
+    }
+  }
+  return copy;
+}
+
+/** Exactly the bytes from `from` to the size a file's identity names, even while another process appends. */
+async function readTranscriptBytes(handle, from, fileSize) {
+  const size = Number(fileSize) - from;
   const buffer = Buffer.allocUnsafe(size);
   let read = 0;
   while (read < size) {
-    const { bytesRead } = await handle.read(buffer, read, size - read, read);
+    const { bytesRead } = await handle.read(buffer, read, size - read, from + read);
     if (!bytesRead) break;
     read += bytesRead;
   }
@@ -531,7 +633,9 @@ async function publishSnapshot(filePath, record, root = path.dirname(filePath)) 
     version: TRANSCRIPT_LOG_VERSION,
     validBytes: bytes,
     snapshotBytes: bytes,
-    changeBytes: 0
+    changeBytes: 0,
+    // The characters before the last END_CHECK_BYTES are one at least each; a pair the slice splits is left out.
+    endBytes: endBytesOf(null, Buffer.from(line.slice(-(END_CHECK_BYTES + 1))))
   });
 }
 
@@ -544,7 +648,7 @@ async function publishSnapshot(filePath, record, root = path.dirname(filePath)) 
  * it. A failed append is cut off again, so the file keeps only whole records.
  * Callers hold the session's mutation lease.
  * @param {string} filePath
- * @param {{ identity: string, record: object, version: number, validBytes: number, snapshotBytes: number, changeBytes: number } | null} saved
+ * @param {{ identity: string, record: object, version: number, validBytes: number, snapshotBytes: number, changeBytes: number, endBytes?: Buffer } | null} saved
  *   what readTranscriptLog returned; null for no file
  * @param {object} next
  * @param {string} [root] the session's folder, which holds the chat (the chat's own folder when not given)
@@ -584,7 +688,8 @@ async function writeTranscriptLog(filePath, saved, next, root = path.dirname(fil
       version: TRANSCRIPT_LOG_VERSION,
       validBytes: saved.validBytes + bytes.length,
       snapshotBytes: saved.snapshotBytes,
-      changeBytes: saved.changeBytes + bytes.length
+      changeBytes: saved.changeBytes + bytes.length,
+      endBytes: saved.endBytes ? endBytesOf(saved.endBytes, bytes) : undefined
     });
   } finally {
     await handle.close();

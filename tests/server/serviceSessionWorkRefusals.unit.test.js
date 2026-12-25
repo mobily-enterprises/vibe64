@@ -114,7 +114,10 @@ async function pullRequestSession(t) {
       readCurrentProject: async () => projectRecord,
       runProjectSourceExclusive: (operation) => operation()
     },
-    sessionAccess: { runMainAgentWrite: async (_id, _options, operation) => operation({ runtime, session }) },
+    sessionAccess: {
+      runMainAgentWrite: async (_id, _options, operation) => operation({ runtime, session }),
+      runRepositoryWrite: async (_id, options, operation) => operation({ ...options, runtime })
+    },
     sessionAgent: {},
     state: { shutdownSignal: new AbortController(), trackShutdownWork() {} },
     workspacePreparation: {},

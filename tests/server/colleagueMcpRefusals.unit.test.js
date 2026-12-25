@@ -47,7 +47,7 @@ async function answerFor(t, personActionContext) {
 }
 
 test("a failure that is not a refusal while checking the person is a 503 that says to try again", async t => {
-  const sent = await answerFor(t, async () => { throw new Error("ECONNRESET reading /var/lib/vibe64/hosts.json"); });
+  const sent = await answerFor(t, async () => { throw new Error("ECONNRESET reading /srv/editor/hosts.json"); });
   assert.equal(sent.status, 503);
   assert.equal(sent.body.error.message, "Vibe64 could not check this agent's access. Try again.");
 });

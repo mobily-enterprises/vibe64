@@ -45,7 +45,7 @@ it("cannot be dismissed while the file is being created, and can be otherwise", 
 it("says beside the field why a path cannot be created, as soon as it is typed", async () => {
   const { buttons, find, root, type } = await mount();
   expect(find("v-text-field").props.errorMessages).toBe("");
-  for (const typed of ["../x", "/etc/x", "a/../b", ".."]) {
+  for (const typed of ["../x", "/srv/x", "a/../b", ".."]) {
     await type(typed);
     expect(find("v-text-field").props.errorMessages, typed).toBe(REFUSAL);
     expect(buttons().find((button) => textOf(button).trim() === "Create").props.disabled, typed).toBe(true);

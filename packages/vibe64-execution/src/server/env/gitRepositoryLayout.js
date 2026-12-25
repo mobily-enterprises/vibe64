@@ -5,6 +5,7 @@
 // therefore name the folder it runs in: its top folder's real `.git` folder, a linked work tree the repository itself
 // registered for that top folder (the editor's own `git worktree add`), or a bare repository it runs in.
 // The checkpoint's one-job child loads this too, so it imports no package.
+import { realpathSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 
@@ -36,7 +37,9 @@ function gitRepositoryLayout(stdout = "") {
  * @param {{ commonDir: string, gitDir: string, top: string }} layout gitRepositoryLayout's
  */
 async function gitRepositoryLayoutRefusalReason(folder, { commonDir, gitDir, top }) {
-  const here = await realpath(folder);
+  // Synchronous, as gitRepositoryReadsKept.js's stamps: every editor Git command asks it, and the thread pool's queue
+  // behind the editor's large reads would hold each one for as long as those take.
+  const here = realpathSync.native(folder);
   if (!top) {
     return gitDir === commonDir && within(here, gitDir) ? "" : "its Git folder is another folder's";
   }

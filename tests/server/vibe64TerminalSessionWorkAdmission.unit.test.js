@@ -78,7 +78,9 @@ function deferred() {
 
 function agentWriteLockHarness({ holdFirst = false, secondValue = null } = {}) {
   // Like the session store, locks are keyed by name, so a different lock
-  // (for example goal settings) can nest inside the agent-write lock.
+  // (for example goal settings) can nest inside the agent-write lock. The
+  // first and second attempts are the agent-write lock's: what takes the
+  // session's repository lock first (workspace setup) holds agent-write inside it.
   const active = new Set();
   let attemptNumber = 0;
   const attempts = [];
@@ -87,8 +89,8 @@ function agentWriteLockHarness({ holdFirst = false, secondValue = null } = {}) {
   const releaseFirst = deferred();
 
   async function runSessionExclusive(sessionId, operationName, operation, options = {}) {
-    attemptNumber += 1;
-    const currentAttempt = attemptNumber;
+    if (operationName === "agent-write-mode") attemptNumber += 1;
+    const currentAttempt = operationName === "agent-write-mode" ? attemptNumber : 0;
     attempts.push({
       operationName,
       sessionId,
@@ -358,8 +360,9 @@ test("native replacement uses the service's write lock and access gate without s
   }
   const remove = f.runtime.store.deleteMetadataValue;
   f.runtime.store.deleteMetadataValue = async (id, key) => { await remove(id, key); delete f.session.metadata[key]; };
+  // Access is checked with the goal and native work, before the replacement takes the lock for its switch.
   f.service.configureAssistantRuntime({ readAssistantAccess: async () => {
-    assert.equal(lock.held, true); return { available: true, ownerOnly: false };
+    assert.equal(lock.held, false); return { available: true, ownerOnly: false };
   } });
   const input = { operationId: "replacement-one", expectedConversationId: "ses_predecessor", handover: "Continue the saved task." };
   const result = await f.service.replaceAgentConversation("session-1", input, { runtime: f.runtime });
@@ -1288,7 +1291,7 @@ test("output attempts invalidate output state in other clients", async (t) => {
   }]);
 });
 
-test("workspace setup admission uses the session agent-write lock", async (t) => {
+test("workspace setup admission takes the session's repository lock, then its agent-write lock", async (t) => {
   const lock = agentWriteLockHarness({ holdFirst: true });
   const { service, session } = await terminalServiceFixture(t, lock);
 
@@ -1309,9 +1312,11 @@ test("workspace setup admission uses the session agent-write lock", async (t) =>
   lock.releaseFirst();
   const prepared = await preparing;
   assert.equal(typeof prepared.state.status, "string");
+  // The competing start is refused at the repository lock the first one holds.
   assert.deepEqual(lock.attempts, [
+    { operationName: "session-repository-write", sessionId: session.sessionId },
     { operationName: "agent-write-mode", sessionId: session.sessionId },
-    { operationName: "agent-write-mode", sessionId: session.sessionId }
+    { operationName: "session-repository-write", sessionId: session.sessionId }
   ]);
 });
 
@@ -1348,7 +1353,8 @@ test("foreground chat waits for workspace setup admission instead of failing", a
 
   assert.equal(result.delivered, true, JSON.stringify(result));
   assert.equal(provider.promptCalls.length, 1);
-  assert.deepEqual(lock.attempts.slice(0, 2), [
+  assert.deepEqual(lock.attempts.slice(0, 3), [
+    { operationName: "session-repository-write", sessionId: session.sessionId },
     { operationName: "agent-write-mode", sessionId: session.sessionId },
     {
       operationName: "agent-write-mode",
@@ -1378,7 +1384,7 @@ test("assistant preparation waits for overlapping admission instead of reporting
     await preparing;
   }
   assert.equal((await checking).ok, true);
-  assert.equal(lock.attempts[1].waitMs, 10_000);
+  assert.equal(lock.attempts.filter((attempt) => attempt.operationName === "agent-write-mode")[1].waitMs, 10_000);
 });
 
 // The page prepares a session's assistant when it opens; a cold assistant (its provider starting, or setup holding the
@@ -2351,10 +2357,12 @@ test("retiring a recorded Save deletes its prepared ref while an assistant turn 
   await git(sourcePath, ["update-ref", `refs/vibe64/save/${digest}/prepared`, baseCommit]);
   // The person sent a message right after Save finished.
   session.agentRuns = [{ id: "run", state: "active" }];
+  const asked = lock.attempts.length;
   assert.deepEqual(await service.retireSessionWorkSave(session.sessionId, { operationId: "recorded-save" }), { ok: true });
   assert.equal(await git(sourcePath, ["for-each-ref", "--format=%(refname)", "refs/vibe64/save"]),
     "refs/vibe64/save/fixture/prepared");
-  assert.equal(lock.attempts.at(-1).operationName, "agent-write-mode");
+  // It takes only the repository lock: the active turn's agent-write lock is never asked for.
+  assert.deepEqual(lock.attempts.slice(asked).map((attempt) => attempt.operationName), ["session-repository-write"]);
   assert.equal(lock.held, false);
 });
 

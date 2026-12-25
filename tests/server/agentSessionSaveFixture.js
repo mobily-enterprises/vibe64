@@ -60,10 +60,11 @@ async function bounded(work, waitingFor, boundMs = BOUND_MS) {
  * the sessions feature fills them, and `vibe64-helper session ...` over the session command the terminals compose.
  * A session's `agentRuns` say whether its main chat turn runs; `steers` are the notes sent into a running turn.
  * @param {import("node:test").TestContext} t
- * @param {{ first?: string, sessionAgent?: object }} [options] the first session's id (the second is beta), and the
+ * @param {{ first?: string, logger?: object, sessionAgent?: object }} [options] the first session's id (the second is
+ *   beta), the session store's logger (silent by default; its session locks log each acquisition and release), and the
  *   agent the terminals' Save asks to name its commit (none answers by default, so Save names it from its checkpoint)
  */
-async function twoSessions(t, { first = "alpha", sessionAgent = {}, sessionWorkSaveContext } = {}) {
+async function twoSessions(t, { first = "alpha", logger = silentLogger, sessionAgent = {}, sessionWorkSaveContext } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-agent-session-save-"));
   // The service's own work after a Save or Update has answered (its Git upkeep) ends before its folders go.
   const state = createServiceState({ readClaudeAccountStatus: async () => ({ loggedIn: false }) });
@@ -90,7 +91,7 @@ async function twoSessions(t, { first = "alpha", sessionAgent = {}, sessionWorkS
     slug: "project"
   };
   const records = createVibe64SessionStore({
-    logger: silentLogger,
+    logger,
     projectContextRoot: path.join(root, "authority"),
     projectRuntimeRoot: path.join(root, "runtime"),
     projectSessionSourceRoot: path.join(root, "managed")

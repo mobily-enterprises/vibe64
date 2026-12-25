@@ -32,7 +32,7 @@ import { assertSessionTempRootFits } from "@local/vibe64-runtime/server/sessionT
 
 import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
 import { vibe64Error } from "@local/vibe64-core/server/core";
-import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { eventLoopDelaySince, logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { vibe64ErrorResponse, vibe64StatusCode } from "@local/vibe64-core/server/serverResponses";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { NO_PASS_RUN_PAGES } from "./passRunPage.js";
@@ -258,12 +258,15 @@ const SLOW_PLAN_COMMAND_MS = 2000;
  * refusal's code), one line per command, never the plan's text (23 Dec 2026: a Master pass's plan reads timed out for
  * minutes, and the editor's log showed nothing of where they waited). A command over 2 s logs at warn, with each
  * stage's time (planCommandStages.js) and `other`, what no stage names (23 Dec 2026, after hot patch 8d78ebf: plan
- * reads still took 9 to 15 s, and their info lines never reached the journal).
+ * reads still took 9 to 15 s, and their info lines never reached the journal). Each line also says how long the
+ * editor's event loop was delayed while the command ran (`eventLoopDelayMs`, eventLoopDelay.js, while the server
+ * measures it), so a command that waited reads apart from one queued behind other work on the main thread (25 Dec 2026).
  * @param {(sessionId: string, input: object, stages: ReturnType<typeof createPlanStages>) => Promise<object>} run
  * @param {() => number} now
  */
 async function loggedPlanCommand(logger, sessionId, input, run, now) {
   const startedAtMs = now();
+  const loopFrom = performance.now();
   const stages = createPlanStages(now);
   let code = "";
   try {
@@ -275,11 +278,13 @@ async function loggedPlanCommand(logger, sessionId, input, run, now) {
     const durationMs = now() - startedAtMs;
     const slow = durationMs > SLOW_PLAN_COMMAND_MS;
     const spent = slow ? stages.spent() : null;
+    const eventLoopDelayMs = eventLoopDelaySince(loopFrom);
     logOperationalEvent(logger, slow ? "warn" : "info", {
       code,
       component: "vibe64.agent_session_command",
       durationMs,
       event: "vibe64.agent_session_command.plan",
+      ...(eventLoopDelayMs ? { eventLoopDelayMs } : {}),
       ok: !code,
       operation: toText(input?.operation),
       sessionId,
@@ -747,7 +752,7 @@ function createAgentSessionCommandService({
 
   async function runPlanCommand(sessionId, input, stages) {
     const startedAtMs = now();
-    return runInSessionProject(sessionId, async ({ binding, store, descriptor }) => {
+    return runInSessionProject(sessionId, async ({ binding, store, descriptor, sourceRoot: source }) => {
       // The session's binding, store and records, then the chat's request.
       stages.add("session", now() - startedAtMs);
       const request = JSON.parse(await stages.time("session", () => store.readMetadataValue(sessionId, "assistant_routing_request")) || "null");
@@ -784,7 +789,7 @@ function createAgentSessionCommandService({
       try {
         // The AI's change records the session's source as it is now: the plan view counts the files changed since.
         result = await manageWorkPlan(context, replacesCompleted ? { ...input, archiveCurrent: true } : input, role, {
-          sourceState: () => sessionSourceState(store, sessionId, descriptor), agent: true, stages
+          sourceState: () => sessionSourceState(store, sessionId, descriptor), sourceRoot: source, agent: true, stages
         });
       } catch (error) {
         // A turn whose role only ticks hears which turn it is and how the person gets the change.

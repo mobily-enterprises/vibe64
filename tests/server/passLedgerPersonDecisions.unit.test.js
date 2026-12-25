@@ -198,8 +198,14 @@ test("a person's mark or a tick the AI writes by hand beside its plan counts for
   await store.createSession({ runtimeKind: "genesis", sessionId: SESSION });
   const context = { runtime: { store }, session: { sessionId: SESSION } };
   await createPassLedger(passLedgerDirectory(context), RUN, [{ path: "src/a.js" }, { path: "vendor/big.js" }]);
+  // The session's source holds both files: a listed file gone from it is left out as deleted (passLedgerDone.js).
+  const sourceRoot = path.join(root, "source");
+  for (const file of ["src/a.js", "vendor/big.js"]) {
+    await mkdir(path.dirname(path.join(sourceRoot, file)), { recursive: true });
+    await writeFile(path.join(sourceRoot, file), "export {};\n");
+  }
   const command = createAgentPassCommand({
-    runInSessionProject: (_sessionId, operation) => operation({ store, sourceRoot: root }),
+    runInSessionProject: (_sessionId, operation) => operation({ store, sourceRoot }),
     coverageFor: async () => assert.fail("nothing here ticks"),
     ledgerChanged: () => {}
   });

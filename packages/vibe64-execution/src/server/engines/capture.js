@@ -102,6 +102,9 @@ async function runCaptureCommand(command = "", args = [], options = {}) {
       return stopping;
     };
     if (execution?.id) capturedExecutions.set(execution.id, stop);
+    // A timeout ends the command itself; a child it started that still holds its output (a suite a listing ran) is
+    // its group's, stopped once the command has ended, or the capture would wait for that child's end.
+    void subprocess.timedOutExit.then(() => stop());
     processGroupId = Number(await subprocess.spawned);
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();

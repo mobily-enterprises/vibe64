@@ -11202,7 +11202,7 @@ test("failed goal cancellation preserves the goal for retry", async () => {
   });
 });
 
-test("goal Resume respects Save admission and protects the gap before a native turn starts", async () => {
+test("goal Resume reaches the goal while a Save pushes and protects the gap before a native turn starts", async () => {
   await withAgentMessageController(async ({ captures, runtime, sessionId, terminals }) => {
     assert.equal((await terminals.ensureAgentSession(sessionId)).ok, true);
     const provider = captures.provider;
@@ -11227,17 +11227,15 @@ test("goal Resume respects Save admission and protects the gap before a native t
     }), (error) => error === stopBeforeGit);
     await saveEntered.promise;
     try {
-      const blocked = await terminals.updateAgentGoal(sessionId, input);
-      assert.equal(blocked.code, "vibe64_agent_write_mode_busy");
-      assert.deepEqual(writes, []);
+      // A Save holds the session's repository lock, and the agent-write lock only for its start check (Save work's
+      // Program): Resume while it pushes reaches the native goal at once, as a message does.
+      const resumed = await terminals.updateAgentGoal(sessionId, input);
+      assert.equal(resumed.ok, true, JSON.stringify(resumed));
+      assert.deepEqual(writes, ["active"]);
     } finally {
       releaseSave.resolve();
       await saving;
     }
-
-    const resumed = await terminals.updateAgentGoal(sessionId, input);
-    assert.equal(resumed.ok, true, JSON.stringify(resumed));
-    assert.deepEqual(writes, ["active"]);
     assert.equal(provider.status, "idle", "The native scheduler has not started its turn yet");
     const pending = (await runtime.getSession(sessionId)).agentRuns.find((run) => run.providerGoalThreadId === goal.threadId);
     assert.equal(pending.providerGoalStatus, "active");

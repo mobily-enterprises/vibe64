@@ -11,8 +11,9 @@
 //   its page has no counts of findings.
 // - Each pass's done commit and date from Genesis's pass record (`listGenesisPasses`: its last completed run's time and
 //   the commit its next run counts from), done in this run when recorded since the run started. The listing also sizes
-//   every pass's runs by walking the source (about 200 ms on 6,000 files, growing with them), which the page never
-//   reads, so it is asked again only once HEAD or a pass-record file changed.
+//   every pass's runs by walking the source and its connected copies (listSessionPasses, as every listing of a
+//   session's passes is; about 200 ms on 6,000 files, growing with them), which the page never reads, so it is asked
+//   again only once HEAD, a pass-record file or the session's connected copies changed.
 // - The running pass and its counts from its ledger beside the plan (passLedger.js): the session's pass started last,
 //   in this run and not yet recorded done, its lines ticked of total and its latest tick.
 // The status lives in the session's Git directory, which a page's scheduled refresh (a fresh checkout of the saved
@@ -26,12 +27,14 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
 import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 
 import { passLedgerDirectory } from "./assistantWorkPlan.js";
 import { MASTER_PASS_TASK } from "./masterPassRecord.js";
 import { readPassLedger, startedPasses } from "./passLedger.js";
 import { ledgerLineRanges } from "./passLedgerReads.js";
+import { listSessionPasses } from "./planPasses.js";
 import { sourceGit } from "./readCoverage/sourceGit.js";
 
 // Where the session keeps its pages, one per run, beside its other host metadata, never in the source:
@@ -197,7 +200,7 @@ async function passRecordState(sourceRoot) {
 
 /**
  * The ledger a run's page reads: a Master pass's, the session's pass started last (the one that may be running); a
- * single pass's, its own; null with none. @param {object} context the plan's context (planDirectory) @param {string} run
+ * single pass's, its own; null with none. @param {object} context the plan's context (passLedgerDirectory) @param {string} run
  */
 async function runLedger(context, run) {
   const planFolder = passLedgerDirectory(context);
@@ -222,8 +225,9 @@ async function readPageIds(store, sessionId) {
  * @param {object} dependencies
  * @param {() => object | null} dependencies.readPages the installed pages service, or null
  * @param {(input: { projectRoot: string, run: string }) => Promise<object>} dependencies.inspectRun Genesis's run status
- * @param {(input: { projectRoot: string, rootMode: string }) => Promise<object>} dependencies.listPasses Genesis's pass
- *   listing (listGenesisPasses), its record of each pass's last completed run
+ * @param {(input: { projectRoot: string, connectedRoots: string[], rootMode: string }) => Promise<object>} dependencies.listPasses
+ *   Genesis's pass listing (listGenesisPasses), its record of each pass's last completed run, asked as every listing of
+ *   a session's passes is (planPasses.js listSessionPasses)
  * @param {(sessionId: string) => Promise<object>} dependencies.storeFor the session's store
  * @param {(store: object, sessionId: string) => Promise<{ id: string, name: string }>} dependencies.pageAuthor who the
  *   page is by, as the pages command names it
@@ -250,15 +254,19 @@ function createPassRunPages({
   const listings = new Map();
 
   /**
-   * Genesis's pass listing of a source, asked again only once HEAD or a record file changed since the one kept. The
-   * state is read before the listing, so a change made while Genesis lists is seen by the next send. A source whose
-   * state can't be read is asked every time; a listing that fails is not kept.
+   * Genesis's pass listing of the session's source with its connected copies (listSessionPasses), asked again only
+   * once HEAD, a record file or the copies changed since the one kept. The state is read before the listing, so a
+   * change made while Genesis lists is seen by the next send. A source whose state can't be read is asked every time; a
+   * listing that fails is not kept.
    */
-  async function passListing(sourceRoot) {
-    const state = await passRecordState(sourceRoot).catch(() => null);
+  async function passListing({ sessionId, sourceRoot, store }) {
+    const descriptor = await store.readSessionSourceDescriptor(sessionId);
+    const session = { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId };
+    const copies = sessionConnectedRoots(session).join("\0");
+    const state = await passRecordState(sourceRoot).then((records) => `${records}\0${copies}`, () => null);
     const kept = listings.get(sourceRoot);
     if (state && kept?.state === state) return kept.listing;
-    const listing = await listPasses({ projectRoot: sourceRoot, rootMode: "directory" });
+    const listing = await listSessionPasses(listPasses, session);
     if (state) {
       listings.delete(sourceRoot);
       listings.set(sourceRoot, { state, listing });
@@ -281,7 +289,7 @@ function createPassRunPages({
     const context = { runtime: { store }, session: { sessionId } };
     const [status, listing, ledger] = await Promise.all([
       inspectRun({ projectRoot: sourceRoot, run }),
-      passListing(sourceRoot).catch(() => null),
+      passListing({ sessionId, sourceRoot, store }).catch(() => null),
       runLedger(context, run).catch(() => null)
     ]);
     const data = encoded(passRunPageData({ run, status, listing, ledger, now: new Date(now()) }));
@@ -442,6 +450,7 @@ export {
   createPassesCommandGroup,
   NO_PASS_RUN_PAGES,
   PAGES_METADATA,
+  passRecordState,
   passRunPageData,
   REFRESH_MIN_INTERVAL_MS
 };

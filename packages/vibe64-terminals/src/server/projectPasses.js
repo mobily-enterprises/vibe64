@@ -14,6 +14,9 @@ import { passLedgerDirectory } from "./assistantWorkPlan.js";
 import { readFullTestSuitePass } from "./fullTestSuiteRecord.js";
 import { decidePassFiles as decideLedgerFiles, openPassFiles } from "./passLedgerPerson.js";
 import { listSessionPasses } from "./planPasses.js";
+import { passRecordState } from "./passRunPage.js";
+import { sourceGit } from "./readCoverage/sourceGit.js";
+import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
 
 /** @typedef {Awaited<ReturnType<typeof listGenesisPasses>>["passes"][number]} GenesisPass */
 /**
@@ -45,6 +48,19 @@ const COMMIT_HASH = /^[0-9a-f]{7,64}$/u;
 // It is not a Genesis pass.
 const FULL_TEST_SUITE_RECOMMEND = Object.freeze({ when: "after-change" });
 const recordUpdates = new Map();
+// The sessions' sources whose Genesis listing is kept, the latest used last.
+const LISTINGS_KEPT = 32;
+
+/**
+ * What a session's Genesis pass listing reads at: its source's HEAD and pass record files (passRunPage.js
+ * passRecordState), and each connected copy's HEAD, whose files a run is sized over too.
+ * @param {string} sourceRoot
+ * @param {string[]} connectedRoots
+ */
+async function listingState(sourceRoot, connectedRoots) {
+  const heads = await Promise.all(connectedRoots.map((root) => sourceGit(root, ["rev-parse", "--verify", "HEAD^{commit}"])));
+  return [await passRecordState(sourceRoot), ...connectedRoots.map((root, index) => `${root}\0${heads[index].trim()}`)].join("\0");
+}
 
 function projectPassesPath(projectRuntimeRoot) {
   return path.join(resolveProjectRuntimeRoot({ projectRuntimeRoot }), "settings", PROJECT_PASSES_FILE);
@@ -216,6 +232,33 @@ function createProjectPasses({
   /** The session's plan context, where its passes' ledgers are. */
   const planContext = (runtime, session, sessionId) => ({ runtime, session: { ...session, sessionId } });
 
+  // Each session source's last Genesis listing, by the state it was made at (listingState), shared by the reads that
+  // overlap it: Genesis's listing walks the whole source to size each pass's runs (about 200 ms on 6,000 files, and
+  // every open Passes page asked for it on each idle; 25 Dec 2026), and it changes only with a commit or a pass record.
+  const listings = new Map();
+
+  /**
+   * Genesis's passes for the session, asked again only once its source's HEAD, a pass record file or a connected
+   * copy's HEAD changed. A session without a source, or whose state can't be read, is asked every time; a listing that
+   * fails is not kept.
+   * @param {object} session
+   */
+  async function sessionListing(session) {
+    const sourceRoot = sessionSourcePath(session);
+    const state = sourceRoot ? await listingState(sourceRoot, sessionConnectedRoots(session)).catch(() => null) : null;
+    if (!state) return listSessionPasses(listPasses, session);
+    const kept = listings.get(sourceRoot);
+    if (kept?.state === state) return kept.listing;
+    const listing = listSessionPasses(listPasses, session);
+    listings.delete(sourceRoot);
+    listings.set(sourceRoot, { state, listing });
+    if (listings.size > LISTINGS_KEPT) listings.delete(listings.keys().next().value);
+    listing.catch(() => {
+      if (listings.get(sourceRoot)?.listing === listing) listings.delete(sourceRoot);
+    });
+    return listing;
+  }
+
   /** @param {string} sessionId */
   function readSessionPasses(sessionId) {
     return vibe64Result(() => readPasses(sessionId));
@@ -225,7 +268,7 @@ function createProjectPasses({
     const { runtime, session } = await sessionContext(sessionId);
     const sourceRoot = sessionSourcePath(session);
     const [{ unavailable, passes: genesisPasses, master }, records, suitePass, ledger] = await Promise.all([
-      listSessionPasses(listPasses, session),
+      sessionListing(session),
       readUsableProjectPassRecords(runtime.stateRoot),
       readFullTestSuitePass(runtime.stateRoot),
       // A ledger that can't be read leaves Passes without the running pass, never unlisted.
@@ -292,7 +335,7 @@ function createProjectPasses({
   async function changeRecommendation(sessionId, input) {
     const { runtime, session } = await sessionContext(sessionId);
     const known = input.passId === FULL_TEST_SUITE_ID
-      || (await listSessionPasses(listPasses, session)).passes.some(({ id }) => id === input.passId);
+      || (await sessionListing(session)).passes.some(({ id }) => id === input.passId);
     if (!known) {
       throw vibe64Error("That pass is not available in this project.", "vibe64_project_pass_unknown");
     }

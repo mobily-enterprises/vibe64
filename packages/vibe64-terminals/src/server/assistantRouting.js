@@ -275,6 +275,7 @@ function createAssistantRouting({
     agent,
     exclusive,
     exclusiveAfterWrites,
+    open,
     planFinish,
     serverRun,
     logger,

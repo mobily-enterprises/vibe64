@@ -16,7 +16,12 @@ import {
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import { requestInFlight } from "@local/vibe64-runtime/shared/assistantRequestState";
-import { replaceNativeConversation, requireCompletedConversationRewind } from "./assistantChangeover.js";
+import {
+  replaceNativeConversation,
+  requireCompletedConversationRewind,
+  requireCompletedNativeConversationReplacement
+} from "./assistantChangeover.js";
+import { throwIfAgentWriteBusy } from "@local/vibe64-runtime/server/agentWriteLock";
 import { isZapHandover, zapHandover, zapHandoverTime, zapNotice } from "../shared/conversationZap.js";
 import path from "node:path";
 import { vibe64Result } from "./terminalShared.js";
@@ -49,6 +54,45 @@ function unresolvedRouting(request, metadata) {
 
 function ephemeralInput(input = {}) {
   return { ...input, ephemeral: input.persistent !== true };
+}
+
+function failReplacement(message) {
+  throw new AppError(409, message, { code: "vibe64_conversation_replacement_unavailable" });
+}
+
+function savedReplacement(session) {
+  return JSON.parse(session.metadata.assistant_changeover || "null")?.replacement || null;
+}
+
+// What a replacement's checks were made against: its saved replacement and the current native conversation. The
+// switch goes on only while both are as they were checked.
+function replacementBasis(session) {
+  const saved = savedReplacement(session);
+  return JSON.stringify([saved?.operationId || "", saved?.status || "", session.metadata.agent_identity_conversation_id || ""]);
+}
+
+async function requireNoPendingRouting(sessionId, context) {
+  const conversations = await context.runtime.store.listSessionConversations(sessionId);
+  for (const metadata of [context.session.metadata, ...conversations.map((record) => record.routingMetadata || {})]) {
+    const routing = assistantRoutingRequestFromMetadata(metadata);
+    if (unresolvedRouting(routing, metadata) || routing?.helper) failReplacement("Finish pending routing and helper cleanup first.");
+  }
+}
+
+function requireEndedRoutedGoal(session) {
+  const pinnedGoal = assistantRoutingGoalFromMetadata(session.metadata);
+  if (pinnedGoal && !["complete", "completed", "cancelled"].includes(pinnedGoal.status)) failReplacement("Finish the routed goal first.");
+}
+
+// The ids of a session's current (not retired) native conversations, which a history retirement never deletes.
+function currentIds(session) {
+  return new Set(nativeConversationBindings(session).filter((entry) => !entry.retired).map((entry) => entry.conversationId));
+}
+
+function refuseCurrent(inventory, ids) {
+  if (inventory.conversations.some((entry) => ids.has(entry.conversationId))) {
+    throw new Error("Native deletion would include a current Vibe64 conversation.");
+  }
 }
 
 /**
@@ -180,7 +224,7 @@ function createServiceAgentConversations({
     // readable-check: allow method-probe - input validation: retirement requires the caller's preservation callback
     if (typeof options.beforeDelete !== "function") throw new TypeError("Native retirement requires a host preservation callback.");
     const runtime = options.runtime || await project.createRuntimeWithoutSource();
-    const retire = async (session, archived, publishArtifacts) => {
+    const retire = async (session, archived, publishArtifacts, recheck = doNothing) => {
       if (!archived && (session.status !== VIBE64_SESSION_STATUS.ACTIVE || sessionIsClosing(session) ||
           sessionHasActiveAgentRun(session) || workspaceSetup.isRunning(sessionId))) {
         throw new Error("Native history retirement requires an idle open session or a finalized archive.");
@@ -199,27 +243,18 @@ function createServiceAgentConversations({
         if (scope) binding = { ...scope, conversationId: input.conversationId, discovered: true };
       }
       if (!binding) throw new Error("The requested native conversation is not an archived binding or accepted predecessor.");
-      const currentBindings = archived ? [] : nativeConversationBindings(session).filter((entry) => !entry.retired);
-      const currentIds = new Set(currentBindings.map((entry) => entry.conversationId));
-      const result = await sessionAgent.retireConversationHistory(sessionId, binding, {
+      const current = archived ? new Set() : currentIds(session);
+      return sessionAgent.retireConversationHistory(sessionId, binding, {
         ...options,
         runtime,
         session,
         beforeDelete: async (inventory) => {
-          if (inventory.conversations.some((entry) => currentIds.has(entry.conversationId))) {
-            throw new Error("Native deletion would include a current Vibe64 conversation.");
-          }
-          return options.beforeDelete({ ...inventory, session, archived, ...(publishArtifacts ? { publishArtifacts } : {}) });
+          refuseCurrent(inventory, current);
+          const proof = await options.beforeDelete({ ...inventory, session, archived, ...(publishArtifacts ? { publishArtifacts } : {}) });
+          await recheck(binding, inventory);
+          return proof;
         }
       });
-      if (!archived && result?.ok === true) {
-        const state = JSON.parse(await runtime.store.readMetadataValue(sessionId, "assistant_changeover"));
-        // A predecessor retired before the next message reached its successor is not listed there yet.
-        state.retiredConversations = (state.retiredConversations || []).filter((entry) =>
-          entry.conversationId !== binding.conversationId || entry.assistantSelection.engineId !== binding.engineId);
-        await runtime.store.writeMetadataValue(sessionId, "assistant_changeover", JSON.stringify(state));
-      }
-      return result;
     };
     // A host already working in the finalized archive passes it in, so the
     // archive is extracted once for all of that host's work.
@@ -238,62 +273,129 @@ function createServiceAgentConversations({
         beforeWork: options.beforeArchiveWork
       });
     }
-    return sessionAccess.runMainAgentWrite(
+    // An open session's left-behind conversation: the provider's export, the host's backup and the deletion take
+    // minutes on a large history, so they run outside the agent-write lock, which messages wait on. The left-behind
+    // binding is never current and the host excludes its native writers; a changed history still refuses the deletion.
+    // The lock is taken only to re-check, just before deletion, that the binding is still left behind and not current,
+    // and to record its retirement. A failure or abort before deletion keeps the history for a later pass.
+    const inLock = async (operation) => throwIfAgentWriteBusy(await sessionAccess.runMainAgentWrite(
       sessionId,
       { ...options, runtime },
-      ({ session }) => retire(session, false),
+      ({ session }) => operation(session),
       { operation: "retire-native-history" }
-    );
-  }
-
-  // Replaces the native conversation inside the agent-write lock the caller holds; the lock is not reentrant, so
-  // replace and zap each take it once and share this.
-  async function replaceConversationInLock(sessionId, input, context) {
-    const fail = (message) => {
-      throw new AppError(409, message, { code: "vibe64_conversation_replacement_unavailable" });
-    };
-    if (context.session.status !== VIBE64_SESSION_STATUS.ACTIVE || sessionIsClosing(context.session) ||
-        sessionHasActiveAgentRun(context.session) || workspaceSetup.isRunning(sessionId)) {
-      fail("Native context can be replaced only in an idle, open session.");
-    }
-    await sessionAgent.requireAssistantAccess(sessionId, context);
-    const conversations = await context.runtime.store.listSessionConversations(sessionId);
-    for (const metadata of [context.session.metadata, ...conversations.map((record) => record.routingMetadata || {})]) {
-      const routing = assistantRoutingRequestFromMetadata(metadata);
-      if (unresolvedRouting(routing, metadata) || routing?.helper) fail("Finish pending routing and helper cleanup first.");
-    }
-    const saved = JSON.parse(context.session.metadata.assistant_changeover || "null");
-    if (saved?.replacement?.status !== "preparing") {
-      requireCompletedConversationRewind(context.session);
-      const goal = await sessionAgent.readGoal(sessionId, context);
-      if (!["available", "unsupported"].includes(goal?.status)) fail(`The goal couldn't be read: ${goal?.error || "its AI didn't say why. Try again."}`);
-      if (goal.goal && !["complete", "completed", "cancelled"].includes(goal.goal.status)) {
-        fail("Finish the native goal before replacing its conversation.");
+    ));
+    const session = await runtime.getSessionWithoutSource(sessionId);
+    requireCompletedNativeConversationReplacement(session);
+    const result = await retire(session, false, undefined, (binding, inventory) => inLock((latest) => {
+      options.signal?.throwIfAborted();
+      if (latest.status !== VIBE64_SESSION_STATUS.ACTIVE || sessionIsClosing(latest) ||
+          !nativeConversationBindings(latest, { retiredOnly: true }).some((entry) =>
+            entry.engineId === binding.engineId && entry.conversationId === binding.conversationId)) {
+        throw new Error("The native conversation is no longer left behind by an open session; its history is kept.");
       }
-      // The pin follows the native goal first, so one that ended or was replaced does not refuse (support case #89).
-      await settleGoal(sessionId, context, goal);
-      const settled = await assistantContext.assistantSessionOptions(sessionId, { ...context, session: undefined });
-      const pinnedGoal = assistantRoutingGoalFromMetadata(settled.session.metadata);
-      if (pinnedGoal && !["complete", "completed", "cancelled"].includes(pinnedGoal.status)) fail("Finish the routed goal first.");
-      const native = await sessionAgent.sessionState(sessionId, context);
-      if (native?.ok === false || native?.turn?.active || native?.terminal?.status === "running") {
-        fail("Stop native work and close its terminal before replacing context.");
-      }
-      const temporary = await sessionAgent.hasActiveTemporaryConversation(sessionId, {}, context);
-      if (temporary?.ok === false || temporary?.active || await sessionHasActiveAiTask(context.runtime.store, sessionId)) {
-        fail("Finish temporary assistant work before replacing native context.");
-      }
+      refuseCurrent(inventory, currentIds(latest));
+    }));
+    if (result?.ok === true) {
+      await inLock(async () => {
+        const state = JSON.parse(await runtime.store.readMetadataValue(sessionId, "assistant_changeover"));
+        // A predecessor retired before the next message reached its successor is not listed there yet.
+        state.retiredConversations = (state.retiredConversations || []).filter((entry) =>
+          entry.conversationId !== input.conversationId || entry.assistantSelection.engineId !== input.engineId);
+        await runtime.store.writeMetadataValue(sessionId, "assistant_changeover", JSON.stringify(state));
+      });
     }
-    const conversation = await mainConversations.open({ id: sessionId, context: { ...context, sessionId }, representation: "native" });
-    const result = await replaceNativeConversation(sessionId, input, context, sessionAgent, conversation);
-    await publishAgentSessionChanged(sessionId, { reason: "native-conversation-replaced" });
     return result;
   }
 
-  function replaceAgentConversation(sessionId, input = {}, options = {}) {
-    return sessionAccess.runMainAgentWrite(sessionId, options, (context) => (
-      replaceConversationInLock(sessionId, input, context)
-    ), { operation: "replace-agent-conversation" });
+  function requireOpenSessionAtRest(sessionId, session) {
+    if (session.status !== VIBE64_SESSION_STATUS.ACTIVE || sessionIsClosing(session) || workspaceSetup.isRunning(sessionId)) {
+      failReplacement("Native context can be replaced only in an idle, open session.");
+    }
+  }
+
+  // The checks that ask the AI (access, its goal, its native work, its temporary chats), made before the assistant
+  // lock: a goal read can take as long as its AI answers, and a message sent meanwhile goes through.
+  async function requireReplaceableConversation(sessionId, context) {
+    requireOpenSessionAtRest(sessionId, context.session);
+    if (sessionHasActiveAgentRun(context.session)) failReplacement("Native context can be replaced only in an idle, open session.");
+    await sessionAgent.requireAssistantAccess(sessionId, context);
+    await requireNoPendingRouting(sessionId, context);
+    // A replacement left preparing finishes as it was checked when it began.
+    if (savedReplacement(context.session)?.status === "preparing") return;
+    requireCompletedConversationRewind(context.session);
+    const goal = await sessionAgent.readGoal(sessionId, context);
+    if (!["available", "unsupported"].includes(goal?.status)) {
+      failReplacement(`The goal couldn't be read: ${goal?.error || "its AI didn't say why. Try again."}`);
+    }
+    if (goal.goal && !["complete", "completed", "cancelled"].includes(goal.goal.status)) {
+      failReplacement("Finish the native goal before replacing its conversation.");
+    }
+    // The pin follows the native goal first, so one that ended or was replaced does not refuse (support case #89).
+    await settleGoal(sessionId, context, goal);
+    const settled = await assistantContext.assistantSessionOptions(sessionId, { ...context, session: undefined });
+    requireEndedRoutedGoal(settled.session);
+    const native = await sessionAgent.sessionState(sessionId, context);
+    if (native?.ok === false || native?.turn?.active || native?.terminal?.status === "running") {
+      failReplacement("Stop native work and close its terminal before replacing context.");
+    }
+    const temporary = await sessionAgent.hasActiveTemporaryConversation(sessionId, {}, context);
+    if (temporary?.ok === false || temporary?.active || await sessionHasActiveAiTask(context.runtime.store, sessionId)) {
+      failReplacement("Finish temporary assistant work before replacing native context.");
+    }
+  }
+
+  // Under the assistant lock, on the session as it is now: the conditions a message or a goal sent while the AI was
+  // asked could have changed, none of which asks the AI.
+  async function requireStillReplaceable(sessionId, context, basis) {
+    const { session } = context;
+    requireOpenSessionAtRest(sessionId, session);
+    if (sessionHasActiveAgentRun(session)) failReplacement("Stop native work and close its terminal before replacing context.");
+    if (replacementBasis(session) !== basis) {
+      failReplacement("The conversation changed while its replacement was being checked. Try again.");
+    }
+    await requireNoPendingRouting(sessionId, context);
+    if (savedReplacement(session)?.status === "preparing") return;
+    requireCompletedConversationRewind(session);
+    requireEndedRoutedGoal(session);
+  }
+
+  /**
+   * Replaces the native conversation in two steps: the checks that ask the AI run before the assistant lock, which
+   * the replacement then takes only for the switch (preparing, closing the AI's session, ready), after checking again
+   * what could have changed meanwhile. `decide` reads a session and returns the replacement's input, or the answer
+   * when there is nothing to replace; it decides before the checks, and again under the lock.
+   * @param {string} sessionId
+   * @param {object} options
+   * @param {(session: object) => { input?: object, result?: object, notice?: object }} decide
+   * @returns {Promise<{ result: object, runtime: object, replaced?: boolean, notice?: object }>}
+   */
+  async function replaceConversation(sessionId, options, decide) {
+    const unlocked = await assistantContext.assistantSessionOptions(sessionId, { ...options, session: undefined });
+    const { runtime } = unlocked;
+    const planned = decide(unlocked.session);
+    if (!planned.input) return { ...planned, runtime };
+    await requireReplaceableConversation(sessionId, unlocked);
+    const basis = replacementBasis(unlocked.session);
+    let outcome = null;
+    const refused = await sessionAccess.runMainAgentWrite(sessionId, options, async (context) => {
+      const current = decide(context.session);
+      if (!current.input) {
+        outcome = current;
+        return;
+      }
+      await requireStillReplaceable(sessionId, context, basis);
+      const conversation = await mainConversations.open({ id: sessionId, context: { ...context, sessionId }, representation: "native" });
+      const result = await replaceNativeConversation(sessionId, current.input, context, sessionAgent, conversation);
+      outcome = { result, replaced: true };
+    }, { operation: "replace-agent-conversation" });
+    // A busy lock answers with its holder's refusal.
+    if (!outcome) return { result: refused, runtime };
+    if (outcome.replaced) await publishAgentSessionChanged(sessionId, { reason: "native-conversation-replaced" });
+    return { ...outcome, runtime };
+  }
+
+  async function replaceAgentConversation(sessionId, input = {}, options = {}) {
+    return (await replaceConversation(sessionId, options, () => ({ input }))).result;
   }
 
   /**
@@ -309,8 +411,8 @@ function createServiceAgentConversations({
       throw new AppError(400, "Zap requires an operation id of at most 200 characters.", { code: "vibe64_conversation_zap_invalid" });
     }
     // The chat's notice at the zap, written once per zap (its message id) and shown to its open chats, highlighted.
-    async function writeZapNotice(context, replacement) {
-      const turn = await context.runtime.store.writeConversationSystemMessage(sessionId, {
+    async function writeZapNotice({ store }, replacement) {
+      const turn = await store.writeConversationSystemMessage(sessionId, {
         messageId: `conversation-zap-${replacement.operationId}`,
         text: zapNotice(replacement.handover),
         // Its time as a field, so the chat highlights it on the viewer's own clock (vibe64ConversationPresentation.js).
@@ -323,29 +425,24 @@ function createServiceAgentConversations({
         });
       }
     }
-    // The replacement's operation name, so the lock lets a zap's preparing replacement finish.
-    return sessionAccess.runMainAgentWrite(sessionId, options, async (context) => {
-      const { metadata } = context.session;
-      const saved = JSON.parse(metadata.assistant_changeover || "null")?.replacement;
+    const outcome = await replaceConversation(sessionId, options, (session) => {
+      const saved = savedReplacement(session);
       const retry = saved?.operationId === operationId;
-      if (retry && saved.status !== "preparing") {
-        // A retry after a zap whose notice wasn't written writes it now.
-        await writeZapNotice(context, saved);
-        return { ok: true, zapped: true, replacement: saved };
-      }
+      // A retry after a zap whose notice wasn't written writes it now.
+      if (retry && saved.status !== "preparing") return { result: { ok: true, zapped: true, replacement: saved }, notice: saved };
       // A zap whose next message hasn't gone yet already reset the context: zapping again changes nothing.
-      if (saved?.status === "ready" && isZapHandover(saved.handover)) return { ok: true, zapped: true, replacement: saved };
+      if (saved?.status === "ready" && isZapHandover(saved.handover)) return { result: { ok: true, zapped: true, replacement: saved } };
       // A preparing retry passes its saved predecessor and handover, so it matches the operation exactly.
-      const conversationId = retry ? saved.previous.conversationId : metadata.agent_identity_conversation_id || "";
-      if (!conversationId) return { ok: true, zapped: false };
-      const result = await replaceConversationInLock(sessionId, {
-        operationId,
-        expectedConversationId: conversationId,
-        handover: retry ? saved.handover : zapHandover()
-      }, context);
-      await writeZapNotice(context, result.replacement);
-      return { ...result, zapped: true };
-    }, { operation: "replace-agent-conversation" });
+      const conversationId = retry ? saved.previous.conversationId : session.metadata.agent_identity_conversation_id || "";
+      if (!conversationId) return { result: { ok: true, zapped: false } };
+      return { input: { operationId, expectedConversationId: conversationId, handover: retry ? saved.handover : zapHandover() } };
+    });
+    if (outcome.replaced) {
+      await writeZapNotice(outcome.runtime, outcome.result.replacement);
+      return { ...outcome.result, zapped: true };
+    }
+    if (outcome.notice) await writeZapNotice(outcome.runtime, outcome.notice);
+    return outcome.result;
   }
 
   function createEphemeralAgentConversation(scope = {}, input = {}, options = {}) {

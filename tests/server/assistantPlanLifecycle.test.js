@@ -739,9 +739,13 @@ test("direct pair readers hold the original per-path queue until referenced docu
       ? path.join(directory, "archive", saved.artifactRevision + ".json")
       : path.join(directory, "current.json");
     const recordText = await readFile(recordPath, "utf8");
-    // History keeps an unchanged archive's summary; a newer record time makes
-    // this reader read the record again, as its first read does.
-    if (reader === "history") await utimes(recordPath, new Date(), new Date(Date.now() + 1000));
+    // History keeps an unchanged archive's summaries; a changed archive folder
+    // and a newer record time make this reader read the record again, as its
+    // first read does.
+    if (reader === "history") {
+      await utimes(recordPath, new Date(), new Date(Date.now() + 1000));
+      await utimes(path.dirname(recordPath), new Date(), new Date(Date.now() + 1000));
+    }
     const probe = await open(recordPath, "r");
     const prototype = Object.getPrototypeOf(probe);
     await probe.close();
@@ -817,6 +821,9 @@ test("an archived plan Vibe64 cannot read is named and left out of History, and 
   const firstRecord = path.join(directory, "archive", first.artifactRevision + ".json");
   await chmod(firstRecord, 0o000);
   t.after(() => chmod(firstRecord, 0o600).catch(() => {}));
+  // History is kept while its archive folder is unchanged; a change there (here only its time) checks each archived
+  // plan's files again.
+  await utimes(path.dirname(firstRecord), new Date(), new Date(Date.now() + 1000));
 
   const history = await manageWorkPlan(f.context, { operation: "history" }, "user");
   assert.deepEqual(history.history.map(item => item.title), ["Second plan"]);
@@ -858,10 +865,13 @@ test("cleanup keeps a stray or unreadable file among plan documents, names it, a
   await writeFile(unreadable, "# Progress\nSomeone else's\n", { mode: 0o000 });
   t.after(() => chmod(unreadable, 0o600).catch(() => {}));
 
+  // A progress-write retires only what it replaced; the sweep of both folders comes with the next archive.
   const written = await f.change("progress-write", "junior", { progressText: "# Progress\nKept going\n" });
   assert.equal(written.progressText, "# Progress\nKept going\n");
-  assert.deepEqual(written.planFileProblems.map(problem => problem.path).sort(), [unreadable, stray].sort());
-  assert.ok(written.warning.includes(stray) && written.warning.includes(unreadable), "the warning names both files");
+  assert.equal(written.planFileProblems, undefined, "a progress-write reads no other document");
+  const archived = await f.change("archive");
+  assert.deepEqual(archived.planFileProblems.map(problem => problem.path).sort(), [unreadable, stray].sort());
+  assert.ok(archived.warning.includes(stray) && archived.warning.includes(unreadable), "the warning names both files");
   assert.equal(await readFile(stray, "utf8"), "kept\n");
   await chmod(unreadable, 0o600);
   assert.equal(await readFile(unreadable, "utf8"), "# Progress\nSomeone else's\n", "the unreadable document was kept");

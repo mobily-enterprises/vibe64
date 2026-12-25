@@ -42,6 +42,11 @@ function stageDurations(stages) {
  * outcome. Each work's timing is logged when it ends (`<component>.timing`, at warn when held or slow): each stage's
  * start from its arrival (`stages`) and how long it took (`stageMs`); and each held answer (`<component>.held`).
  *
+ * With `handOverMs`, a work that ended after every run of it had answered as held keeps its outcome for the key's
+ * next run, which answers with it, or rejects with its error, once, within `handOverMs` of its end, instead of starting
+ * the work again: a page that repeats its request after a pause (the page's assistant preparation, which repeats every
+ * few seconds) gets a work that ended between its repeats. Without it, every run after the work ended starts it again.
+ *
  * `held(operation)` is awaited once, before a work's first held answer goes out, and `settled(operation)` when it
  * ends, before its outcome is read; a hook's failure is logged, never the work's. Both receive the live operation:
  * `{ operationId, key, receivedAt, settled, waitingFor, stages, heldAnswer, elapsedMs, result, error }`, which is
@@ -52,6 +57,7 @@ function stageDurations(stages) {
  * @param {number} [options.answerMs]
  * @param {number} [options.outcomeMs]
  * @param {number} [options.slowMs]
+ * @param {number} [options.handOverMs] how long an outcome no run answered with waits for the key's next run; 0: none
  * @param {{ timing?: string, held?: string }} [options.events] the log event names, by default `<component>.timing`
  *   and `<component>.held`
  * @param {(operation: object) => object} [options.fields]
@@ -64,6 +70,7 @@ function createHeldWork({
   answerMs = HELD_ANSWER_MS,
   outcomeMs = HELD_OUTCOME_MS,
   slowMs = SLOW_WORK_MS,
+  handOverMs = 0,
   events = {},
   fields = noFields,
   held = doNothing,
@@ -107,7 +114,9 @@ function createHeldWork({
       stages: { received: 0 },
       settled: false,
       outcome: null,
-      heldAnswer: false
+      heldAnswer: false,
+      // Whether a run has answered with the outcome; one that none has is handed to the next run (`handOverMs`).
+      answered: false
     };
     entry.operation = Object.freeze({
       operationId: entry.operationId,
@@ -170,8 +179,13 @@ function createHeldWork({
     return entry;
   }
 
+  /** Whether an ended work's outcome goes to the next run: no run answered with it, and it ended within `handOverMs`. */
+  function handsOver(entry) {
+    return !entry.answered && Date.now() - entry.receivedAt - entry.stages.finished < handOverMs;
+  }
+
   /**
-   * Runs the key's work, or joins it while it runs.
+   * Runs the key's work, or joins it while it runs; with `handOverMs`, answers with an ended work's outcome no run had.
    * @template T
    * @param {string} key
    * @param {(controls: { stage: (name: string) => void, signal: AbortSignal }) => T | Promise<T>} work
@@ -180,13 +194,14 @@ function createHeldWork({
    */
   async function run(key, work, runFields = {}) {
     const existing = entries.get(key);
-    const entry = existing && !existing.settled ? existing : start(key, work, runFields);
+    const entry = existing && (!existing.settled || handsOver(existing)) ? existing : start(key, work, runFields);
     const answered = new AbortController();
     const outcome = await Promise.race([
       entry.done,
       delay(answerMs, null, { ref: false, signal: answered.signal }).catch(() => null)
     ]).finally(() => answered.abort());
     if (outcome) {
+      entry.answered = true;
       if (outcome.error) throw outcome.error;
       return { settled: true, result: outcome.result };
     }

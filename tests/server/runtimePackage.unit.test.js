@@ -425,7 +425,8 @@ test("runtime release relocates, runs native and browser services, and packs wit
       }
     }
     await assert.rejects(execute(process.execPath, [path.join(installed, "bin/run.js"), "training"]),
-      error => error.code === 1 && /Usage: vibe64 training validate/u.test(error.stderr));
+      // The training command's whole usage (the Quality pass's), each command on its own line.
+      error => error.code === 1 && /Usage: vibe64 training <command>\n {2}validate <topic-directory>\n/u.test(error.stderr));
     assert.equal(await readFile(path.join(installed, "docs/training-content.md"), "utf8"),
       await readFile(path.join(appRoot, "docs/training-content.md"), "utf8"));
     const authorTemplate = path.join(installed, "docs/templates/learn-topic");

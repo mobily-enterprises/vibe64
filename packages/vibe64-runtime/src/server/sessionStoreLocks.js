@@ -6,6 +6,7 @@ import {
   finishConversationOperation as finishSessionOperation
 } from "@jskit-ai/assistant-core/server/conversation";
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { writePrivateTextFile } from "./sessionFiles.js";
 import { acquireSessionLock, sessionLockPath } from "./sessionLocks.js";
@@ -16,9 +17,43 @@ import { readDirectoryEntries, readTextIfExists, sortedFileNames } from "./sessi
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
 
 const SESSION_MUTATION_LOCK_WAIT_MS = 60_000;
+// A write that waits longer than this for its session's lock is logged with what waited and what it waited behind.
+const SLOW_LOCK_WAIT_MS = 1_000;
+// The frames a waiting write is named by: its callers', never the lock's own.
+const SITE_FRAMES = 3;
+const LOCK_MACHINERY_FILES = new Set(["sessionStoreLocks.js", "sessionRecords.js"]);
 // readable-check: allow no-process-state - per-process: this process's queue of writers per session; the session lock on disk keeps out the writers of other processes
 const sessionMutationChains = new Map();
+// readable-check: allow no-process-state - per-process: where the write queued last for each key came from, so the next one can say what it waited behind
+const lastQueuedSites = new Map();
 const sessionExclusiveContext = new AsyncLocalStorage();
+
+/**
+ * Where a queued write came from, its stack kept unformatted until a slow wait reads it.
+ * @param {Function} below the frames from this function up are left out
+ */
+function callSite(below) {
+  const site = {};
+  Error.captureStackTrace(site, below);
+  return site;
+}
+
+/**
+ * A call site as its first callers outside the lock's own files: "function file.js:line", async callers included.
+ * @param {{ stack?: string } | undefined} site
+ * @returns {string[] | null}
+ */
+function describedSite(site) {
+  if (!site) return null;
+  return String(site.stack || "").split("\n").slice(1).flatMap((line) => {
+    const text = line.trim().replace(/^at /u, "");
+    const located = text.match(/^(.*?)\s*\((.+):(\d+):\d+\)$/u) || text.match(/^()(.+):(\d+):\d+$/u);
+    if (!located) return [];
+    const [, name, file, row] = located;
+    const base = path.basename(file);
+    return file.startsWith("node:") || LOCK_MACHINERY_FILES.has(base) ? [] : [`${name || "(anonymous)"} ${base}:${row}`];
+  }).slice(0, SITE_FRAMES);
+}
 
 /**
  * Starts `operation` without the session locks its caller holds. Work a lock
@@ -62,14 +97,41 @@ function createSessionStoreLocks({ state, storePaths }) {
   }
 
   /**
+   * A write that waited over a second for its session's lock (the writers queued before it in this process, then the
+   * lock on disk), with what waited and the write queued before it, each by its first callers (25 Dec 2026: turn
+   * starts of 20 s and more on a busy editor, and nothing said what they waited for). Diagnostic only.
+   */
+  function logSlowLockWait(sessionPaths, lockName, waitedMs, site, behind) {
+    try {
+      logOperationalEvent(state.logger, "warn", {
+        component: "vibe64.session_lock",
+        event: "vibe64.session_lock.slow_wait",
+        sessionId: sessionPaths.sessionId,
+        lockName,
+        waitedMs: Math.round(waitedMs),
+        waiting: describedSite(site),
+        behind: describedSite(behind)
+      }, "A session record write waited over a second for its lock.");
+    } catch {
+      // A log line never stops the write it describes.
+    }
+  }
+
+  /**
    * Serialize in-process writers on queueKey, then hold the cross-process
    * session lock for the operation.
    */
   function withQueuedSessionLock(queueKey, sessionPaths, lockName, { timeoutMessage, timeoutCode }, operation) {
-    return enqueueSessionMutation(queueKey, async () => {
+    const queuedAt = performance.now();
+    const site = callSite(withQueuedSessionLock);
+    const behind = lastQueuedSites.get(queueKey);
+    lastQueuedSites.set(queueKey, site);
+    const queued = enqueueSessionMutation(queueKey, async () => {
       const release = await acquireStoreSessionLock(sessionPaths, lockName, {
         waitMs: SESSION_MUTATION_LOCK_WAIT_MS
       });
+      const waitedMs = performance.now() - queuedAt;
+      if (waitedMs > SLOW_LOCK_WAIT_MS) logSlowLockWait(sessionPaths, lockName, waitedMs, site, behind);
       if (!release) {
         throw vibe64Error(`${timeoutMessage.replace(/\.$/u, "")}. Another change is still running; try again in a moment.`, timeoutCode);
       }
@@ -78,6 +140,9 @@ function createSessionStoreLocks({ state, storePaths }) {
       } finally {
         await release();
       }
+    });
+    return queued.finally(() => {
+      if (lastQueuedSites.get(queueKey) === site) lastQueuedSites.delete(queueKey);
     });
   }
 

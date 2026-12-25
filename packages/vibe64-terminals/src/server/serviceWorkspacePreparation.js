@@ -56,12 +56,16 @@ function createServiceWorkspacePreparation({
   }
 
   /**
-   * Starts preparation inside the agent write and returns once it has started: its completion is awaited
-   * outside the lock, so an Update or a message is never held back while the steps run.
+   * Starts preparation inside the session's repository lock and then the agent write, and returns once it has
+   * started: its completion is awaited outside the locks, so an Update or a message is never held back while the
+   * steps run. A Save or Update changing the source holds the repository lock for its whole run, so no preparation
+   * starts on a source it is changing.
    */
   async function prepareWorkspaceSetup(sessionId = "", options = {}) {
     const prepare = (context) => prepareWorkspaceSetupInsideAgentWrite(sessionId, context);
-    return sessionAccess.runMainAgentWrite(sessionId, options, prepare, { operation: "prepare-workspace", waitMs: options.waitMs });
+    const lockOptions = { operation: "prepare-workspace", waitMs: options.waitMs };
+    const underRepository = (locked) => sessionAccess.runMainAgentWrite(sessionId, locked, prepare, lockOptions);
+    return sessionAccess.runRepositoryWrite(sessionId, options, underRepository, lockOptions);
   }
 
   /**

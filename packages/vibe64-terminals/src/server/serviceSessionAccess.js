@@ -5,7 +5,8 @@ import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { readProjectRuntimeOpenState } from "@local/vibe64-core/server/projectRuntimeOpenState";
 import {
   runVibe64AgentWriteExclusive,
-  runVibe64RenewalAgentWriteExclusive
+  runVibe64RenewalAgentWriteExclusive,
+  runVibe64SessionRepositoryExclusive
 } from "@local/vibe64-runtime/server/agentWriteLock";
 import { isRecord } from "@jskit-ai/kernel/shared/support/normalize";
 
@@ -121,6 +122,17 @@ function createServiceSessionAccess({
   }
 
   /**
+   * Runs `operation` under the session's repository lock (agentWriteLock.js's VIBE64_SESSION_REPOSITORY_LOCK), with
+   * the caller's options and the project runtime; busy, it answers the busy refusal naming the holder. Taken before
+   * the agent-write lock, never inside it.
+   */
+  async function runRepositoryWrite(sessionId, options, operation, lockOptions = {}) {
+    const runtime = options.runtime || await project.createRuntimeWithoutSource();
+    const exclusive = await runVibe64SessionRepositoryExclusive(runtime, sessionId, () => operation({ ...options, runtime }), lockOptions);
+    return exclusive.value;
+  }
+
+  /**
    * The project runtime and session a call works on: the caller's runtime and
    * session when given (the session only when it is this one), else fresh reads.
    */
@@ -225,6 +237,7 @@ function createServiceSessionAccess({
     readAssistantSession,
     runHiddenSessionRenewalAgentWrite,
     runMainAgentWrite,
+    runRepositoryWrite,
     sessionContext
   });
 }

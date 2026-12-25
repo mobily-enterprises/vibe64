@@ -2,7 +2,7 @@ import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { pathExists, vibe64Error } from "@local/vibe64-core/server/core";
 import { sessionSourcePath, sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
 import { assistantRoutingRequestFromMetadata, assistantRoutingStatusIsPending } from "@local/vibe64-runtime/shared/assistantRouting";
-import { runVibe64AgentWriteExclusive } from "@local/vibe64-runtime/server/agentWriteLock";
+import { runVibe64RepositoryAndAgentWriteExclusive } from "@local/vibe64-runtime/server/agentWriteLock";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { createHeldRequests } from "@local/vibe64-core/server/heldRequests";
 import { publicSession, sessionResult } from "./sessionResults.js";
@@ -215,7 +215,8 @@ function createSessionArchive({
     const cancelledRouting = new Map();
     while (true) {
       stage("session-write");
-      const exclusive = await runVibe64AgentWriteExclusive(runtime, sessionId, async () => {
+      // The repository lock first: no Save, Update or other repository write runs while the session closes.
+      const exclusive = await runVibe64RepositoryAndAgentWriteExclusive(runtime, sessionId, async () => {
         if (setupRunner.isRunning(sessionId)) {
           throw vibe64Error("Wait for workspace preparation to finish before archiving this session.", "vibe64_workspace_setup_running");
         }

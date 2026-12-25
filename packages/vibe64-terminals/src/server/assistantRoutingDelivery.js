@@ -213,6 +213,7 @@ function createAssistantRoutingDelivery({
     const currentSelection = vibe64AssistantSelectionFromMetadata(context.session.metadata);
     const expected = followup ? state.deliverySelection : state.observedSelection;
     const { goal, pinned } = await records.currentGoal(sessionId, context);
+    records.mark(state.messageId, "delivery-goal-read");
     const workflow = assistantGoalIsActive(goal) && pinned?.workflowEngineId;
     if ((workflow && workflow !== state.workflowEngineId) ||
         !sameVibe64AssistantSelection(currentSelection, expected) &&
@@ -221,6 +222,7 @@ function createAssistantRoutingDelivery({
     }
     if (state.helper) throw failure("The routing helper still needs cleanup before this request can be delivered.", "vibe64_assistant_routing_delivery_cleanup_required");
     const native = await agent.sessionState(sessionId, context);
+    records.mark(state.messageId, "delivery-state-read");
     if (native?.turn?.active) throw failure("Wait for the current turn to finish before sending a new request.", "vibe64_assistant_routing_turn_active");
     // The goal read above is already inside this same exclusive section.
     if (followup && assistantGoalIsActive(goal)) {
@@ -242,12 +244,14 @@ function createAssistantRoutingDelivery({
             !((state.stage === "review" || checks) && plan?.status === "completed")) {
         throw failure("The conversation or plan changed before continuation. Stop this handoff and send a new request.", "vibe64_assistant_routing_continuation_changed");
       }
+      records.mark(state.messageId, "continuation-checked");
     }
     if (!followup && state.mode === "auto" && state.input.planRevision) {
       const plan = await readWorkPlan(context);
       if (!plan || plan.status !== "active" || plan.revision !== state.input.planRevision) {
         throw failure("The active plan changed before execution started. Read it and send your execution request again.", "vibe64_assistant_routing_execution_plan_changed");
       }
+      records.mark(state.messageId, "execution-plan-read");
     }
     const includePlanInstructions = !taskPurpose && (state.mode === "auto" || ["senior", "junior"].includes(state.mode));
     // A typed UI pass message names its scope as the request its Genesis task
@@ -258,6 +262,7 @@ function createAssistantRoutingDelivery({
     // with Genesis's requests last. One the person's message carries on (admission joins it) leads with that message.
     if (planReview && !followup) {
       request = [state.steering?.length ? input.message : "", await records.planReviewMessage(context, state)].filter(Boolean).join("\n\n");
+      records.mark(state.messageId, "plan-review-message");
     }
     // A message the person sent while they paused the plan is a request of its own, as is Colleague's while the plan
     // waits for the person, and one while its final check runs leaves the check running: its turn hears so. Another
@@ -274,6 +279,7 @@ function createAssistantRoutingDelivery({
       ].filter(Boolean);
       request = [...notes.map((note) => `[Vibe64: ${note}]`), request].join("\n\n");
     }
+    if (!followup) records.mark(state.messageId, "plan-state-read");
     // An implementation turn starts with where the session's transcripts end, so its report is refused only for a whole
     // suite it ran itself (refuseWholeSuiteRun), also when it makes the plan it then works; and with the active plan's
     // items as they are and the session's source, so its report can tell whether it changed files without moving an
@@ -291,6 +297,7 @@ function createAssistantRoutingDelivery({
       };
       const startNote = state.planInvolved === true ? workPlanStartNote(step) : "";
       if (startNote) request = `[Vibe64: ${startNote}]\n\n${request}`;
+      records.mark(state.messageId, "turn-start-read");
     }
     // A pass's own plan's Review and Deslop is that review, not the pass again.
     let intent = (!planReview && taskPurpose) || (["review", QUEUED_START_STAGE].includes(state.stage) ? state.stage : "");
@@ -328,6 +335,7 @@ function createAssistantRoutingDelivery({
     if (!genesisTask && state.stage === "review") genesisTask = "review";
     if (outcomeInstructions && !planReview && !taskPurpose) message += "\n\n" + outcomeInstructions;
     await prepareSelection(sessionId, selection, context);
+    records.mark(state.messageId, "selection-prepared");
     state.deliverySelection = selection;
     // Save the delivery selection before the session selection changes. The
     // sending status adds no recovery meaning before dispatch, so one save
@@ -335,12 +343,14 @@ function createAssistantRoutingDelivery({
     moveRequest(state, "send");
     state.delivery = "sending";
     await records.save(context, state);
+    records.mark(state.messageId, "sending-saved");
     const switched = !sameVibe64AssistantSelection(vibe64AssistantSelectionFromMetadata(context.session.metadata), selection);
     selectedContext.session.metadata = {
       ...context.session.metadata,
       [VIBE64_ASSISTANT_SELECTION_METADATA]: serializeVibe64AssistantSelection(selection)
     };
     await store.writeMetadataValue(sessionId, VIBE64_ASSISTANT_SELECTION_METADATA, serializeVibe64AssistantSelection(selection));
+    records.mark(state.messageId, "selection-written");
     // The main chat's routing saves read nothing of the session (assistantRoutingRecords.js): its switch of assistant is
     // the one change to what its viewers read.
     if (switched && !context.routingConversationId) await records.announceSelection(context);

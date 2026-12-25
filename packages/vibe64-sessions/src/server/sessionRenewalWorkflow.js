@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { ASSISTANT_ROUTING_METADATA, assistantRoutingPreferences } from "@local/vibe64-runtime/shared/assistantRouting";
-import { runVibe64AgentWriteExclusive } from "@local/vibe64-runtime/server/agentWriteLock";
+import { runVibe64RepositoryAndAgentWriteExclusive } from "@local/vibe64-runtime/server/agentWriteLock";
 import { VIBE64_ASSISTANT_SELECTION_METADATA, serializeVibe64AssistantSelection } from "@local/vibe64-runtime/shared";
 import { VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server/sessionStore";
 import {
@@ -415,7 +415,8 @@ function createRenewalWorkflow({
         await runtime.store.readStatusForRenewal(sessionId)
       );
       if (sourceStatus === VIBE64_SESSION_STATUS.ACTIVE) {
-        const exclusive = await runVibe64AgentWriteExclusive(runtime, sessionId, async () => {
+        // The repository lock first: no Save or Update runs while the source quiesces.
+        const exclusive = await runVibe64RepositoryAndAgentWriteExclusive(runtime, sessionId, async () => {
           admission.assertWorkflowAdmissionOpen();
           const current = await readSessionRenewalState(runtime, sessionId);
           admission.assertWorkflowAdmissionOpen();

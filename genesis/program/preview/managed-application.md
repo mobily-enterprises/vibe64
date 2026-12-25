@@ -578,11 +578,18 @@ The scoped runner reads the target's ready status rather than repeating startup
 after the target owner has already awaited readiness. Playwright authentication
 uses an isolated request context: it obtains the host's Preview cookie and runs
 the declared identity exchange without rendering extra application pages or
-launching another Chromium process. Its first GET of the Preview's address, which
-changes nothing, waits up to 60 s for an address that hangs up or refuses just
-after Preview switched to the target, for each worker's sign-in alike
-(`previewAnswered` in `agentPreviewBrowserWorkerCommands.js`); the identity
-exchange, which spends its grant, is never sent twice. The test runner receives that temporary
+launching another Chromium process. Before it asks for its identity grant, the
+wrapper has the browser worker started and a GET of the Preview's address, which
+changes nothing, answered: it waits up to 60 s for an address that hangs up or
+refuses just after Preview switched to the target, for each worker's sign-in
+alike (`preview-answered` and `previewAnswered` in
+`agentPreviewBrowserWorkerCommands.js`). A grant lives 60 s from issue
+(`previewAuth.js`), so a worker or test app slower than that to start still
+signs in (a project, 25 Dec 2026: every run had ended with an expired grant); an
+interactive `browser identity` likewise starts the browser on the Preview first.
+The sign-in then GETs the address again for the host's cookie and sends the
+identity exchange, which spends its grant, never twice: a grant is used once,
+only on the Preview that issued it. The test runner receives that temporary
 cookie state moved to the tested address, each cookie as the tested address's
 own (an HTTPS Preview's partition key does not move with it); interactive browser
 identities remain separate. That state, and the run's other files, are in a

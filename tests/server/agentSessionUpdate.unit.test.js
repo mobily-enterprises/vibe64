@@ -162,7 +162,9 @@ test("a connected repository's conflict names that repository and its files, how
   const conflicted = await f.helper(["update"]);
 
   assert.equal(conflicted.code, 1, "a conflict is not a finished Update");
-  assert.deepEqual(conflicted.stdout.trim().split("\n"), [
+  // A refusal is a failure: its words go to stderr, as every command's failure does (Quality pass, 25 Dec 2026).
+  assert.equal(conflicted.stdout, "");
+  assert.deepEqual(conflicted.stderr.trim().split("\n"), [
     "Conflict: 1 file in connected repository library (../connected/library) conflicts with its saved version, so that repository was left unchanged: index.js. " +
       `Meanwhile this session updated to ${OWN_COMMIT.slice(0, 12)}. 1 file changed: src/app.js.`,
     "Next: In ../connected/library, each listed file still holds this session's version. Compare it with the saved version " +

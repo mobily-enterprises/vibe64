@@ -50,6 +50,9 @@ const CHECK_INTERRUPTED = "Vibe64 stopped during the final check";
 const LOST_TURN_END = "it runs no turn now, and this turn's end never reached Vibe64";
 // A turn's end waits this long between tries for a lock another operation holds, so the tries never spin.
 const TURN_END_RETRY_MS = 250;
+// How long the page's reconcile (`skipWhenBusy`) waits for the session's lock before it leaves the settling to a later
+// reconcile: past a brief holder, never behind a Save, a history retirement or a conversation replacement.
+const SKIPPING_LOCK_WAIT_MS = 500;
 // What a plan waiting for the person's answer records: their reply carries it on (15 Dec 2026).
 const NEEDS_ANSWER = "The AI needs your answer: your reply in chat carries the plan on.";
 // A wait names what it waits for, in the AI's own words: the person reads "Waiting for: <waitsFor>".
@@ -433,6 +436,34 @@ async function finalReplyConfirmed(store, sessionId, state) {
 }
 
 /**
+ * Reconcile's way to the lock. It reads the saved request without the lock first and takes none when nothing is left
+ * to settle: no request, one this server runs, or one that ended with no helper to clean up, no delivery in flight and
+ * no plan check left Checking (what reconcile acts on in an ended request). `options.skipWhenBusy` (the page's
+ * preparation, heldAgentSessionPreparation.js) waits at most `SKIPPING_LOCK_WAIT_MS` for the lock and, while another
+ * operation holds it, leaves the settling to a later reconcile; turn recovery's waits for it.
+ * @param {{ routingState: object, records: object, serverRun: object, open: Function, exclusive: Function }} owners
+ * @param {string} sessionId
+ * @param {object} options
+ * @param {(context: object) => Promise<void>} operation reconcile's settling, under the lock
+ */
+async function settleUnlessIdle({ routingState, records, serverRun, open, exclusive }, sessionId, options, operation) {
+  const unlocked = await open(sessionId, options);
+  const state = await read(unlocked.runtime.store, sessionId);
+  if (!state || routingState.running.has(records.keyFor(sessionId, unlocked))) return;
+  if (state.status === REQUEST_ENDED && !state.helper && !(["sending", "uncertain"].includes(state.delivery) &&
+      state.attemptedMessageId) && !(await checkingBefore(unlocked, serverRun.startedAt))) return;
+  if (options.skipWhenBusy !== true) {
+    await exclusive(sessionId, options, operation);
+    return;
+  }
+  try {
+    await exclusive(sessionId, { ...options, lockWaitMs: SKIPPING_LOCK_WAIT_MS }, operation);
+  } catch (error) {
+    if (error?.code !== "vibe64_agent_write_mode_busy") throw error;
+  }
+}
+
+/**
  * What follows a workflow turn: the outcome its agent reports, the next automatic step, and the
  * reconciliation of a request that a restart interrupted.
  * @param {object} dependencies
@@ -445,6 +476,8 @@ async function finalReplyConfirmed(store, sessionId, state) {
  * @param {(sessionId: string, options: object, operation: (context: object) => Promise<unknown>) => Promise<object>} dependencies.exclusive
  * @param {(sessionId: string, options: object, operation: (context: object) => Promise<unknown>) => Promise<object>}
  *   dependencies.exclusiveAfterWrites The lock for what a turn leaves behind, which waits out a Save or Update.
+ * @param {(sessionId: string, options: object) => Promise<object>} dependencies.open the chat's context without the
+ *   lock, from which reconcile reads whether anything is left to settle
  * @param {AssistantRoutingPlanFinish} dependencies.planFinish A finished plan's completion, archive and save, and the
  *   end of a request whose plan ended.
  * @param {import("./types.js").ServerRun} dependencies.serverRun This editor process's run, against which a turn an
@@ -467,7 +500,7 @@ function createAssistantRoutingOutcomes({
   admission,
   agent,
   exclusive,
-  exclusiveAfterWrites,
+  exclusiveAfterWrites, open,
   planFinish,
   serverRun,
   logger,
@@ -904,7 +937,7 @@ function createAssistantRoutingOutcomes({
   async function reconcile(sessionId, options) {
     let outcome;
     let checking = null;
-    await exclusive(sessionId, options, async context => {
+    await settleUnlessIdle({ routingState, records, serverRun, open, exclusive }, sessionId, options, async context => {
       const state = await read(context.runtime.store, sessionId);
       if (!state || routingState.running.has(records.keyFor(sessionId, context))) return;
       // An earlier server still running (a brief overlap at restart) owns what it sent; a later reconcile settles it.

@@ -166,8 +166,11 @@ Zap context, the Renew dialog's other choice (`useVibe64SessionRenewalZap.js`), 
 opening to `POST /sessions/:sessionId/conversation/zap` (action `vibe64.sessions.conversation.zap`, project access,
 no assistant tool; `sessionMessages.js` `zapSessionConversation`). The terminals' `zapAgentConversation`
 (`serviceAgentConversations.js`) replaces the session's native conversation through the existing replacement, with
-the one-line handover `zapHandover()` (`conversationZap.js`), inside the same agent-write lock and with every
-replacement refusal; a session with no native conversation answers `zapped: false`, a retry of the same
+the one-line handover `zapHandover()` (`conversationZap.js`), with every replacement refusal. Like a replacement, it
+asks the AI (access, its goal, its native work, its temporary chats) before taking the agent-write lock, so a message
+sent meanwhile goes through, and holds the lock only for the switch, after checking again what a message or goal could
+have changed meanwhile: a turn started while the goal was read refuses "Stop native work and close its terminal before
+replacing context." A session with no native conversation answers `zapped: false`, a retry of the same
 operation finishes or returns that replacement, and a zap while an earlier zap still waits for its first message (the
 dialog reopened, a new operation) returns that waiting zap. A zap writes the chat's notice at that point,
 `zapNotice()` worded from the handover's time, as a system message whose id is the zap's operation id
@@ -178,9 +181,9 @@ chats as an `upsert-turn` patch. Its turn keeps the time as `vibe64ContextZap: {
 the chat: `mainConversationBinding.js` gives the catch-up a budget of JSKIT's empty envelope for a zap's handover, for
 hosts without context usage (OpenCode) only while a zap awaits its first message, so their 30-message window is
 otherwise unchanged. Other engines' and Codex providers' earlier conversations stay bound. Tests:
-`vibe64TerminalSessionWorkAdmission.unit.test.js`, `claudeStreamJson.unit.test.js`, `assistantChangeover.unit.test.js`,
-`vibe64SessionsDirect.unit.test.js`, `useVibe64SessionRenewal.vitest.js`, `vibe64SessionRenewalUi.vitest.js`,
-`vibe64ConversationPresentation.vitest.js`.
+`vibe64TerminalSessionWorkAdmission.unit.test.js`, `conversationReplacementLock.unit.test.js`,
+`claudeStreamJson.unit.test.js`, `assistantChangeover.unit.test.js`, `vibe64SessionsDirect.unit.test.js`,
+`useVibe64SessionRenewal.vitest.js`, `vibe64SessionRenewalUi.vitest.js`, `vibe64ConversationPresentation.vitest.js`.
 
 Source creation refuses any existing destination before preparing a Git baseline
 or refreshing a mirror. An existing checkout, including one left unattached by

@@ -280,7 +280,10 @@ pass's reads when the plan is opened, read or changed. The pass's plan can't
 complete while its ledger has an unread file: the AI is told which (up to 20,
 with the count) and has them read. Nor can it complete while a file the AI left
 out waits for you: the AI is told which, and tells you to decide them in
-**Passes**.
+**Passes**. A file the session's own change deleted after the ledger listed it
+can't be read, so it is never unread and waits for no one: `vibe64-helper pass
+tick`, `pass status` and the plan's complete leave it out as deleted, and say
+so.
 
 ### Leave a file out
 

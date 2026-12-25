@@ -68,9 +68,19 @@
       "reason": "a venv, an offline pip install of numpy, pandas and scipy from pinned wheels, patchelf over their native modules and a copy of the venv, under the test's own 600 s limit; it runs only in a single-file run on a host with mobilynet's packages where VIBE64_LANGUAGE_RUNTIME_TEST_ROOT names those wheels, which no configured run sets, so it has no measured time yet and skips in milliseconds everywhere else. Twice this bound, 620 s, lets the test's own limit fire first, naming it"
     },
     "tests/server/developmentExample.integration.test.js": 65000,
+    "tests/server/editorLoad.unit.test.js": {
+      "ms": 600000,
+      "measuredMs": 462000,
+      "reason": "123 to 462 s on 2-CPU test machines (25 Dec 2026, checks a4884f20, f84f5615, 4f7f16de, d2e62f13, c1d8639c, f37490b5; 123 to 145 s since read coverage's sweep on a fast disk): it writes 10 busy sessions of about 470 MB each (18 s on a fast disk, 361 s on a slow one) and runs a 2-session and a 10-session editor, each over a 25 s window and its drain."
+    },
     "tests/server/editorSecurityHeaders.unit.test.js": 85000,
     "tests/server/gitTurnCheckpoint.unit.test.js": 30000,
     "tests/server/helperCommandGroups.unit.test.js": 25000,
+    "tests/server/jskitHistoryReadCost.unit.test.js": {
+      "ms": 60000,
+      "measuredMs": 41600,
+      "reason": "23.5 to 41.6 s on 2-CPU test machines (25 Dec 2026, checks e351db5f, f84f5615): it writes a 400 MB native transcript and parses it whole three times: once for the goal read and twice for a turn's start after the release."
+    },
     "tests/server/launchPreviewProxy.unit.test.js": {
       "ms": 20000,
       "measuredMs": 7200,

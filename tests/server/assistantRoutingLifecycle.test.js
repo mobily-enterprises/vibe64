@@ -2247,7 +2247,11 @@ test("A Stop woken by a Save never loses the wait of a Stop that starts after it
 });
 
 test("Reconciling gives up after the usual wait while a Save or Update holds the lock; a finished turn's routing waits on", async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { mode: "senior" });
+  // A delivered request is left to settle: with none, reconcile reads the routing and takes no lock at all
+  // (agentSessionPreparationLock.unit.test.js).
+  await f.service.send("session-1", request, f.context);
+  assert.equal(f.sends.length, 1, f.state()?.error);
   const write = f.holdLock({ whileAssistantWorks: true });
   await write.started;
   f.lockWait(50);

@@ -10,7 +10,7 @@ import {
 } from "../../packages/vibe64-terminals/src/server/repositoryHistory.js";
 
 // Git says "fatal: bad object <sha>" for a version its clone no longer holds; the person is told what to do instead.
-const GIT_STDERR = "fatal: Needed a single revision /var/lib/secret/clone";
+const GIT_STDERR = "fatal: Needed a single revision /srv/secret/clone";
 const SHA = "a".repeat(40);
 const project = {
   repository: { defaultBranch: "main", mode: "local_source" },

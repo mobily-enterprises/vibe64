@@ -77,7 +77,8 @@ import {
   createSessionChangedPublisher
 } from "../../packages/vibe64-core/src/server/sessionRealtimeEvents.js";
 import {
-  runVibe64AgentWriteExclusive
+  runVibe64AgentWriteExclusive,
+  runVibe64SessionRepositoryExclusive
 } from "../../packages/vibe64-runtime/src/server/agentWriteLock.js";
 import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import { runWithPracticeProjectContext } from "../../packages/vibe64-core/src/server/practiceContext.js";
@@ -119,7 +120,8 @@ function agentWriteLockHarness() {
       async writeMetadataValue() {},
       async runSessionExclusive(sessionId, operationName, operation) {
         attempts.push({ operationName, sessionId });
-        const key = operationName === "assistant-settings" ? operationName : "agent-operation";
+        // The session's repository lock and the goal settings lock are their own; every other is the agent-write lock.
+        const key = ["assistant-settings", "session-repository-write"].includes(operationName) ? operationName : "agent-operation";
         if (active.has(key)) {
           return {
             acquired: false,
@@ -3621,7 +3623,7 @@ test("archive preserves pin and renewal guards before cancelling routing and rej
   }
 });
 
-test("an active Save keeps archiving out of its agent-write window", async () => {
+test("an active Save keeps archiving out with its repository lock", async () => {
   const lock = agentWriteLockHarness();
   let finishSave;
   let saveStarted;
@@ -3673,7 +3675,8 @@ test("an active Save keeps archiving out of its agent-write window", async () =>
     }
   });
 
-  const saving = requireAgentWrite(runtime, "session-1", async () => {
+  // A Save holds the session's repository lock for its whole run.
+  const saving = runVibe64SessionRepositoryExclusive(runtime, "session-1", async () => {
     calls.push("save-started");
     saveStarted();
     await saveFinishedPromise;
@@ -3698,14 +3701,16 @@ test("an active Save keeps archiving out of its agent-write window", async () =>
     "terminals",
     "archive"
   ]);
+  // The refused archive stopped at the repository lock; the next took it, then the agent-write lock.
   assert.deepEqual(lock.attempts.map((attempt) => attempt.operationName), [
-    "agent-write-mode",
-    "agent-write-mode",
+    "session-repository-write",
+    "session-repository-write",
+    "session-repository-write",
     "agent-write-mode"
   ]);
 });
 
-test("active archiving keeps Save out of its agent-write window", async () => {
+test("active archiving keeps Save out with its repository lock", async () => {
   const lock = agentWriteLockHarness();
   let finishCleanup;
   let cleanupStarted;
@@ -3755,7 +3760,7 @@ test("active archiving keeps Save out of its agent-write window", async () => {
   const archiving = service.archiveSession("session-1", {});
   await cleanupStartedPromise;
   let saveRan = false;
-  const save = await runVibe64AgentWriteExclusive(runtime, "session-1", async () => {
+  const save = await runVibe64SessionRepositoryExclusive(runtime, "session-1", async () => {
     saveRan = true;
   });
   assert.equal(save.acquired, false);

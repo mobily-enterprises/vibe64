@@ -13,15 +13,17 @@
 // Reads come from the engines' own hooks, recorded as they happen in the session's read log (readCoverageHooks.js), and
 // from the engines' transcripts (readCoverageReads.js), both indexed once: the index, `index.json` in its state
 // directory, keeps each transcript's cursor and the log's, and `reads.jsonl` beside it every read found, one a line, new
-// ones appended. This process keeps the index it last read or wrote in memory while both files are as it left them, so a
-// query costs what was written since the last one and the files it asks about, never the session's whole history again
-// (23 Dec 2026: parsing and rewriting a whole 70 MB index at every plan command of a Master pass queued them for
-// minutes). A session's queries share one index, one at a time.
+// ones appended. This process keeps every busy session's index in memory, within a budget of bytes, while both files
+// are as it left them, and reads only the lines another writer appended to the reads file since; each index keeps its
+// reads by file, so a query costs what was written since the last one and the files it asks about, never the session's
+// whole history again (23 Dec 2026: parsing and rewriting a whole 70 MB index at every plan command of a Master pass
+// queued them for minutes; 25 Dec 2026: with four indexes kept, a fifth busy session's every tick parsed its whole
+// reads file again, and each tick walked every stored read). A session's queries share one index, one at a time.
 //
 // The names a query takes are the session's: each must name a place in its source or in one of its connected copies
 // (`../connected/<name>/...`), and is refused otherwise before any file is looked at; what a glob or a link reaches
 // outside them is not there (coveragePlaces.js).
-import { appendFile, glob, mkdir, readFile, stat } from "node:fs/promises";
+import { appendFile, glob, mkdir, open, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { usageError } from "../commandUsageError.js";
@@ -40,6 +42,17 @@ const INDEX_READS = 200_000;
 const INDEX_READS_TRIMMED_AT = INDEX_READS * 1.25;
 // How many of a file's reads a query returns, the latest; its counts use them all.
 const READS_SHOWN = 50;
+// The tool calls a hook proved whose result a transcript has not yet shown, kept per transcript, the latest: a call
+// past them is only proved again from its transcript.
+const PROVEN_KEPT = 1000;
+// Once a session's hooks record its reads (every engine with a transcript records each Read and shell command through
+// its hook), a refresh stats only the transcripts that can hold a read it has not seen: those its hooks named since the
+// last one, those that grew within the last minute and those new to the index. Every other one is stat'ed by a sweep at
+// most this often, so a transcript that grew without a hook (a shell output too long to hook) is read within a minute. A
+// session whose hooks recorded nothing (an engine or a release without them) has every transcript stat'ed each time
+// (25 Dec 2026: with 2,001 transcripts per busy session, stat'ing them all at every tick was a quarter of the editor's
+// CPU at 10 sessions, editorLoad.unit.test.js).
+const TRANSCRIPT_SWEEP_MS = 60_000;
 
 const indexQueue = createKeyedQueue();
 
@@ -49,60 +62,165 @@ const coverageError = usageError;
 // written to the reads file once. 3: the reads in `reads.jsonl`, `index.json` their count (`reads`) and `appended`, how
 // many reads it ever took, which only grows.
 const INDEX_SCHEMA = 3;
-// The index this process last read or wrote, by state directory, with the files' stamps as it left them: the sessions
-// queried last, so a busy session's reads (tens of megabytes in memory) are kept for a few sessions only.
+// The indexes this process last read or wrote, by state directory, with the files' stamps as it left them, the least
+// recently queried first. They are kept while the reads files they hold come to at most LOADED_INDEX_BYTES, so every
+// busy session's stays: a session's 200,000 reads are about 90 MB on disk (measured 25 Dec 2026, editorLoad at 10
+// sessions), and at 1 GiB ten such sessions with room to grow did not fit, so one index fell out and was read whole again
+// at each query (83-165 KB read per request instead of 2 KB). 2 GiB holds about 22 of them; past the budget the least
+// recently queried go.
 // readable-check: allow no-process-state - per-process: a cache of files on disk, used only while their stamps match
 const loadedIndexes = new Map();
-const LOADED_INDEXES = 4;
+const LOADED_INDEX_BYTES = 2 * 1024 * 1024 * 1024;
 
-/** Keeps a session's index as the latest one loaded. */
+/** Keeps a session's index as the latest one queried, and lets the least recently queried go past the budget. */
 function keepLoaded(directory, entry) {
   loadedIndexes.delete(directory);
   loadedIndexes.set(directory, entry);
-  while (loadedIndexes.size > LOADED_INDEXES) loadedIndexes.delete(loadedIndexes.keys().next().value);
+  let bytes = 0;
+  for (const kept of loadedIndexes.values()) bytes += kept.index.bytesOnDisk;
+  for (const [key, kept] of loadedIndexes) {
+    if (bytes <= LOADED_INDEX_BYTES || key === directory) break;
+    loadedIndexes.delete(key);
+    bytes -= kept.index.bytesOnDisk;
+  }
 }
 
 /**
  * A file's size and inode: only this module writes the index's files, the index by replacing it (a new inode) and the
- * reads file by replacing it or appending to it (a new size). "none" for no file.
+ * reads file by replacing it or appending to it (a new size). Null for no file.
  */
-async function fileStamp(file) {
-  const info = await stat(file, { bigint: true }).catch((error) => error?.code === "ENOENT" ? null : Promise.reject(error));
-  return info ? `${info.size}\0${info.ino}` : "none";
+const fileInfo = (file) => stat(file, { bigint: true }).catch((error) => error?.code === "ENOENT" ? null : Promise.reject(error));
+const infoStamp = (info) => info ? `${info.size}\0${info.ino}` : "none";
+
+/** The index's files as they are: their stamp, and the reads file's inode and size. */
+async function indexFiles(directory) {
+  const [indexInfo, readsInfo] = await Promise.all([INDEX_NAME, READS_NAME].map((name) => fileInfo(path.join(directory, name))));
+  return {
+    stamp: `${infoStamp(indexInfo)}\n${infoStamp(readsInfo)}`,
+    readsIno: readsInfo?.ino ?? null,
+    readsSize: Number(readsInfo?.size ?? 0)
+  };
 }
 
-const indexStamp = async (directory) =>
-  `${await fileStamp(path.join(directory, INDEX_NAME))}\n${await fileStamp(path.join(directory, READS_NAME))}`;
+/** Each read's repeated names held once: a busy session's reads name a few hundred files and transcripts. */
+function interned(index, read) {
+  const strings = index.strings ||= new Map();
+  for (const key of ["transcript", "file", "engine", "agent", "hash"]) {
+    const value = read[key];
+    if (typeof value !== "string") continue;
+    if (!strings.has(value)) strings.set(value, value);
+    read[key] = strings.get(value);
+  }
+  return read;
+}
+
+/** Adds a read to the index in memory, and to its reads by file once those are kept. */
+function keepRead(index, read) {
+  index.reads.push(read);
+  if (index.byFile) fileRead(index.byFile, read);
+}
+
+function fileRead(byFile, read) {
+  const file = path.resolve(read.file);
+  if (byFile.has(file)) byFile.get(file).push(read);
+  else byFile.set(file, [read]);
+}
+
+/** The index's reads by file (its absolute path), in the index's order: made at the first query, then kept as reads come. */
+function readsByFile(index) {
+  if (!index.byFile) {
+    index.byFile = new Map();
+    for (const read of index.reads) fileRead(index.byFile, read);
+  }
+  return index.byFile;
+}
+
+/** Whole lines of text as reads, or null when one is not a read. */
+function parsedReads(index, lines) {
+  try {
+    return lines.map((line) => interned(index, JSON.parse(line)));
+  } catch {
+    return null;
+  }
+}
+
+/** The bytes of a file from `from` to `to`. */
+async function fileBytes(file, from, to) {
+  const bytes = Buffer.alloc(to - from);
+  const handle = await open(file, "r");
+  try {
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, from);
+    return bytes.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
 
 /**
- * The index, its reads in memory (`reads`), with how many of them the reads file holds (`readsOnDisk`) and whether it
- * must be written again whole (`rewrite`): kept from this process's last read or write while both files are as it left
- * them, else read. Lines past the index's count (a write cut between the reads and the index) are dropped; a reads file
+ * The index kept in memory, taken on with the reads another writer appended to the same reads file since this process
+ * left it (the index written again, its count and what it ever took grown by those lines alone): only the new bytes are
+ * read. Null when the files moved on any other way.
+ */
+async function extendedIndex(directory, kept, stored, files) {
+  const index = kept?.index;
+  const added = stored.reads - (index?.readsOnDisk ?? 0);
+  if (!index || index.rewrite || files.readsIno !== kept.readsIno || files.readsSize < index.bytesOnDisk || added < 0 ||
+      stored.appended - index.appended !== added) return null;
+  const lines = (await fileBytes(path.join(directory, READS_NAME), index.bytesOnDisk, files.readsSize)).toString("utf8").split("\n");
+  // Exactly the new reads, each a whole line: anything else is read whole below.
+  if (lines.length - 1 !== added) return null;
+  const reads = parsedReads(index, lines.slice(0, added));
+  if (!reads) return null;
+  for (const read of reads) keepRead(index, read);
+  Object.assign(index, {
+    transcripts: stored.transcripts,
+    hooks: stored.hooks,
+    appended: stored.appended,
+    readsOnDisk: stored.reads,
+    bytesOnDisk: files.readsSize,
+    // Another writer moved the cursors: the next refresh sweeps every transcript.
+    sweptAt: undefined,
+    grewAt: undefined
+  });
+  return index;
+}
+
+/**
+ * The index, its reads in memory (`reads`), with how many of them the reads file holds (`readsOnDisk`, in its first
+ * `bytesOnDisk` bytes) and whether it must be written again whole (`rewrite`): kept from this process's last read or
+ * write while both files are as it left them, taken on from the appended tail when another writer only added reads,
+ * else read. Lines past the index's count (a write cut between the reads and the index) are dropped; a reads file
  * shorter than the count, or unreadable, starts the index again from the transcripts.
  */
 async function readIndex(directory) {
-  const stamp = await indexStamp(directory);
+  const files = await indexFiles(directory);
   const kept = loadedIndexes.get(directory);
-  if (kept?.stamp === stamp) return kept.index;
+  if (kept?.stamp === files.stamp) {
+    keepLoaded(directory, kept);
+    return kept.index;
+  }
   loadedIndexes.delete(directory);
   const text = await readFile(path.join(directory, INDEX_NAME), "utf8").catch((error) => error?.code === "ENOENT" ? null : Promise.reject(error));
   const stored = text === null ? null : JSON.parse(text);
-  const fresh = { schemaVersion: INDEX_SCHEMA, transcripts: {}, reads: [], appended: 0, readsOnDisk: 0, rewrite: true };
+  const fresh = { schemaVersion: INDEX_SCHEMA, transcripts: {}, reads: [], appended: 0, readsOnDisk: 0, bytesOnDisk: 0, rewrite: true };
   if (stored?.schemaVersion === 2 && Array.isArray(stored.reads)) {
-    return { ...stored, schemaVersion: INDEX_SCHEMA, appended: stored.reads.length, readsOnDisk: 0, rewrite: true };
+    return { ...stored, schemaVersion: INDEX_SCHEMA, appended: stored.reads.length, readsOnDisk: 0, bytesOnDisk: 0, rewrite: true };
   }
   if (stored?.schemaVersion !== INDEX_SCHEMA || !Number.isSafeInteger(stored.reads) || stored.reads < 0) return fresh;
-  const lines = (await readFile(path.join(directory, READS_NAME), "utf8").catch(() => "")).split("\n");
+  const extended = await extendedIndex(directory, kept, stored, files);
+  if (extended) {
+    keepLoaded(directory, { index: extended, stamp: files.stamp, readsIno: files.readsIno });
+    return extended;
+  }
+  const bytes = await readFile(path.join(directory, READS_NAME)).catch(() => Buffer.alloc(0));
+  const lines = bytes.toString("utf8").split("\n");
   // Whole lines only: the last piece follows the last newline.
   if (lines.length - 1 < stored.reads) return fresh;
-  let reads;
-  try {
-    reads = lines.slice(0, stored.reads).map((line) => JSON.parse(line));
-  } catch {
-    return fresh;
-  }
-  const index = { ...stored, reads, readsOnDisk: reads.length, rewrite: lines.length - 1 > stored.reads };
-  if (!index.rewrite) keepLoaded(directory, { index, stamp });
+  const index = { ...stored, reads: [], readsOnDisk: stored.reads, bytesOnDisk: bytes.length, rewrite: lines.length - 1 > stored.reads };
+  const reads = parsedReads(index, lines.slice(0, stored.reads));
+  if (!reads) return fresh;
+  index.reads = reads;
+  if (!index.rewrite) keepLoaded(directory, { index, stamp: files.stamp, readsIno: files.readsIno });
   return index;
 }
 
@@ -113,22 +231,27 @@ async function writeIndex(directory, index) {
   const readsFile = path.join(directory, READS_NAME);
   const lines = (reads) => reads.map((read) => JSON.stringify(read) + "\n").join("");
   if (index.rewrite) {
-    await writeFileAtomic(readsFile, lines(index.reads), { fileMode: 0o600 });
+    const text = lines(index.reads);
+    await writeFileAtomic(readsFile, text, { fileMode: 0o600 });
+    index.bytesOnDisk = Buffer.byteLength(text);
   } else if (index.reads.length > index.readsOnDisk) {
-    await appendFile(readsFile, lines(index.reads.slice(index.readsOnDisk)), { mode: 0o600 });
+    const text = lines(index.reads.slice(index.readsOnDisk));
+    await appendFile(readsFile, text, { mode: 0o600 });
+    index.bytesOnDisk += Buffer.byteLength(text);
   }
   index.readsOnDisk = index.reads.length;
   index.rewrite = false;
-  const { reads, readsOnDisk: _onDisk, rewrite: _rewrite, ...state } = index;
+  const {
+    reads, readsOnDisk: _onDisk, bytesOnDisk: _bytes, rewrite: _rewrite, byFile: _byFile, strings: _strings, sweptAt: _swept, grewAt: _grew,
+    ...state
+  } = index;
   await writeFileAtomic(path.join(directory, INDEX_NAME), JSON.stringify({ ...state, reads: reads.length }), { fileMode: 0o600 });
-  keepLoaded(directory, { index, stamp: await indexStamp(directory) });
+  const files = await indexFiles(directory);
+  keepLoaded(directory, { index, stamp: files.stamp, readsIno: files.readsIno });
 }
 
-/** Everything a refresh moves: each transcript's place and kind, the read log's place, and the reads. */
-function indexCursors(index) {
-  const transcripts = Object.entries(index.transcripts).map(([file, state]) => `${file}\0${state.offset}\0${state.ino}\0${state.kind}`);
-  return [...transcripts, `${index.hooks?.offset}\0${index.hooks?.ino}`, index.appended].join("\n");
-}
+/** The read log's place and the reads taken: what a refresh moves besides the transcripts it scans. */
+const logCursor = (index) => `${index.hooks?.offset}\0${index.hooks?.ino}\0${index.appended}`;
 
 /** A marker: where each transcript ends, as the index has read it. */
 function encodeMarker(index) {
@@ -355,9 +478,10 @@ const countedIn = (index, inWindow) => (read) => Boolean(index.transcripts[read.
  * @param {(root: string, args: string[]) => Promise<string>} [options.git] Git in the session's source
  * @param {(file: string) => Promise<string | null>} [options.readSourceFile] a working-tree file's text, of a file
  *   already found inside the session's places (tests count them)
+ * @param {() => number} [options.now] the clock the transcript sweep follows (TRANSCRIPT_SWEEP_MS)
  */
 function createReadCoverage({
-  sourceRoot, connectedRoots, transcripts, stateDirectory, resolveTurn, git = sourceGit, readSourceFile
+  sourceRoot, connectedRoots, transcripts, stateDirectory, resolveTurn, git = sourceGit, readSourceFile, now = Date.now
 }) {
   // Where files are looked at: the source and its connected copies, found once.
   let placesFound = null;
@@ -370,23 +494,51 @@ function createReadCoverage({
     const listing = await transcripts();
     const index = await readIndex(stateDirectory);
     try {
-      const before = indexCursors(index);
+      const before = logCursor(index);
+      let moved = false;
+      // The read log first: a tool call a hook already proved (a hook runs before its engine writes the call's result)
+      // is not read and hashed again from its transcript. The transcripts it names are the ones scanned now.
+      const named = await scanHooks(index);
       const kinds = [...listing.main.map((file) => [file, "main"]), ...listing.helpers.map((file) => [file, "helper"])];
+      const proven = index.hooks.proven ||= {};
+      const at = now();
+      const sweep = !index.hooks.engines?.length || !(index.sweptAt > at - TRANSCRIPT_SWEEP_MS);
+      const grewAt = index.grewAt ||= new Map();
       for (const [file, kind] of kinds) {
+        const known = index.transcripts[file];
+        const watched = named.has(file) || grewAt.get(file) > at - TRANSCRIPT_SWEEP_MS;
+        if (!sweep && known?.ino != null && known.kind === kind && !watched) continue;
         const state = index.transcripts[file] ||= { offset: 0, ino: null };
+        const was = `${state.offset}\0${state.ino}\0${state.kind}`;
         state.kind = kind;
+        const calls = new Set(proven[file]);
         // A transcript's reads are of the session's files, or of its conversation's saved outputs (readCoverageReads.js).
         const places = await (await sessionPlaces()).also([savedOutputsFolder(file)]);
-        await scanTranscript(file, state, (read) => addRead(index, { transcript: file, ...read }), places);
+        await scanTranscript(file, state, (read) => addRead(index, { transcript: file, ...read }), places, calls);
+        if (calls.size) proven[file] = [...calls].slice(-PROVEN_KEPT);
+        else delete proven[file];
+        if (`${state.offset}\0${state.ino}\0${state.kind}` !== was) {
+          moved = true;
+          // Its first read is no growth: only a transcript seen before and grown since stays watched for a minute.
+          if (known?.ino != null) grewAt.set(file, at);
+        } else if (!(grewAt.get(file) > at - TRANSCRIPT_SWEEP_MS)) {
+          grewAt.delete(file);
+        }
       }
-      await scanHooks(index);
+      if (sweep) index.sweptAt = at;
+      // A transcript no longer the session's is never scanned again.
+      const listed = new Set(kinds.map(([file]) => file));
+      for (const file of Object.keys(proven)) {
+        if (!listed.has(file)) delete proven[file];
+      }
       if (index.reads.length > INDEX_READS_TRIMMED_AT) {
         index.reads.splice(0, index.reads.length - INDEX_READS);
+        index.byFile = undefined;
         index.rewrite = true;
       }
       // Written only when something is new, or its reads file must be written whole (an earlier release's index, kept
       // reads trimmed): a query that finds nothing leaves the index as it was.
-      if (indexCursors(index) !== before || index.rewrite && index.reads.length) await writeIndex(stateDirectory, index);
+      if (moved || logCursor(index) !== before || index.rewrite && index.reads.length) await writeIndex(stateDirectory, index);
       return { index, listing };
     } catch (error) {
       // The index in memory may be part way through: the next query reads the files again.
@@ -396,27 +548,36 @@ function createReadCoverage({
   }
 
   function addRead(index, read) {
-    index.reads.push(read);
+    keepRead(index, interned(index, read));
     index.appended = (index.appended || 0) + 1;
   }
 
   // The session's read log (readCoverageHooks.js): each engine's hooks' reads, from where the last scan stopped. An agent
-  // without a transcript (OpenCode's) is known by its log name, its place in the window the log's own.
+  // without a transcript (OpenCode's) is known by its log name, its place in the window the log's own. A read naming its
+  // tool call (`call`) is that call proved: its transcript's record of it is not proved again (`hooks.proven`).
   async function scanHooks(index) {
     const hooks = index.hooks ||= { offset: 0, ino: null, engines: [] };
     const logged = [];
+    const named = new Set();
     // A log from before 24 Dec 2026 may hold helpers' briefs (`brief` lines), which nothing reads any more.
     await scanHookLog(stateDirectory, hooks, (record, offset) => {
       if (typeof record?.transcript !== "string") return;
       if (record.type === "read") {
-        const { type: _type, ...read } = record;
+        const { type: _type, call, ...read } = record;
         addRead(index, { ...read, offset: read.offset ?? offset });
         if (!hooks.engines.includes(read.engine)) hooks.engines.push(read.engine);
-        if (!path.isAbsolute(read.transcript)) logged.push(read);
+        if (path.isAbsolute(read.transcript)) named.add(read.transcript);
+        if (!path.isAbsolute(read.transcript)) {
+          logged.push(read);
+        } else if (typeof call === "string" && call) {
+          const calls = (hooks.proven ||= {})[read.transcript] ||= [];
+          if (!calls.includes(call)) calls.push(call);
+        }
       }
     });
     for (const read of logged) index.transcripts[read.transcript] ||= { kind: read.agent, log: true };
     for (const state of Object.values(index.transcripts)) if (state.log) Object.assign(state, { offset: hooks.offset, ino: hooks.ino });
+    return named;
   }
 
   // Whether a read falls in the window: after the marker's cursor for its transcript (all of a transcript the marker
@@ -447,21 +608,22 @@ function createReadCoverage({
   }
 
   /**
-   * The asked files' reads in the index that `counted` keeps, by name from the source's root, in the index's order, each
-   * read naming its agent as the index knows it (a transcript's kind, or a hook's own agent).
+   * The asked files' reads in the index that `counted` keeps, by name from the source's root, each file's in the index's
+   * order, each read naming its agent as the index knows it (a transcript's kind, or a hook's own agent). Only the asked
+   * files' reads are looked at, never the index's others.
    * @param {Set<string> | string[]} names
    * @param {(read: object) => boolean} counted
    */
   function readsOfFiles(index, names, counted) {
-    const asked = new Set(names);
-    const nameByFile = new Map();
+    const stored = readsByFile(index);
     const byFile = new Map();
-    for (const entry of index.reads) {
-      if (!nameByFile.has(entry.file)) nameByFile.set(entry.file, nameOf(sourceRoot, entry.file));
-      const name = nameByFile.get(entry.file);
-      if (!asked.has(name) || !counted(entry)) continue;
-      if (!byFile.has(name)) byFile.set(name, []);
-      byFile.get(name).push({ ...entry, agent: index.transcripts[entry.transcript]?.kind ?? entry.agent });
+    for (const name of new Set(names)) {
+      const file = path.resolve(sourceRoot, name);
+      // The file a read names is this name exactly when the name is that file's from the source's root.
+      if (nameOf(sourceRoot, file) !== name) continue;
+      const reads = (stored.get(file) || []).filter(counted)
+        .map((entry) => ({ ...entry, agent: index.transcripts[entry.transcript]?.kind ?? entry.agent }));
+      if (reads.length) byFile.set(name, reads);
     }
     return byFile;
   }

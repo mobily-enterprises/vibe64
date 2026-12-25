@@ -84,9 +84,11 @@ function githubSession(root = "", sessionId = "github-session") {
 
 // The service over a session store that answers as the real one does: the source descriptor holds only the store's
 // descriptor names (sessionRecordRules.js), so a value the service reads from neither that nor its own metadata read is
-// missing here as it is in the editor.
+// missing here as it is in the editor. `beforeStoreCall(name)` runs before each store call answers, so a test can hold
+// one as another operation of the session's would.
 function serviceForSession(session = {}, {
   authorizeActorAccess = null,
+  beforeStoreCall = async () => {},
   commandBudgetMs,
   env = process.env,
   logger = silentLogger,
@@ -116,26 +118,31 @@ function serviceForSession(session = {}, {
         return {
           async mutateSession(sessionId, operation) {
             assert.equal(sessionId, session.sessionId);
+            await beforeStoreCall("mutateSession");
             return operation();
           },
           async readMetadataValue(sessionId, name) {
             assert.equal(sessionId, session.sessionId);
+            await beforeStoreCall("readMetadataValue");
             storeReads?.push("readMetadataValue");
             metadataReads?.push(name);
             return session.metadata?.[name] || "";
           },
           async readMetadataValues(sessionId, names) {
             assert.equal(sessionId, session.sessionId);
+            await beforeStoreCall("readMetadataValues");
             storeReads?.push("readMetadataValues");
             metadataReads?.push(...names);
             return Object.fromEntries(names.map((name) => [name, session.metadata?.[name] || ""]));
           },
           async writeMetadataValue(sessionId, name, value) {
             assert.equal(sessionId, session.sessionId);
+            await beforeStoreCall("writeMetadataValue");
             session.metadata[name] = value;
           },
           async readSessionSourceDescriptor(sessionId) {
             assert.equal(sessionId, session.sessionId);
+            await beforeStoreCall("readSessionSourceDescriptor");
             storeReads?.push("readSessionSourceDescriptor");
             return {
               metadata: Object.fromEntries(

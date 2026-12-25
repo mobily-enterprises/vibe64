@@ -360,7 +360,8 @@ function createSessionActions({ sessions }) {
         assistant: sessionWorkTool(ASSISTANT_TOOL_DESCRIPTIONS.inspectSessionWork),
         vibe64: PROJECT_OPERATION
       },
-      execute: (input, context) => sessions.inspectSessionWork(input.sessionId, context)
+      // The session's pages and Colleague read it on every change: a read that ended in the last 2 s is theirs too.
+      execute: (input) => sessions.inspectSessionWork(input.sessionId, { reuseRecent: true })
     }),
     Object.freeze({
       ...VIBE64_COMMAND,

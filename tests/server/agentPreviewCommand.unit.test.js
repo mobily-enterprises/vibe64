@@ -2204,7 +2204,12 @@ exports.chromium = { launch() { throw new Error("Storage state must not start Ch
       { name: "preview_session", value: "host", httpOnly: true },
       { name: "app_session", value: "ada", httpOnly: true }
     ]);
-    assert.deepEqual(requests, [["GET", "/home?vibe64_preview_token=test"], ["POST", PREVIEW_IDENTITY_CONTROL_PATH]]);
+    // The first GET waits for the Preview to answer before the grant is asked for; the sign-in's own GET sets its cookie.
+    assert.deepEqual(requests, [
+      ["GET", "/home?vibe64_preview_token=test"],
+      ["GET", "/home?vibe64_preview_token=test"],
+      ["POST", PREVIEW_IDENTITY_CONTROL_PATH]
+    ]);
     assert.deepEqual(state.origins, []);
     for (const status of [404, 200]) {
       invalidExchangeStatus = status;

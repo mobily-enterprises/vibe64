@@ -6,7 +6,12 @@ and the pins Save would move in the connections lock, so a session whose only
 work is in a copy, or is a pin, shows unsaved work. It reads the session's own
 repository, its copies and the pin plan at the same time
 (`inspectSessionWorkToSave`): each repository is read by its own process, so
-the answer waits for the slowest read, not their sum. A pin move is a change:
+the answer waits for the slowest read, not their sum. Reads that overlap share
+one (`inspectSessionWork` in `@local/vibe64-sessions`' `sessionWork.js`, keyed by
+the session's source and saved commits), and a read through the work action
+(`vibe64.sessions.work.inspect`: every open page's, on each session change, and
+Colleague's tool) also takes one that ended under 2 seconds ago; Save, a fix's
+check and the host's callers read the files as they are now. A pin move is a change:
 `sessionWorkChanges` (`@local/vibe64-terminals/shared/sessionWorkChanges`) is
 the one count of a session's changes, the session's own changed files, each
 copy's (`changedPathCount`) and each pin in `pinsToRecord`, and the one way to
@@ -120,6 +125,8 @@ Git commands.
 - `packages/vibe64-execution/src/server/gitTurnCheckpoint.js`
 - `packages/vibe64-execution/src/server/gitUpkeep.js`
 - `packages/vibe64-execution/src/server/repositoryStorage.js`
+- `packages/vibe64-execution/src/server/env/gitRepositoryConfigCheck.js`
+- `packages/vibe64-execution/src/server/env/gitRepositoryReadsKept.js`
 - `packages/vibe64-terminals/src/server/sessionRepositoryUpkeep.js`
 
 - `packages/vibe64-core/src/server/projectRepository.js`
@@ -544,7 +551,21 @@ script (`buildCodexGitCommandClient`, `nativeGitClient` and `writeWrappers` in
 editor's answer at most the command's budget plus a margin (30 s and
 `CODEX_GIT_COMMAND_CLIENT_MARGIN_MS`, 5 s, in `codexGitCommandOperations.js`),
 then report `vibe64_codex_git_command_transport_lost` and exit 1, so a stuck
-editor cannot hold a call; the editor's own budget is unchanged. The editor reads
+editor cannot hold a call; the editor's own budget is unchanged. The editor's
+handling of a call has one deadline, that budget plus a second
+(`STEP_DEADLINE_GRACE_MS` in `codexGitCommand.js`): a step still waiting then on
+something another operation of the session's holds (the session record read,
+the place check, the identity read and its record in the session's mutation
+queue) answers `vibe64_codex_git_command_step_timed_out`, naming the step, logged
+as `vibe64.codex_git_command.finished` with it as its stage and
+`commandSubmitted: false`, and nothing of the call starts afterwards, so the
+client says the command was not submitted instead of losing the answer
+(`tests/server/managedGitStepDeadline.unit.test.js`). A command already
+submitted ends at the gateway's own budget, as before. The editor's part costs
+the same whatever the source's size: for a 2-file add or commit it runs no Git
+of its own in the source, a copy or with `-C`, and one probe from a worktree in
+the temporary folder, at 600 files as at 6,000
+(`tests/server/managedGitLargeCommit.unit.test.js`). The editor reads
 the session for each call fresh, with nothing cached: its 12 metadata values
 under one readability check (`readMetadataValues` in vibe64-runtime's
 `sessionRecords.js`, called by `readGitCommandSession` in `codexGitCommand.js`)
@@ -662,8 +683,11 @@ repository's refs or another folder's files, is refused with
 `vibe64_session_work_git_config_refused`), and a checkpoint with
 `vibe64_checkpoint_git_folder_refused`. A command that names its own repository
 (`--git-dir`, `--work-tree`, `--bare`, `GIT_DIR`, `GIT_WORK_TREE`) is the editor's
-choice and is not read. Sources:
-`tests/server/editorGitRepositoryLayout.unit.test.js` and
+choice and is not read. Both reads start Git, so what they printed is kept
+(`gitRepositoryReadsKept.js`) and used again only while nothing that decides it
+has changed. Sources:
+`tests/server/editorGitRepositoryLayout.unit.test.js`,
+`tests/server/editorGitRepositoryReadsKept.unit.test.js` and
 `tests/server/sessionWorkChildGit.unit.test.js`.
 
 Native Save confirms a lost push acknowledgement when the remote contains its
@@ -699,9 +723,10 @@ recreating a deleted branch.
 A successful or recovered Save keeps its prepared ref only until the sessions
 service has recorded the ready outcome; it then calls `retireSessionWorkSave`
 to delete it, so no completed Save leaves evidence that later reads as a lost
-publication. Retiring takes only the session write lock, which serialises it
-with Save and recovery; it deletes a Vibe64-internal ref without touching the
-worktree, so an assistant turn started right after Save does not block it.
+publication. Retiring takes only the session's repository lock, which
+serialises it with Save and recovery, and never the agent-write lock; it
+deletes a Vibe64-internal ref without touching the worktree, so neither an
+assistant turn started right after Save nor a message waits for it.
 Development consumption must use the project's explicit Stack contract for its
 toolchain, across every supported stack; the connection file is not a
 package-manager prescription.
@@ -880,8 +905,8 @@ main-chat turn (`runSessionRepositoryWrite` in `serviceSessionWork.js` takes
 source reads still wait). While the
 main chat's turn is open the Save confirmation says "The AI is still working.
 Save now, including its unfinished changes?" and its button reads Save now; that
-confirmation is the only gate. The write lock and the project source lock still
-make each operation exclusive. Save, Update and their recoveries read the project
+confirmation is the only gate. The session's repository lock and the project
+source lock still make each operation exclusive. Save, Update and their recoveries read the project
 before they wait for its source lock, so each takes it through
 `sourceExclusiveOnSessionAuthority` (`sessionAuthorityMove.js`): when the
 project's repository moved meanwhile (a host's move from Vibe64 Git to GitHub,
@@ -891,11 +916,32 @@ waited for it...", `vibe64_session_repository_moved`), and runs again on the new
 one. The move itself points each open session at GitHub with
 `moveOpenSessionsToGithub` in the same file: the session's `repository_mode`,
 `source_remote_url` and cached update check, and its checkout's `origin`, put
-back as they were if the host's move then fails. A write that runs while the AI works holds the
-agent-write lock through the service state's `writesWhileAssistantWorks`
-(`writesWhileAssistantWorks.js`): routing never makes Stop or a steer wait for it,
-and the write lets the lock go only once their lock-free work is done (see Direct
-chat).
+back as they were if the host's move then fails.
+
+Save, Update, their recoveries, pull-request creation, committed source reads
+and the retirement of a Save's prepared ref hold the session's repository lock
+(`session-repository-write`, `runVibe64SessionRepositoryExclusive` in
+`agentWriteLock.js`, through `runSessionRepositoryWrite` in
+`serviceSessionWork.js`) for their whole run. Workspace setup's start, a
+session's archive and a renewal's confirmation, retry and quiescing take it too,
+before their agent-write lock (`runVibe64RepositoryAndAgentWriteExclusive`),
+and the idle Git upkeep takes both without waiting. The agent-write lock, which
+every message and assistant operation takes, a repository write holds only for
+its start check (no conversation replacement preparing, the session open, and
+for all but Save, Update and Save's recovery no main-chat turn running):
+milliseconds, so a message sent while a Save names, pushes or checks its commit
+reaches the assistant at once (25 Dec 2026: a Save held it for minutes, and
+messages meanwhile waited or were refused). A committed source read keeps the
+agent-write lock for its whole run, so no turn starts and commits while it
+reads. The repository lock always comes first; nothing takes it while holding
+the agent-write lock. Busy, it refuses as the agent-write lock does (the same
+retryable `vibe64_agent_write_mode_busy`, naming its holder: "This session is
+being saved. Try again when Save finishes."), so every caller that waits and
+retries on that refusal does the same. Since no repository write holds the
+agent-write lock past its start check, the service state's
+`writesWhileAssistantWorks` (`writesWhileAssistantWorks.js`), through which
+routing let Stop and steers run beside a write holding it, no longer has a
+write holding it (see Direct chat).
 
 Nothing written while either runs is lost, because neither replaces the
 session's files wholesale. Both move the worktree with Git's two-tree switch
@@ -1296,7 +1342,8 @@ for another check. Application tests do not replace the actual Update check.
 Save and Update use the mounted assistant connection's existing readiness state.
 Reconnection is visible and disables both the header action and an already-open
 Save confirmation. The server remains authoritative: a repository request waits
-up to ten seconds for assistant-write admission before entering repository work;
+up to ten seconds for the session's repository lock and up to ten more for its
+assistant-write start check before entering repository work;
 Save and Update then run whether or not a main-chat turn is open. If preparation still owns the lock at
 timeout, the failure identifies reconnection and offers a later retry. The lock
 is never bypassed and the browser does not automatically resubmit publication.
@@ -1308,7 +1355,8 @@ recorded its start in its task (`startSessionWork` in `sessionWork.js`): a hoste
 workspace's edge ends a request after about a minute, while a Save or Update of
 several connected repositories runs for minutes, and on 24 Nov 2026 an Update
 answered `504` while it went on at the server. A refusal before the start (an
-AI task running, the agent-write lock still held after its ten seconds, a
+AI task running, the repository or agent-write lock still held after its ten
+seconds, a
 superseded or unreadable publication) is still the answer, with the same code
 and status. The work then runs to its end whatever happens to the request; no
 signal ties it to the connection. A request while one of the same kind runs or
@@ -1362,7 +1410,7 @@ actually invoked. If admission fails before that command creates a durable
 operation, the failure is shown without borrowing the label, icon, or transcript
 of an older completed repository operation.
 
-Assistant-write lock diagnostics use the normal service logger. Acquisition,
+Assistant-write and repository lock diagnostics use the normal service logger. Acquisition,
 release, contention and rejection name the requesting operation, project and
 session, and a unique attempt ID. A blocked request records the holder's
 operation, attempt ID, PID, process-identity status, acquisition time and lock

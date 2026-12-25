@@ -211,6 +211,7 @@ async function sessionService(f, {
   };
   const sessionAccess = accessFor ? accessFor(runtime) : {
     runMainAgentWrite: (_sessionId, _options, operation) => operation({ runtime, session: f.session }),
+    runRepositoryWrite: (_sessionId, options, operation) => operation({ ...options, runtime }),
     sessionContext: async () => ({ runtime, session: f.session })
   };
   const codexGitCommand = { sessionWorkSaveContext: async () => ({ commandOptions: {}, runCommand: f.github() }) };

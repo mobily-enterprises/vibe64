@@ -15,7 +15,8 @@ function fixture(operation = null) {
     session.metadata.session_archive_operation = JSON.stringify(operation);
     session.metadata.session_closing_reason = "archived";
   }
-  let busy = false;
+  // Each session lock by its name, as the store keeps them: the archive takes the repository lock, then agent-write.
+  const busy = new Set();
   const runtime = {
     store: {
       async assertSessionNotPinned(sessionId) { assert.equal(sessionId, session.sessionId); },
@@ -23,11 +24,11 @@ function fixture(operation = null) {
       async listSessionConversations() { return []; },
       async writeMetadataValue(_id, key, value) { session.metadata[key] = value; },
       async recoverSessionArchives() { return { failures: [], recovered: [] }; },
-      async runSessionExclusive(_id, _name, run) {
-        if (busy) return { acquired: false };
-        busy = true;
+      async runSessionExclusive(_id, name, run) {
+        if (busy.has(name)) return { acquired: false };
+        busy.add(name);
         try { return { acquired: true, value: await run() }; }
-        finally { busy = false; }
+        finally { busy.delete(name); }
       }
     },
     async getSession() { return structuredClone(session); },

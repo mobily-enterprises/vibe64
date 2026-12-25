@@ -184,7 +184,15 @@ only `updatedAt` from the newest inspected transcript file modification time;
 it does not invent a conversation creation time. Exact file identities retain
 their original numeric `modified` timestamps for byte-preservation checks.
 
-Retirement holds the archive lock or the open session's agent-write lock. Current
+An archive's retirement holds the archive lock. An open session's retirement of
+a left-behind conversation runs its provider export, the host's preservation and
+the deletion outside the session's agent-write lock, which messages wait on: the
+binding is never current and the host excludes its native writers. It reads the
+session without the lock to validate the request (an idle open session), and
+takes the lock only twice, briefly: at the end of `beforeDelete`, to re-check
+that the binding is still left behind and that no current binding is in the
+inventory, and after deletion, to record the retirement. A failure or abort
+before deletion keeps the history and the binding for a later pass. Current
 saved bindings are protected in an open session. The mandatory trusted
 `beforeDelete({ session, archived, binding, conversations, readConversation?, exportConversation, publishArtifacts? })`
 callback receives the complete deletion family. It must durably preserve chat
@@ -315,7 +323,13 @@ operation ID, exact predecessor ID and a nonempty briefing of at most 65,536
 characters. Normal assistant access applies. Active turns, open native terminals,
 workspace preparation, pending delivery/routing/helper cleanup, incomplete Undo,
 unfinished goals and active temporary work block replacement. The operation does
-not generate a summary or start inference.
+not generate a summary or start inference. The checks that ask the AI (access,
+its goal, its native work, its temporary chats) run before the agent-write lock,
+so a message sent meanwhile goes through; the lock is held only for the switch
+(`preparing`, shutdown, `ready`), after checking again what a message or goal
+could have changed meanwhile (an agent run started, routing, the saved
+replacement or current binding, Undo, the routed goal), which refuses rather
+than replacing a conversation that changed under it.
 
 The optional `assistant_changeover.replacement` journal is saved before shutdown
 or binding changes. `preparing` blocks ordinary admission and startup recovery

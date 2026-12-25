@@ -7,6 +7,7 @@ import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { trustedConversationFolder } from "@local/vibe64-core/server/trustedSessionRecords";
 import { readThroughOf, refuseUnprovenAgentWrite, refuseUnreadLinesDropped } from "./assistantWorkPlanAgentWrites.js";
+import { retireReplaced, retireUnreferenced } from "./assistantWorkPlanCleanup.js";
 import { refuseClaimedChecks, refuseUncoveredItems, refuseUnprovenTicks, unprovenItemsError } from "./assistantWorkPlanProofs.js";
 import { endPassLedger, followPassPlan, openPassCounts, refuseUnreadPassLedger } from "./passLedgerDone.js";
 import { NO_STAGES } from "./planCommandStages.js";
@@ -29,6 +30,15 @@ const HISTORY_SUMMARY_LIMIT = 4096;
 /** @type {Map<string, { identities: string, documents: string[], summary: Record<string, unknown> }>} */
 // readable-check: allow no-process-state - per-process: archived plans' summaries, kept while their files keep their identity
 const historySummaries = new Map();
+// Archived files are content-addressed and never rewritten: an archive, a reopen or a finish record changes the archive
+// folder (its names and times). Each plans folder's whole history is kept while its archive folder keeps its identity
+// and names, so a read costs the same at 300 archived plans as at 10; only a changed folder checks each archived plan's
+// files again (historySummaries), and reads in full only those that changed (25 Dec 2026: every first page and
+// summary made four file checks per archived plan).
+const HISTORY_LISTS_LIMIT = 256;
+/** @type {Map<string, { key: string, history: Record<string, unknown>[] }>} */
+// readable-check: allow no-process-state - per-process: each plans folder's history, kept while its archive folder keeps its identity and names
+const historyLists = new Map();
 
 const PLANS_FOLDER = "plans";
 
@@ -421,13 +431,19 @@ async function readWorkPlanHistoryUnlocked(context) {
   }
   const directory = path.join(planDirectory(context), "archive");
   let entries;
+  let folder;
   try {
-    if (!(await lstat(directory)).isDirectory()) throw planError("Plan history must not be a link.", "vibe64_work_plan_history_link");
+    folder = await lstat(directory, { bigint: true });
+    if (!folder.isDirectory()) throw planError("Plan history must not be a link.", "vibe64_work_plan_history_link");
     entries = await readdir(directory);
   } catch (error) {
     if (error.code === "ENOENT") return { history: [], problems: [] };
     throw planFileError(directory, error);
   }
+  // The folder's identity is taken before its plans are read: an archive made in between is read again next time.
+  const key = [folder.dev, folder.ino, folder.mtimeNs, folder.ctimeNs, ...entries.sort()].join("\n");
+  const kept = historyLists.get(directory);
+  if (kept?.key === key) return { history: kept.history.map((entry) => ({ ...entry })), problems: [] };
   const ids = new Set(entries.filter(name => /^[a-f0-9]{64}\.(md|json)$/u.test(name)).map(name => name.slice(0, 64)));
   const problems = [];
   const read = await Promise.all([...ids].map(id => readArchivedSummary(context, id).catch((error) => {
@@ -435,6 +451,12 @@ async function readWorkPlanHistoryUnlocked(context) {
     return null;
   })));
   const history = read.filter(Boolean).sort((a, b) => b.archivedAt.localeCompare(a.archivedAt));
+  // A history with a file it could not use is read again each time, so the file is listed once it is readable.
+  if (!problems.length) {
+    historyLists.delete(directory);
+    historyLists.set(directory, { key, history: history.map((entry) => ({ ...entry })) });
+    while (historyLists.size > HISTORY_LISTS_LIMIT) historyLists.delete(historyLists.keys().next().value);
+  }
   return { history, problems: problems.sort((a, b) => a.path.localeCompare(b.path)) };
 }
 /**
@@ -628,63 +650,34 @@ function recordPlanFinish(context, id, finish) {
 }
 
 /**
- * Retain only current/archived document references, not a second progress journal. It reads only the plan and
- * progress document folders: the plan queue (workPlanQueue.js) is never cleaned up here. A file cleanup cannot read or
- * does not recognise is kept and named, and while an archived plan cannot be read nothing is retired at all, since
- * its documents may be among them; the plan's change goes on either way.
+ * Retain only current/archived document references, not a second progress journal (assistantWorkPlanCleanup.js's
+ * retireUnreferenced): while an archived plan cannot be read nothing is retired at all, since its documents may be
+ * among them; the plan's change goes on either way.
  * @returns {Promise<{ path: string, problem: string }[]>} the plan files cleanup skipped
  */
 async function retireUnreferencedDocuments(context) {
   const current = await readWorkPlanUnlocked(context);
   const { history, problems } = await readWorkPlanHistoryUnlocked(context);
   if (problems.length) return problems;
-  const records = [current, ...history].filter(Boolean);
-  const retained = {
-    plan: new Set(records.map(record => record.revision)),
-    progress: new Set(records.map(record => record.progressRevision).filter(Boolean))
-  };
-  const retired = [];
-  const skipped = [];
-  for (const kind of ["plan", "progress"]) {
-    const directory = path.join(planDirectory(context), kind);
-    let names;
-    try {
-      if (!(await lstat(directory)).isDirectory()) throw planError("Plan documents must not be stored through a link.", "vibe64_work_plan_documents_link");
-      names = await readdir(directory);
-    } catch (error) {
-      if (error.code === "ENOENT") continue;
-      throw planFileError(directory, error);
-    }
-    for (const name of names) {
-      if (!/^[a-f0-9]{64}\.md$/u.test(name)) {
-        skipped.push({ path: path.join(directory, name), problem: "it is not a plan document, so cleanup leaves it" });
-        continue;
-      }
-      const revision = name.slice(0, 64);
-      const file = documentPath(context, kind, revision);
-      let text;
-      try {
-        text = await readPlanFile(file, { plainText: true });
-      } catch (error) {
-        skipped.push({ path: file, problem: planFileProblem(error) });
-        continue;
-      }
-      if (text === null) continue;
-      if (sha256Hex(text) !== revision) {
-        skipped.push({ path: file, problem: "it no longer matches its saved content, so cleanup leaves it" });
-        continue;
-      }
-      if (!retained[kind].has(revision)) retired.push(file);
-    }
-  }
-  for (const file of retired) {
-    try {
-      await rm(file);
-    } catch (error) {
-      skipped.push({ path: file, problem: `cleanup could not remove it (${error.code || error.message})` });
-    }
-  }
-  return skipped.sort((a, b) => a.path.localeCompare(b.path));
+  const pathOf = (kind, revision) => documentPath(context, kind, revision);
+  return retireUnreferenced(planDirectory(context), [current, ...history].filter(Boolean), pathOf);
+}
+
+/**
+ * The cleanup of a change that keeps the plan current (a write, a progress-write, a completion, a reopen of the
+ * current plan): it retires only the documents this change replaced (assistantWorkPlanCleanup.js's retireReplaced).
+ * As the sweep, it retires nothing while an archived plan cannot be read.
+ * @returns {Promise<{ path: string, problem: string }[]>} the plan files cleanup skipped
+ */
+async function retireReplacedDocuments(context, current, next, progressText) {
+  const replaced = [
+    ["plan", current.revision, sha256Hex(next)],
+    ["progress", current.progressRevision, progressText === null ? null : sha256Hex(progressText)]
+  ].filter(([, before, after]) => before && before !== after);
+  if (!replaced.length) return [];
+  const { history, problems } = await readWorkPlanHistoryUnlocked(context);
+  if (problems.length) return problems;
+  return retireReplaced(replaced, history, (kind, revision) => documentPath(context, kind, revision));
 }
 
 /** Runs `operation` under the plan's lock: `stages` times the wait for it (`lock`) apart from the work under it (`plan`). */
@@ -696,7 +689,51 @@ function readWorkPlan(context, stages = NO_STAGES) {
   return withWorkPlan(context, () => readWorkPlanUnlocked(context), stages);
 }
 function readWorkPlanPage(context, options) {
+  if (options?.summary && !options.queueId) return readSharedSummary(context);
   return withWorkPlan(context, () => readWorkPlanPageUnlocked(context, options));
+}
+
+// Every open page of a session reads the plan's summary again at each plan change (work-plan-changed): one summary per
+// plan state, in flight or read, serves them all while the files it is read from keep their identities (25 Dec 2026:
+// 100 open pages read the plans folder, its history and its queue 100 times for one tick).
+const SHARED_SUMMARIES_LIMIT = 256;
+/** @type {Map<string, { key: string, summary: Promise<object> }>} */
+// readable-check: allow no-process-state - per-process: each plans folder's latest summary, shared while the files it is read from are unchanged
+const sharedSummaries = new Map();
+/**
+ * The identities of every file a summary reads: the plans folder (a file made or removed in it), the current pair's
+ * record (its documents are content-addressed), a legacy plan, the mark, the item checks, the plan's state, plan
+ * history's folder and the queue's folder and state.
+ */
+async function summaryKey(context) {
+  const directory = planDirectory(context);
+  const files = [directory, pairPath(context), workPlanPath(context), markPath(context), itemChecksPath(context), planStatePath(context),
+    path.join(directory, "archive"), path.join(directory, "queue"), path.join(directory, "queue", "state.json")];
+  return (await Promise.all(files.map(planFileIdentity))).join("\n");
+}
+/** The plan's summary (readWorkPlanPage with summary), shared: each caller gets its own copy of its top level. */
+async function readSharedSummary(context) {
+  const directory = planDirectory(context);
+  // A file Vibe64 can't check gives an unshared read, which names it as a read does.
+  const key = await summaryKey(context).catch(() => "");
+  let kept = key ? sharedSummaries.get(directory) : null;
+  if (kept?.key !== key) {
+    // The identities are taken before the read: a change in between gives the next caller a read of its own.
+    kept = { key, summary: withWorkPlan(context, () => readWorkPlanPageUnlocked(context, { summary: true })) };
+    if (key) {
+      const entry = kept;
+      sharedSummaries.delete(directory);
+      sharedSummaries.set(directory, entry);
+      while (sharedSummaries.size > SHARED_SUMMARIES_LIMIT) sharedSummaries.delete(sharedSummaries.keys().next().value);
+      entry.summary.catch(() => {
+        if (sharedSummaries.get(directory) === entry) sharedSummaries.delete(directory);
+      });
+    }
+  }
+  const summary = await kept.summary;
+  // A summary that names a file it could not use is read again next time, so the file is listed once it is readable.
+  if (summary.planFileProblems && sharedSummaries.get(directory) === kept) sharedSummaries.delete(directory);
+  return { ...summary, ...(summary.current ? { current: { ...summary.current } } : {}) };
 }
 
 // The AI's changes that bring the plan up to date, which record the source as it is then (the plan's mark).
@@ -761,7 +798,8 @@ const READ_ONLY_PLAN = "This turn can update checklist ticks, State and Checked 
  * @param {string} role a writer (PLAN_WRITERS), user (the person's archive and reopen), or another turn's (ticks and Progress)
  * @param {{ sourceState?: () => Promise<object | null>, agent?: boolean, queuedProgress?: string,
  *   queuedOrigin?: { id: string, title: string, from: import("./workPlanQueue.js").QueueOrigin } | null,
- *   stages?: typeof NO_STAGES }} [options] stages: the plan command's, which time its lock's wait and its work
+ *   sourceRoot?: string, stages?: typeof NO_STAGES }} [options] stages: the plan command's, which time its lock's wait
+ *   and its work; sourceRoot: the session's source, where a pass plan's complete finds the files the session deleted
  */
 async function manageWorkPlan(context, input, role, options = {}) {
   const { sourceState, stages = NO_STAGES } = options;
@@ -792,7 +830,7 @@ async function readPlanFirstPage(context, input) {
  * the current plan, the plan as changed and its Progress.
  * @returns {Promise<{ answer: object } | { current: object | null, next: string, progressText: string | null }>}
  */
-async function prepareWorkPlanChange(context, input, role, { agent = false, queuedProgress = "" } = {}) {
+async function prepareWorkPlanChange(context, input, role, { agent = false, queuedProgress = "", sourceRoot } = {}) {
   const { operation, expectedRevision = "", expectedProgressRevision = "", archiveId = "" } = input;
   // Vibe64's start of a queued plan only makes it current: it reads and changes nothing else.
   if (role === "queue" && operation !== "new") {
@@ -869,8 +907,9 @@ async function prepareWorkPlanChange(context, input, role, { agent = false, queu
       const unproven = parseWorkPlanLines(current.text).filter((item) => item.checked === false);
       if (unproven.length) throw unprovenItemsError(unproven);
       refuseUncoveredItems(current);
-      // A pass's plan completes only once its ledger has no unread line (passLedgerDone.js).
-      await refuseUnreadPassLedger(passLedgerDirectory(context), current.title);
+      // A pass's plan completes only once its ledger has no unread line (passLedgerDone.js); a file the session deleted
+      // is left out as deleted, never unread.
+      await refuseUnreadPassLedger(passLedgerDirectory(context), current.title, sourceRoot);
       next = current.text.replace(/^Status: active\r?$/mu, "Status: completed");
       break;
     }
@@ -929,7 +968,7 @@ async function publishWorkPlanChange(context, input, role, { queuedOrigin = null
   if (marking) await writeMark(context, "updated", source);
   // Keep the original safe until the reopened current document is written.
   if (operation === "reopen" && archiveId) await rm(pairPath(context, archiveId));
-  const skipped = await retireUnreferencedDocuments(context);
+  const skipped = ending ? await retireUnreferencedDocuments(context) : await retireReplacedDocuments(context, current, next, progressText);
   const page = await readWorkPlanPageUnlocked(context);
   const known = new Set((page.planFileProblems || []).map(problem => problem.path));
   const result = withPlanFileProblems(page, [...(page.planFileProblems || []), ...skipped.filter(problem => !known.has(problem.path))]);

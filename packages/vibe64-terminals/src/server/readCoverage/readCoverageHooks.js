@@ -7,10 +7,10 @@
 // (readCoverageReads.js): history from before the hooks, and output too large for the model to have seen whole, which
 // only a transcript shows as the model got it. An event's files and folders are the session's AI's to name, so each is
 // looked at only inside the session's source and its connected copies (coveragePlaces.js).
-import { appendFile, mkdir, open, stat } from "node:fs/promises";
+import { appendFile, mkdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { coveragePlaces } from "./coveragePlaces.js";
-import { fileLines, returnedRange, shellReads } from "./readCoverageReads.js";
+import { eachLine, fileLines, returnedRange, shellReads } from "./readCoverageReads.js";
 import { text } from "../../shared/metadataValues.js";
 
 const HOOK_LOG = "hook-reads.jsonl";
@@ -74,20 +74,22 @@ async function hookEventReads(engine, event, places) {
       ? path.join(main.replace(/\.jsonl$/u, ""), "subagents", `agent-${helper}.jsonl`)
       : main;
     const agent = helper ? "helper" : "main";
+    // The tool call's id, as its transcript names it: what the hook proves of it is not proved again from there.
+    const call = text(event.tool_use_id);
     const response = event.tool_response;
     if (event.tool_name === "Read" && engine === "claude") {
       const file = response?.file;
       if (!file || typeof file.content !== "string") return null;
       const name = text(file.filePath) || text(event.tool_input?.file_path);
       const range = await returnedRange(name, Number(file.startLine), file.content === "" ? [] : fileLines(file.content), places);
-      return { transcript, agent, ranges: range ? [range] : [] };
+      return { transcript, agent, call, ranges: range ? [range] : [] };
     }
     if (event.tool_name !== "Bash") return null;
     const output = engine === "claude"
       ? [text(response?.stdout), text(response?.stderr)].filter(Boolean).join("\n")
       : typeof response === "string" ? response : text(response?.output);
-    if (!shownWhole(engine, output) || !path.isAbsolute(text(event.cwd))) return { transcript, agent, ranges: [] };
-    return { transcript, agent, ranges: await shellReads(ordinaryCommand(event.tool_input?.command), event.cwd, output, places) };
+    if (!shownWhole(engine, output) || !path.isAbsolute(text(event.cwd))) return { transcript, agent, call, ranges: [] };
+    return { transcript, agent, call, ranges: await shellReads(ordinaryCommand(event.tool_input?.command), event.cwd, output, places) };
   }
   if (engine === "opencode") {
     const session = text(event.sessionID);
@@ -112,8 +114,8 @@ async function hookEventReads(engine, event, places) {
 
 /**
  * Appends what a hook event proves to the session's read log: one line per range, a read's transcript offset where the
- * engine keeps one (its size now, so a marker taken before counts it after). Only files inside the session's source
- * and its connected copies are read; without a source, nothing is.
+ * engine keeps one (its size now, so a marker taken before counts it after), and its tool call's id (`call`) where the
+ * hook gave one. Only files inside the session's source and its connected copies are read; without a source, nothing is.
  * @param {{ directory: string, sourceRoot: string, connectedRoots?: string[], engine: string, event: object,
  *   now?: () => Date }} input directory: the coverage index's
  * @returns {Promise<number>} the reads recorded
@@ -124,9 +126,9 @@ async function recordHookEvent({ directory, sourceRoot, connectedRoots = [], eng
   if (!found) return 0;
   const at = now().toISOString();
   const offset = path.isAbsolute(found.transcript) ? (await stat(found.transcript).catch(() => null))?.size ?? 0 : null;
-  const lines = found.ranges.map((range) => ({
-    type: "read", engine, transcript: found.transcript, agent: found.agent, ...range, at, ...(offset === null ? {} : { offset })
-  }));
+  const where = { ...(offset === null ? {} : { offset }), ...(found.call ? { call: found.call } : {}) };
+  const { transcript, agent } = found;
+  const lines = found.ranges.map((range) => ({ type: "read", engine, transcript, agent, ...range, at, ...where }));
   if (!lines.length) return 0;
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await appendFile(path.join(directory, HOOK_LOG), lines.map((line) => `${JSON.stringify(line)}\n`).join(""), { mode: 0o600 });
@@ -146,23 +148,13 @@ async function scanHookLog(directory, state, onRecord) {
   if (!info) return;
   if (state.ino !== info.ino || info.size < state.offset) Object.assign(state, { offset: 0, ino: info.ino });
   if (info.size === state.offset) return;
-  const handle = await open(file, "r");
-  try {
-    const bytes = Buffer.alloc(info.size - state.offset);
-    await handle.read(bytes, 0, bytes.length, state.offset);
-    let at = 0;
-    for (let end = bytes.indexOf(10, at); end >= 0; end = bytes.indexOf(10, at)) {
-      try {
-        onRecord(JSON.parse(bytes.subarray(at, end).toString("utf8")), state.offset + at);
-      } catch {
-        // A line the editor did not write whole is no record.
-      }
-      at = end + 1;
+  state.offset = await eachLine(file, state.offset, info.size, (line, offset) => {
+    try {
+      onRecord(JSON.parse(line), offset);
+    } catch {
+      // A line the editor did not write whole is no record.
     }
-    state.offset += at;
-  } finally {
-    await handle.close();
-  }
+  });
 }
 
 export { ENGINE_NAMES, hookEventReads, ordinaryCommand, recordHookEvent, scanHookLog };

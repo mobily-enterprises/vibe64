@@ -103,6 +103,18 @@ async function previewAnswered(requestContext, previewUrl) {
   }
 }
 
+// Waits, on a request context of its own, until the Preview answers, so the wrapper asks for the sign-in's grant only
+// then: the grant lives 60 s from issue, and a test app may take longer than that to come up.
+async function waitForPreviewAnswer(input = {}) {
+  const requestContext = await request.newContext();
+  try {
+    await previewAnswered(requestContext, input.previewUrl);
+    return { answered: true };
+  } finally {
+    await requestContext.dispose();
+  }
+}
+
 async function writePlaywrightStorageState(input = {}) {
   const outputPath = outputPathFromInput(input);
   if (!outputPath || !path.isAbsolute(outputPath)) {
@@ -276,6 +288,9 @@ async function runBrowserCommand(command, input = {}) {
   }
   if (command === "identity") {
     return selectApplicationIdentity(input);
+  }
+  if (command === "preview-answered") {
+    return waitForPreviewAnswer(input);
   }
   if (command === "storage-state") {
     return writePlaywrightStorageState(input);

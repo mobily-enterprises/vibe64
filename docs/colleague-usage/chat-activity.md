@@ -53,7 +53,9 @@ show it only once the project's session list is read again, such as when its
 turn ends.
 
 **Loading assistant…** means the initial assistant connection is being prepared,
-including after you select a different assistant. Checking an already healthy
+including after you select a different assistant. It ends once the assistant is
+ready, also when preparing it took a few seconds or a Save is running in the
+session: a Save never holds it back. Checking an already healthy
 connection keeps its current activity visible. A failed check or disconnected
 browser shows recovery information and, when available, **Retry**.
 Switching back to a loaded session reveals its existing chat without reloading

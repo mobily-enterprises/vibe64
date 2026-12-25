@@ -257,6 +257,7 @@ function logOperationalEvent(logger, level, fields, message) {
 
 const __testables = Object.freeze({ operationalLogFields });
 
+export { EVENT_LOOP_DELAY_RESOLUTION_MS, eventLoopDelaySince, startEventLoopDelay } from "./eventLoopDelay.js";
 export {
   createVibe64FastifyLoggerOptions,
   createStreamingLogSanitizer,

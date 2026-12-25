@@ -1,10 +1,33 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from "node:fs/promises";
+import fsPromises, { appendFile, mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createReadCoverage } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverage.js";
 import { fileLines, rangeHash } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverageReads.js";
+
+// The bytes read from the indexes' reads files while `counted.on`, through the index's own fs/promises calls.
+const counted = { on: false, bytes: 0 };
+const isReadsFile = (file) => counted.on && typeof file === "string" && path.basename(file) === "reads.jsonl";
+const { open: realOpen, readFile: realReadFile } = fsPromises;
+fsPromises.open = async (file, ...rest) => {
+  const handle = await realOpen(file, ...rest);
+  if (!isReadsFile(file)) return handle;
+  const read = handle.read.bind(handle);
+  handle.read = async (...args) => {
+    const result = await read(...args);
+    counted.bytes += result.bytesRead;
+    return result;
+  };
+  return handle;
+};
+fsPromises.readFile = async (file, ...rest) => {
+  const result = await realReadFile(file, ...rest);
+  if (isReadsFile(file)) counted.bytes += typeof result === "string" ? Buffer.byteLength(result) : result.length;
+  return result;
+};
+syncBuiltinESMExports();
 
 // 23 Dec 2026: on a release whose index held every read inline, each query of a busy session parsed its whole index
 // and wrote it back whenever the running turn's transcript had grown (about 1 s at 50,000 reads, 4 s at 200,000), so a
@@ -82,4 +105,102 @@ test("a query costs what is new: at 40,000 stored reads as at 2,000, a new read 
   // The index holds the cursors and counts only: the larger history adds a digit to its counts, nothing more.
   assert.ok(large.indexBytes - small.indexBytes < 16, `index of ${small.indexBytes} and ${large.indexBytes} bytes`);
   assert.ok(large.indexBytes < 4096, `index of ${large.indexBytes} bytes`);
+});
+
+// 25 Dec 2026: the editor kept four sessions' indexes; with more busy sessions each tick of a fifth parsed its whole reads
+// file again (up to 250,000 reads) and walked every stored read for the few files it asked about. A tick asks about the
+// five files a pass's helper just read, and the index holds many other files' reads.
+const TICKED = Array.from({ length: 5 }, (_, index) => `src/tick${index}.js`);
+const TICKED_READS = 10;
+const HASH = "a".repeat(64);
+
+/** A session whose index (schema 3) holds `count` reads: TICKED_READS of each ticked file among other files' reads. */
+async function storedSession(t, count) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-coverage-busy-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  const main = path.join(root, "main.jsonl");
+  await writeFile(main, JSON.stringify({ type: "user", message: { role: "user", content: "Run the pass." } }) + "\n");
+  const state = path.join(root, "state");
+  await mkdir(state);
+  const read = (name) => ({ transcript: main, engine: "claude", agent: "helper", file: path.join(source, name), start: 1, end: 3,
+    total: 3, hash: HASH, offset: 0, at: "2026-12-25T10:00:00.000Z" });
+  const every = Math.floor(count / (TICKED.length * TICKED_READS));
+  const lines = Array.from({ length: count }, (_, index) => JSON.stringify(index % every === 0 && index / every < TICKED.length * TICKED_READS
+    ? read(TICKED[(index / every) % TICKED.length]) : read(`src/other/file${index % 2_000}.js`)) + "\n");
+  const readsFile = path.join(state, "reads.jsonl");
+  await writeFile(readsFile, lines.join(""));
+  const { size, ino } = await stat(main);
+  const writeState = (reads) => writeFile(path.join(state, "index.json"), JSON.stringify({ schemaVersion: 3,
+    transcripts: { [main]: { offset: size, ino, kind: "main" } }, hooks: { offset: 0, ino: null, engines: [] }, reads, appended: reads }));
+  await writeState(count);
+  const coverage = createReadCoverage({ sourceRoot: source, connectedRoots: [], transcripts: async () => ({ main: [main], helpers: [] }),
+    stateDirectory: state, resolveTurn: async () => null });
+  return { read, readsFile, writeState, bytes: (await stat(readsFile)).size, tick: async () => (await coverage.readsOf({ files: TICKED })).files };
+}
+
+test("six busy sessions ticked in turn: the second round reads no stored read again, and another writer's appended read alone", async (t) => {
+  const sessions = [];
+  for (let index = 0; index < 6; index += 1) sessions.push(await storedSession(t, 40_000));
+  const round = async () => {
+    counted.bytes = 0;
+    counted.on = true;
+    try {
+      for (const session of sessions) {
+        const files = await session.tick();
+        assert.deepEqual(TICKED.map((name) => files.get(name)?.length), TICKED.map(() => TICKED_READS));
+      }
+    } finally {
+      counted.on = false;
+    }
+    return counted.bytes;
+  };
+  const stored = sessions.reduce((sum, session) => sum + session.bytes, 0);
+  assert.equal(await round(), stored, "the first round reads each session's reads once");
+  assert.equal(await round(), 0, "the second round reads none again");
+  // Another writer appends a read to the first session's reads file and writes its index: only that line is read.
+  const [first] = sessions;
+  const line = JSON.stringify(first.read(TICKED[0])) + "\n";
+  await appendFile(first.readsFile, line);
+  await first.writeState(40_001);
+  counted.bytes = 0;
+  counted.on = true;
+  try {
+    assert.equal((await first.tick()).get(TICKED[0]).length, TICKED_READS + 1);
+  } finally {
+    counted.on = false;
+  }
+  assert.equal(counted.bytes, Buffer.byteLength(line));
+});
+
+/** How many Map and Set lookups an operation makes: the work that walked every stored read made three for each. */
+async function lookups(operation) {
+  let count = 0;
+  const originals = [[Map.prototype, "get"], [Map.prototype, "has"], [Set.prototype, "has"]].map(([owner, name]) => [owner, name, owner[name]]);
+  for (const [owner, name, original] of originals) {
+    owner[name] = function counting(...args) {
+      count += 1;
+      return original.apply(this, args);
+    };
+  }
+  try {
+    await operation();
+  } finally {
+    for (const [owner, name, original] of originals) owner[name] = original;
+  }
+  return count;
+}
+
+test("a tick of five files looks at the same at 4,000 stored reads as at 40,000", async (t) => {
+  const counts = [];
+  for (const size of [4_000, 40_000]) {
+    const session = await storedSession(t, size);
+    await session.tick();
+    counts.push(await lookups(async () => {
+      const files = await session.tick();
+      assert.deepEqual(TICKED.map((name) => files.get(name)?.length), TICKED.map(() => TICKED_READS));
+    }));
+  }
+  const [small, large] = counts;
+  assert.ok(large - small < 50 && large < 1_000, `lookups at 4,000 and 40,000 stored reads: ${small} and ${large}`);
 });

@@ -333,8 +333,9 @@ async function upkeepAfterSessionWork({ project, sessionWorkExecution, upkeep },
 
 /**
  * The service's Git upkeep of an idle session's repositories, for a host's periodic pass rather than after a Save or
- * Update: it takes the session's agent-write lock without waiting, which every Save, Update and repository write holds
- * for its whole run, and runs only when it gets it and no agent run is active. The lock goes once the upkeep is admitted:
+ * Update: it takes the session's repository lock without waiting, which every Save, Update and repository write holds
+ * for its whole run, then the agent-write lock without waiting, and runs only when it gets both and no agent run is
+ * active. The locks go once the upkeep is admitted:
  * like the upkeep after a Save, it runs beside later work, kept safe by Git's own locks (sessionRepositoryUpkeep.js).
  * Its Git is local (no transport, as the daemon), so it runs with the plain runner, as a new source's upkeep does,
  * never asking for the person whose GitHub sign-in a session's commands use: a session nobody has messaged has none.
@@ -344,13 +345,63 @@ async function upkeepAfterSessionWork({ project, sessionWorkExecution, upkeep },
  */
 function idleSessionUpkeep({ project, sessionAccess, upkeep }) {
   return async (sessionId, input = {}) => {
-    const admitted = await sessionAccess.runMainAgentWrite(sessionId, { runtime: input.runtime }, async ({ session }) => {
-      if (!session || sessionIsClosing(session) || sessionHasActiveAgentRun(session)) return null;
-      return { project: await project.readCurrentProject(), runCommand: runVibe64Command, session };
-    }, { operation: "idle-git-upkeep" });
+    const lockOptions = { operation: "idle-git-upkeep" };
+    const admitted = await sessionAccess.runRepositoryWrite(sessionId, { runtime: input.runtime }, (locked) =>
+      sessionAccess.runMainAgentWrite(sessionId, locked, async ({ session }) => {
+        if (!session || sessionIsClosing(session) || sessionHasActiveAgentRun(session)) return null;
+        return { project: await project.readCurrentProject(), runCommand: runVibe64Command, session };
+      }, lockOptions), lockOptions);
     if (!admitted || admitted.ok === false) return { status: "busy", repositories: [] };
     return { status: "ran", repositories: await upkeep.start(sessionId, async () => admitted) };
   };
+}
+
+/**
+ * A repository change under the session's repository lock, which keeps out every other repository write, workspace
+ * setup's start and renewal for its whole run. The agent-write lock it takes only for its start check (milliseconds):
+ * no conversation replacement is preparing, the session is open, and, unless `whileAssistantWorks` (Save, Update and
+ * Save's recovery, which each check themselves that no file changed while they ran), no main-chat turn runs. So a
+ * message sent while a Save pushes reaches the assistant at once. A committed source read (`assistantLockThroughout`)
+ * keeps the agent-write lock for its whole run, so no turn starts and commits while it reads. The repository lock
+ * comes first: nothing takes it while holding the agent-write lock.
+ * @param {{ sessionAccess: ServiceSessionAccess, sessionAgent: SessionAgentManager }} dependencies
+ */
+async function runRepositoryWrite(
+  { sessionAccess, sessionAgent },
+  sessionId,
+  options,
+  {
+    operation: operationName = "repository-write",
+    activeCode = "vibe64_session_repository_agent_active",
+    activeMessage = "Wait for the assistant turn to finish before changing this session's repository.",
+    assistantLockThroughout = false,
+    whileAssistantWorks = false
+  },
+  operation
+) {
+  const lockOptions = { operation: operationName, waitMs: 10_000 };
+  const write = async (context) => {
+    await (options.onRepositoryWriteAcquired || doNothing)();
+    return operation(context);
+  };
+  const result = await sessionAccess.runRepositoryWrite(sessionId, options, async (locked) => {
+    const started = await sessionAccess.runMainAgentWrite(sessionId, locked, async (context) => {
+      if (!whileAssistantWorks && sessionHasActiveAgentRun(context.session)) {
+        const activityCheck = await sessionAgent.ensureSession(sessionId, context);
+        context.session = await context.runtime.getSessionWithoutSource(sessionId);
+        if (sessionHasActiveAgentRun(context.session)) {
+          const error = new Error(activityCheck?.error || activeMessage);
+          error.code = activeCode;
+          error.retryable = true;
+          throw error;
+        }
+      }
+      return assistantLockThroughout ? { value: await write(context) } : { context };
+    }, lockOptions);
+    if (started?.context) return write(started.context);
+    return started && "value" in started ? started.value : started;
+  }, lockOptions);
+  return throwIfAgentWriteBusy(result);
 }
 
 /**
@@ -581,40 +632,8 @@ function createServiceSessionWork({
     }));
   }
 
-  /**
-   * A repository change under the session's write lock. One that `whileAssistantWorks` (Save and Update) runs during
-   * the main chat's turn: each checks itself that no file changed while it ran. Every other one waits for the turn.
-   */
-  async function runSessionRepositoryWrite(
-    sessionId,
-    options,
-    {
-      operation: operationName = "repository-write",
-      activeCode = "vibe64_session_repository_agent_active",
-      activeMessage = "Wait for the assistant turn to finish before changing this session's repository.",
-      whileAssistantWorks = false
-    },
-    operation
-  ) {
-    const result = await sessionAccess.runMainAgentWrite(sessionId, options, async (context) => {
-      if (!whileAssistantWorks && sessionHasActiveAgentRun(context.session)) {
-        const activityCheck = await sessionAgent.ensureSession(sessionId, context);
-        context.session = await context.runtime.getSessionWithoutSource(sessionId);
-        if (sessionHasActiveAgentRun(context.session)) {
-          const error = new Error(activityCheck?.error || activeMessage);
-          error.code = activeCode;
-          error.retryable = true;
-          throw error;
-        }
-      }
-      const write = async () => {
-        await (options.onRepositoryWriteAcquired || doNothing)();
-        return operation(context);
-      };
-      return whileAssistantWorks ? state.writesWhileAssistantWorks.hold(sessionId, write) : write();
-    }, { operation: operationName, waitMs: 10_000 });
-    return throwIfAgentWriteBusy(result);
-  }
+  const runSessionRepositoryWrite = (sessionId, options, admission, operation) =>
+    runRepositoryWrite({ sessionAccess, sessionAgent }, sessionId, options, admission, operation);
 
   /**
    * The Git actor an earlier Save already recorded, for its recovery or retirement.
@@ -743,7 +762,8 @@ function createServiceSessionWork({
     return runSessionRepositoryWrite(id, {}, {
       operation: "read-session-source",
       activeCode: "vibe64_session_source_read_agent_active",
-      activeMessage: "Wait for the assistant turn to finish before reading its committed source snapshot."
+      activeMessage: "Wait for the assistant turn to finish before reading its committed source snapshot.",
+      assistantLockThroughout: true
     }, async (context) => {
       if (state.lifecycle.closing || context.session.status !== VIBE64_SESSION_STATUS.ACTIVE || sessionIsClosing(context.session)) {
         throw new AppError(409, "Committed source reads require an open session that is not closing or renewing.", { code: "vibe64_session_source_read_unavailable" });
@@ -961,12 +981,13 @@ function createServiceSessionWork({
 
   /**
    * Retiring deletes only a Vibe64-internal ref and never touches the
-   * worktree, so it takes the write lock (serialising with Save and its
-   * recovery) without waiting for an assistant turn the person may already
-   * have started after Save finished.
+   * worktree, so it takes only the repository lock (serialising with Save and
+   * its recovery) and never the agent-write lock: an assistant turn or a message
+   * the person sent after Save finished neither waits for it nor stops it.
    */
   async function retireSessionWorkSave(sessionId, input = {}) {
-    const result = await sessionAccess.runMainAgentWrite(sessionId, input, async ({ session }) => {
+    const result = await sessionAccess.runRepositoryWrite(sessionId, input, async ({ runtime }) => {
+      const session = await runtime.getSessionWithoutSource(sessionId);
       const execution = await saveExecution(session, sessionId, "retiring this Save");
       await retireManagedSessionWorkSave({
         commandOptions: execution.commandOptions,

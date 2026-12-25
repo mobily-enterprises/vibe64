@@ -65,6 +65,25 @@ import { GITHUB_TOKEN_COMMAND_ENV, githubTokenConfigRefusal } from "./githubToke
 import { parseGitInvocation } from "./gitInvocation.js";
 import { PUSH_CHECK_ENV, PUSH_CHECK_HOOKS_DIR, PUSH_CHECK_SCRIPT, PUSH_IDENTITY_REFUSED_CODE } from "./gitPushCheck.js";
 
+// What the editor waits at in each step of a command's handling, as its refusal names it when the command's deadline
+// passes there: a step that waits on another operation of the session's ends the command, never holds it.
+const STEP_WAITS = Object.freeze({
+  authorization: "the check of the actor's access to this session",
+  config: "the read of the repository's Git config",
+  "github-account": "the lookup of the person's GitHub account",
+  "github-helper": "the GitHub refresh",
+  "github-token": "the read of the person's GitHub sign-in",
+  identity: "the read of who this command's commits name and its record in the session",
+  place: "the check of where the command acts (the session's connected copies and temporary folder)",
+  "push-check": "the read of the session's commit record for the push check",
+  session: "the read of this session's record"
+});
+const DEADLINE_PASSED = Symbol("deadline passed");
+// How long past its budget a command's handling may still answer by itself: its own budget refusal, or a gateway run
+// ended at the budget, comes first; a step still waiting then is refused. Well inside the client's margin
+// (CODEX_GIT_COMMAND_CLIENT_MARGIN_MS), so the refusal reaches the client before it stops waiting.
+const STEP_DEADLINE_GRACE_MS = 1000;
+
 // The Git writes a planned restart pauses: what it would cut halfway.
 const PLANNED_RESTART_GIT_WRITES = new Set(["commit", "push", "rebase"]);
 
@@ -448,7 +467,12 @@ function createCodexGitCommandService({
       purpose: normalizeText(input.purpose),
       sessionId
     };
+    // The step the editor is waiting at, named by the refusal a command that outlives its deadline gets (STEP_WAITS).
+    let step = "session";
+    // Set once the deadline has answered: nothing more is logged or started for this command.
+    let answered = false;
     const finish = (result = {}, fields = {}) => {
+      if (answered) return result;
       logGitCommandResult(logger, result, {
         ...baseFields,
         ...fields,
@@ -472,7 +496,7 @@ function createCodexGitCommandService({
     };
     const runWithinBudget = (request) => {
       const timeout = Math.floor(commandBudgetMs - (performance.now() - startedAt));
-      if (timeout <= 0) {
+      if (timeout <= 0 || answered) {
         return Promise.resolve(commandFailure(
           `Managed Git command exhausted its ${Math.round(commandBudgetMs / 1000)}-second execution budget.`,
           "vibe64_codex_git_command_timed_out",
@@ -484,309 +508,345 @@ function createCodexGitCommandService({
       }
       return gatewayCommandRunner({ ...request, timeout, signal: input.signal });
     };
-    if (!CODEX_GIT_COMMAND_WRAPPER_NAMES.includes(command)) {
-      return finish(commandFailure("This command path exposes git, gh and vibe64-github.", "vibe64_codex_git_command_invalid"));
-    }
-    if (!sessionId) {
-      return finish(commandFailure("Codex git command session id is required.", "vibe64_codex_git_command_session_required"));
-    }
-    // A Git write the AI starts waits out a planned restart's window; reads and other Git commands go on.
-    const restartRefusal = command === "git" && PLANNED_RESTART_GIT_WRITES.has(gitOperation(args)) &&
-      plannedRestart().refusal({ operation: "git-write", label: `git ${gitOperation(args)}` });
-    if (restartRefusal) return finish(commandFailure(restartRefusal.message, restartRefusal.code, { exitCode: 1 }));
-    // Codex probes Git frequently while its TUI is active. Git authorization
-    // owns only source and actor metadata; a complete session runtime here would
-    // reread complete conversation history for every `git status` subcommand
-    // (hundreds of MB every few seconds on long-lived sessions). Keep this hot
-    // path structurally bounded: never hide a full session read here behind
-    // caching or throttling.
-    const session = await readGitCommandSession(project, sessionId);
-    if (phaseElapsedMs) phaseElapsedMs.session = Math.round(performance.now() - startedAt);
-    const actor = gitCommandActorFromSession(session, {
-      command
+    // The editor's whole handling has one deadline, its budget and STEP_DEADLINE_GRACE_MS, inside the wait of the
+    // session's client: a step that waits on something another operation holds (a session record read or write, the
+    // place check, an identity read) ends in a refusal that names it, before anything was submitted, never in a silent
+    // wait the client reports lost. A command already submitted keeps the gateway's own end at the same budget.
+    const handled = handle();
+    let deadlineTimer;
+    const deadline = new Promise((resolve) => {
+      const leftMs = commandBudgetMs + STEP_DEADLINE_GRACE_MS - (performance.now() - startedAt);
+      deadlineTimer = setTimeout(() => resolve(DEADLINE_PASSED), Math.max(0, leftMs));
     });
-    if (actor.ok === false) {
-      return finish(actor);
-    }
-    if (actor.sessionId !== sessionId) {
-      return finish(
-        commandFailure("Codex git command actor belongs to a different session.", "vibe64_codex_git_actor_session_mismatch"),
-        actor
-      );
-    }
-    // A command runs by the place it acts on (its repository, not its working
-    // directory alone): the source, a connected copy, or the session's own
-    // temporary folder, where it is plain local Git (codexGitCommandPlaces.js). On a managed host the session's units
-    // see that folder at /tmp, so a path the command names there is the folder's, and its checks run there too.
-    const tmpIsSessionTemp = Boolean(vibe64ManagedExecutionProvider());
-    const places = createSessionGitPlaces({
-      readCopies: () => readSessionCopiesOrRefuse(project, session),
-      sourceRoot: path.resolve(actor.sourceRoot),
-      tmpIsSessionTemp
-    });
-    const commandCwd = path.resolve(places.fromSession(normalizeHostCwd(input.cwd, actor)));
-    const projectSlug = currentProjectSlug(project);
-    // The check's Git reads the global config the shell's Git reads (its HOME's, which the AI writes), not the editor's.
-    const shellConfigHome = shellGitConfigHome(input.env, places.fromSession);
-    const plainGitRequest = (request) => ({
-      actor: "app",
-      args: request.args,
-      command: "git",
-      ...(shellConfigHome ? { credentialHome: shellConfigHome } : {}),
-      cwd: commandCwd,
-      env: request.env,
-      envPolicy: "auth",
-      execution: { label: "Running Git for the AI", operationId: "agent-git", projectSlug },
-      gitIdentity: "none",
-      gitSafeDirectories: [commandCwd, ...(request.readRoots || [])],
-      gitTransport: "anonymous",
-      input: request.input,
-      mode: "capture",
-      outputEncoding: "base64",
-      project: { workspace: env.VIBE64_WORKSPACE || env.VIBE64_RUNTIME_NAMESPACE || "" },
-      purpose: "codex",
-      runtimes: ["git"],
-      session: { sessionId },
-      ...(tmpIsSessionTemp ? { tempDirectory: places.tempRoot } : {})
-    });
-    // The root of the place the command runs from, which the gateway lets it start in.
-    const cwdRoots = async () => [
-      places.insideSource(commandCwd) ? places.sourceRoot : (await places.placeOf(commandCwd)).root
-    ].filter(Boolean);
-    let placed;
-    try {
-      placed = command === "git"
-        ? await placeGitCommand({
-          args,
-          cwd: commandCwd,
-          env: forwardedGitEnv(input.env),
-          places,
-          shellConfig: shellGitConfigNames(input.env),
-          probeCache,
-          // Keyed by the environment the gateway gives this very request (codexGitRemotesCache.js).
-          remotesCache: (request, list) => remotesCache({
-            ...request,
-            gatewayRequest: plainGitRequest({ args: [...request.globalArgs, "remote", "-v"], env: request.lookupEnv }),
-            runGit: async (gitArgs) => runWithinBudget({
-              ...plainGitRequest({ args: gitArgs, env: request.lookupEnv }),
-              allowedRoots: await cwdRoots()
-            })
-          }, list),
-          runPlainGit: async (probeArgs, probeEnv) => {
-            const checked = await runWithinBudget({
-              ...plainGitRequest({ args: probeArgs, env: probeEnv }),
-              allowedRoots: await cwdRoots()
-            });
-            // A check of where the command acts that ran out of time vouches for nothing: the command is refused, never
-            // placed as if Git found no repository or remote there.
-            if (checked?.timedOut === true) throw locationCheckTimedOut();
-            return checked;
-          }
-        })
-        : await placeGithubCommand(places, commandCwd);
-    } catch (error) {
-      return finish(placementFailure(error), actor);
-    }
-    if (placed.failure) return finish(placed.failure, { ...actor, cwd: commandCwd });
-    const commandRoot = placed.place.root;
-    const commandRoots = [...new Set([commandRoot, ...await cwdRoots()])];
-    // A local command runs as real Git in the session (codexGitCommandLocal.js): the wrapper starts it with the plan
-    // this answers. A wrapper from before that sends the command to run here, which no longer happens.
-    const runLocally = async (identity = null) => {
-      if (input.runsLocally !== true) {
-        return finish(commandFailure(
-          "This session's git command is from an earlier Vibe64. Reconnect the assistant to get the current one.",
-          "vibe64_agent_control_unavailable",
-          { diagnostic: { stage: "control", commandSubmitted: false, executionId: null }, exitCode: 1 }
-        ), { ...actor, cwd: commandCwd });
+    const first = await Promise.race([handled, deadline]).finally(() => clearTimeout(deadlineTimer));
+    if (first !== DEADLINE_PASSED) return first;
+    if (commandSubmitted) return handled;
+    stage = step;
+    const refusal = finish(commandFailure(
+      `Managed Git waited ${Math.round(commandBudgetMs / 1000)} seconds at ${STEP_WAITS[step] || step} and ran nothing. ` +
+        "Another operation of this session's held it; run the command again.",
+      "vibe64_codex_git_command_step_timed_out",
+      { exitCode: 1 }
+    ));
+    answered = true;
+    // The late handling ends on its own; its outcome is no one's.
+    handled.catch(() => {});
+    return refusal;
+
+    async function handle() {
+      if (!CODEX_GIT_COMMAND_WRAPPER_NAMES.includes(command)) {
+        return finish(commandFailure("This command path exposes git, gh and vibe64-github.", "vibe64_codex_git_command_invalid"));
       }
-      stage = "local";
-      const plan = localGitPlan({ cwd: commandCwd, identity, place: placed.place, placedEnv: placed.env, readRoots: placed.readRoots });
-      if (!plan.git) {
-        const missing = commandFailure("Vibe64 found no Git program on this computer.", "vibe64_codex_git_command_git_missing", { exitCode: 127 });
-        return finish(missing, { ...actor, cwd: commandCwd });
+      if (!sessionId) {
+        return finish(commandFailure("Codex git command session id is required.", "vibe64_codex_git_command_session_required"));
       }
-      return finish({ exitCode: 0, local: plan, ok: true }, { ...actor, cwd: commandCwd, runsInSession: true });
-    };
-    if (placed.place.kind === "temp") {
-      // Plain local Git: no credential, GitHub token or person's identity, so no access to the project's GitHub either.
-      return runLocally();
-    }
-    const copy = placed.place.kind === "copy" ? placed.place.copy : null;
-    // Save saves a copy to its main and Update brings in its main, so only Git's local
-    // commands run in it, with no credential.
-    if (copy && (command !== "git" || !gitCommandIsLocal(args))) {
-      return finish(commandFailure(
-        `In connected repository ${copy.name} the AI's Git works on the copy only: Save saves it to its main and Update brings in its main.`,
-        "vibe64_codex_git_command_connected_remote",
-        { statusCode: 403 }
-      ), actor);
-    }
-    const authorize = actor.githubRequired !== false && authorizeActorAccess;
-    if (authorize) {
-      stage = "authorization";
-      const refusal = await actorAccessRefusal(authorize, {
-        actor,
-        deniedMessage: "This Codex GitHub actor no longer has access to this project session.",
-        session,
-        workdir: commandCwd
+      // A Git write the AI starts waits out a planned restart's window; reads and other Git commands go on.
+      const restartRefusal = command === "git" && PLANNED_RESTART_GIT_WRITES.has(gitOperation(args)) &&
+        plannedRestart().refusal({ operation: "git-write", label: `git ${gitOperation(args)}` });
+      if (restartRefusal) return finish(commandFailure(restartRefusal.message, restartRefusal.code, { exitCode: 1 }));
+      // Codex probes Git frequently while its TUI is active. Git authorization
+      // owns only source and actor metadata; a complete session runtime here would
+      // reread complete conversation history for every `git status` subcommand
+      // (hundreds of MB every few seconds on long-lived sessions). Keep this hot
+      // path structurally bounded: never hide a full session read here behind
+      // caching or throttling.
+      step = "session";
+      const session = await readGitCommandSession(project, sessionId);
+      if (phaseElapsedMs) phaseElapsedMs.session = Math.round(performance.now() - startedAt);
+      const actor = gitCommandActorFromSession(session, {
+        command
       });
-      if (refusal) {
-        return finish(refusal, {
-          ...actor,
-          cwd: commandCwd
-        });
+      if (actor.ok === false) {
+        return finish(actor);
       }
-    }
-    if (command === "vibe64-github") {
-      stage = "github-helper";
-      const usage = "Usage: vibe64-helper github refresh | vibe64-helper github issue-link <number>";
-      if (args.length === 1 && ["--help", "-h"].includes(args[0])) {
-        return finish({ ok: true, exitCode: 0, stdout: `${usage}\n` }, actor);
+      if (actor.sessionId !== sessionId) {
+        return finish(
+          commandFailure("Codex git command actor belongs to a different session.", "vibe64_codex_git_actor_session_mismatch"),
+          actor
+        );
       }
-      if (args.length === 2 && args[0] === "issue-link" && /^[1-9]\d*$/u.test(args[1]) && Number.isSafeInteger(Number(args[1]))) {
-        const slug = currentProjectSlug(project);
-        if (!slug) {
-          return finish(commandFailure("The current project has no issue link.", "vibe64_github_issue_link_unavailable"), actor);
+      // A command runs by the place it acts on (its repository, not its working
+      // directory alone): the source, a connected copy, or the session's own
+      // temporary folder, where it is plain local Git (codexGitCommandPlaces.js). On a managed host the session's units
+      // see that folder at /tmp, so a path the command names there is the folder's, and its checks run there too.
+      const tmpIsSessionTemp = Boolean(vibe64ManagedExecutionProvider());
+      const places = createSessionGitPlaces({
+        readCopies: () => readSessionCopiesOrRefuse(project, session),
+        sourceRoot: path.resolve(actor.sourceRoot),
+        tmpIsSessionTemp
+      });
+      const commandCwd = path.resolve(places.fromSession(normalizeHostCwd(input.cwd, actor)));
+      const projectSlug = currentProjectSlug(project);
+      // The check's Git reads the global config the shell's Git reads (its HOME's, which the AI writes), not the editor's.
+      const shellConfigHome = shellGitConfigHome(input.env, places.fromSession);
+      const plainGitRequest = (request) => ({
+        actor: "app",
+        args: request.args,
+        command: "git",
+        ...(shellConfigHome ? { credentialHome: shellConfigHome } : {}),
+        cwd: commandCwd,
+        env: request.env,
+        envPolicy: "auth",
+        execution: { label: "Running Git for the AI", operationId: "agent-git", projectSlug },
+        gitIdentity: "none",
+        gitSafeDirectories: [commandCwd, ...(request.readRoots || [])],
+        gitTransport: "anonymous",
+        input: request.input,
+        mode: "capture",
+        outputEncoding: "base64",
+        project: { workspace: env.VIBE64_WORKSPACE || env.VIBE64_RUNTIME_NAMESPACE || "" },
+        purpose: "codex",
+        runtimes: ["git"],
+        session: { sessionId },
+        ...(tmpIsSessionTemp ? { tempDirectory: places.tempRoot } : {})
+      });
+      // The root of the place the command runs from, which the gateway lets it start in.
+      const cwdRoots = async () => [
+        places.insideSource(commandCwd) ? places.sourceRoot : (await places.placeOf(commandCwd)).root
+      ].filter(Boolean);
+      let placed;
+      step = "place";
+      try {
+        placed = command === "git"
+          ? await placeGitCommand({
+            args,
+            cwd: commandCwd,
+            env: forwardedGitEnv(input.env),
+            places,
+            shellConfig: shellGitConfigNames(input.env),
+            probeCache,
+            // Keyed by the environment the gateway gives this very request (codexGitRemotesCache.js).
+            remotesCache: (request, list) => remotesCache({
+              ...request,
+              gatewayRequest: plainGitRequest({ args: [...request.globalArgs, "remote", "-v"], env: request.lookupEnv }),
+              runGit: async (gitArgs) => runWithinBudget({
+                ...plainGitRequest({ args: gitArgs, env: request.lookupEnv }),
+                allowedRoots: await cwdRoots()
+              })
+            }, list),
+            runPlainGit: async (probeArgs, probeEnv) => {
+              const checked = await runWithinBudget({
+                ...plainGitRequest({ args: probeArgs, env: probeEnv }),
+                allowedRoots: await cwdRoots()
+              });
+              // A check of where the command acts that ran out of time vouches for nothing: the command is refused, never
+              // placed as if Git found no repository or remote there.
+              if (checked?.timedOut === true) throw locationCheckTimedOut();
+              return checked;
+            }
+          })
+          : await placeGithubCommand(places, commandCwd);
+      } catch (error) {
+        return finish(placementFailure(error), actor);
+      }
+      if (placed.failure) return finish(placed.failure, { ...actor, cwd: commandCwd });
+      const commandRoot = placed.place.root;
+      const commandRoots = [...new Set([commandRoot, ...await cwdRoots()])];
+      // A local command runs as real Git in the session (codexGitCommandLocal.js): the wrapper starts it with the plan
+      // this answers. A wrapper from before that sends the command to run here, which no longer happens.
+      const runLocally = async (identity = null) => {
+        if (input.runsLocally !== true) {
+          return finish(commandFailure(
+            "This session's git command is from an earlier Vibe64. Reconnect the assistant to get the current one.",
+            "vibe64_agent_control_unavailable",
+            { diagnostic: { stage: "control", commandSubmitted: false, executionId: null }, exitCode: 1 }
+          ), { ...actor, cwd: commandCwd });
         }
+        stage = "local";
+        const plan = localGitPlan({ cwd: commandCwd, identity, place: placed.place, placedEnv: placed.env, readRoots: placed.readRoots });
+        if (!plan.git) {
+          const missing = commandFailure("Vibe64 found no Git program on this computer.", "vibe64_codex_git_command_git_missing", { exitCode: 127 });
+          return finish(missing, { ...actor, cwd: commandCwd });
+        }
+        return finish({ exitCode: 0, local: plan, ok: true }, { ...actor, cwd: commandCwd, runsInSession: true });
+      };
+      if (placed.place.kind === "temp") {
+        // Plain local Git: no credential, GitHub token or person's identity, so no access to the project's GitHub either.
+        return runLocally();
+      }
+      const copy = placed.place.kind === "copy" ? placed.place.copy : null;
+      // Save saves a copy to its main and Update brings in its main, so only Git's local
+      // commands run in it, with no credential.
+      if (copy && (command !== "git" || !gitCommandIsLocal(args))) {
+        return finish(commandFailure(
+          `In connected repository ${copy.name} the AI's Git works on the copy only: Save saves it to its main and Update brings in its main.`,
+          "vibe64_codex_git_command_connected_remote",
+          { statusCode: 403 }
+        ), actor);
+      }
+      const authorize = actor.githubRequired !== false && authorizeActorAccess;
+      if (authorize) {
+        stage = "authorization";
+        step = "authorization";
+        const refusal = await actorAccessRefusal(authorize, {
+          actor,
+          deniedMessage: "This Codex GitHub actor no longer has access to this project session.",
+          session,
+          workdir: commandCwd
+        });
+        if (refusal) {
+          return finish(refusal, {
+            ...actor,
+            cwd: commandCwd
+          });
+        }
+      }
+      if (command === "vibe64-github") {
+        stage = "github-helper";
+        const usage = "Usage: vibe64-helper github refresh | vibe64-helper github issue-link <number>";
+        if (args.length === 1 && ["--help", "-h"].includes(args[0])) {
+          return finish({ ok: true, exitCode: 0, stdout: `${usage}\n` }, actor);
+        }
+        if (args.length === 2 && args[0] === "issue-link" && /^[1-9]\d*$/u.test(args[1]) && Number.isSafeInteger(Number(args[1]))) {
+          const slug = currentProjectSlug(project);
+          if (!slug) {
+            return finish(commandFailure("The current project has no issue link.", "vibe64_github_issue_link_unavailable"), actor);
+          }
+          return finish({
+            ok: true,
+            exitCode: 0,
+            stdout: `/app/project/${encodeURIComponent(slug)}/dashboard/issues?issue=${args[1]}\n`
+          }, actor);
+        }
+        if (args.length !== 1 || args[0] !== "refresh") {
+          return finish(commandFailure(usage, "vibe64_github_refresh_input_invalid"), actor);
+        }
+        step = "github-helper";
+        await project.refreshGithub();
         return finish({
           ok: true,
           exitCode: 0,
-          stdout: `/app/project/${encodeURIComponent(slug)}/dashboard/issues?issue=${args[1]}\n`
+          stdout: "Vibe64 GitHub refresh requested.\n"
         }, actor);
       }
-      if (args.length !== 1 || args[0] !== "refresh") {
-        return finish(commandFailure(usage, "vibe64_github_refresh_input_invalid"), actor);
+      if (phaseElapsedMs) phaseElapsedMs.access = Math.round(performance.now() - startedAt);
+      const requiresGithubToken = !copy && actor.githubRequired !== false && commandRequiresGithubToken(command, args);
+      const operation = gitOperation(args);
+      const tokenRefusal = requiresGithubToken && githubTokenCommandRefusal({ args, command, env: input.env });
+      if (tokenRefusal) return finish(tokenRefusal, actor);
+      // Its commits, and a pull's merges, name the person who last spoke; a push checks what it would publish.
+      stage = "identity";
+      step = "identity";
+      const speaker = command === "git" && operation && !GIT_READ_ONLY_OPERATIONS.has(operation) &&
+        (!requiresGithubToken || ["pull", "push"].includes(operation))
+        ? await identities.current({ actor, cwd: commandRoot, runCommand: runWithinBudget, session })
+        : null;
+      if (speaker?.ok === false) return finish(speaker, { ...actor, cwd: commandCwd });
+      if (command === "git" && !requiresGithubToken) return runLocally(speaker);
+      stage = "github-account";
+      step = "github-account";
+      const toolHome = actor.githubRequired === false || !requiresGithubToken
+        ? localGitCommandToolHome()
+        : await resolveGithubHomeForStoredActor({
+          accountMode: actor.actorScope,
+          env,
+          osUserResolver,
+          ownerUserKey: actor.actorUserKey
+        });
+      if (toolHome.ok === false) {
+        return finish(toolHome, actor);
       }
-      await project.refreshGithub();
-      return finish({
-        ok: true,
-        exitCode: 0,
-        stdout: "Vibe64 GitHub refresh requested.\n"
-      }, actor);
-    }
-    if (phaseElapsedMs) phaseElapsedMs.access = Math.round(performance.now() - startedAt);
-    const requiresGithubToken = !copy && actor.githubRequired !== false && commandRequiresGithubToken(command, args);
-    const operation = gitOperation(args);
-    const tokenRefusal = requiresGithubToken && githubTokenCommandRefusal({ args, command, env: input.env });
-    if (tokenRefusal) return finish(tokenRefusal, actor);
-    // Its commits, and a pull's merges, name the person who last spoke; a push checks what it would publish.
-    stage = "identity";
-    const speaker = command === "git" && operation && !GIT_READ_ONLY_OPERATIONS.has(operation) &&
-      (!requiresGithubToken || ["pull", "push"].includes(operation))
-      ? await identities.current({ actor, cwd: commandRoot, runCommand: runWithinBudget, session })
-      : null;
-    if (speaker?.ok === false) return finish(speaker, { ...actor, cwd: commandCwd });
-    if (command === "git" && !requiresGithubToken) return runLocally(speaker);
-    stage = "github-account";
-    const toolHome = actor.githubRequired === false || !requiresGithubToken
-      ? localGitCommandToolHome()
-      : await resolveGithubHomeForStoredActor({
-        accountMode: actor.actorScope,
-        env,
-        osUserResolver,
-        ownerUserKey: actor.actorUserKey
-      });
-    if (toolHome.ok === false) {
-      return finish(toolHome, actor);
-    }
-    if (phaseElapsedMs) phaseElapsedMs.account = Math.round(performance.now() - startedAt);
-    stage = "github-token";
-    const credentialKey = actorCredentialKey(session, actor, toolHome);
-    const githubToken = requiresGithubToken
-      ? await readActorToken(credentialKey, {
-        actor,
-        gatewayCommandRunner: runWithinBudget,
-        session,
-        toolHome
-      })
-      : { ok: true, token: "" };
-    if (githubToken.ok === false) {
-      return finish(githubToken, actor);
-    }
-    if (phaseElapsedMs) phaseElapsedMs.authentication = Math.round(performance.now() - startedAt);
-    const inputBuffer = normalizeText(input.inputBase64)
-      ? Buffer.from(normalizeText(input.inputBase64), "base64")
-      : undefined;
-    const gatewayUserKey = gatewayGitIdentityUserKey(session, actor, toolHome);
-    // Resources show the AI's command under the project whose session store
-    // was just read, and its session (projectSlug above: reading it lists no projects).
-    stage = "command";
-    const readConfig = (configArgs) => runWithinBudget({
-      ...plainGitRequest({ args: configArgs, env: placed.env, readRoots: [commandRoot] }),
-      allowedRoots: commandRoots
-    });
-    const configRefusal = requiresGithubToken && await githubTokenConfigRefusal({ args, command, readConfig });
-    if (configRefusal?.timedOut) return finish(commandResultPayload(configRefusal, { commandSubmitted }), { ...actor, cwd: commandCwd });
-    if (configRefusal) return finish(configRefusal, { ...actor, cwd: commandCwd });
-    const commandEnv = command === "gh" && githubToken.token ? { GH_TOKEN: githubToken.token } : placed.env;
-    const tokenRequest = (commandArgs, checkEnv = {}) => ({
-      actor: "app",
-      allowedRoots: commandRoots,
-      args: commandArgs,
-      command,
-      cwd: commandCwd,
-      env: requiresGithubToken ? { ...commandEnv, ...GITHUB_TOKEN_COMMAND_ENV, ...checkEnv } : commandEnv,
-      envPolicy: "auth",
-      execution: command === "gh"
-        ? { label: "Running GitHub CLI for the AI", operationId: "agent-gh", projectSlug }
-        : { label: "Running Git for the AI", operationId: "agent-git", projectSlug },
-      gitSafeDirectories: [
-        commandRoot,
-        commandCwd
-      ],
-      gitAuthToken: command === "git" ? githubToken.token : "",
-      gitTransport: command === "git" && githubToken.token ? "github-token" : "none",
-      input: inputBuffer,
-      mode: "capture",
-      outputEncoding: "base64",
-      project: {
-        ownerUserKey: actor.githubRequired === false
-          ? ""
-          : toolHome.ownerUserKey || actor.actorUserKey,
-        workspace: env.VIBE64_WORKSPACE || env.VIBE64_RUNTIME_NAMESPACE || ""
-      },
-      purpose: githubToken.token ? "github" : "codex",
-      runtimes: ["git", "gh"],
-      session: {
-        metadata: session.metadata || {},
-        sessionId,
-        sourcePath: commandRoot
-      },
-      userKey: gatewayUserKey,
-      ...speaker?.options
-    });
-    let commandArgs = args;
-    let checkEnv = {};
-    if (operation === "push" && requiresGithubToken) {
-      // Git runs the push check as its pre-push hook, on exactly what it is about to send (gitPushCheck.js). The
-      // hook's folder is named after every option of the AI's, so it outranks theirs, and the repository's hooks
-      // stay off. Git skips a hook it cannot run, so a check that cannot run stops the push here.
-      stage = "push-check";
-      const hookRuns = await access(path.join(pushCheckHooksDir, "pre-push"), fsConstants.X_OK).then(() => true, () => false);
-      if (!hookRuns) {
-        return finish(commandFailure(
-          "Vibe64's check of whose commits this push would publish cannot run here, so nothing was pushed.",
-          PUSH_IDENTITY_REFUSED_CODE,
-          { exitCode: 1 }
-        ), { ...actor, cwd: commandCwd });
+      if (phaseElapsedMs) phaseElapsedMs.account = Math.round(performance.now() - startedAt);
+      stage = "github-token";
+      step = "github-token";
+      const credentialKey = actorCredentialKey(session, actor, toolHome);
+      const githubToken = requiresGithubToken
+        ? await readActorToken(credentialKey, {
+          actor,
+          gatewayCommandRunner: runWithinBudget,
+          session,
+          toolHome
+        })
+        : { ok: true, token: "" };
+      if (githubToken.ok === false) {
+        return finish(githubToken, actor);
       }
-      const records = await identities.pushRecords(session);
-      const operationIndex = parseGitInvocation(args).operationIndex;
-      commandArgs = [...args.slice(0, operationIndex), "-c", `core.hooksPath=${pushCheckHooksDir}`, ...args.slice(operationIndex)];
-      checkEnv = {
-        [PUSH_CHECK_ENV.known]: records.known.join(" "),
-        [PUSH_CHECK_ENV.node]: process.execPath,
-        [PUSH_CHECK_ENV.people]: JSON.stringify(records.people),
-        [PUSH_CHECK_ENV.script]: PUSH_CHECK_SCRIPT
-      };
+      if (phaseElapsedMs) phaseElapsedMs.authentication = Math.round(performance.now() - startedAt);
+      const inputBuffer = normalizeText(input.inputBase64)
+        ? Buffer.from(normalizeText(input.inputBase64), "base64")
+        : undefined;
+      const gatewayUserKey = gatewayGitIdentityUserKey(session, actor, toolHome);
+      // Resources show the AI's command under the project whose session store
+      // was just read, and its session (projectSlug above: reading it lists no projects).
       stage = "command";
+      step = "config";
+      const readConfig = (configArgs) => runWithinBudget({
+        ...plainGitRequest({ args: configArgs, env: placed.env, readRoots: [commandRoot] }),
+        allowedRoots: commandRoots
+      });
+      const configRefusal = requiresGithubToken && await githubTokenConfigRefusal({ args, command, readConfig });
+      if (configRefusal?.timedOut) return finish(commandResultPayload(configRefusal, { commandSubmitted }), { ...actor, cwd: commandCwd });
+      if (configRefusal) return finish(configRefusal, { ...actor, cwd: commandCwd });
+      const commandEnv = command === "gh" && githubToken.token ? { GH_TOKEN: githubToken.token } : placed.env;
+      const tokenRequest = (commandArgs, checkEnv = {}) => ({
+        actor: "app",
+        allowedRoots: commandRoots,
+        args: commandArgs,
+        command,
+        cwd: commandCwd,
+        env: requiresGithubToken ? { ...commandEnv, ...GITHUB_TOKEN_COMMAND_ENV, ...checkEnv } : commandEnv,
+        envPolicy: "auth",
+        execution: command === "gh"
+          ? { label: "Running GitHub CLI for the AI", operationId: "agent-gh", projectSlug }
+          : { label: "Running Git for the AI", operationId: "agent-git", projectSlug },
+        gitSafeDirectories: [
+          commandRoot,
+          commandCwd
+        ],
+        gitAuthToken: command === "git" ? githubToken.token : "",
+        gitTransport: command === "git" && githubToken.token ? "github-token" : "none",
+        input: inputBuffer,
+        mode: "capture",
+        outputEncoding: "base64",
+        project: {
+          ownerUserKey: actor.githubRequired === false
+            ? ""
+            : toolHome.ownerUserKey || actor.actorUserKey,
+          workspace: env.VIBE64_WORKSPACE || env.VIBE64_RUNTIME_NAMESPACE || ""
+        },
+        purpose: githubToken.token ? "github" : "codex",
+        runtimes: ["git", "gh"],
+        session: {
+          metadata: session.metadata || {},
+          sessionId,
+          sourcePath: commandRoot
+        },
+        userKey: gatewayUserKey,
+        ...speaker?.options
+      });
+      let commandArgs = args;
+      let checkEnv = {};
+      if (operation === "push" && requiresGithubToken) {
+        // Git runs the push check as its pre-push hook, on exactly what it is about to send (gitPushCheck.js). The
+        // hook's folder is named after every option of the AI's, so it outranks theirs, and the repository's hooks
+        // stay off. Git skips a hook it cannot run, so a check that cannot run stops the push here.
+        stage = "push-check";
+        step = "push-check";
+        const hookRuns = await access(path.join(pushCheckHooksDir, "pre-push"), fsConstants.X_OK).then(() => true, () => false);
+        if (!hookRuns) {
+          return finish(commandFailure(
+            "Vibe64's check of whose commits this push would publish cannot run here, so nothing was pushed.",
+            PUSH_IDENTITY_REFUSED_CODE,
+            { exitCode: 1 }
+          ), { ...actor, cwd: commandCwd });
+        }
+        const records = await identities.pushRecords(session);
+        const operationIndex = parseGitInvocation(args).operationIndex;
+        commandArgs = [...args.slice(0, operationIndex), "-c", `core.hooksPath=${pushCheckHooksDir}`, ...args.slice(operationIndex)];
+        checkEnv = {
+          [PUSH_CHECK_ENV.known]: records.known.join(" "),
+          [PUSH_CHECK_ENV.node]: process.execPath,
+          [PUSH_CHECK_ENV.people]: JSON.stringify(records.people),
+          [PUSH_CHECK_ENV.script]: PUSH_CHECK_SCRIPT
+        };
+        stage = "command";
+      }
+      if (phaseElapsedMs) phaseElapsedMs.commandStarted = Math.round(performance.now() - startedAt);
+      const result = await runWithinBudget(tokenRequest(commandArgs, checkEnv));
+      if (githubToken.token) dropRejectedCredentials(credentialKey, result);
+      if (phaseElapsedMs) phaseElapsedMs.commandFinished = Math.round(performance.now() - startedAt);
+      return finish(commandResultPayload(result, { commandSubmitted }), { ...actor, cwd: commandCwd });
     }
-    if (phaseElapsedMs) phaseElapsedMs.commandStarted = Math.round(performance.now() - startedAt);
-    const result = await runWithinBudget(tokenRequest(commandArgs, checkEnv));
-    if (githubToken.token) dropRejectedCredentials(credentialKey, result);
-    if (phaseElapsedMs) phaseElapsedMs.commandFinished = Math.round(performance.now() - startedAt);
-    return finish(commandResultPayload(result, { commandSubmitted }), { ...actor, cwd: commandCwd });
   }
 
   return Object.freeze({

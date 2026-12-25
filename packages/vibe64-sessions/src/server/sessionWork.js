@@ -20,6 +20,9 @@ import { refuseDuringPlannedRestart } from "@local/vibe64-core/server/plannedRes
 /** @typedef {import("./types.js").SessionUpdateChecks} SessionUpdateChecks */
 
 const NOTED_PATH_LIMIT = 20;
+// How long a page's read of a session's work is shared after it ends (`reuseRecent`): every open page reads it on
+// each session change, and one read runs Git over the session and each connected copy (25 Dec 2026).
+const WORK_READ_KEPT_MS = 2_000;
 const WORK_TASK_IDS = Object.freeze({ save: SESSION_SAVE_TASK_ID, update: SESSION_UPDATE_TASK_ID });
 
 /** What a finished Update says: the session's own Update, or a bring-in of `fromBranch` (a merge commit Save keeps). */
@@ -156,6 +159,37 @@ function keepStarting(starting, key) {
 }
 
 /**
+ * The session work reads, by what each reads at: one that runs is shared by every read of the same key, and one that
+ * ended less than WORK_READ_KEPT_MS ago by the reads that may reuse it (`reuseRecent`); a failed read is never kept.
+ * @param {() => number} now
+ */
+function createSharedWorkReads(now) {
+  const reads = new Map();
+  /**
+   * @param {string} key
+   * @param {boolean} reuseRecent
+   * @param {() => Promise<object>} inspect
+   */
+  function read(key, reuseRecent, inspect) {
+    const at = now();
+    for (const [kept, entry] of reads) {
+      if (entry.endedAt !== null && at - entry.endedAt >= WORK_READ_KEPT_MS) reads.delete(kept);
+    }
+    const entry = reads.get(key);
+    if (entry && (entry.endedAt === null || reuseRecent)) return entry.inspection;
+    const started = { inspection: Promise.resolve().then(inspect), endedAt: null };
+    reads.set(key, started);
+    started.inspection.then(() => {
+      if (reads.get(key) === started) started.endedAt = now();
+    }, () => {
+      if (reads.get(key) === started) reads.delete(key);
+    });
+    return started.inspection;
+  }
+  return Object.freeze({ read });
+}
+
+/**
  * A session's work, in its own repository and its connected copies: its
  * current changes, the Save that publishes them, the Update that rebases them
  * onto the saved versions, and a pull request for them.
@@ -170,6 +204,7 @@ function keepStarting(starting, key) {
  * @param {TerminalsService} dependencies.terminals
  * @param {SessionWorkOperations} dependencies.workOperations
  * @param {SessionWorkspaceSetup} dependencies.workspaceSetup
+ * @param {() => number} [dependencies.now]
  */
 function createSessionWork({
   logger,
@@ -180,9 +215,10 @@ function createSessionWork({
   repositoryUpdates,
   terminals,
   workOperations,
-  workspaceSetup
+  workspaceSetup,
+  now = Date.now
 }) {
-  const activeWorkInspections = new Map();
+  const workReads = createSharedWorkReads(now);
   // Per kind, by session: the answer to the Save or Update a button started, until that work records its start in
   // its task or is refused before starting.
   const startingWork = Object.freeze({ save: new Map(), update: new Map() });
@@ -191,10 +227,14 @@ function createSessionWork({
 
   /**
    * The session's work, with each connected copy's in `connected`, after
-   * recovering a Save or Update an earlier server left running.
+   * recovering a Save or Update an earlier server left running. Reads that
+   * overlap share one; a page's read (`reuseRecent`, the work action's) also
+   * takes one that ended less than WORK_READ_KEPT_MS ago, while every other
+   * caller (Save, a fix's check) reads the files as they are now.
    * @param {string} sessionId
+   * @param {{ reuseRecent?: boolean }} [options]
    */
-  async function inspectSessionWork(sessionId) {
+  async function inspectSessionWork(sessionId, { reuseRecent = false } = {}) {
     return sessionResult(async () => {
       const runtime = await project.createRuntimeWithoutSource();
       const session = await runtime.getSessionWithoutSource(sessionId);
@@ -214,23 +254,10 @@ function createSessionWork({
         current.metadata?.canonical_commit,
         current.metadata?.connected_copies
       ]);
-      let inspection = activeWorkInspections.get(inspectionKey);
-      if (!inspection) {
-        inspection = Promise.resolve().then(() => terminals.inspectSessionWork(sessionId, {
-          runtime,
-          session: current
-        }));
-        activeWorkInspections.set(inspectionKey, inspection);
-      }
-      let work;
-      try {
-        work = await inspection;
-      } finally {
-        // Share only overlapping reads; the next read must inspect current files.
-        if (activeWorkInspections.get(inspectionKey) === inspection) {
-          activeWorkInspections.delete(inspectionKey);
-        }
-      }
+      const work = await workReads.read(inspectionKey, reuseRecent, () => terminals.inspectSessionWork(sessionId, {
+        runtime,
+        session: current
+      }));
       // resolveSupersededUpdateFailure returns null when no Save applies.
       await recovery.resolveRepairedUpdateFailure(runtime, session, updateOperation || recoveredUpdateOperation);
       const [latestOperation, latestUpdateOperation, repositoryAiTask] = await Promise.all([

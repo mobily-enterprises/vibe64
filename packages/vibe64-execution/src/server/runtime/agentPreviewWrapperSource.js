@@ -569,6 +569,8 @@ try {
         fail("Usage: vibe64-helper preview browser identity <default|guest|configured-name>", 64);
       }
       const session = await previewSession();
+      // A grant lives 60 s from issue, so it is asked for once the browser has started and opened the Preview.
+      await interactiveCommand("ensure", {}, session);
       const authorization = await authorizeBrowserIdentity(identity);
       printJson(await interactiveCommand("identity", {
         grant: authorization.grant,
@@ -584,6 +586,9 @@ try {
       }
       const worker = requestedWorker(browserArgs.slice(1));
       const session = await previewSession();
+      // A grant lives 60 s from issue, so it is asked for once the worker has started and the Preview answers, as
+      // long as a test app takes to come up (a project, 25 Dec 2026: every run ended with an expired grant).
+      await interactiveCommand("preview-answered", {}, session);
       const authorization = await authorizeBrowserIdentity(identity, worker);
       printJson(await interactiveCommand("storage-state", {
         grant: authorization.grant,

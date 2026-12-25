@@ -35,7 +35,8 @@ import {
 } from "@local/vibe64-core/server/localhostCheckBypass";
 import {
   createVibe64FastifyLoggerOptions,
-  logOperationalEvent
+  logOperationalEvent,
+  startEventLoopDelay
 } from "@local/vibe64-core/server/logging";
 import { registerEditorFraming } from "@local/vibe64-core/server/editorFraming";
 import { registerSlowRequestLog } from "./server/lib/slowRequestLog.js";
@@ -410,7 +411,10 @@ async function createServer(options = {}) {
   trackUpgradedSockets(app.server);
   // Before any plugin or route, so every answer, the release bundle's included, refuses other sites' frames.
   registerEditorFraming(app, { env: runtimeEnv });
-  // Before any route, so a late answer or a request its client gave up on is logged from its arrival.
+  // Before any route, so a late answer or a request its client gave up on is logged from its arrival, with how long the
+  // event loop was delayed meanwhile, measured from now until the server closes (eventLoopDelay.js).
+  const stopEventLoopDelay = startEventLoopDelay();
+  app.addHook("onClose", async () => stopEventLoopDelay());
   registerSlowRequestLog(app, { logger: app.log });
   // Before any plugin or route, so each text answer it holds whole, pages aside, goes out compressed to a client.
   registerAnswerCompression(app);

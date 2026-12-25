@@ -118,10 +118,17 @@ Retries of an existing routed request and failures after a dispatch attempt keep
 their own delivery state. The agent-write busy error is a retryable 409 at its
 owner, so no caller surfaces it as a server error. Temporary routing waits for
 the agent-write lock as long as Main routing, because a sibling chat holds it
-through its assistant's startup.
+through its assistant's startup. Retiring a left-behind conversation's native history
+(`retireAgentConversationHistory`) does not hold that lock while it exports,
+backs up and deletes the history; it takes it only for its re-check before the
+deletion and for recording the retirement, so a message is not refused behind
+it.
 
-Stop never waits for a Save or Update, which hold the agent-write lock while the
-AI works through `writesWhileAssistantWorks` (`writesWhileAssistantWorks.js`).
+Stop never waits for a Save or Update: they hold the session's repository lock,
+and the agent-write lock only for their start check (Save work's Program). A
+write that holds the agent-write lock while the AI works does so through
+`writesWhileAssistantWorks` (`writesWhileAssistantWorks.js`); no repository write
+does any longer.
 Routing's `stop` queues one ordinary cancel for the lock; while such a write holds
 it, or as soon as one takes it before that cancel has, Stop instead stops the
 request's routing task and
@@ -1506,8 +1513,15 @@ decisions; decisions remain separate application records. Every changed turn is
 validated before it is written, and the replayed record as a whole when it is
 read. The current file's parsed form is reused while the file's device, inode,
 size and modification time are unchanged; the cache holds current files only, so
-what it keeps follows their newest turns, not the chats' histories. Vibe64's own
-appends prime that cache and any other writer invalidates it. Readers that find
+what it keeps follows their newest turns, not the chats' histories. It is bounded
+by the bytes of the files it was read from (64 MiB; the chat read last stays even
+when larger), not by a count, so ten busy sessions' chats stay parsed. Vibe64's
+own appends prime that cache. When another writer appended to the same file (same
+device and inode, grown past the kept part, still holding its last 256 bytes
+where they were), only the appended bytes are read and parsed, onto a copy of the
+kept record that validates the turns they change; any other change reads the file
+whole (`chatTranscriptTail.unit.test.js`: 10 chats appended in turn parse each
+once, then only their lines; an append costs its own size at 1 MB as at 20 MB). Readers that find
 the same file identity not yet parsed (every page's first reads after a restart)
 share its one read and parse (`chatTranscriptLog.unit.test.js`), and an append
 refuses (`vibe64_conversation_storage_changed`) when the file changed after its
@@ -2005,8 +2019,10 @@ shown and its queue read, whichever host showed the snackbar.
 - `packages/vibe64-core/src/server/stateUpgrades/20261114-after-plan-passes.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingGoals.js`
 - `packages/vibe64-terminals/src/server/serviceAgentConversations.js`
+- `tests/server/conversationReplacementLock.unit.test.js`
 - `packages/vibe64-terminals/src/server/assistantWorkPlan.js`
 - `packages/vibe64-terminals/src/server/assistantWorkPlanFiles.js`
+- `packages/vibe64-terminals/src/server/assistantWorkPlanCleanup.js`
 - `packages/vibe64-terminals/src/server/workPlanQueue.js`
 - `packages/vibe64-terminals/src/server/serviceWorkPlanQueue.js`
 - `packages/vibe64-terminals/src/server/assistantWorkPlanAgentWrites.js`
@@ -2925,7 +2941,21 @@ session archive/restore/retention owner retains the containing directory. Scope
 revision is still the digest of exact Plan text; progress updates change only their
 own revision. Unreferenced immutable documents are removed by this owner after
 publication and after validating every retained reference; they are not an extra
-progress journal. All public current/page/history reads and mutations share the original
+progress journal. A change that keeps the plan current (write, progress-write,
+complete, reopen of the current plan) retires only the documents it replaced, when
+no archived plan references them; an archive or a replacement sweeps both folders,
+reading and hashing each document, and takes whatever an interrupted change left.
+Plan history is kept per plans folder while its `archive/` folder keeps its
+identity and names (archived files are content-addressed and never rewritten), so a
+first page, summary or write costs the same at 300 archived plans as at 10; a changed
+folder checks each archived plan's files again and reads only those that changed,
+and a history with a file it could not use is read again each time. The summary
+(`read` with `summary`) is one per plan state: every open page asking while the
+files it reads (the plans folder, `current.json`, the mark, item checks, state,
+`archive/` and `queue/`) keep their identities shares one read, in flight or done;
+its `changedSince` keeps its own five-second count per mark
+(`planChangesSinceMark`) (`assistantWorkPlanArchiveCost.unit.test.js`,
+`planSummaryShared.unit.test.js`). All public current/page/history reads and mutations share the original
 per-path lock (`workPlanLock`) for the entire pair read or publication/cleanup; internal owner
 reads remain unlocked to avoid recursive lock waits. Reads reject missing,
 linked, conflicting or changed documents.
@@ -3135,7 +3165,12 @@ sweep, 300 to a query, and appends one tick line per file newly read whole,
 with that read's time, agent and transcript, never checking the whole plan; a
 tick is never undone during the pass;
 `status` gives the counts and up to 50 unread files, and up to 50 the AI left
-out that wait for the person, from the ledger alone;
+out that wait for the person, from the ledger; a listed unread file no longer
+in the session's source (its own change deleted it after the ledger listed it)
+can't be read, so `tick`, `status` and the plan's `complete` first append a
+left-out line for it with the reason `deleted`, a declared rule that waits for
+no one (`leaveOutDeletedFiles` in `passLedgerDone.js`, one lstat an unread
+line), and it never counts as unread;
 `add <file>...` appends an unread line for each file of the source not listed
 yet, or listed left out that the person wants read after all, each a regular
 file with something to read reached through no link (the person asks; nothing
@@ -3190,7 +3225,21 @@ plan command logs `vibe64.agent_session_command.plan` with its operation,
 duration and outcome, never its text; one over 2 s logs it at warn with its
 `stages` (`planCommandStages.js`: the session, the wait for the plan's lock
 apart from the work under it, the source state, the publish, and `other`),
-which never overlap and add up to its time.
+which never overlap and add up to its time. Every such line, and every slow
+or abandoned answer (`vibe64.server.slow_answer`,
+`vibe64.server.request_abandoned`, `server/lib/slowRequestLog.js`), carries
+`eventLoopDelayMs` (`max`, `p99`): how late the editor's event loop turned
+while it ran, from the one 20 ms timer the server starts and stops at its close
+(`eventLoopDelay.js` in `@local/vibe64-core`), so a wait reads apart from work
+queued on the main thread. A turn's delivery marks each of its waits between
+`deliver-validated` and `selection-saved` in its send timing
+(`assistantRoutingDelivery.js`: `delivery-goal-read`, `delivery-state-read`,
+`continuation-checked`, `execution-plan-read`, `plan-review-message`,
+`plan-state-read`, `turn-start-read`, `selection-prepared`, `sending-saved`,
+`selection-written`), and a session record write that waits over a second for
+its lock logs `vibe64.session_lock.slow_wait` with `waitedMs`, its first callers
+(`waiting`) and those of the write queued before it (`behind`)
+(`withQueuedSessionLock` in `sessionStoreLocks.js`).
 A pass is done when its ledger has no unread or waiting line (`passLedgerDone.js`): the
 open pass is the one started last that no completed plan has ended, and its
 plan is the first plan made current (new or reopened) after it started, kept by
@@ -3528,12 +3577,20 @@ helper agents' included, hand each event to the session control's
 `read-hook` route, which keeps what its lines prove against the file at that
 moment in `<session>/read-coverage/hook-reads.jsonl`: the agent's transcript
 and its size then (an OpenCode session's log name and the log's place), the
-agent and the range. Output longer than the engine showed the model whole is
-left to the transcript. Engines also plug in as readers of what they keep
+agent, the range and the tool call's id (`call`) where the hook gave one.
+Output longer than the engine showed the model whole is
+left to the transcript. A refresh reads the log before the transcripts, and a
+call a hook proved (`hooks.proven`, its ids per transcript, the latest 1,000)
+is not read and hashed again when its result shows in the transcript (a hook
+runs before the engine writes the result), unless that Read reads a saved
+output on; a proof compares the lines and hashes them once. Engines also plug in as readers of what they keep
 (`readCoverageReads.js`): Claude Code's
 conversation transcript and its `subagents/agent-*.jsonl`, and Codex's
 rollouts from `state_*.sqlite` (`threads.rollout_path`,
-`thread_spawn_edges`). A read is a Read result (ranges join up; a failed Read
+`thread_spawn_edges`; a thread's rollouts are kept per database and thread
+while the database file and its write-ahead log keep their inode, size and
+times, so an unchanged database is opened once). Transcripts and the read log
+are read in 1 MB chunks (`eachLine`), never whole. A read is a Read result (ranges join up; a failed Read
 is none; a helper agent's transcript keeps only its numbered lines, which count
 when they are the file's lines when indexed) or a `cat`, `cat -n`, `nl -ba` or `sed -n 'A,Bp'` print, globs and
 `for` loops included, after `cd <dir> &&` or `cd <dir>;` and with a `cd`
@@ -3550,10 +3607,15 @@ counts once the agent Reads the saved file to its end. `readCoverage.js`
 keeps one index per session in `<session>/read-coverage/`: `index.json` (schema 3) holds each transcript's byte
 cursor, the read log's, the reads' count and `appended`, and `reads.jsonl` beside it every read found, one a line, new
 ones appended (a schema-2 index, its reads inline, is taken once and its reads written out; another schema is read again
-from the start). This process keeps the index it last read or wrote in memory, for the last four sessions queried, while
-both files' size and inode are as it left them, so a query reads only new transcript lines and the files it names, and
-groups the reads of the asked files only (at a commit, the blobs of files a
-read reached). It sees only the session's recorded transcripts: reads in other
+from the start). This process keeps every queried session's index in memory while the reads files they hold come to at
+most 1 GB (the least recently queried let go past it; repeated names held once), used while both files' size and inode
+are as it left them, and taken on from the appended tail when another writer only added reads (its count and
+`appended` grown by the new lines alone). Each index keeps its reads by file, so a query reads only new transcript lines
+and looks at the reads of the files it names only, never every stored read (at a commit, the blobs of files a
+read reached). Once the session's hooks record its reads, a query stats only the transcripts its hooks named since the
+last one, those that grew in the last minute and those new to the index, and sweeps every other transcript at most once
+a minute, so a transcript grown with no hook record (a shell output too long for the hook) counts within a minute; a
+session whose hooks recorded nothing has every transcript stat'ed at each query. It sees only the session's recorded transcripts: reads in other
 sessions or transcripts an engine no longer keeps are not there, and an engine
 without a reader and no hook read recorded is named in `unmeasured`.
 Read coverage runs in the editor, which reaches what a session cannot, while
@@ -7242,8 +7304,23 @@ project, session and user). It answers with the preparation's result within two
 seconds, and otherwise `{ ok: true, preparing: true, sessionId, waitingFor }`,
 since a cold assistant (setup holding the session's write lock, its provider
 starting or resuming) can outlast the hosted edge's minute. A repeat joins the
-running preparation; one after it ended prepares again, which a prepared
-assistant answers at once. `useVibe64MountedSessionData` sends it through
+running preparation. A preparation that ended after its preparing answer is
+handed to the next repeat of the same project, session and user, once, within a
+minute (`createHeldWork`'s opt-in `handOverMs`): that repeat answers with its
+result, or its error, without preparing again, and the page connects. On 25 Dec
+2026 preparations of assistants already prepared took 2 to 3 seconds under
+load: each answered preparing, ended a moment later, and each repeat, a few
+seconds after, started a new one, also answered preparing (50 in 45 minutes),
+while the page showed "Loading assistant…". A repeat after the handed-over one
+prepares again, which a prepared assistant answers at once. The page's
+preparation never waits behind the session's assistant lock: settling what an
+earlier server left in the routing (`reconcile`) reads the routing request
+without the lock and takes none when nothing is left to settle (no request, or
+an ended one with no helper, no delivery in flight and no plan check left
+Checking), and otherwise waits at most half a second for it and skips a lock a
+Save, a history retirement or a conversation replacement holds
+(`skipWhenBusy`); a later reconcile settles what is left, and turn recovery's
+own reconcile still waits for the lock. `useVibe64MountedSessionData` sends it through
 `followHeldRequest`, repeating while it is held and after an answer that never
 came back (status 0, or a 5xx without a code); a cancelled check stops at once,
 during a wait too, and sends no repeat. A held answer is repeated at once four
@@ -7261,6 +7338,10 @@ starts the pace and the count again. A preparation that never ends so costs a
 page about sixty requests in all, where it cost about 1,100 an hour for as long
 as the tab stayed visible. Turn recovery
 still calls `ensureAgentSession` directly and waits for it.
+Focused evidence: `heldAgentSessionPreparation.unit.test.js` (a 2.5-second
+preparation under the real two-second hold reaches the next repeat),
+`agentSessionPreparationLock.unit.test.js` (the page answers within a second
+while a Save holds the lock).
 Its explicit Learning write grant rechecks the saved learner/attempt/session
 before preparation; the Learning transport exposes this one readiness operation
 without exposing manual/global terminals, attachments or temporary conversations.
@@ -8310,7 +8391,10 @@ description, recommendation hint, `lastRun`, Genesis's committed record of
 its last completed run in the project, `runs`, the runs Genesis offers for it
 now, `sinceBase`, the request for the changes since a base commit and its deep
 form (null when the pass can't run), and `unavailable` (`listGenesisPasses`, Genesis's `inspectPasses` for that
-source and the session's connected copies, through `listSessionPasses`, contract `genesis.passes.v1`). A pass's own last
+source and the session's connected copies, through `listSessionPasses`, contract `genesis.passes.v1`). The listing walks
+the source to size each run, so `projectPasses.js` keeps it per source while the source's HEAD, its pass record files
+and each connected copy's HEAD are unchanged, and reads that overlap share it; a session without a source, or whose
+state can't be read, lists every time, and a failed listing is not kept. A pass's own last
 step records its run with `genesis passes done <id>`; Vibe64 never writes that
 record, and reads it only through Genesis's list;
 a malformed record fails the list (`PASS_RECORD_INVALID`), and the Passes list

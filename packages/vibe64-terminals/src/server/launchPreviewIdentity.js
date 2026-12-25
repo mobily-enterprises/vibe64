@@ -141,9 +141,14 @@ function previewIdentityResult(payload = {}, selection = {}) {
   };
 }
 
-function createPreviewIdentityGrantConsumer(previewAuth = {}) {
+/**
+ * Uses a grant once: a grant used again, another preview's, or one older than its 60 s is refused.
+ * @param {object} previewAuth the Preview's authorization scope
+ * @param {{ now?: () => number }} [options] the clock, in milliseconds
+ */
+function createPreviewIdentityGrantConsumer(previewAuth = {}, { now = Date.now } = {}) {
   return function consume(grant = "") {
-    const nowSeconds = Math.floor(Date.now() / 1000);
+    const nowSeconds = Math.floor(now() / 1000);
     for (const [nonce, expiresAt] of consumedPreviewIdentityGrantNonces) {
       if (expiresAt <= nowSeconds) {
         consumedPreviewIdentityGrantNonces.delete(nonce);

@@ -14,11 +14,18 @@ function busyRuntime(blockingOperation) {
 }
 
 const HOLDERS = [
+  ["create-pull-request", "A pull request is being created for this session. Try again when it is ready."],
   ["prepare-agent-session", "The assistant is still reconnecting. Wait until it is ready, then try again."],
   ["prepare-renewal-workspace", "The workspace is being prepared. Try again when it is ready."],
   ["prepare-workspace", "The workspace is being prepared. Try again when it is ready."],
+  ["read-session-source", "This session's saved source is being read. Try again in a moment."],
   ["recover-session-save", "An interrupted Save is being recovered. Try again when it finishes."],
   ["recover-session-update", "An interrupted Update is being recovered. Try again when it finishes."],
+  // 25 Dec 2026: a message refused behind these three said only "Another assistant operation is starting".
+  ["replace-agent-conversation", "This chat's conversation is being replaced. Try again when the new one is ready."],
+  ["repository-write", "This session's repository is being changed. Try again when that finishes."],
+  ["retire-native-history", "An old conversation's history is being retired. Try again in a moment."],
+  ["retire-session-save", "A finished Save is being tidied up. Try again in a moment."],
   ["save-session-work", "This session is being saved. Try again when Save finishes."],
   ["update-session-work", "This session is being updated. Try again when Update finishes."]
 ];

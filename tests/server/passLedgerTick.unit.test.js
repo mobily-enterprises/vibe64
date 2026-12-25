@@ -186,6 +186,9 @@ test("vibe64-helper pass never records the AI's change as the person's, --person
 
 test("vibe64-helper pass runs through the session control: status never reaches coverage, refusals name the usage", async (t) => {
   const f = await fixture(t, [{ path: "src/a.js" }, { path: "src/b.js" }]);
+  // The ledger's files are the source's: one missing from it would be left out as deleted.
+  await mkdir(path.join(f.sourceRoot, "src"), { recursive: true });
+  for (const file of ["src/a.js", "src/b.js"]) await writeFile(path.join(f.sourceRoot, file), "a\nb\nc\nd\n");
   await writeFile(path.join(f.sourceRoot, "added.md"), "# Added\n");
   f.reads.set("src/a.js", [whole(4, 5)]);
   let coverageAsked = 0;

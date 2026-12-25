@@ -77,12 +77,12 @@ test("a fault of this computer is a plain sentence at status 500, logged with it
   const logger = { ...silentLogger, error: (fields, message) => logged.push({ fields, message }) };
   const publish = await publishingFor(t, {
     logger,
-    readProject: async () => { throw Object.assign(new Error("EACCES: permission denied, open '/var/lib/editor/targets.json'"), { code: "EACCES" }); }
+    readProject: async () => { throw Object.assign(new Error("EACCES: permission denied, open '/srv/editor/targets.json'"), { code: "EACCES" }); }
   });
   const fault = await publish("runChecks", {});
   assert.equal(fault.ok, false);
   assert.equal(fault.code, "vibe64_publishing_failed");
-  assert.doesNotMatch(fault.error, /EACCES|\/var\/lib/u, "the person never reads a system error or a path");
+  assert.doesNotMatch(fault.error, /EACCES|\/srv\/editor/u, "the person never reads a system error or a path");
   assert.match(fault.error, /Try again/u);
   assert.equal(publishingStatusCode(fault), 500);
   assert.equal(logged.length, 1);

@@ -40,6 +40,16 @@ const STATUS = {
 // Genesis's pass listing: Review recorded done at its commit.
 const LISTING = { passes: [{ id: "review", title: "Review", lastRun: "2026-12-18T09:00:00Z", runs: [{ id: "since-last", commit: "a".repeat(40) }] }] };
 
+// The session's managed source and its connected copy, which every listing of its passes gives Genesis.
+const SESSION_SOURCE = "/workspace/sessions/active/s1/source";
+const LIBRARY_COPY = "/workspace/sessions/active/s1/connected/library";
+const copyRecord = (copyPath) => JSON.stringify({ library: { repository: "example/library", branch: "main", path: copyPath,
+  baseCommit: "b".repeat(40), canonicalCommit: "b".repeat(40) } });
+const SESSION_METADATA = Object.freeze({
+  source_path: SESSION_SOURCE, source_path_authority: "managed_session_source", source_kind: "session_clone",
+  connected_copies: copyRecord(LIBRARY_COPY)
+});
+
 function world({ status = STATUS, failInspect = false, failListing = false, sessionRoot = null } = {}) {
   let clock = Date.parse("2026-12-18T10:00:00Z");
   const metadata = new Map();
@@ -75,7 +85,11 @@ function world({ status = STATUS, failInspect = false, failListing = false, sess
       return { ok: true, page: { id: pageId, version: versions.get(pageId), archived: archived.has(pageId) } };
     }
   };
+  // The session as its store keeps it: a managed source with one connected copy beside it.
+  const session = { metadata: { ...SESSION_METADATA } };
   const store = {
+    readSessionSourceDescriptor: async () => ({}),
+    readSession: async () => session,
     readMetadataValue: async (_sessionId, key) => metadata.get(key) || "",
     writeMetadataValue: async (_sessionId, key, value) => metadata.set(key, value),
     ...(sessionRoot ? { paths: () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") }) } : {})
@@ -98,7 +112,7 @@ function world({ status = STATUS, failInspect = false, failListing = false, sess
     now: () => clock,
     schedule: (run, ms) => scheduled.push({ run, ms })
   });
-  return { passRunPages, store, calls, metadata, warnings, scheduled, versions, archived, advance: (ms) => { clock += ms; } };
+  return { passRunPages, store, session, calls, metadata, warnings, scheduled, versions, archived, advance: (ms) => { clock += ms; } };
 }
 
 const decoded = (base64) => JSON.parse(Buffer.from(base64, "base64").toString("utf8"));
@@ -378,7 +392,9 @@ test("a page's data is each pass's state and the running pass's ledger counts, r
       start: SECURITY_FIRST.start, lastTickAt: "2026-12-18T09:45:00.000Z" },
     generatedAt: "2026-12-18T10:00:00.000Z"
   });
-  assert.deepEqual(w.calls.find(([kind]) => kind === "list")[1], { projectRoot: "/source", rootMode: "directory" });
+  // Genesis lists the session's source with its connected copy, as every listing of a session's passes does.
+  assert.deepEqual(w.calls.find(([kind]) => kind === "list")[1],
+    { projectRoot: SESSION_SOURCE, connectedRoots: [LIBRARY_COPY], rootMode: "directory" });
   // A single pass's page shows its own ledger; a pass without one runs nothing, and the page is sent.
   await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source", run: "security-pass" });
   assert.deepEqual([lastData(w).passes.length, lastData(w).running.ticked], [1, 1]);
@@ -417,6 +433,9 @@ test("a send asks Genesis for its pass listing again only once HEAD or a pass-re
   assert.equal(await listings(), 3);
   await commit("b.js", "b\n");
   assert.equal(await listings(), 4, "a new HEAD");
+  w.session.metadata = { ...SESSION_METADATA, connected_copies: "" };
+  assert.equal(await listings(), 5, "a connected copy gone");
+  assert.equal(await listings(), 5);
   // A source whose HEAD can't be read asks Genesis every time.
   const bare = world();
   await bare.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
@@ -458,6 +477,9 @@ test("a tick, add or leave-out that appends updates the pass pages once per comm
   await mkdir(sourceRoot, { recursive: true });
   await writeFile(path.join(sourceRoot, "added.md"), "added\n");
   await writeFile(path.join(sourceRoot, "later.md"), "later\n");
+  // The ledger's files are in the source, so no status or tick leaves them out as deleted.
+  await mkdir(path.join(sourceRoot, "src"), { recursive: true });
+  for (const name of ["a.js", "b.js", "c.js"]) await writeFile(path.join(sourceRoot, "src", name), `${name}\n`);
   const store = { paths: () => ({ sessionRoot: path.join(root, "session"), conversationsRoot: path.join(root, "session", "conversations") }) };
   await createPassLedger(path.join(root, "session", "plans"), SECURITY_FIRST, [{ path: "src/a.js" }, { path: "src/b.js" }, { path: "src/c.js" }]);
   const whole = { start: 1, end: 10, total: 10, at: "2026-12-23T09:00:00.000Z", agent: "helper", transcript: "helper.jsonl" };

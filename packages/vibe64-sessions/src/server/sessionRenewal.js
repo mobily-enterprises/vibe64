@@ -1,5 +1,5 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
-import { runVibe64AgentWriteExclusive, runVibe64RenewalAgentWriteExclusive } from "@local/vibe64-runtime/server/agentWriteLock";
+import { runVibe64RepositoryAndAgentWriteExclusive } from "@local/vibe64-runtime/server/agentWriteLock";
 import { VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server/sessionStore";
 import {
   SESSION_RENEWAL_STAGE,
@@ -230,7 +230,8 @@ function createSessionRenewalController({
         return publicRenewalResult(observed, {}, input.vibe64User);
       }
       if (observed.status === SESSION_RENEWAL_STATUS.REVIEW) await predecessorSession.finishPredecessorCloses(runtime, sessionId);
-      const exclusive = await runVibe64AgentWriteExclusive(runtime, sessionId, async () => {
+      // The repository lock first: no Save or Update runs while the renewal is confirmed.
+      const exclusive = await runVibe64RepositoryAndAgentWriteExclusive(runtime, sessionId, async () => {
         const current = await readSessionRenewalState(runtime, sessionId);
         assertSessionRenewalOperation(current, input.operationKey);
         const draft = assertSessionRenewalDraftVersion(current, input);
@@ -426,7 +427,8 @@ function createSessionRenewalController({
       toText(await runtime.store.readStatusForRenewal(sessionId)) === VIBE64_SESSION_STATUS.ACTIVE) {
       await predecessorSession.finishPredecessorCloses(runtime, sessionId);
     }
-    const exclusive = await runVibe64RenewalAgentWriteExclusive(runtime, sessionId, async () => {
+    // The repository lock first, on the session the renewal holds: no Save or Update runs while it is retried.
+    const exclusive = await runVibe64RepositoryAndAgentWriteExclusive(runtime, sessionId, async () => {
       let current = await readSessionRenewalState(runtime, sessionId);
       assertSessionRenewalOperation(current, input.operationKey);
       if ([
@@ -572,7 +574,7 @@ function createSessionRenewalController({
         }
         throw error;
       }
-    }, { operation: "retry-session-renewal" });
+    }, { operation: "retry-session-renewal", renewal: true });
     if (!exclusive.acquired) {
       throw renewalError(
         toText(exclusive.value?.error) || "Another assistant operation is starting. Try again in a moment.",

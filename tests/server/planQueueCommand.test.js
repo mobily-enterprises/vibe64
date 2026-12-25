@@ -230,7 +230,7 @@ for (const [name, change] of [
 
 test("Resume queue in a temporary chat is refused, saying only Main chat's queue is resumed, and the queue is not changed", async (t) => {
   const f = await fixture(t, { mode: "senior" }, { readyPlan: false, allowAuto: false });
-  await queueAdd(f.context, { text: queuedText("Registers, part 2"), queuedBy: KATIA });
+  await queuePlanEntry(f.context, { text: queuedText("Registers, part 2"), queuedBy: KATIA });
   await assert.rejects(f.service.resumeQueue("session-1", f.context), (error) => {
     assert.equal(error.code, "vibe64_assistant_plan_queue_resume_main_chat_only");
     assert.match(error.message, /^Only Main chat's queue is resumed: nothing changed\. /u);

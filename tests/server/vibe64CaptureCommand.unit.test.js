@@ -103,6 +103,17 @@ test("a timed-out command that ignores SIGTERM is killed after the force-kill de
     /^Command timed out after 200 milliseconds and was forcefully terminated after 300 milliseconds: sh -c /u);
 });
 
+// 25 Dec: a check's named-file listing given its 60 s limit as the capture's timeout ran on past it, since the timeout
+// ended only the command itself, and the suite it had started (the runner ignoring --list) kept the output open, so the
+// capture waited for that suite's end. A timed-out command's whole process group is stopped once the command has ended.
+test("a timed-out command's children that keep its output open are stopped with it", posix, async () => {
+  const started = Date.now();
+  const result = await capture("sh", ["-c", "sleep 30 & wait"], { timeout: 200 });
+  assert.ok(Date.now() - started < 4_000, `it ended at its timeout, not its child's (${Date.now() - started} ms)`);
+  assert.equal(result.timedOut, true);
+  assert.equal(result.code, "vibe64_command_capture_timed_out");
+});
+
 test("a command ended by a signal is reported with that signal", posix, async () => {
   const result = await capture("sh", ["-c", "kill -TERM $$"]);
   assert.equal(result.ok, false);

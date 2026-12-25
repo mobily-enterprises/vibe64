@@ -25,7 +25,7 @@
 // anything else for a session. Its transcripts are read as regular files reached through no final link, at most
 // TRANSCRIPT_READ_MAX_BYTES at a time, and a Codex rollout only from its Codex home's own sessions folder.
 import { constants } from "node:fs";
-import { glob, lstat, open, readdir, realpath } from "node:fs/promises";
+import { glob, lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { claudeHistoryPath } from "@jskit-ai/assistant-core/server/claude-history";
@@ -40,6 +40,8 @@ const TRANSCRIPT_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O
 
 // Calls a transcript has started but not yet answered, and saved outputs not yet read through, kept per transcript.
 const PENDING_LIMIT = 200;
+// The bytes a scan reads at a time (eachLine).
+const LINE_CHUNK = 1024 * 1024;
 const SHELL_TOOLS = new Set(["exec_command", "shell", "shell_command", "local_shell"]);
 // Claude Code's preview of an output it saved: the agent saw only the preview.
 const SAVED_OUTPUT = /^<persisted-output>\s*Output too large[^\n]*Full output saved to: (\S+)/u;
@@ -519,8 +521,11 @@ async function returnedRange(file, start, returned, places) {
   if (shown.at(-1) === "" && start + shown.length - 1 === lines.length + 1) shown.pop();
   if (!shown.length) return lines.length === 0 && start === 1 ? { file, start: 1, end: 0, total: 0, hash: rangeHash(lines, 1, 0) } : null;
   const end = start + shown.length - 1;
-  if (end > lines.length || rangeHash(shown, 1, shown.length) !== rangeHash(lines, start, end)) return null;
-  return { file, start, end, total: lines.length, hash: rangeHash(lines, start, end) };
+  if (end > lines.length) return null;
+  // The lines compared as rangeHash hashes them, then hashed once: a 2 MB file read whole was hashed three times.
+  const own = lines.slice(start - 1, end).join("\n").trimEnd();
+  if (shown.join("\n").trimEnd() !== own) return null;
+  return { file, start, end, total: lines.length, hash: sha256Hex(own) };
 }
 
 // A shell read's range, kept with the file's line count and the hash of its lines as they are now: what it printed.
@@ -599,6 +604,10 @@ async function entryReads(entry, pending, places) {
   return (await entryRanges(entry, pending, places)).map((range) => ({ engine: entry?.payload ? "codex" : "claude", ...range }));
 }
 
+// Whether a call is a Read of a saved output its transcript waits on.
+const readsSavedOutput = (call, pending) => call.tool === "Read" && typeof call.file === "string" &&
+  Object.keys(pending.saved).some((saved) => path.resolve(saved) === path.resolve(call.file));
+
 async function entryRanges(entry, pending, places) {
   const ranges = [];
   // Codex: a shell call, then its output.
@@ -609,6 +618,7 @@ async function entryRanges(entry, pending, places) {
   } else if (payload?.type === "function_call_output" && pending.calls[payload.call_id]) {
     const call = pending.calls[payload.call_id];
     delete pending.calls[payload.call_id];
+    if (pending.proven?.delete(payload.call_id)) return ranges;
     const output = codexShellOutput(payload.output);
     if (output !== null) for (const range of await shellReads(call.command, call.cwd, output, places)) ranges.push(range);
   }
@@ -624,6 +634,8 @@ async function entryRanges(entry, pending, places) {
       const call = pending.calls[part.tool_use_id];
       delete pending.calls[part.tool_use_id];
       if (part.is_error) continue;
+      // A call its hook proved is not proved again, unless its Read reads a saved output on (savedOutputRanges).
+      if (pending.proven?.delete(part.tool_use_id) && !readsSavedOutput(call, pending)) continue;
       if (call.tool === "Bash") {
         const output = textOf(part.content);
         const saved = SAVED_OUTPUT.exec(output);
@@ -649,56 +661,89 @@ async function entryRanges(entry, pending, places) {
 }
 
 /**
+ * Passes each whole line of a file from byte `from` to byte `to` to `onLine` with the offset it starts at, read in
+ * chunks of LINE_CHUNK bytes (a line longer than one is joined across them): a first scan of a 400 MB transcript holds
+ * a chunk, never the whole file. Returns the offset after the last whole line.
+ * @param {string | import("node:fs/promises").FileHandle} file a path, or a file already open, which stays open
+ * @param {number} from
+ * @param {number} to
+ * @param {(line: string, offset: number) => unknown} onLine awaited
+ */
+async function eachLine(file, from, to, onLine) {
+  const given = typeof file !== "string";
+  const handle = given ? file : await open(file, "r");
+  let carried = Buffer.alloc(0);
+  let lineStart = from;
+  let position = from;
+  try {
+    while (position < to) {
+      const chunk = Buffer.alloc(Math.min(LINE_CHUNK, to - position));
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+      if (!bytesRead) break;
+      position += bytesRead;
+      const bytes = carried.length ? Buffer.concat([carried, chunk.subarray(0, bytesRead)]) : chunk.subarray(0, bytesRead);
+      let at = 0;
+      for (let end = bytes.indexOf(10, at); end >= 0; end = bytes.indexOf(10, at)) {
+        await onLine(bytes.subarray(at, end).toString("utf8"), lineStart + at);
+        at = end + 1;
+      }
+      carried = bytes.subarray(at);
+      lineStart += at;
+    }
+  } finally {
+    if (!given) await handle.close();
+  }
+  return lineStart;
+}
+
+/**
  * Reads what a transcript recorded since its cursor and passes each read to `onRead` with the byte offset of the line
  * that recorded it and the line's time. The cursor and the calls still waiting for a result are kept in `state`
  * (`{ offset, ino, pending }`), which the caller saves; only whole lines are read, so a line being written is read
- * next time. A transcript replaced or cut is read again from its start.
+ * next time. A transcript replaced or cut is read again from its start. The result of a call in `proven` (its hook
+ * already recorded what it proved) is not proved again, and the call leaves `proven`.
  * @param {string} file
  * @param {{ offset?: number, ino?: number, pending?: { calls: object, saved: object } }} state
  * @param {(read: object) => void} onRead
  * @param {object} places where files are read (coveragePlaces.js): the session's, and this conversation's saved outputs
+ * @param {Set<string>} [proven] tool call ids
  */
-async function scanTranscript(file, state, onRead, places) {
+async function scanTranscript(file, state, onRead, places, proven = new Set()) {
   const opened = await openTranscript(file);
   if (!opened) return;
   const { handle, info } = opened;
-  let bytes;
-  let offset;
+  const offset = state.ino === info.ino && state.offset <= info.size ? state.offset : 0;
+  if (offset !== state.offset || state.ino !== info.ino) state.pending = undefined;
+  state.ino = info.ino;
+  state.offset = offset;
+  const pending = { calls: {}, saved: {}, ...state.pending, proven };
+  // At most TRANSCRIPT_READ_MAX_BYTES a scan, from the transcript as it was opened.
+  const to = Math.min(info.size, offset + TRANSCRIPT_READ_MAX_BYTES);
+  let end;
   try {
-    offset = state.ino === info.ino && state.offset <= info.size ? state.offset : 0;
-    if (offset !== state.offset || state.ino !== info.ino) state.pending = undefined;
-    state.ino = info.ino;
-    state.offset = offset;
-    if (offset === info.size) return;
-    bytes = await readTranscriptBytes(handle, offset, info.size);
+    end = await eachLine(handle, offset, to, async (line, at) => {
+      if (!line.trim()) return;
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        return;
+      }
+      const time = typeof entry?.timestamp === "string" && Number.isFinite(Date.parse(entry.timestamp)) ? entry.timestamp : "";
+      for (const read of await entryReads(entry, pending, places)) onRead({ ...read, offset: at, at: time });
+    });
   } finally {
     await handle.close();
   }
-  const end = bytes.lastIndexOf(10);
-  if (end < 0) {
+  if (end === offset) {
     // A line longer than a scan reads is never parsed: go on past it.
-    if (bytes.length === TRANSCRIPT_READ_MAX_BYTES) state.offset = offset + bytes.length;
+    if (to - offset === TRANSCRIPT_READ_MAX_BYTES) state.offset = to;
     return;
-  }
-  const pending = { calls: {}, saved: {}, ...state.pending };
-  let position = offset;
-  for (const line of bytes.subarray(0, end).toString("utf8").split("\n")) {
-    const at = position;
-    position += Buffer.byteLength(line) + 1;
-    if (!line.trim()) continue;
-    let entry;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    const time = typeof entry?.timestamp === "string" && Number.isFinite(Date.parse(entry.timestamp)) ? entry.timestamp : "";
-    for (const read of await entryReads(entry, pending, places)) onRead({ ...read, offset: at, at: time });
   }
   const calls = Object.entries(pending.calls).slice(-PENDING_LIMIT);
   const saved = Object.entries(pending.saved).slice(-PENDING_LIMIT);
   state.pending = calls.length || saved.length ? { calls: Object.fromEntries(calls), saved: Object.fromEntries(saved) } : undefined;
-  state.offset = offset + end + 1;
+  state.offset = end;
 }
 
 /** The shell commands one transcript line starts, with their folders: Claude Code's Bash calls, Codex's shell calls. */
@@ -836,6 +881,41 @@ async function codexSessionsFolder(codexHome) {
   return info?.isDirectory() ? folder : null;
 }
 
+// Each Codex thread's family as its state database last gave it (each thread's id and rollout path), by database and
+// thread, with the database's files' stamps then: a refresh while the database is unchanged opens it no more (25 Dec
+// 2026: every tick of every busy session opened it and ran the recursive query again). The latest CODEX_FAMILIES_KEPT
+// threads asked about are kept. Each rollout path is held to the sessions folder (codexRollout) at every refresh, kept
+// or not.
+// readable-check: allow no-process-state - per-process: a cache of a file on disk, used only while its stamps match
+const codexFamilies = new Map();
+const CODEX_FAMILIES_KEPT = 256;
+
+/** A SQLite database's stamp: its file's and its write-ahead log's inode, size and change time. */
+async function databaseStamp(file) {
+  const stamps = await Promise.all([file, `${file}-wal`].map(async (name) => {
+    const info = await stat(name, { bigint: true }).catch(() => null);
+    return info ? `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` : "none";
+  }));
+  return stamps.join("\n");
+}
+
+/**
+ * The rollouts of a Codex thread's family rows, each below the Codex home's sessions folder (codexRollout), as
+ * `{ main, helpers }`. @param {string} codexHome @param {string} threadId @param {{ id: string, rolloutPath: unknown }[]} rows
+ */
+async function familyRollouts(codexHome, threadId, rows) {
+  const sessionsFolder = await codexSessionsFolder(codexHome);
+  const rollouts = [];
+  for (const row of sessionsFolder ? rows : []) {
+    const rolloutPath = await codexRollout(sessionsFolder, row.rolloutPath);
+    if (rolloutPath) rollouts.push({ id: row.id, rolloutPath });
+  }
+  return {
+    main: rollouts.filter((row) => row.id === threadId).map((row) => row.rolloutPath),
+    helpers: rollouts.filter((row) => row.id !== threadId).map((row) => row.rolloutPath).sort()
+  };
+}
+
 /**
  * A Codex thread's rollout and those of the threads it spawned, at any depth, each below the Codex home's sessions
  * folder (codexRollout). @param {{ codexHome: string, threadId: string }} binding
@@ -844,22 +924,28 @@ async function codexTranscripts({ codexHome, threadId }) {
   const databases = (await readdir(codexHome).catch(() => [])).filter((name) => /^state_\d+\.sqlite$/u.test(name))
     .sort((a, b) => Number(/\d+/u.exec(b)[0]) - Number(/\d+/u.exec(a)[0]));
   if (!databases.length) return { main: [], helpers: [] };
+  const file = path.join(codexHome, databases[0]);
+  const key = `${file}\0${threadId}`;
+  const stamp = await databaseStamp(file);
+  const kept = codexFamilies.get(key);
+  codexFamilies.delete(key);
+  if (kept?.stamp === stamp) {
+    codexFamilies.set(key, kept);
+    return familyRollouts(codexHome, threadId, kept.rows);
+  }
   let database;
   try {
-    database = new DatabaseSync(path.join(codexHome, databases[0]), { readOnly: true });
+    database = new DatabaseSync(file, { readOnly: true });
     const rows = database.prepare(`WITH RECURSIVE family(id) AS (
         SELECT ? UNION SELECT edges.child_thread_id FROM thread_spawn_edges edges JOIN family ON edges.parent_thread_id = family.id
       ) SELECT threads.id AS id, threads.rollout_path AS rolloutPath FROM threads JOIN family ON threads.id = family.id`).all(threadId);
-    const sessionsFolder = await codexSessionsFolder(codexHome);
-    const rollouts = [];
-    for (const row of sessionsFolder ? rows : []) {
-      const rolloutPath = await codexRollout(sessionsFolder, row.rolloutPath);
-      if (rolloutPath) rollouts.push({ id: row.id, rolloutPath });
+    const family = rows.map((row) => ({ id: row.id, rolloutPath: row.rolloutPath }));
+    // Kept only when the database did not change while it was read.
+    if (await databaseStamp(file) === stamp) {
+      codexFamilies.set(key, { stamp, rows: family });
+      while (codexFamilies.size > CODEX_FAMILIES_KEPT) codexFamilies.delete(codexFamilies.keys().next().value);
     }
-    return {
-      main: rollouts.filter((row) => row.id === threadId).map((row) => row.rolloutPath),
-      helpers: rollouts.filter((row) => row.id !== threadId).map((row) => row.rolloutPath).sort()
-    };
+    return await familyRollouts(codexHome, threadId, family);
   } catch {
     return { main: [], helpers: [] };
   } finally {
@@ -868,6 +954,6 @@ async function codexTranscripts({ codexHome, threadId }) {
 }
 
 export {
-  claudeTranscripts, codexTranscripts, fileLines, rangeHash, returnedRange, scanTranscript, shellCommandsFrom, shellReads,
+  claudeTranscripts, codexTranscripts, eachLine, fileLines, rangeHash, returnedRange, scanTranscript, shellCommandsFrom, shellReads,
   transcriptEnds, transcriptShellCommands
 };

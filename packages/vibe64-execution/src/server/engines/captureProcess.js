@@ -130,7 +130,9 @@ function capturedText(encoding, limit) {
  * maxBuffer characters, and the command then fails (outputLimitExceeded), even
  * when it goes on to exit 0. spawned resolves with its
  * pid, or undefined when it did not start. completion settles once the command
- * has closed (at once when it never started) and never rejects.
+ * has closed (at once when it never started) and never rejects. timedOutExit
+ * resolves when the command itself has ended after its timeout: children it
+ * left holding its output keep it from closing until its group is stopped.
  * @param {string} command
  * @param {string[]} args
  * @param {{ cwd?: string, env?: Record<string, string>, input?: string | Uint8Array | null,
@@ -173,6 +175,10 @@ function startCaptureProcess(command, args, {
   };
   let exited = false;
   let forceKillTimer = null;
+  const timedOutExit = Promise.withResolvers();
+  child.once("exit", () => {
+    if (failure.timedOut) timedOutExit.resolve();
+  });
   // Registered before anything else can throw: an unhandled "error" event
   // would end the server. A failed or refused start arrives here, and so does
   // a signal the operating system refused; "close" follows a start's failure.
@@ -238,7 +244,8 @@ function startCaptureProcess(command, args, {
   return {
     completion,
     kill: (signal) => child.kill(signal),
-    spawned: child.spawned
+    spawned: child.spawned,
+    timedOutExit: timedOutExit.promise
   };
 }
 

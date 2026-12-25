@@ -15,6 +15,7 @@ import { passLedgerDirectory } from "./assistantWorkPlan.js";
 import { planError } from "./assistantWorkPlanFiles.js";
 import { usageError } from "./commandUsageError.js";
 import { addPassLedgerLines, appendPassTicks, currentPass, leavePassLedgerFilesOut, readPassLedger } from "./passLedger.js";
+import { leaveOutDeletedFiles } from "./passLedgerDone.js";
 import { ledgerLineRanges, passLedgerReads } from "./passLedgerReads.js";
 import { startPassLedger } from "./passLedgerStart.js";
 import { plural } from "./readCoverage/agentCoverageCommand.js";
@@ -35,7 +36,7 @@ const VALUE_OPTIONS = Object.freeze({ start: ["--request"], "leave-out": ["--rea
 const PASS_FIELDS = Object.freeze({ operation: "pass", fields: ["args"], required: ["args"] });
 // What each operation appended to the ledger (a tick's `leftOut` names files it was asked about, not lines it wrote).
 const APPENDED = Object.freeze({
-  tick: (result) => result.ticked, status: () => [], add: (result) => result.added, "leave-out": (result) => result.leftOut
+  tick: (result) => [...result.ticked, ...result.deleted], status: (result) => result.deleted || [], add: (result) => result.added, "leave-out": (result) => result.leftOut
 });
 
 const PASS_USAGE = [
@@ -50,8 +51,9 @@ const PASS_USAGE = [
   "leaves out, with each reason, what no one reads line by line: tell the person at once what it",
   "printed, and never wait for an answer. tick checks the named unticked files (none named: every unread one) against",
   "the reads Vibe64 saw: a file any agent of this session received whole since the pass started, at one line count, is",
-  "ticked, and a tick is never undone. Your word never ticks a file: read it first.",
-  "status prints the counts and up to 50 unread files, from the ledger alone. add puts files of the source on the ledger,",
+  "ticked, and a tick is never undone. Your word never ticks a file: read it first. A listed file no longer in the source",
+  "(deleted since it was listed) is left out as deleted by tick, status and the plan's complete, never unread.",
+  "status prints the counts and up to 50 unread files, from the ledger. add puts files of the source on the ledger,",
   "unread: ones not listed yet, or ones left out; leave-out takes listed unread files off with the reason. Both are",
   "recorded as yours; --person records that you did it at the person's word. A file you leave out, --person or not,",
   "waits for the person, and the pass can't complete until they Leave it out or Add it in the chat's Passes: tell them.",
@@ -73,29 +75,39 @@ function ledgerPath(file) {
 
 const ledgerPaths = (files) => [...new Set((files || []).map(ledgerPath))];
 
-/** The pass's ledger: the named pass's, or the one started last. */
-async function openLedger(context, pass) {
+/**
+ * The pass's ledger: the named pass's, or the one started last, in the editor's private state (passLedgerDirectory).
+ * With the session's source, its unread lines (of `files`, or every one) whose file the session deleted are left out
+ * first (passLedgerDone.js leaveOutDeletedFiles), so a deleted file is never unread; `deleted` names them.
+ * @param {object} context
+ * @param {string} [pass]
+ * @param {{ sourceRoot?: string, files?: string[] | null }} [source]
+ */
+async function openLedger(context, pass, { sourceRoot, files } = {}) {
   const folder = passLedgerDirectory(context);
   const id = pass || await currentPass(folder);
   if (!id) throw planError("This session has no pass ledger: a pass's start makes one.", "vibe64_pass_ledger_none");
-  const ledger = await readPassLedger(folder, id);
+  let ledger = await readPassLedger(folder, id);
   if (!ledger) throw planError(`The ${id} pass has no ledger in this session.`, "vibe64_pass_ledger_missing", { pass: id });
-  return { folder, pass: id, ledger };
+  const deleted = await leaveOutDeletedFiles(folder, id, ledger, sourceRoot, files || undefined);
+  if (deleted.length) ledger = await readPassLedger(folder, id);
+  return { folder, pass: id, ledger, deleted };
 }
 
 /**
  * Ticks a pass's files its agents received whole since it started: with files, only those listed and unticked; without,
  * every unread line. Read coverage is asked once per batch of 300, about those files only, and each newly read file gets
- * one appended tick line with its read's time, agent and transcript; a ranged line is read once its ranges are.
- * @param {object} context the plan's context (planDirectory)
+ * one appended tick line with its read's time, agent and transcript; a ranged line is read once its ranges are. A file
+ * the session deleted is left out as deleted, never asked about (openLedger).
+ * @param {object} context the plan's context (passLedgerDirectory)
  * @param {{ readsOf: Function }} coverage the session's read coverage
- * @param {{ pass?: string, files?: string[] }} [options]
+ * @param {{ pass?: string, files?: string[], sourceRoot?: string }} [options]
  */
-async function tickPass(context, coverage, { pass, files } = {}) {
-  const { folder, pass: id, ledger } = await openLedger(context, pass);
+async function tickPass(context, coverage, { pass, files, sourceRoot } = {}) {
   const named = files?.length ? ledgerPaths(files) : null;
+  const { folder, pass: id, ledger, deleted } = await openLedger(context, pass, { sourceRoot, files: named });
   const sorted = { asked: [], alreadyRead: [], leftOut: [], notListed: [] };
-  for (const file of named || ledger.unreadPaths) {
+  for (const file of (named || ledger.unreadPaths).filter((name) => !deleted.includes(name))) {
     const entry = ledger.files.get(file);
     const kind = !entry ? "notListed" : entry.state === "left-out" ? "leftOut" : entry.tick ? "alreadyRead" : "asked";
     sorted[kind].push(file);
@@ -125,6 +137,7 @@ async function tickPass(context, coverage, { pass, files } = {}) {
     ticked,
     stillUnread: { count: unread.length, paths: unread.slice(0, UNREAD_SHOWN) },
     alreadyRead: sorted.alreadyRead,
+    deleted,
     leftOut: sorted.leftOut,
     notListed: sorted.notListed,
     unmeasured: [...unmeasured],
@@ -134,12 +147,13 @@ async function tickPass(context, coverage, { pass, files } = {}) {
 
 /**
  * A pass's counts and up to 50 of its unread files and of those it left out that wait for the person, from its ledger
- * alone: no read coverage query.
+ * and no read coverage query: a file the session deleted is left out as deleted first (openLedger), one lstat an
+ * unread line.
  * @param {object} context
- * @param {{ pass?: string }} [options]
+ * @param {{ pass?: string, sourceRoot?: string }} [options]
  */
-async function passStatus(context, { pass } = {}) {
-  const { pass: id, ledger } = await openLedger(context, pass);
+async function passStatus(context, { pass, sourceRoot } = {}) {
+  const { pass: id, ledger, deleted } = await openLedger(context, pass, { sourceRoot });
   const { request, run, start } = ledger.record;
   return {
     pass: id,
@@ -148,7 +162,8 @@ async function passStatus(context, { pass } = {}) {
     start,
     counts: countsOf(ledger),
     unread: ledger.unreadPaths.slice(0, UNREAD_SHOWN),
-    waiting: ledger.waitingPaths.slice(0, UNREAD_SHOWN)
+    waiting: ledger.waitingPaths.slice(0, UNREAD_SHOWN),
+    ...(deleted.length ? { deleted } : {})
   };
 }
 
@@ -289,6 +304,7 @@ function passCommandText(operation, result) {
     list("Waiting for the person", result.waiting, result.counts.waiting);
     if (result.waiting.length) lines.push(WAITING_NOTE);
   }
+  if (["status", "tick"].includes(operation)) list("Deleted from the source, so left out", result.deleted || []);
   if (operation === "tick") {
     lines.push(`Ticked ${result.ticked.length} of the ${plural(result.asked, "file")} asked about${result.ticked.length ? `: ${shown(result.ticked.slice(0, UNREAD_SHOWN), result.ticked.length)}` : "."}`);
     list("Not read whole yet", result.stillUnread.paths, result.stillUnread.count);
@@ -395,7 +411,7 @@ function createAgentPassCommand({ runInSessionProject, coverageFor, ledgerChange
       const query = readPassCommandInput(args);
       const context = { runtime: { store: bound.store }, session: { sessionId } };
       const by = query.person ? AT_THE_PERSONS_WORD : BY_THE_AI;
-      const options = { pass: query.pass, files: query.files };
+      const options = { pass: query.pass, files: query.files, sourceRoot: bound.sourceRoot };
       if (query.operation === "start") {
         // The source and the Genesis listings a first run reads are the session's, as its record names them.
         const session = { ...bound.descriptor, ...await bound.store.readSession(sessionId), id: sessionId, sessionId };

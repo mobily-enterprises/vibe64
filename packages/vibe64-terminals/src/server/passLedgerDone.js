@@ -9,16 +9,19 @@
 // title. Until a plan is made current, whatever plan is current is the pass's. A pass plan archived before it
 // completes leaves its ledger open for the plan of the same title that goes on with the pass, and any other plan, made
 // while the pass is set aside, completes and records nothing (24 Dec 2026: an abandoned pass refused every later plan).
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { planError } from "./assistantWorkPlanFiles.js";
-import { currentPass, passLedgerFolder, readPassLedger, removePassLedger } from "./passLedger.js";
+import { currentPass, leavePassLedgerFilesOut, passLedgerFolder, readPassLedger, removePassLedger } from "./passLedger.js";
 
 const ENDED = "ended.json";
 const PLAN = "plan.json";
 const UNREAD_NAMED = 20;
 const files = (count) => `${count} file${count === 1 ? "" : "s"}`;
+const LSTAT_BATCH = 32;
+// The reason a line is left out once its file is gone from the source, the word a pass's start gives a deleted file.
+const DELETED = "deleted";
 
 /** A record kept in a pass's ledger folder, or null while there is none. */
 async function readRecord(planFolder, pass, name) {
@@ -107,15 +110,51 @@ function named(all) {
 }
 
 /**
+ * Leaves out, as deleted, each of a pass's unread lines (of `files`, or every unread one) whose file is no longer in the
+ * session's source: the session's own change took it out after the ledger listed it, so no agent can read it, and it
+ * never counts as unread (PR-98VF80KQ, 25 Dec 2026: a Review pass's plan could not complete while files its Deslop had
+ * deleted stayed unread). One lstat a line, asked only about unread lines; one append for those gone. Answers their
+ * paths. Nothing without a source root.
+ * @param {string} planFolder
+ * @param {string} pass
+ * @param {import("./types.js").PassLedger} ledger the ledger as last read
+ * @param {string | null | undefined} sourceRoot the session's source
+ * @param {string[]} [files] the lines to look at; every unread one by default
+ * @returns {Promise<string[]>}
+ */
+async function leaveOutDeletedFiles(planFolder, pass, ledger, sourceRoot, files = ledger.unreadPaths) {
+  if (!sourceRoot) return [];
+  const unread = files.filter((file) => {
+    const entry = ledger.files.get(file);
+    return entry?.state === "unread" && !entry.tick;
+  });
+  const gone = [];
+  for (let index = 0; index < unread.length; index += LSTAT_BATCH) {
+    const batch = unread.slice(index, index + LSTAT_BATCH);
+    const there = (file) => lstat(path.join(sourceRoot, file))
+      .then(() => true, (error) => ["ENOENT", "ENOTDIR"].includes(error?.code) ? false : Promise.reject(error));
+    const found = await Promise.all(batch.map(there));
+    gone.push(...batch.filter((_, at) => !found[at]));
+  }
+  return gone.length ? leavePassLedgerFilesOut(planFolder, pass, gone, DELETED) : [];
+}
+
+/**
  * Refuses to complete the plan of a pass whose ledger has an unread line, naming up to 20 of them and the count, and
  * saying how to go on: tick each once read, or leave one out and have the person decide; then, with none unread, one
  * whose AI left files out that wait for the person, naming them and saying the person decides each in the chat's
- * Passes. Nothing for a session with no open pass, or a plan that is not its pass's.
+ * Passes. A line whose file the session's change deleted is left out first (leaveOutDeletedFiles), by the declared
+ * `deleted` rule, so it is never unread and waits for no one. Nothing for a session with no open pass, or a plan that
+ * is not its pass's.
  * @param {string} planFolder
  * @param {string} title the completing plan's title
+ * @param {string} [sourceRoot] the session's source, looked at only while a line is unread
  */
-async function refuseUnreadPassLedger(planFolder, title) {
-  const open = await openPassLedger(planFolder, title);
+async function refuseUnreadPassLedger(planFolder, title, sourceRoot) {
+  let open = await openPassLedger(planFolder, title);
+  if (open?.ledger.unread && (await leaveOutDeletedFiles(planFolder, open.pass, open.ledger, sourceRoot)).length) {
+    open = await openPassLedger(planFolder, title);
+  }
   if (!open?.ledger.unread && !open?.ledger.waiting) return;
   const { pass, ledger: { unread, unreadPaths, waiting, waitingPaths } } = open;
   if (unread) {
@@ -158,4 +197,12 @@ async function endPassLedger(planFolder, planId, title) {
   return pass;
 }
 
-export { clearEndedPassLedger, endPassLedger, followPassPlan, openPassCounts, openPassLedger, refuseUnreadPassLedger };
+export {
+  clearEndedPassLedger,
+  endPassLedger,
+  followPassPlan,
+  leaveOutDeletedFiles,
+  openPassCounts,
+  openPassLedger,
+  refuseUnreadPassLedger
+};
